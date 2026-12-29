@@ -109,7 +109,84 @@ pub const X_FORMANT: usize = 68;
 pub const X_BEND: usize = 69;
 pub const X_BLUR: usize = 70;
 pub const X_NOTE: usize = 71;
-pub const PARAMS: usize = 72;
+/// REPITCH's page FORM.
+pub const R_FOLD: usize = 72;
+pub const R_CRUSH: usize = 73;
+pub const R_RING: usize = 74;
+pub const R_GATE: usize = 75;
+pub const R_SMEAR: usize = 76;
+pub const R_MIX: usize = 77;
+pub const R_RING_TO: usize = 78;
+/// CYCLES'.
+pub const C_WARP2: usize = 79;
+pub const C_FM: usize = 80;
+pub const C_FOLD: usize = 81;
+pub const C_UNISON: usize = 82;
+pub const C_DETUNE: usize = 83;
+pub const C_STEREO: usize = 84;
+pub const C_WARP2_KIND: usize = 85;
+/// SPECTRAL's.
+pub const X_SHIFT: usize = 86;
+pub const X_GATE: usize = 87;
+pub const X_SCATTER: usize = 88;
+pub const X_ROBOT: usize = 89;
+pub const X_STRETCH: usize = 90;
+pub const X_MIRROR: usize = 91;
+pub const X_KEEP: usize = 92;
+/// GRAINS', and where in the sound they are taken, how fast that goes on, and their shape.
+pub const G_SIZE_RND: usize = 93;
+pub const G_BURST: usize = 94;
+pub const G_ECHO: usize = 95;
+pub const G_STEREO: usize = 96;
+pub const G_NOTES: usize = 97;
+pub const G_POSITION: usize = 98;
+pub const G_SPEED: usize = 99;
+pub const G_SHAPE: usize = 100;
+pub const PARAMS: usize = 101;
+
+/// What RING goes with: the note, notes above it, a slow one, and one that no key moves.
+pub const RINGS: [&str; 5] = ["NOTE", "FIFTH", "OCTAVE", "SLOW", "METAL"];
+/// The second WARP of CYCLES, and what each is of [`crate::wavetable_osc::warp`].
+pub const WARPS2: [&str; 7] = ["BEND", "SYNC", "PULSE", "STEPS", "VOWEL", "MIRROR", "TWIST"];
+pub const WARP2_MODES: [usize; 7] = [4, 2, 8, 7, 3, 1, 16];
+/// What of the sound SPECTRAL keeps.
+pub const KEEPS: [&str; 3] = ["ALL", "TONES", "NOISE"];
+/// The notes the grains may jump to, and the shapes a grain has.
+pub const GRAIN_NOTES: [&str; 6] = ["ANY", "OCTAVES", "FIFTHS", "MINOR", "MAJOR", "PENTA"];
+pub const SHAPES: [&str; 4] = ["BELL", "PLUCK", "SWELL", "BLOCK"];
+
+/// How a grain of the shape `kind` ([`SHAPES`]) rises and falls, as parts of it.
+pub fn grain_edges(kind: usize) -> [f32; 2] {
+    match kind {
+        1 => [0.03, 0.9],
+        2 => [0.9, 0.05],
+        3 => [0.05, 0.05],
+        _ => [0.5, 0.5],
+    }
+}
+
+/// How many voices UNISON of CYCLES plays: 1 to 7.
+pub fn unison(v: f32) -> usize {
+    1 + (6.0 * v.clamp(0.0, 1.0)).round() as usize
+}
+
+/// How far SHIFT of SPECTRAL moves everything, in Hz: 3000 to either side, fine around its middle.
+pub fn shift_hz(v: f32) -> f32 {
+    let v = 2.0 * v - 1.0;
+    3_000.0 * v * v.abs() * v.abs().sqrt()
+}
+
+/// How many times slower STRETCH makes the way through the sound: 1 to 100.
+pub fn stretch_times(v: f32) -> f32 {
+    100.0_f32.powf(v)
+}
+
+/// Where a partial at `hz` over a note of `note` Hz goes with MIRROR: towards its place in the spectrum turned upside down
+/// around the note two octaves up; half way all of them meet there.
+pub fn mirrored(hz: f32, note: f32, amount: f32) -> f32 {
+    let mid = 4.0 * note;
+    mid * (hz.max(1.0) / mid).powf(1.0 - 2.0 * amount)
+}
 
 /// The ways to play. A song keeps one as its place here.
 pub const MODES: [&str; 5] = ["REPITCH", "CYCLES", "TEXTURE", "SPECTRAL", "GRAINS"];
@@ -188,6 +265,12 @@ pub const DEFAULTS: [f32; PARAMS] = {
     p[X_SPEED] = 0.5;
     p[X_FORMANT] = 0.5;
     p[X_BEND] = 0.5;
+    p[R_MIX] = 1.0;
+    p[C_DETUNE] = 0.25;
+    p[C_STEREO] = 0.6;
+    p[X_SHIFT] = 0.5;
+    p[G_STEREO] = 0.25;
+    p[G_SPEED] = 0.5;
     p
 };
 
@@ -407,6 +490,9 @@ const SPECTRAL_VOICES: usize = 8;
 pub const VOICES: usize = 16;
 /// How many voices and grains [`Instrument::analysis`] tells of.
 pub const LIVE_GRAINS: usize = 48;
+/// The bars of what SPECTRAL puts out ([`Playing::bars`]), from [`BARS_HZ`] up, each as high over the last.
+pub const LIVE_BARS: usize = 72;
+pub const BARS_HZ: [f32; 2] = [40.0, 18_000.0];
 /// A block is worked in pieces this long; what moves the filter and the pitch is looked at once in each.
 const PIECE: usize = 32;
 const HELD: usize = 16;
@@ -418,6 +504,8 @@ pub struct Playing {
     pub heads: Vec<(f32, f32)>,
     /// Each grain's place, its length (both of the whole sound), its pitch against the voice's in semitones and its level.
     pub grains: Vec<[f32; 4]>,
+    /// The loudest of what SPECTRAL puts out in each of its bands, 0 … about 1; empty while nothing does.
+    pub bars: Vec<f32>,
 }
 
 impl Playing {
@@ -433,6 +521,10 @@ impl Playing {
                 .filter(|h| h[0] as usize == zone)
                 .map(|h| (h[0].fract(), h[1])),
         );
+        let (grains, bars) = grains.split_at(grains.len().min(1 + 4 * LIVE_GRAINS));
+        if bars.iter().any(|&b| b > 1e-4) {
+            out.bars.extend(bars);
+        }
         if let Some((&n, all)) = grains.split_first() {
             let all = all.chunks_exact(4).take(many(n, LIVE_GRAINS));
             let all = all.filter(|g| g[0] as usize == zone);
@@ -474,6 +566,58 @@ pub struct Sampler {
     tail: [f32; 2],
     tempo: f32,
     live: Vec<f32>,
+    smear: Smear,
+}
+
+/// SMEAR: four rings one after another that let everything through, each a little later: a hit becomes a cloud.
+struct Smear {
+    rings: [Vec<[f32; 2]>; 4],
+    at: usize,
+    /// It still sounds.
+    left: usize,
+}
+
+impl Smear {
+    fn new(rate: f32) -> Self {
+        let ring = |ms: f32| vec![[0.0; 2]; (0.001 * ms * rate) as usize + 1];
+        Self {
+            rings: [ring(11.3), ring(23.9), ring(41.7), ring(71.1)],
+            at: 0,
+            left: 0,
+        }
+    }
+
+    fn run(&mut self, amount: f32, left: &mut [f32], right: &mut [f32]) {
+        if amount > 1e-3 {
+            self.left = 40 * self.rings[3].len();
+        } else if self.left == 0 {
+            return;
+        }
+        self.left = self.left.saturating_sub(left.len());
+        let g = 0.82 * amount.sqrt();
+        for (l, r) in left.iter_mut().zip(right.iter_mut()) {
+            let dry = [*l, *r];
+            let mut x = dry;
+            for ring in &mut self.rings {
+                let at = self.at % ring.len();
+                let cell = &mut ring[at];
+                for (x, d) in x.iter_mut().zip(cell) {
+                    let into = *x + g * *d;
+                    *x = *d - g * into;
+                    *d = if into.abs() < 1e-9 { 0.0 } else { into };
+                }
+            }
+            self.at = self.at.wrapping_add(1);
+            let wet = (3.0 * amount).min(1.0);
+            (*l, *r) = (
+                dry[0] + (x[0] - dry[0]) * wet,
+                dry[1] + (x[1] - dry[1]) * wet,
+            );
+        }
+        if self.left == 0 {
+            self.rings.iter_mut().for_each(|r| r.fill([0.0; 2]));
+        }
+    }
 }
 
 /// Whether the param at `index` is a choice, which never glides.
@@ -495,6 +639,11 @@ const fn is_choice(index: usize) -> bool {
             | PLAY
             | SHAPER
             | FILTER
+            | R_RING_TO
+            | C_WARP2_KIND
+            | X_KEEP
+            | G_NOTES
+            | G_SHAPE
     )
 }
 
@@ -526,7 +675,8 @@ impl Sampler {
             rng: 0x2545_f491,
             tail: [0.0; 2],
             tempo: 120.0,
-            live: vec![0.0; 2 + 2 * VOICES + 4 * LIVE_GRAINS],
+            live: vec![0.0; 2 + 2 * VOICES + 4 * LIVE_GRAINS + LIVE_BARS],
+            smear: Smear::new(rate),
         }
     }
 
@@ -860,6 +1010,8 @@ impl Instrument for Sampler {
         self.held_count = 0;
         self.last_key = None;
         self.tail = [0.0; 2];
+        self.smear.rings.iter_mut().for_each(|r| r.fill([0.0; 2]));
+        self.smear.left = 0;
         self.now = self.params;
     }
 
@@ -935,6 +1087,14 @@ impl Instrument for Sampler {
                     .tail
                     .map(|t| if t.abs() < 1e-6 { 0.0 } else { t * 0.98 });
             }
+            let smear = match self.choice(MODE, MODES.len()) {
+                REPITCH => self.now[R_SMEAR] * self.now[R_MIX],
+                _ => 0.0,
+            };
+            (self.smear).run(smear, &mut left[at..at + n], &mut right[at..at + n]);
+            // The bars fall in about a fifth of a second.
+            let falls = (-(n as f32) / (0.09 * self.rate)).exp();
+            self.scratch.bars.iter_mut().for_each(|b| *b *= falls);
             at += n;
         }
         self.tell();
@@ -971,6 +1131,8 @@ impl Sampler {
         let zones = &self.zones;
         let own = self.source.as_ref().map_or(1, |s| s.frames);
         let (heads, grains) = self.live.split_at_mut(1 + 2 * VOICES);
+        let (grains, bars) = grains.split_at_mut(1 + 4 * LIVE_GRAINS);
+        bars.copy_from_slice(&self.scratch.bars);
         let (mut h, mut g) = (0, 0);
         for v in self.voices.iter().filter(|v| v.sounds()) {
             let more = zones.get(v.zone).and_then(|(_, s)| s.as_ref());

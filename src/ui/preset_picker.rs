@@ -1424,7 +1424,7 @@ impl PresetPicker {
             Go::Done(action) => return Some(action),
             Go::Nothing => return None,
             Go::Back => {
-                self.panel.start_slide(ctx, -1.0);
+                self.panel.start_slide(-1.0);
                 // Out of one of the app's own folders it goes back into their drawer.
                 self.in_drawer = self.folders.len() == 1
                     && self.jumped.is_none()
@@ -1446,17 +1446,17 @@ impl PresetPicker {
                 }
             }
             Go::Open(folder) => {
-                self.panel.start_slide(ctx, 1.0);
+                self.panel.start_slide(1.0);
                 self.search_return = None;
                 self.folders.push(folder);
             }
             Go::Factory => {
-                self.panel.start_slide(ctx, 1.0);
+                self.panel.start_slide(1.0);
                 self.in_drawer = true;
             }
             Go::Favorite(path) => {
                 self.in_drawer = false;
-                self.panel.start_slide(ctx, 1.0);
+                self.panel.start_slide(1.0);
                 self.search_return = None;
                 self.open_to(library, &path);
                 // One no row leads to (a folder of the phone's that is no place of the library's any more) opens as it is.
@@ -1475,7 +1475,7 @@ impl PresetPicker {
                 return None;
             }
             Go::Into(folders) => {
-                self.panel.start_slide(ctx, 1.0);
+                self.panel.start_slide(1.0);
                 self.search_return = Some((
                     self.panel.search_text().to_owned(),
                     self.folders.len(),
@@ -1497,7 +1497,7 @@ impl PresetPicker {
                 let target = part + usize::from(self.opened_from_bin_row());
                 if target == 0 && self.in_drawer && self.folders.is_empty() {
                     crate::haptics::fine(ctx);
-                    self.panel.start_slide(ctx, -1.0);
+                    self.panel.start_slide(-1.0);
                     self.in_drawer = false;
                     return None;
                 }
@@ -1506,7 +1506,7 @@ impl PresetPicker {
                 }
                 if target < self.folders.len() {
                     crate::haptics::fine(ctx);
-                    self.panel.start_slide(ctx, -1.0);
+                    self.panel.start_slide(-1.0);
                     self.folders.truncate(target);
                     self.search_return = None;
                     self.panel.end_search();

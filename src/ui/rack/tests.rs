@@ -4000,17 +4000,18 @@ fn a_release_moves_the_offset_back_by_the_held_cards_shift_when_it_lands_out_of_
     assert_eq!(rig.shown()[2].top(), 522.0);
 }
 
+/// A held card is moved as it is: no shadow and no outline (owner, 29.12.).
 #[test]
-fn the_held_card_throws_a_shadow_and_has_no_outline() {
+fn the_held_card_throws_no_shadow_and_has_no_outline() {
     let mut rig = Rig::new(&[6, 11, 15]);
-    // What lies round the card in half-clear black.
+    // What lies round the card in the dark.
     let shadow = |rig: &Rig| -> usize {
         let card = rig.shown()[1];
         (rig.shapes.iter())
             .filter(|c| match &c.shape {
                 egui::Shape::Rect(r) => {
-                    r.fill == Color32::from_black_alpha(34)
-                        && r.rect.width() > card.width()
+                    r.rect.width() > card.width()
+                        && r.rect.height() < 1.5 * card.height()
                         && r.rect.y_range().contains(card.center().y)
                 }
                 _ => false,
@@ -4020,10 +4021,8 @@ fn the_held_card_throws_a_shadow_and_has_no_outline() {
     assert_eq!(shadow(&rig), 0);
     let at = rig.grab(1);
     (0..20).for_each(|_| rig.frame(vec![]));
-    assert_eq!(shadow(&rig), 7);
-    rig.button(at, false);
-    rig.frame(vec![]);
     assert_eq!(shadow(&rig), 0);
+    rig.button(at, false);
 }
 
 #[test]

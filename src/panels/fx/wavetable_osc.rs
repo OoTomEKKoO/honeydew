@@ -35,7 +35,7 @@ const FIELD_SEMI: f32 = 2.35;
 const FIELD_FINE: f32 = 2.6;
 const FIELD_UNISON: f32 = 1.75;
 /// Points drawn per frame (the table's own length is 2048; this is plenty for a picture a few hundred pixels wide).
-const POINTS: usize = 128;
+const POINTS: usize = 256;
 /// The lowest and highest value the picture shows: the tables peak a little over 1 (their frames are normalised by
 /// RMS), so the box leaves room and a value is clamped to it.
 const RANGE: f32 = 1.25;
@@ -85,11 +85,6 @@ fn title(painter: &egui::Painter, cx: &UiCtx, display: Rect, text: String, ink: 
     );
 }
 
-/// The dark plate an overlay lies on: the display's own glass, closed.
-fn veil(cx: &UiCtx, strength: f32) -> Color32 {
-    gear::shade(cx, -0.5).gamma_multiply(strength)
-}
-
 /// The module's params as they sound now: each one an MSEG modulates at the value the MSEG has it at this frame
 /// ([`crate::panels::modulation_now`], there while the song plays or a free-running envelope moves), the others as they
 /// are. Only params with a ring on the card are asked, so an unmodulated card costs nothing.
@@ -107,7 +102,7 @@ pub(super) fn live_params(ui: &Ui, module: &ModuleInstance, state: &PanelState) 
 
 /// The points of the table a warp is read through: finer than the picture's, so that a squeezed or repeated wave stays
 /// smooth.
-const SOURCE_POINTS: usize = 512;
+const SOURCE_POINTS: usize = 1024;
 
 /// Frame `frame` of `table` as the picture's [`POINTS`] values, read as the sound reads it: through both warp slots of
 /// `params` (the whole table is warped, every frame, as the owner asked). Without a warp it is the plain outline.
@@ -184,7 +179,9 @@ fn ridge(
     painter.add(gear::wire(points, wide, ink));
 }
 
-/// The drive into the table in `rect`: the wave that sounds at `pos` in front, the ones after it behind it.
+/// The drive into the table in `rect`: the wave that sounds at `pos` in front, the ones after it behind it. They are fixed
+/// places of the table, so a table that is swept drives towards the eye, wave by wave, and each goes by as it is passed
+/// (owner, 29.12.: when they stood still and only changed their shape, nobody saw where in the table it was).
 fn tunnel(
     painter: &egui::Painter,
     cx: &UiCtx,
@@ -193,39 +190,54 @@ fn tunnel(
     (pos, live): (f32, &[f32]),
     color: Color32,
 ) {
-    /// How many waves stand in the picture, and how far apart they are in the table.
-    const DEEP: usize = 9;
-    const APART: f32 = 0.11;
+    /// How far apart the waves stand in the table, and how many can be seen.
+    const APART: f32 = 1.0 / 12.0;
+    const DEEP: f32 = 9.0;
     let glass = gear::shade(cx, -0.44);
-    let (t, swing) = (cx.m.t(), rect.height() * 0.33);
-    for k in (0..DEEP).rev() {
-        let at = pos + k as f32 * APART;
-        if at > 1.0 + 1e-3 {
-            continue;
-        }
-        let s = 1.0 / (1.0 + 0.24 * k as f32);
+    let (t, swing) = (cx.m.t(), rect.height() * 0.34);
+    let lay = |deep: f32| {
+        let s = 1.0 / (1.0 + 0.2 * deep);
         let half = rect.width() * 0.49 * s;
-        let lay = Lay {
+        Lay {
             left: rect.center().x - half,
             right: rect.center().x + half,
             mid: rect.top()
-                + rect.height() * 0.07
-                + (rect.height() * 0.93 - swing * 1.15) * (1.4 * s - 0.4).max(0.0)
+                + rect.height() * 0.05
+                + (rect.height() * 0.95 - swing * 1.12) * (1.5 * s - 0.5).max(0.0)
                 + swing * 0.3 * (1.0 - s),
             swing: swing * s,
-        };
-        let (body, line) = if k == 0 {
-            let body = gear::mix(glass, color, 0.5);
-            (
-                [body, gear::mix(glass, color, 0.08)],
-                (t * 1.9, wave_light(color)),
-            )
-        } else {
-            let ink = gear::mix(glass, color, 0.75 * s);
-            ([gear::mix(glass, color, 0.2 * s), glass], (t * 0.9, ink))
-        };
-        ridge(painter, &lay, &wave(table, at, live), body, line);
+        }
+    };
+    let front = fitted(wave(table, pos, live));
+    for k in (0..=12).rev() {
+        let at = k as f32 * APART;
+        let deep = (at - pos) / APART;
+        if !(0.02..=DEEP).contains(&deep) {
+            continue;
+        }
+        // It comes out of the dark, and is gone into the front one as it gets there.
+        let shown = (DEEP - deep).min(1.0) * (2.5 * deep).min(1.0);
+        let s = 1.0 / (1.0 + 0.16 * deep);
+        let ink = gear::mix(glass, color, 0.92 * s * shown);
+        let body = [gear::mix(glass, color, 0.16 * s * shown), glass];
+        let wave = fitted(wave(table, at, live));
+        ridge(painter, &lay(deep), &wave, body, (t * 0.9, ink));
     }
+    let body = [gear::mix(glass, color, 0.42), gear::mix(glass, color, 0.05)];
+    ridge(
+        painter,
+        &lay(0.0),
+        &front,
+        body,
+        (t * 1.15, wave_light(color)),
+    );
+}
+
+/// `wave` brought down to what the picture holds, if it goes over: its peaks stay peaks.
+fn fitted(mut wave: Vec<f32>) -> Vec<f32> {
+    let top = wave.iter().fold(RANGE, |t, v| t.max(v.abs()));
+    wave.iter_mut().for_each(|v| *v *= RANGE / top);
+    wave
 }
 
 /// The lone wave at `pos` in `rect`, on its zero line.
@@ -247,8 +259,8 @@ fn lone(
     painter.line_segment([pos2(lay.left, lay.mid), pos2(lay.right, lay.mid)], zero);
     let glass = gear::shade(cx, -0.44);
     let body = [gear::mix(glass, color, 0.42), gear::mix(glass, color, 0.05)];
-    let line = (cx.m.t() * 1.9, wave_light(color));
-    ridge(painter, &lay, &wave(table, pos, live), body, line);
+    let line = (cx.m.t() * 1.15, wave_light(color));
+    ridge(painter, &lay, &fitted(wave(table, pos, live)), body, line);
 }
 
 /// The width in U of the keys at each side of the picture.
@@ -298,11 +310,44 @@ fn stack(
     } else {
         Some(w::table(item))
     };
+    // While a knob of the envelope or the unison is held, the picture gives way to what it does; let go, that goes and the
+    // picture comes back, on the same glass (a dark plate over it stayed to be seen, owner, 29.12.).
+    let now = ui.input(|i| i.time);
+    if let Some(held) = state.held_shown {
+        state.shown = Some((held, None));
+    } else if let Some((held, None)) = state.shown {
+        state.shown = Some((held, Some(now)));
+    }
+    let overlay = state.shown.and_then(|(held, since)| {
+        let linger = match stage_of(held) > 0 || held == w::SUSTAIN {
+            true => ENVELOPE_LINGER,
+            false => 0.0,
+        };
+        let strength = since.map_or(1.0, |at| {
+            1.0 - (now - at - linger).max(0.0) as f32 / OVERLAY_FADE
+        });
+        let has = (w::ATTACK..=w::RELEASE).contains(&held)
+            || (w::ATTACK_SKEW..=w::RELEASE_SKEW).contains(&held)
+            || UNISON_PARAMS.contains(&held)
+            || [w::PHASE, w::RAND].contains(&held);
+        (has && strength > 0.0).then_some((held, strength.min(1.0)))
+    });
+    match (overlay, state.shown) {
+        (None, _) => state.shown = None,
+        (_, Some((_, Some(_)))) => ui.ctx().request_repaint(),
+        _ => {}
+    }
+    state
+        .flags
+        .insert(SKEW_STAGE, overlay.map_or(0, |(held, _)| stage_of(held)));
     let painter = ui.painter();
     let whole = window(cx, rect);
     let rect = screen(cx, whole);
     backdrop(painter, cx, rect, cx.m.u(ROUND), color);
     gear::sunk_rim(painter, cx, whole, cx.m.u(ROUND));
+    let mut faded = painter.clone();
+    faded.multiply_opacity(1.0 - overlay.map_or(0.0, |(_, strength)| strength));
+    let painter = &faded;
     // The table's name in the band at the top, and at its end the view a tap there brings ([`keys`]).
     let flat = ui
         .data(|d| d.get_temp::<bool>(flat_id(module.instance_id)))
@@ -331,58 +376,20 @@ fn stack(
     let draw = if flat { lone } else { tunnel };
     draw(painter, cx, rect, &table, (pos, &live), color);
 
-    // While a knob of the envelope or the unison is held, the picture shows what it does; let go, it fades out.
-    let now = ui.input(|i| i.time);
-    if let Some(held) = state.held_shown {
-        state.shown = Some((held, None));
-    } else if let Some((held, None)) = state.shown {
-        state.shown = Some((held, Some(now)));
-    }
-    let mut stage = 0;
-    if let Some((held, since)) = state.shown {
-        let linger = if stage_of(held) > 0 || held == w::SUSTAIN {
-            ENVELOPE_LINGER
+    if let Some((held, strength)) = overlay {
+        let opacity = ui.opacity();
+        ui.multiply_opacity(strength);
+        let place = (display, rect, color);
+        if held == w::PHASE || held == w::RAND {
+            let samples = fitted(wave(&table, pos, &live));
+            phase_picture(ui, cx, place, &live, &samples, held);
+        } else if UNISON_PARAMS.contains(&held) {
+            unison_picture(ui, cx, place, (&live, &module.params), held);
         } else {
-            0.0
-        };
-        let strength = since.map_or(1.0, |at| {
-            1.0 - ((now - at - linger).max(0.0) as f32 / OVERLAY_FADE)
-        });
-        if strength <= 0.0 {
-            state.shown = None;
-        } else {
-            if strength < 1.0 || since.is_some() {
-                ui.ctx().request_repaint();
-            }
-            if (w::ATTACK..=w::RELEASE).contains(&held)
-                || (w::ATTACK_SKEW..=w::RELEASE_SKEW).contains(&held)
-            {
-                envelope_picture(ui, cx, (display, rect, color), &live, held, strength);
-                stage = stage_of(held);
-            } else if UNISON_PARAMS.contains(&held) {
-                unison_picture(
-                    ui,
-                    cx,
-                    (display, rect, color),
-                    (&live, &module.params),
-                    held,
-                    strength,
-                );
-            } else if held == w::PHASE || held == w::RAND {
-                let samples = wave(&table, pos, &live);
-                phase_picture(
-                    ui,
-                    cx,
-                    (display, rect, color),
-                    &live,
-                    &samples,
-                    held,
-                    strength,
-                );
-            }
+            envelope_picture(ui, cx, place, &live, held);
         }
+        ui.set_opacity(opacity);
     }
-    state.flags.insert(SKEW_STAGE, stage);
     Vec::new()
 }
 
@@ -413,7 +420,6 @@ fn envelope_picture(
     (display, rect, color): (Rect, Rect, Color32),
     params: &[f32],
     touched: usize,
-    strength: f32,
 ) {
     let at = |i: usize| params.get(i).copied().unwrap_or(0.0);
     let times = [at(w::ATTACK), at(w::DECAY), at(w::RELEASE)].map(w::envelope_seconds);
@@ -431,9 +437,7 @@ fn envelope_picture(
     // The stage letters stand under the baseline, inside the picture.
     let base = rect.bottom() - cx.m.u(0.62);
     let y_at = |level: f32| base - (base - plate.top()) * level;
-    let fade = |c: Color32| c.gamma_multiply(strength);
     let painter = ui.painter();
-    painter.rect_filled(display, cx.m.u(ROUND), veil(cx, strength));
 
     // The curve: the attack up, the decay as the glide it is, the held sustain, the release down.
     let mut points = vec![pos2(x_at(0.0), y_at(0.0))];
@@ -460,7 +464,7 @@ fn envelope_picture(
         points.push(pos2(x_at(h_end + widths[3] * t), y_at(level)));
     }
     let mut area = Mesh::default();
-    let tint = fade(color.gamma_multiply(0.3));
+    let tint = color.gamma_multiply(0.3);
     for p in &points {
         area.colored_vertex(*p, tint);
         area.colored_vertex(pos2(p.x, y_at(0.0)), tint);
@@ -471,14 +475,11 @@ fn envelope_picture(
         area.add_triangle(k + 1, k + 3, k + 2);
     }
     painter.add(Shape::mesh(area));
-    painter.add(Shape::line(
-        points,
-        Stroke::new(2.6_f32, fade(wave_light(color))),
-    ));
+    painter.add(Shape::line(points, Stroke::new(2.6_f32, wave_light(color))));
 
     // The stage lines and the name of each stage; the one being turned is lit.
-    let dim = fade(cx.theme.colors.text.to_color32().gamma_multiply(0.45));
-    let lit = fade(wave_light(color));
+    let dim = cx.theme.colors.text.to_color32().gamma_multiply(0.45);
+    let lit = wave_light(color);
     let stages = [
         ("A", w::ATTACK, 0.0, a_end),
         ("D", w::DECAY, a_end, d_end),
@@ -536,7 +537,6 @@ fn unison_picture(
     (display, rect, color): (Rect, Rect, Color32),
     (params, knobs): (&[f32], &[f32]),
     held: usize,
-    strength: f32,
 ) {
     let at = |i: usize| params.get(i).copied().unwrap_or(0.0).clamp(0.0, 1.0);
     let knob = |i: usize| knobs.get(i).copied().unwrap_or(0.0).clamp(0.0, 1.0);
@@ -546,15 +546,9 @@ fn unison_picture(
     let strip_h = plate.height() * 0.14;
     let base = plate.bottom() - strip_h * 1.6;
     let top = plate.top();
-    let lit = gear::mix(color, Color32::WHITE, 0.2).gamma_multiply(strength);
-    let dim = cx
-        .theme
-        .colors
-        .text
-        .to_color32()
-        .gamma_multiply(0.45 * strength);
+    let lit = gear::mix(color, Color32::WHITE, 0.2);
+    let dim = cx.theme.colors.text.to_color32().gamma_multiply(0.45);
     let painter = ui.painter();
-    painter.rect_filled(display, cx.m.u(ROUND), veil(cx, strength));
     painter.line_segment(
         [pos2(plate.left(), base), pos2(plate.right(), base)],
         Stroke::new(1.0_f32, dim.gamma_multiply(0.6)),
@@ -620,16 +614,15 @@ fn unison_picture(
             pos2(px - cx.m.u(0.16), base - height),
             pos2(px + cx.m.u(0.16), base),
         );
-        let ends = [color, color].map(|c| c.gamma_multiply(strength));
         gear::slab(
             painter,
             bar,
             0.0,
-            ends[0].gamma_multiply(0.8),
-            ends[1].gamma_multiply(0.1),
+            color.gamma_multiply(0.8),
+            color.gamma_multiply(0.1),
         );
         let top = bar.with_max_y(bar.top() + cx.m.u(0.07));
-        painter.rect_filled(top, 0.0, wave_light(color).gamma_multiply(strength));
+        painter.rect_filled(top, 0.0, wave_light(color));
         // Where Spread puts the voice in the stereo field.
         let pan = (x * spread).clamp(-1.0, 1.0);
         painter.circle_filled(
@@ -657,20 +650,13 @@ fn phase_picture(
     params: &[f32],
     samples: &[f32],
     held: usize,
-    strength: f32,
 ) {
     let at = |i: usize| params.get(i).copied().unwrap_or(0.0).clamp(0.0, 1.0);
     let (phase, rand) = (at(w::PHASE), at(w::RAND));
     let plate = rect.shrink2(vec2(rect.width() * 0.06, rect.height() * 0.1));
-    let lit = gear::mix(color, Color32::WHITE, 0.2).gamma_multiply(strength);
-    let dim = cx
-        .theme
-        .colors
-        .text
-        .to_color32()
-        .gamma_multiply(0.45 * strength);
+    let lit = gear::mix(color, Color32::WHITE, 0.2);
+    let dim = cx.theme.colors.text.to_color32().gamma_multiply(0.45);
     let painter = ui.painter();
-    painter.rect_filled(display, cx.m.u(ROUND), veil(cx, strength));
     let (top, bottom) = (plate.top(), plate.bottom() - plate.height() * 0.05);
     let (mid, half) = ((top + bottom) * 0.5, (bottom - top) * 0.5);
     let x_of = |phase: f32| plate.left() + plate.width() * phase;
@@ -702,7 +688,7 @@ fn phase_picture(
             .collect();
         painter.add(Shape::line(
             line,
-            Stroke::new(cx.m.t() * 1.2, wave_light(color).gamma_multiply(strength)),
+            Stroke::new(cx.m.t() * 1.2, wave_light(color)),
         ));
     }
     painter.line_segment(
@@ -1135,8 +1121,8 @@ pub fn picture_rect(
         .map(|(_, r)| r.shrink2(vec2(KEYS_W * u, 0.0)))
 }
 
-/// The card: the value fields, the picture, and under it two rows of knobs: what the voices do over the envelope, each warp
-/// with its mode beside it, and Pan over Level at the end.
+/// The card: the value fields, the picture, and under it two rows of knobs: each warp's mode at the far left with its
+/// amount beside it (owner, 29.12.), what the voices do over the envelope, and Pan over Level at the end.
 pub(in crate::panels) fn panel() -> Panel {
     Panel::new(vstack([
         layer([
@@ -1173,22 +1159,22 @@ pub(in crate::panels) fn panel() -> Panel {
         ])
         .h(Size::U(ROWS[0])),
         hstack([
+            warp_mode(15, w::WARP1_MODE),
+            caption(9, "WARP 1").p(w::WARP1_AMOUNT),
             caption(2, "WT POS").p(w::POSITION),
             caption(4, "DETUNE").p(w::DETUNE),
             caption(5, "BLEND").p(w::BLEND),
             caption(3, "SPREAD").p(w::SPREAD),
-            caption(9, "WARP 1").p(w::WARP1_AMOUNT),
-            warp_mode(15, w::WARP1_MODE),
             caption(7, "PAN").p(w::PAN),
         ])
         .h(Size::U(ROWS[2])),
         hstack([
+            warp_mode(20, w::WARP2_MODE),
+            caption(19, "WARP 2").p(w::WARP2_AMOUNT),
             caption(21, "ATTACK").p(w::ATTACK),
             caption(22, "DECAY").p(w::DECAY),
             caption(23, "SUSTAIN").p(w::SUSTAIN),
             caption(24, "RELEASE").p(w::RELEASE),
-            caption(19, "WARP 2").p(w::WARP2_AMOUNT),
-            warp_mode(20, w::WARP2_MODE),
             // While an envelope knob is held the Level knob is that stage's Skew knob.
             hstack([
                 caption(8, "LEVEL")

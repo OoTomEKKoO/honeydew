@@ -92,6 +92,22 @@ fn open() -> (Rig, Pos2) {
     panic!("no knob found");
 }
 
+/// The part of the synth's panel with its middle at `at`.
+fn part_at(r: &Rig, at: Pos2) -> Id {
+    let module = &r.app.song.channels[1].rack.modules[0];
+    let panel = crate::panels::panel_for(module.type_id).unwrap();
+    let ids = (panel.root.leaves().iter())
+        .map(|l| {
+            super::rack_wiring::rack_id(1)
+                .with(("module panel", module.instance_id))
+                .with(l.id)
+        })
+        .collect::<Vec<_>>();
+    (ids.into_iter())
+        .find(|&id| (r.ctx.read_response(id)).is_some_and(|r| r.rect.center() == at))
+        .expect("a part")
+}
+
 fn mods(rig: &Rig) -> &[ModSource] {
     &rig.app.song.channels[1].file.mods
 }
@@ -271,6 +287,34 @@ fn the_plates_show_what_each_source_does_and_leave_the_rest_alone() {
     }
     frames(&mut r, 3);
     assert_eq!(mods(&r)[1].nodes.len(), 3);
+}
+
+/// A knob tapped while a source's plate is open is moved by it; one that is turned is not (owner, 29.12.).
+#[test]
+fn a_tapped_knob_goes_to_the_source_whose_plate_is_open() {
+    let (mut r, knob) = open();
+    let id = r.app.song.channels[1].id;
+    let lfo = ModSource::new(ModKind::Lfo, &[]);
+    r.app.song.channels[1].file.mods.push(lfo);
+    frames(&mut r, 3);
+    let part = part_at(&r, knob);
+    tap(&mut r, knob);
+    assert!(mods(&r)[0].targets.is_empty(), "no plate is open");
+    let before = r.app.song.channels[1].rack.clone();
+    r.app.slots.rack.mods.open((id, 1));
+    frames(&mut r, 40);
+    // The rack makes room: its first module stands over the plate.
+    let up = knob - r.ctx.read_response(part).unwrap().rect.center();
+    assert!(up.y > 100.0, "{up:?}");
+    pull(&mut r, knob - up, 40.0, 6);
+    assert!(mods(&r)[0].targets.is_empty(), "it was turned");
+    r.app.song.channels[1].rack = before.clone();
+    frames(&mut r, 2);
+    tap(&mut r, knob - up);
+    assert_eq!(mods(&r)[0].targets.len(), 1);
+    assert_eq!(mods(&r)[0].targets[0].depth, 0.5);
+    assert_eq!(r.app.song.channels[1].rack, before);
+    picture(&mut r, "mod_tapped");
 }
 
 /// FM from the MOD bar bends the osc of its track: other partials, live and by the file.

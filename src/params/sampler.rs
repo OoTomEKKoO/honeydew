@@ -115,6 +115,36 @@ const PARAM_SPECS: [P; s::PARAMS] = {
     p[s::X_BEND] = sides("Bend", 100.0, "");
     p[s::X_BLUR] = percent("Blur", s::X_BLUR);
     p[s::X_NOTE] = percent("To Note", s::X_NOTE);
+    p[s::R_FOLD] = percent("Fold", s::R_FOLD);
+    p[s::R_CRUSH] = percent("Bit Crush", s::R_CRUSH);
+    p[s::R_RING] = percent("Ring", s::R_RING);
+    p[s::R_GATE] = percent("Gate", s::R_GATE);
+    p[s::R_SMEAR] = percent("Smear", s::R_SMEAR);
+    p[s::R_MIX] = percent("Form Mix", s::R_MIX);
+    p[s::R_RING_TO] = choice("Ring To", s::R_RING_TO, &s::RINGS);
+    p[s::C_WARP2] = percent("Warp 2", s::C_WARP2);
+    p[s::C_FM] = percent("Cycle FM", s::C_FM);
+    p[s::C_FOLD] = percent("Cycle Fold", s::C_FOLD);
+    p[s::C_UNISON] = P::cont("Unison", 0.0, Display::linear(1.0, 7.0, 0, ""));
+    p[s::C_DETUNE] = percent("Detune", s::C_DETUNE);
+    p[s::C_STEREO] = percent("Cycle Stereo", s::C_STEREO);
+    p[s::C_WARP2_KIND] = choice("Warp 2 Mode", s::C_WARP2_KIND, &s::WARPS2);
+    p[s::X_SHIFT] = sides("Shift", 100.0, "");
+    p[s::X_GATE] = percent("Spectral Gate", s::X_GATE);
+    p[s::X_SCATTER] = percent("Spectral Scatter", s::X_SCATTER);
+    p[s::X_ROBOT] = percent("Robot", s::X_ROBOT);
+    p[s::X_STRETCH] = P::cont("Stretch", 0.0, Display::exp(1.0, 100.0, 0, " x"));
+    p[s::X_MIRROR] = percent("Mirror", s::X_MIRROR);
+    p[s::X_KEEP] = choice("Keep", s::X_KEEP, &s::KEEPS);
+    p[s::G_SIZE_RND] = percent("Size Random", s::G_SIZE_RND);
+    p[s::G_BURST] = percent("Burst", s::G_BURST);
+    p[s::G_ECHO] = percent("Grain Echo", s::G_ECHO);
+    p[s::G_STEREO] = percent("Grain Stereo", s::G_STEREO);
+    p[s::G_NOTES] = choice("Grain Notes", s::G_NOTES, &s::GRAIN_NOTES);
+    p[s::G_POSITION] = P::cont("Grain Position", 0.0, Display::linear(0.0, 100.0, 0, " %"));
+    p[s::G_SPEED] =
+        P::cont("Grain Speed", 0.5, Display::linear(0.0, 200.0, 0, " %")).with_reset(0.5);
+    p[s::G_SHAPE] = choice("Grain Shape", s::G_SHAPE, &s::SHAPES);
     p
 };
 

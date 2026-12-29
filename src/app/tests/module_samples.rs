@@ -1453,7 +1453,7 @@ fn the_sampler_loads_a_sound_from_its_window() {
 fn a_flag_of_the_sampler_follows_the_finger() {
     use honeydew_audio::sampler as s;
     let mut rig = with_loaded_sampler();
-    let field = rig.ctx.read_response(in_window("sound")).unwrap().rect;
+    let field = rig.ctx.read_response(in_window("rail")).unwrap().rect;
     let at = |x: f32| pos2(field.left() + x * field.width(), field.center().y);
     rig.frame(vec![
         egui::Event::PointerMoved(at(0.005)),
@@ -1495,58 +1495,22 @@ fn a_tap_on_a_slice_of_the_sampler_plays_it() {
     assert!(notes[0].contains("60"), "{sent:?}");
 }
 
-/// ZONES: ADD opens the picker for a sound beside the first, one that is dropped then joins it on half of the keys, and a
-/// tap on the map plays it at its root. DELETE takes it away again.
+/// The arrow beside the name goes on to the next sound of the folder, which then plays.
 #[test]
-fn a_second_sound_joins_the_sampler() {
-    use crate::audio_engine::zones::{sounds as named, zones};
+fn the_samplers_arrow_goes_to_the_next_sound() {
     use crate::ui::views::preset_picker::join_workers;
     let mut rig = with_loaded_sampler();
-    let part = |id: u32| {
-        let card = Id::new(("rack", CHANNEL)).with(("module panel", SLICER));
-        card.with(id)
-    };
-    let word = |rig: &Rig, word: &str| {
-        let shapes = rig.out.shapes.iter().rev().filter_map(|s| match &s.shape {
-            egui::Shape::Text(t) if t.galley.text() == word => Some(s.shape.visual_bounding_rect()),
-            _ => None,
-        });
-        shapes.map(|r| r.center()).next().expect("the key is there")
-    };
-    let at = word(&rig, "ZONES");
-    rig.click(at);
-    rig.frame(vec![]);
-    let at = word(&rig, "ADD");
-    rig.click(at);
-    rig.frame(vec![]);
-    assert_eq!(rig.overlays(), [Overlay::Rack(CHANNEL), loop_picker()]);
-    rig.app.nav.overlays.pop();
+    let first = loop_of(&rig);
+    rig.click_id(in_window("sound after"));
     (0..2).for_each(|_| rig.frame(vec![]));
-    // The window waits for it.
-    let on_card = rig.ctx.read_response(in_window("load")).unwrap();
-    let on_card = on_card.rect.center();
-    let file = Path::new(crate::content::ROOT).join("Loops/Dust Break 84.wav");
-    crate::ui::file_drag::start(&rig.ctx, &file, "Dust Break 84");
-    rig.frame(vec![egui::Event::PointerMoved(on_card)]);
     join_workers();
-    (0..3).for_each(|_| rig.frame(vec![]));
-    let own = app_path("Built-in/Loops/Dust Break 84.wav");
-    assert_eq!(named(slicer(&rig)), [own.clone(), own.clone()]);
-    let set = zones(slicer(&rig));
-    assert_eq!((set.own.keys, set.more[0].1.keys), ([0, 65], [66, 127]));
-    rig.take();
-    let map = rig.ctx.read_response(part(501)).unwrap().rect;
-    rig.click(pos2(
-        map.right() - 0.1 * map.width(),
-        map.top() + 0.3 * map.height(),
-    ));
-    rig.frame(vec![]);
-    let sent = rig.take();
-    let root = format!("NoteOn {CHANNEL} {} ", set.more[0].1.root);
-    let plays = |c: &String| c.contains(&root);
-    assert!(sent.iter().any(plays), "{sent:?}");
-    let at = word(&rig, "DELETE");
-    rig.click(at);
-    rig.frame(vec![]);
-    assert_eq!(named(slicer(&rig)), [own]);
+    (0..4).for_each(|_| rig.frame(vec![]));
+    let next = loop_of(&rig);
+    assert!(next.is_some() && next != first, "{next:?}");
+    assert!(sounds(&rig, &rig.app.song, 60));
+    rig.click_id(in_window("sound before"));
+    (0..2).for_each(|_| rig.frame(vec![]));
+    join_workers();
+    (0..4).for_each(|_| rig.frame(vec![]));
+    assert_eq!(loop_of(&rig), first);
 }

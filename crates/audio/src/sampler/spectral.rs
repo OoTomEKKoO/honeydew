@@ -17,6 +17,7 @@ use std::f32::consts::{PI, TAU};
 use std::sync::OnceLock;
 
 use super::source::Source;
+use super::{BARS_HZ, LIVE_BARS};
 
 /// The longest frame, and the bins of it with both ends.
 const LONGEST: usize = 4096;
@@ -120,6 +121,8 @@ pub(super) struct Scratch {
     ups: Vec<f32>,
     gains: Vec<f32>,
     colour: Vec<f32>,
+    /// What goes out, band by band ([`super::Playing::bars`]).
+    pub bars: [f32; LIVE_BARS],
 }
 
 impl Scratch {
@@ -136,6 +139,7 @@ impl Scratch {
             ups: vec![0.0; BINS],
             gains: vec![0.0; BINS],
             colour: vec![0.0; BINS],
+            bars: [0.0; LIVE_BARS],
         }
     }
 }
@@ -160,6 +164,44 @@ pub(super) struct Work<'a> {
     pub blur: f32,
     /// How far each partial is pulled to the note's own.
     pub to_note: f32,
+    /// Everything up or down by so many Hz.
+    pub shift: f32,
+    /// What is quiet beside the loudest goes: 0 … 1.
+    pub gate: f32,
+    /// Every partial off its place, its own way.
+    pub scatter: f32,
+    /// The note's own row of partials with the colour of the sound, in its place.
+    pub robot: f32,
+    pub mirror: f32,
+    /// As in [`super::KEEPS`].
+    pub keep: usize,
+    /// How loud the voice is, for the picture.
+    pub level: f32,
+}
+
+impl Work<'_> {
+    /// Where the partial at `hz`, the `k`-th bin, is to go.
+    fn place(&self, hz: f32, k: usize) -> f32 {
+        let mut to = super::moved_partial(hz, self.hz, self.bend, self.to_note);
+        if self.mirror > 1e-3 {
+            to = super::mirrored(to, self.hz, self.mirror);
+        }
+        if self.scatter > 1e-3 {
+            // Neighbours go together, always to the same side: a sound of its own and no noise.
+            let own = ((k / 3) as f32 * 12.9898).sin() * 43_758.547;
+            let own = 2.0 * (own - own.floor()) - 1.0;
+            to *= (own * self.scatter * self.scatter * 1.5).exp2();
+        }
+        (to + self.shift).max(1.0)
+    }
+
+    fn moves(&self) -> bool {
+        self.bend.abs() > 1e-3
+            || self.to_note > 1e-3
+            || self.mirror > 1e-3
+            || self.scatter > 1e-3
+            || self.shift.abs() > 0.01
+    }
 }
 
 /// Where the sound may be read: the part that plays, and how it goes on at its ends.
@@ -208,6 +250,8 @@ pub(super) struct Stretch {
     /// Frames of the output since the middle of the last frame; none before the first.
     ago: Option<isize>,
     last_head: f64,
+    /// Where ROBOT's note is in its turn.
+    robot: f64,
 }
 
 impl Stretch {
@@ -221,6 +265,7 @@ impl Stretch {
             due: 0,
             ago: None,
             last_head: 0.0,
+            robot: 0.0,
         }
     }
 
@@ -333,6 +378,7 @@ impl Stretch {
         for k in 0..bins {
             s.loud[k] = power(s.x[0][k]) + power(s.x[1][k]);
         }
+        self.choose(w, s, bins);
         self.recolour(w, s, bins);
         self.smear(w, s, bins, hop);
         for y in &mut s.y {
@@ -341,6 +387,22 @@ impl Stretch {
         self.turn(w, s, (n, hop), bins, fresh, rng);
         for (before, y) in self.before.iter_mut().zip(&s.y) {
             before[..bins].copy_from_slice(&y[..bins]);
+        }
+        self.robot = (self.robot + f64::from(w.hz) * hop as f64 / f64::from(w.rate)).fract();
+        if w.robot > 1e-3 {
+            self.sing(w, s, n, bins);
+        }
+        // What goes out, for the picture: the loudest of each band.
+        let per_bin = w.rate / n as f32;
+        let bands = LIVE_BARS as f32 / (BARS_HZ[1] / BARS_HZ[0]).ln();
+        let full = 4.0 * w.level / n as f32;
+        for k in 1..bins {
+            let band = (k as f32 * per_bin / BARS_HZ[0]).ln() * bands;
+            if band >= 0.0 && band < LIVE_BARS as f32 {
+                let loud = (power(s.y[0][k]).max(power(s.y[1][k]))).sqrt() * full;
+                let bar = &mut s.bars[band as usize];
+                *bar = bar.max(loud);
+            }
         }
         // And back: left and right as one again.
         let z = &mut s.now[..n];
@@ -367,6 +429,105 @@ impl Stretch {
                 cell[0] += z[0] * scale * window * soft;
                 cell[1] -= z[1] * scale * window * soft;
                 cell[2] += window * window * soft;
+            }
+        }
+    }
+
+    /// GATE and KEEP: takes out the bins that are not wanted.
+    fn choose(&self, w: &Work, s: &mut Scratch, bins: usize) {
+        if w.gate > 1e-3 {
+            let top = s.loud[..bins].iter().fold(0.0_f32, |a, &b| a.max(b));
+            // From 70 dB under the loudest to right at it.
+            let least = top * 10.0_f32.powf(-7.0 * (1.0 - w.gate).powf(1.4));
+            for k in 0..bins {
+                if s.loud[k] < least {
+                    s.loud[k] = 0.0;
+                    s.x.iter_mut().for_each(|x| x[k] = [0.0; 2]);
+                }
+            }
+        }
+        if w.keep == 0 {
+            return;
+        }
+        // A tone stands out of what lies around it; its lobe is two bins to either side.
+        const AROUND: usize = 9;
+        let mut sum: f32 = s.loud[..AROUND.min(bins)].iter().sum();
+        s.gains[..bins].fill(0.0);
+        for k in 0..bins {
+            if k + AROUND < bins {
+                sum += s.loud[k + AROUND];
+            }
+            if k > AROUND {
+                sum -= s.loud[k - AROUND - 1];
+            }
+            let mean = sum.max(0.0) / (2 * AROUND + 1) as f32;
+            if s.loud[k] > 3.2 * mean {
+                s.gains[k.saturating_sub(2)..(k + 3).min(bins)].fill(1.0);
+            }
+        }
+        for k in 0..bins {
+            let gain = if w.keep == 1 {
+                s.gains[k]
+            } else {
+                1.0 - s.gains[k]
+            };
+            s.x.iter_mut().for_each(|x| x[k] = x[k].map(|v| v * gain));
+            s.loud[k] *= gain;
+        }
+    }
+
+    /// ROBOT: the note's partials all in step, each as loud as the sound is there, in place of its own.
+    fn sing(&self, w: &Work, s: &mut Scratch, n: usize, bins: usize) {
+        use std::f32::consts::PI;
+        let bin = w.rate / n as f32;
+        // The colour of the sound: as wide as the note's partials are apart.
+        let stays = (-bin / (0.6 * w.hz).max(1.5 * bin)).exp();
+        let mut run = 0.0;
+        for k in 0..bins {
+            run = s.loud[k] + run * stays;
+            s.ups[k] = run;
+        }
+        run = 0.0;
+        for k in (0..bins).rev() {
+            s.colour[k] = (s.ups[k] + run).sqrt();
+            run = (run + s.loud[k]) * stays;
+        }
+        for y in &mut s.y {
+            y[..bins]
+                .iter_mut()
+                .for_each(|v| *v = v.map(|v| v * (1.0 - w.robot)));
+        }
+        // So many of them are as loud as the whole sound.
+        let apart = w.hz / bin;
+        let many = ((bins as f32 - 4.0) / apart) as usize;
+        let had: f32 = s.loud[..bins].iter().sum();
+        let has: f32 = (1..=many)
+            .map(|h| s.colour[(h as f32 * apart) as usize].powi(2))
+            .sum();
+        // A Hann window's lobe holds one and a half of its peak.
+        let even =
+            w.robot * (had / (1.5 * has).max(1e-12)).sqrt() * std::f32::consts::FRAC_1_SQRT_2;
+        for h in 1..=many {
+            let at = h as f32 * apart;
+            let turn = TAU * ((self.robot * h as f64).fract() as f32);
+            let loud = s.colour[at as usize] * even;
+            let first = (at.floor() as usize).saturating_sub(1);
+            for k in first..(first + 4).min(bins) {
+                let d = k as f32 - at;
+                let lobe = match (d.abs() < 1e-3, (d.abs() - 1.0).abs() < 1e-3) {
+                    (true, _) => 1.0,
+                    (_, true) => 0.5,
+                    _ => (PI * d).sin() / (PI * d * (1.0 - d * d)),
+                };
+                let sign = if k % 2 == 0 {
+                    loud * lobe
+                } else {
+                    -loud * lobe
+                };
+                let v = turned(turn).map(|v| v * sign);
+                for y in &mut s.y {
+                    y[k] = [y[k][0] + v[0], y[k][1] + v[1]];
+                }
             }
         }
     }
@@ -449,7 +610,7 @@ impl Stretch {
         fresh: bool,
         rng: &mut u32,
     ) {
-        let moves = w.bend.abs() > 1e-3 || w.to_note > 1e-3;
+        let moves = w.moves();
         if fresh && !moves {
             for (y, x) in s.y.iter_mut().zip(&s.x) {
                 y[..bins].copy_from_slice(&x[..bins]);
@@ -489,7 +650,7 @@ impl Stretch {
                     place += off * n as f32 / (TAU * hop as f32);
                 }
                 let hz = (place * bin).max(1.0);
-                let want = super::moved_partial(hz, w.hz, w.bend, w.to_note);
+                let want = w.place(hz, peak);
                 let off = (want / bin).min(2.0 * top) - place;
                 by = off.round() as isize;
                 more = TAU * off * hop as f32 / n as f32;

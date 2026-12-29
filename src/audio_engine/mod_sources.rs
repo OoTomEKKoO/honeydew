@@ -33,8 +33,12 @@ struct State {
     secs: f32,
     /// Cycles of an MSEG since the last note: the held part of it goes round.
     turns: f64,
-    /// The envelope is still on its way up.
-    rising: bool,
+    /// Cycles since it was built, of one that runs on by itself.
+    free: f64,
+    /// The envelope's stage (rise, fall, release), how long it is in it and the level that began on.
+    stage: usize,
+    stage_secs: f32,
+    from: f32,
     level: f32,
     /// The last note's velocity and height, 0 … 1.
     note: (f32, f32),
@@ -56,10 +60,7 @@ pub(super) struct Source {
     phase: f32,
 }
 
-/// A knob's time in seconds: `low` … `high`, evenly by ear.
-pub(crate) fn time(v: f32, low: f32, high: f32) -> f32 {
-    low * (high / low).powf(v.clamp(0.0, 1.0))
-}
+pub(crate) use mods::time;
 
 /// How much of the way to its goal a one-pole goes in `secs`, that takes `tau` for 63 % of it.
 fn way(secs: f32, tau: f32) -> f32 {
@@ -79,7 +80,10 @@ impl Source {
                 beats: f64::NAN,
                 secs: f32::NAN,
                 turns: 0.0,
-                rising: false,
+                free: 0.0,
+                stage: 2,
+                stage_secs: f32::INFINITY,
+                from: 0.0,
                 level: 0.0,
                 note: (0.0, 0.5),
                 out: f32::NAN,
@@ -95,6 +99,7 @@ impl Source {
                 self.plan.kind,
                 ModKind::Envelope | ModKind::Follow | ModKind::Touch
             ) || self.plan.picks[STARTS] == 1
+                || self.plan.freerun()
                 || self.plan.kind == ModKind::Random && self.plan.picks[PLAYS] == 2)
     }
 
@@ -132,7 +137,8 @@ impl Source {
     ) -> Option<f32> {
         let s = &mut self.state;
         if std::mem::replace(&mut self.seen, struck.count) != struck.count {
-            (s.beats, s.secs, s.rising, s.turns) = (0.0, 0.0, true, 0.0);
+            (s.beats, s.secs, s.turns) = (0.0, 0.0, 0.0);
+            (s.stage, s.stage_secs, s.from) = (0, 0.0, s.level);
             s.note = (struck.velocity, f32::from(struck.key) / 127.0);
         } else {
             s.beats += beats;
@@ -140,6 +146,10 @@ impl Source {
             s.turns += beats / self.plan.cycle();
         }
         let plan = &self.plan;
+        if beats > 0.0 {
+            let bpm = 60.0 * beats / f64::from(secs);
+            s.free += f64::from(secs) / plan.cycle_secs(bpm);
+        }
         if plan.kind == ModKind::Fm {
             // The tone is its module's; nothing goes to a knob.
             return None;
@@ -152,6 +162,7 @@ impl Source {
             ModKind::Random if plan.picks[PLAYS] == 2 => {
                 Some((f64::from(struck.count) + 0.5) * chosen(&RATES, p[RATE]).1)
             }
+            _ if plan.freerun() => Some(0.0),
             _ if on_note => Some(s.beats).filter(|b| b.is_finite()),
             _ => song,
         };
@@ -168,30 +179,38 @@ impl Source {
             // It ends where the curve does.
             turns = s.turns.min(1.0 - 1e-6);
         }
+        if plan.freerun() {
+            turns = s.free;
+        }
         self.phase = turns as f32;
         let now = match plan.kind {
             ModKind::Random => plan.throw(8.0 * turns),
             ModKind::Envelope => {
-                let (sustain, release) = (p[SUSTAIN], time(p[RELEASE], 0.005, 5.0) / 3.0);
-                if s.rising {
-                    s.level += secs / time(p[RATE], 0.001, 3.0);
-                    if s.level >= 1.0 {
-                        (s.level, s.rising) = (1.0, false);
-                    }
-                } else if down {
-                    let tau = time(p[SKEW], 0.005, 5.0) / 3.0;
-                    s.level += (sustain - s.level) * way(secs, tau);
-                } else {
-                    s.level -= s.level * way(secs, release);
+                let times = plan.times();
+                // A hit that is let go at once rises all the way too.
+                if !down && s.stage == 1 {
+                    (s.stage, s.stage_secs, s.from) = (2, 0.0, s.level);
                 }
-                // On its way up, held, or let go: the picture finds the place by the level.
-                self.phase = match (s.rising, down, s.level > 1e-3) {
-                    (true, ..) => 0.0,
-                    (_, true, _) => 1.0,
-                    (_, _, true) => 2.0,
+                s.stage_secs += secs;
+                if s.stage == 0 && s.stage_secs >= times[0] {
+                    let next = if down { 1 } else { 2 };
+                    // Its top is always heard, however short the way up is beside a block.
+                    (s.stage, s.stage_secs, s.from) = (next, 0.0, 1.0);
+                }
+                let k = s.stage;
+                let part = (s.stage_secs / times[k]).min(1.0);
+                let goal = [1.0, p[SUSTAIN], 0.0][k];
+                s.level = s.from + (goal - s.from) * plan.stage(k, part);
+                // Where that is in its picture; held, it goes on through the room between fall and release.
+                let [a, d, held] = plan.stages();
+                self.phase = match k {
+                    0 => part * a,
+                    1 if part < 1.0 => a + part * (d - a),
+                    1 => held + (d - held) * (-(s.stage_secs - times[1]) / 0.3).exp(),
+                    _ if part < 1.0 => held + part * (1.0 - held),
                     _ => f32::NAN,
                 };
-                mods::bent(s.level, p[BEND])
+                s.level
             }
             ModKind::Follow => {
                 let heard = (peak * 10.0_f32.powf((36.0 * p[RATE] - 12.0) / 20.0)).min(1.0);
@@ -409,7 +428,7 @@ mod tests {
     #[test]
     fn steps_and_motion_go_round() {
         let mut steps = ModSource::new(ModKind::Steps, &[]);
-        steps.params[RATE] = knob_at(6, RATES.len());
+        steps.params[RATE] = knob_at(7, RATES.len());
         steps.picks[SWINGS] = 1;
         steps.steps = vec![1.0, 0.0];
         let mut engine = SongAudioEngine::new(&song(steps), 48_000.0).unwrap();

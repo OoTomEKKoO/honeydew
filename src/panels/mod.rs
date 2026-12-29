@@ -93,17 +93,16 @@ pub fn fx_ott_height() -> f32 {
     fx::ott::HEIGHT
 }
 
-/// Where a Sampler's lower part starts, in U under the card's top.
-pub fn fx_sampler_lower_top() -> f32 {
-    fx::sampler::LOWER_TOP
-}
-
 /// The card height of a Sampler, in U.
 pub fn fx_sampler_height() -> f32 {
     fx::sampler::HEIGHT
 }
 
-pub(crate) use fx::sampler::{LOAD as SAMPLER_LOAD, window_rect as sampler_window};
+#[cfg(test)]
+pub(crate) use fx::sampler::PAGE as SAMPLER_PAGE;
+pub(crate) use fx::sampler::{
+    LOAD as SAMPLER_LOAD, STEP as SAMPLER_STEP, window_rect as sampler_window,
+};
 
 /// Where a Sting's second block starts, in U under the card's top.
 pub fn fx_sting_lower_top() -> f32 {

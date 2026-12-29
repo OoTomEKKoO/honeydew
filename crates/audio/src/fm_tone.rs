@@ -352,14 +352,49 @@ impl Instrument for FmToneModule {
     }
 }
 
+/// How many places over two cycles of its last note [`Toned`] shows of what it puts out.
+pub const SCOPE: usize = 384;
+
 /// An instrument that an FM source bends: it hands every key it plays on to the tone first, so that the two always sound
-/// the same notes, played live, from a clip or out of a note effect.
+/// the same notes, played live, from a clip or out of a note effect. After the instrument's own analysis come [`SCOPE`]
+/// values: two cycles of what comes out of it, each at its place in the note's cycle, so that the picture stands still.
 pub struct Toned {
-    pub inner: Box<dyn Instrument>,
-    pub link: Arc<FmLink>,
+    inner: Box<dyn Instrument>,
+    link: Arc<FmLink>,
+    seen: Box<[f32]>,
+    before: Box<[f32]>,
+    /// Where it is in the two cycles, and how much further a sample goes.
+    at: f32,
+    step: f32,
+    sample_rate: f32,
 }
 
 impl Toned {
+    /// App thread: `inner` with the tone of `link`, for blocks of up to `max_block` frames.
+    pub fn new(
+        inner: Box<dyn Instrument>,
+        link: Arc<FmLink>,
+        sample_rate: f32,
+        max_block: usize,
+    ) -> Self {
+        let own = inner.analysis().len();
+        Self {
+            inner,
+            link,
+            seen: vec![0.0; own + SCOPE].into_boxed_slice(),
+            before: vec![0.0; max_block.max(1)].into_boxed_slice(),
+            at: 0.0,
+            step: 0.0,
+            sample_rate: sample_rate.max(1.0),
+        }
+    }
+
+    /// The scope among what a [`Toned`] shows, once a note has sounded.
+    pub fn scope(analysis: &[f32]) -> Option<&[f32]> {
+        let scope = analysis.get(analysis.len().checked_sub(SCOPE)?..)?;
+        scope.iter().any(|v| v.abs() > 1e-5).then_some(scope)
+    }
+
     fn tone(&self, f: impl FnOnce(&mut dyn Instrument)) {
         if let Ok(mut modulator) = self.link.modulator.lock() {
             f(modulator.instrument());
@@ -375,6 +410,8 @@ impl Instrument for Toned {
     fn note_on(&mut self, key: u8, velocity: f32, pan: f32) {
         self.tone(|tone| tone.note_on(key, velocity, pan));
         self.inner.note_on(key, velocity, pan);
+        let hz = 440.0 * ((f32::from(key) - 69.0) / 12.0).exp2();
+        self.step = 0.5 * hz / self.sample_rate;
     }
 
     fn note_off(&mut self, key: u8) {
@@ -393,7 +430,29 @@ impl Instrument for Toned {
     }
 
     fn process(&mut self, left: &mut [f32], right: &mut [f32], context: ProcessContext) {
+        let n = left.len().min(self.before.len());
+        self.before[..n].copy_from_slice(&left[..n]);
         self.inner.process(left, right, context);
+        let own = self.seen.len() - SCOPE;
+        self.seen[..own].copy_from_slice(self.inner.analysis());
+        let heard = left.iter().zip(&self.before[..n]);
+        if heard.clone().all(|(v, before)| (v - before).abs() < 1e-5) {
+            // Silent, it shows nothing.
+            return self.seen[own..].fill(0.0);
+        }
+        for (v, before) in heard {
+            let from = (self.at * SCOPE as f32) as usize % SCOPE;
+            self.at = (self.at + self.step).fract();
+            let to = (self.at * SCOPE as f32) as usize % SCOPE;
+            let mut k = from;
+            loop {
+                self.seen[own + k] = v - before;
+                if k == to || self.step >= 0.5 {
+                    break;
+                }
+                k = (k + 1) % SCOPE;
+            }
+        }
     }
 
     fn set_tempo_bpm(&mut self, bpm: f32) {
@@ -422,7 +481,7 @@ impl Instrument for Toned {
     }
 
     fn analysis(&self) -> &[f32] {
-        self.inner.analysis()
+        &self.seen
     }
 }
 

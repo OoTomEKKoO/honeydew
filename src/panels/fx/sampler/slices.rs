@@ -1,5 +1,6 @@
-//! The Sampler's cuts: where they fall (the line under the window), a pad for each, and the knobs of the chosen one. All of
-//! it lies in the module's `CSTM` ([`SliceData`]); the rack sees the blob change and tells the engine.
+//! The Sampler's page SLICE, worked as the audio editor's: a tap on a slice chooses and plays it, its cuts are the grips over
+//! the window, and the knobs and keys work on the chosen one. All of it lies in the module's `CSTM` ([`SliceData`]); the
+//! rack sees the blob change and tells the engine.
 
 use std::sync::Arc;
 
@@ -15,9 +16,7 @@ use crate::panels::inst::slicer as old;
 /// The chosen slice (screen only).
 pub(super) const CHOSEN: u32 = old::SEL;
 
-const PADS: u32 = 400;
-const PLAY: u32 = 401;
-/// The knobs and sliders of the chosen slice, by their ids in the panel.
+/// The knobs of the chosen slice, by their ids in the panel.
 const PITCH: u32 = 410;
 const GAIN: u32 = 411;
 const PAN: u32 = 412;
@@ -26,26 +25,26 @@ const CHANCE: u32 = 414;
 const ROLL: u32 = 415;
 const BEND: u32 = 416;
 const FINE: u32 = 417;
-const FADE_IN: u32 = 418;
-const FADE_OUT: u32 = 419;
+const FADE: u32 = 418;
+const DECAY: u32 = 419;
 const START: u32 = 420;
 const END: u32 = 421;
 
 /// How much of a slice its trims may take, each.
 const TRIM: f32 = 0.9;
-/// The pads one page holds.
-const PAGE: usize = 16;
 
 /// Into how many even parts the sound can be cut.
 const PARTS: [usize; 6] = [2, 4, 8, 16, 32, 64];
-const CUTS: [&str; 8] = ["HITS", "2", "4", "8", "16", "32", "64", "OWN"];
+/// CUT AT: not at all, at the hits, into even parts, or by hand.
+const CUTS: [&str; 9] = ["OFF", "HITS", "2", "4", "8", "16", "32", "64", "OWN"];
+const OWN: usize = CUTS.len() - 1;
 
-/// How often a slice begins, from the slider.
+/// How often a slice begins, from its knob.
 fn rolls(v: f32) -> u8 {
     1 + (v.clamp(0.0, 1.0) * f32::from(MAX_ROLL - 1)).round() as u8
 }
 
-pub(super) fn filter_text(v: f32) -> String {
+fn filter_text(v: f32) -> String {
     match (200.0 * v - 100.0).round() as i32 {
         0 => "OPEN".to_owned(),
         n if n < 0 => format!("LP {}", -n),
@@ -53,41 +52,34 @@ pub(super) fn filter_text(v: f32) -> String {
     }
 }
 
-pub(super) fn page() -> Part {
+fn percent(v: f32) -> String {
+    ((100.0 * v).round() as i32).to_string()
+}
+
+/// The knobs of the chosen slice: those of the audio editor, and behind MORE the rest.
+pub(super) fn knobs(half: usize) -> Part {
     let knob = |id, label, text| knob_cell(id, label).value_fn(text);
-    let cell = |id, label, text| cell(id, label).value_fn(text);
-    let percent = |v: f32| ((100.0 * v).round() as i32).to_string();
-    vstack([
-        display(PADS)
-            .draw(pads)
-            .h(Size::U(PICTURES_H))
-            .margins(0.1, 0.05, 0.1, 0.05),
-        hstack([
-            knob(PITCH, "PITCH", old::pitch_text).default(0.5),
+    match half {
+        0 => hstack([
             knob(GAIN, "GAIN", old::gain_text).default(1.0 / MAX_SLICE_GAIN),
-            knob(PAN, "PAN", old::pan_text).default(0.5),
+            knob(PITCH, "PITCH", old::pitch_text).default(0.5),
+            knob(ROLL, "REPEAT", |v| format!("x{}", rolls(v))),
+            knob(DECAY, "DECAY", percent).default(1.0),
+            knob(FADE, "FADE", percent),
             knob(FILTER, "FILTER", filter_text).default(0.5),
-            knob(CHANCE, "CHANCE", old::percent_text).default(1.0),
-        ])
-        .h(Size::U(KNOBS_H)),
-        hstack([
-            picks(PLAY, plays),
-            cell(ROLL, "ROLL", |v| format!("x{}", rolls(v))),
-            cell(BEND, "BEND", |v| {
+        ]),
+        _ => hstack([
+            knob(PAN, "PAN", old::pan_text).default(0.5),
+            knob(FINE, "FINE", old::fine_text).default(0.5),
+            knob(BEND, "BEND", |v| {
                 format!("{:+}", ((2.0 * v - 1.0) * MAX_BEND).round() as i32)
             })
             .default(0.5),
-            cell(FINE, "FINE", old::fine_text).default(0.5),
-        ])
-        .h(Size::U(CELL_H)),
-        hstack([
-            cell(FADE_IN, "FADE IN", percent),
-            cell(FADE_OUT, "FADE OUT", percent),
-            cell(START, "START", percent),
-            cell(END, "END", percent).default(1.0),
-        ])
-        .h(Size::U(CELL_H)),
-    ])
+            knob(CHANCE, "CHANCE", old::percent_text).default(1.0),
+            knob(START, "START", percent),
+            knob(END, "END", percent).default(1.0),
+        ]),
+    }
 }
 
 /// What the controls show for slice `k`.
@@ -103,8 +95,8 @@ fn shown(data: &SliceData, k: usize) -> [(u32, f32); 12] {
         (ROLL, f32::from(fx.roll - 1) / f32::from(MAX_ROLL - 1)),
         (BEND, 0.5 + 0.5 * fx.bend / MAX_BEND),
         (FINE, 0.5 + set.pitch - semitones),
-        (FADE_IN, set.fade_in),
-        (FADE_OUT, set.fade_out),
+        (FADE, set.fade_in),
+        (DECAY, 1.0 - set.fade_out),
         (START, set.trim_start / TRIM),
         (END, 1.0 - set.trim_end / TRIM),
     ]
@@ -131,8 +123,8 @@ fn apply(data: &mut SliceData, k: usize, key: u32, v: f32) {
             FINE => set.pitch = semitones + (0.5 * both).clamp(-0.49, 0.49),
             GAIN => set.gain = v * MAX_SLICE_GAIN,
             PAN => set.pan = still(both),
-            FADE_IN => set.fade_in = v,
-            FADE_OUT => set.fade_out = v,
+            FADE => set.fade_in = v,
+            DECAY => set.fade_out = 1.0 - v,
             START => set.trim_start = v * TRIM,
             END => set.trim_end = (1.0 - v) * TRIM,
             _ => {}
@@ -190,256 +182,176 @@ pub(super) fn loaded(ui: &Ui, module: &ModuleInstance) -> Option<(Arc<SampleData
     Some((sample, slices))
 }
 
-/// Where the sound is cut: at its hits, how readily, or into even parts.
-pub(super) fn cuts(ui: &mut Ui, cx: &UiCtx, id: Id, rect: Rect, module: &mut ModuleInstance) {
-    let Some((sample, slices)) = loaded(ui, module) else {
-        return;
-    };
-    let mut data = module_data(module);
-    let sense = sensitivity(module);
+/// Which of [`CUTS`] the sound is cut by.
+fn cut_by(module: &ModuleInstance, data: &SliceData, frames: usize, slices: &[usize]) -> usize {
     let grid = |n: usize| {
-        let even = honeydew_audio::slicer::grid_starts(sample.frames(), n);
-        even.len() == slices.len() && even.iter().zip(slices.iter()).all(|(a, b)| a == b)
+        let even = honeydew_audio::slicer::grid_starts(frames, n);
+        even.len() == slices.len() && even.iter().zip(slices).all(|(a, b)| a == b)
     };
-    let cut = match data.manual {
-        false => 0,
-        true => PARTS.iter().position(|&n| grid(n)).map_or(7, |k| k + 1),
-    };
-    // The switches turn values of their own, which are then carried over.
-    let mut hand = module.clone();
-    let values = [cut as f32 / 7.0, sense];
-    hand.params = values.to_vec();
-    let specs = [
-        Spec {
-            menu: Some(NO_MENU),
-            ..names(0, "CUT AT", &CUTS)
-        },
-        Spec {
-            count: 101,
-            menu: Some(NO_MENU),
-            name: Box::new(move |k| match cut {
-                0 => format!("{k} %"),
-                _ => "-".to_owned(),
-            }),
-            ..names(1, "SENSE", &[""])
-        },
-    ];
-    let changed = scrub_row(ui, cx, id, rect, &mut hand, false, &specs);
-    if changed.contains(&0) {
-        match (hand.params[0] * 7.0).round() as usize {
-            0 => data.manual = false,
-            7 => data.take_over(&slices),
-            k => data.set_grid(sample.frames(), PARTS[k - 1]),
-        }
-        old::store(module, &data);
-    }
-    if changed.contains(&1) && cut == 0 {
-        let blob = module.file.custom_data.as_deref().unwrap_or_default();
-        if let Some(blob) = crate::panels::cstm::with_sensitivity(blob, hand.params[1]) {
-            module.file.custom_data = Some(blob);
-        }
+    match data.manual {
+        _ if !on(&module.params, s::SLICE) => 0,
+        false => 1,
+        true => PARTS.iter().position(|&n| grid(n)).map_or(OWN, |k| k + 2),
     }
 }
 
-/// How the chosen slice ends.
-fn plays(
+/// The last row of the page: where the sound is cut and what is done to the chosen slice, or how that one plays.
+pub(super) fn keys(
     ui: &mut Ui,
     cx: &UiCtx,
     id: Id,
-    rect: Rect,
-    module: &mut ModuleInstance,
-    state: &mut PanelState,
-    _: Color32,
-) -> Vec<usize> {
-    let count = loaded(ui, module).map_or(0, |(_, s)| s.len());
-    let k = chosen(state, count);
-    let mut data = module_data(module);
-    let mut hand = module.clone();
-    hand.params = vec![old::mode_index(data.settings_of(k).mode) as f32 / 3.0];
-    let specs = [Spec {
-        menu: Some(NO_MENU),
-        ..names(0, "PLAY", &["AS ALL", "WHOLE", "GATE", "LOOP"])
-    }];
-    let changed = scrub_row(ui, cx, id, rect, &mut hand, true, &specs);
-    if !changed.is_empty()
-        && count > 0
-        && let Some(set) = data.settings_mut(k)
-    {
-        set.mode = match (hand.params[0] * 3.0).round() as i32 {
-            1 => SliceMode::OneShot,
-            2 => SliceMode::Gate,
-            3 => SliceMode::Loop,
-            _ => SliceMode::Global,
-        };
-        old::store(module, &data);
-    }
-    Vec::new()
-}
-
-/// What is done to the chosen slice with one tap, and the pages of the pads when there are more than one.
-pub(super) fn tools(
-    ui: &mut Ui,
-    cx: &UiCtx,
-    id: Id,
-    row: Rect,
+    (field, row): (Rect, Rect),
     module: &mut ModuleInstance,
     state: &mut PanelState,
     ink: Color32,
-) {
-    let count = loaded(ui, module).map_or(0, |(_, s)| s.len());
-    if count == 0 {
-        return;
-    }
+) -> Vec<usize> {
+    let more = half_of(state) == 1;
+    let id = id.with(("slice row", more));
+    let found = loaded(ui, module);
+    let (frames, slices) = match &found {
+        Some((sample, slices)) => (sample.frames(), slices.clone()),
+        None => (0, Arc::from([])),
+    };
+    let count = slices.len();
     let k = chosen(state, count);
     let mut data = module_data(module);
-    let back = data.settings_of(k).reverse;
-    let mut keys = vec![
-        Key::new("REVERSE", back.then_some(ink)),
-        Key::new("RESET", None),
-    ];
-    let paged = count > PAGE;
-    if paged {
-        for word in ["<", ">"] {
-            keys.push(Key {
-                weight: 0.5,
-                ..Key::new(word, None)
-            });
-        }
-    }
-    let wide = cx.m.u(if paged { 7.4 } else { 6.0 }).min(row.width());
-    let place = row.with_min_x(row.right() - wide);
-    let id = id.with(paged);
-    let Some(key) = gear::rail(ui, cx, id, place, &keys).tapped else {
-        return;
-    };
-    crate::haptics::fine(ui.ctx());
-    match key {
-        0 => {
-            if let Some(set) = data.settings_mut(k) {
-                set.reverse = !back;
-            }
+    let cut = cut_by(module, &data, frames, &slices);
+    let live = cut > 0 && count > 0;
+    let mut changed = Vec::new();
+    let mut row = row;
+    if more {
+        const HOW: [&str; 4] = ["AS ALL", "WHOLE", "GATE", "LOOP"];
+        let now = old::mode_index(data.settings_of(k).mode) as usize;
+        if let Some(to) = pick::pick(ui, cx, (id.with("play"), field), "PLAY", &HOW, now, ink)
+            && live
+            && let Some(set) = data.settings_mut(k)
+        {
+            set.mode = match to {
+                1 => SliceMode::OneShot,
+                2 => SliceMode::Gate,
+                3 => SliceMode::Loop,
+                _ => SliceMode::Global,
+            };
             old::store(module, &data);
         }
-        1 => {
+        // How readily HITS cuts, beside it.
+        let sense = row.with_max_x(row.left() + cx.m.u(3.0));
+        row = row.with_min_x(sense.right() + cx.m.u(GAP));
+        let now = (100.0 * sensitivity(module)).round() as usize;
+        let says = if cut == 1 {
+            count.to_string()
+        } else {
+            "-".to_owned()
+        };
+        let at = (id.with("hits"), sense);
+        if let Some(to) = turned(ui, cx, at, ("HITS", &says), (now, 101))
+            && cut == 1
+        {
+            let blob = module.file.custom_data.as_deref().unwrap_or_default();
+            if let Some(blob) = crate::panels::cstm::with_sensitivity(blob, to as f32 / 100.0) {
+                module.file.custom_data = Some(blob);
+            }
+        }
+    } else if let Some(to) = pick::pick(ui, cx, (id.with("cut"), field), "CUT AT", &CUTS, cut, ink)
+        && found.is_some()
+    {
+        match to {
+            0 => {}
+            1 => data.manual = false,
+            OWN => data.take_over(&slices),
+            to => data.set_grid(frames, PARTS[to - 2]),
+        }
+        if to > 0 {
+            old::store(module, &data);
+        }
+        if (to > 0) != on(&module.params, s::SLICE) {
+            module.params[s::SLICE] = if to > 0 { 1.0 } else { 0.0 };
+            changed.push(s::SLICE);
+        }
+    }
+    let set = data.settings_of(k);
+    let mute = data.fx_of(k).chance <= 0.0;
+    let words: &[(&str, bool)] = match more {
+        false => &[
+            ("M", mute),
+            ("SPLIT", false),
+            ("JOIN", false),
+            ("REV", set.reverse),
+            ("MORE", false),
+        ],
+        true => &[("RESET", false), ("REV", set.reverse), ("MORE", true)],
+    };
+    let rail: Vec<Key> = (words.iter())
+        .map(|&(word, lit)| Key::new(word, lit.then_some(ink)))
+        .collect();
+    let Some(tapped) = gear::rail(ui, cx, id, row, &rail).tapped else {
+        return changed;
+    };
+    crate::haptics::fine(ui.ctx());
+    let word = words[tapped].0;
+    if word == "MORE" {
+        state.flags.insert(HALF, usize::from(!more));
+        return changed;
+    }
+    if !live {
+        crate::haptics::play(ui.ctx(), crate::haptics::Kind::Reject);
+        return changed;
+    }
+    match word {
+        "M" => {
+            if let Some(fx) = data.fx_mut(k) {
+                fx.chance = if mute { 1.0 } else { 0.0 };
+            }
+        }
+        "REV" => {
+            if let Some(set) = data.settings_mut(k) {
+                set.reverse = !set.reverse;
+            }
+        }
+        // In its middle, as the audio editor does; both halves go on with what the whole had.
+        "SPLIT" => {
+            let end = slices.get(k + 1).copied().unwrap_or(frames);
+            data.take_over(&slices);
+            let mid = (slices[k] + end) / 2;
+            if data.add_marker(mid as u32, frames as u32).is_none() {
+                crate::haptics::play(ui.ctx(), crate::haptics::Kind::Reject);
+            }
+        }
+        // With the next one; the last with the one before it.
+        "JOIN" => {
+            data.take_over(&slices);
+            let gone = if k + 1 < count { k + 1 } else { k };
+            if gone == 0 || !data.remove_marker(gone) {
+                crate::haptics::play(ui.ctx(), crate::haptics::Kind::Reject);
+            }
+            state.settings.insert(CHOSEN, gone.saturating_sub(1) as f32);
+        }
+        _ => {
             if let Some(set) = data.settings_mut(k) {
                 *set = SliceSettings::default();
             }
             if let Some(fx) = data.fx_mut(k) {
                 *fx = SliceFx::default();
             }
-            old::store(module, &data);
-        }
-        key => {
-            let last = (count - 1) / PAGE;
-            let now = k / PAGE;
-            let next = if key == 2 {
-                now.checked_sub(1).unwrap_or(last)
-            } else {
-                (now + 1) % (last + 1)
-            };
-            state.settings.insert(CHOSEN, (next * PAGE) as f32);
         }
     }
+    old::store(module, &data);
+    changed
 }
 
-/// What a pad says of its slice: what it does first of all.
-fn mark(set: &SliceSettings, fx: &SliceFx) -> Option<String> {
+/// What the window says of a slice: what it does first of all.
+pub(super) fn mark(set: &SliceSettings, fx: &SliceFx) -> Option<String> {
     Some(match () {
+        () if fx.chance <= 0.0 => "MUTE".to_owned(),
         () if fx.chance < 1.0 => format!("{:.0} %", 100.0 * fx.chance),
         () if fx.roll > 1 => format!("x{}", fx.roll),
-        () if set.reverse => "REV".to_owned(),
         () if set.pitch.round() != 0.0 => format!("{:+.0}", set.pitch),
+        () if set.reverse => "REV".to_owned(),
         () if fx.bend != 0.0 => format!("{:+.0} >", fx.bend),
         () if fx.filter < 0.0 => "LP".to_owned(),
         () if fx.filter > 0.0 => "HP".to_owned(),
         () => return None,
     })
-}
-
-/// A pad for each slice: a tap chooses it and plays it.
-fn pads(
-    ui: &mut Ui,
-    cx: &UiCtx,
-    id: Id,
-    rect: Rect,
-    module: &mut ModuleInstance,
-    state: &mut PanelState,
-    ink: Color32,
-) -> Vec<usize> {
-    let m = cx.m;
-    gear::glass(ui.painter(), cx, rect, m.u(0.24));
-    let mid = Align2::CENTER_CENTER;
-    let Some((sample, slices)) = loaded(ui, module).filter(|(_, s)| !s.is_empty()) else {
-        let word = "LOAD A SOUND FIRST";
-        gear::label(ui.painter(), cx, rect, mid, word, 8, gear::ink(cx, 0.45));
-        return Vec::new();
-    };
-    let count = slices.len();
-    let mut k = chosen(state, count);
-    let first = k / PAGE * PAGE;
-    let here = (count - first).min(PAGE);
-    let rows = if here > 8 { 2 } else { 1 };
-    // Every page of a sound has pads of one size.
-    let across = if count > PAGE || here > 8 { 8 } else { here };
-    let inner = rect.shrink(m.u(0.06));
-    let (w, h) = (inner.width() / across as f32, inner.height() / rows as f32);
-    let place = |n: usize| {
-        let at = vec2((n % across) as f32 * w, (n / across) as f32 * h);
-        Rect::from_min_size(inner.min + at, vec2(w, h)).shrink(m.u(0.05))
-    };
-    ui.interact(rect, id, Sense::click());
-    for touch in touches(ui, id) {
-        if let Touch::Press(at) = touch
-            && let Some(n) = (0..here).find(|&n| place(n).contains(at))
-        {
-            k = first + n;
-            state.settings.insert(CHOSEN, k as f32);
-            state.settings.insert(old::AUDITION, (k + 1) as f32);
-            crate::haptics::fine(ui.ctx());
-        }
-    }
-    // The pads light up with the slices that sound.
-    let live = crate::panels::live_analysis_fast(ui, module.instance_id);
-    let heads = live.map_or_else(Vec::new, |l| s::Playing::read(&l, 0).heads);
-    let sounding = |k: usize| {
-        let end = slices.get(k + 1).map_or(sample.frames(), |&e| e);
-        let inside = |at: f32| (slices[k]..end).contains(&((at * sample.frames() as f32) as usize));
-        (heads.iter())
-            .filter(|(at, _)| inside(*at))
-            .fold(0.0_f32, |a, (_, level)| a.max(*level))
-    };
-    let data = module_data(module);
-    let painter = ui.painter();
-    for n in 0..here {
-        let (slice, r) = (first + n, place(n));
-        let light = (slice == k).then_some(ink);
-        gear::key_cap(painter, cx, r, light, false);
-        let loud = sounding(slice).clamp(0.0, 1.0);
-        if loud > 0.01 {
-            painter.rect_filled(r, m.u(0.16), ink.gamma_multiply(0.35 * loud));
-        }
-        let mark = mark(&data.settings_of(slice), &data.fx_of(slice));
-        let (up, low) = match (&mark, rows) {
-            (Some(_), 1) => r.split_top_bottom_at_fraction(0.6),
-            (Some(_), _) => (r.with_max_x(r.center().x), r.with_min_x(r.center().x)),
-            _ => (r, r),
-        };
-        let size = if rows == 1 { 11 } else { 9 };
-        let color = gear::key_ink(cx, light, 0.8);
-        gear::label(painter, cx, up, mid, &(slice + 1).to_string(), size, color);
-        if let Some(mark) = mark {
-            gear::label(
-                painter,
-                cx,
-                low,
-                mid,
-                &mark,
-                7,
-                gear::key_ink(cx, light, 0.55),
-            );
-        }
-    }
-    Vec::new()
 }
 
 #[cfg(test)]
@@ -458,8 +370,8 @@ mod tests {
             (ROLL, 0.2),
             (BEND, 0.25),
             (FINE, 0.7),
-            (FADE_IN, 0.3),
-            (FADE_OUT, 0.6),
+            (FADE, 0.3),
+            (DECAY, 0.6),
             (START, 0.1),
             (END, 0.5),
         ];

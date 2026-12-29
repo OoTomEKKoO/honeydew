@@ -209,6 +209,8 @@ pub(crate) fn section_color(label: &str) -> Color32 {
         "PITCH & TIME" => T::Blue,
         "NOTE EFFECTS" => T::Rose,
         "LEMON STUDIO" => T::Olive,
+        "PLUGIN EFFECTS" => T::Steel,
+        "PLUGIN INSTRUMENTS" => T::Orange,
         _ => T::Sand,
     })
 }
@@ -253,8 +255,19 @@ pub(crate) fn section_name(label: &str) -> &'static str {
 
 /// A sample tag's colour (the sample browser's filters, waves and words): one of the app's sixteen, the same for the
 /// sound wherever it shows.
+///
+/// No two are alike (owner, 29.12.): there are more kinds of sound than colours, so seven are a much lighter or a much
+/// darker one.
 pub(crate) fn tag_color(tag: crate::ui::sample_tags::Tag) -> Color32 {
-    gear::hue(tag_tint(tag))
+    use crate::ui::sample_tags::Tag;
+    let color = gear::hue(tag_tint(tag));
+    match tag {
+        Tag::Lead | Tag::Keys | Tag::Riser | Tag::Ambient | Tag::Fx => {
+            gear::mix(color, Color32::WHITE, 0.5)
+        }
+        Tag::Guitar | Tag::Brass => gear::mix(color, Color32::BLACK, 0.42),
+        _ => color,
+    }
 }
 
 /// Which of the sixteen a sample tag has.
@@ -272,19 +285,19 @@ pub(crate) fn tag_tint(tag: crate::ui::sample_tags::Tag) -> crate::theme::Tint {
         Tag::Sub808 => T::Violet,
         Tag::Bass => T::Grass,
         Tag::Vocal => T::Sky,
-        Tag::Lead => T::Coral,
+        Tag::Lead => T::Rose,
         Tag::Pad => T::Blue,
         Tag::Pluck => T::Olive,
-        Tag::Keys => T::Sand,
+        Tag::Keys => T::Ochre,
         Tag::Guitar => T::Orange,
         Tag::Strings => T::Indigo,
         Tag::Brass => T::Ochre,
         Tag::Wavetable => T::Teal,
         Tag::Synth => T::Green,
-        Tag::Riser => T::Teal,
-        Tag::Noise => T::Sand,
+        Tag::Riser => T::Sky,
+        Tag::Noise => T::Steel,
         Tag::Ambient => T::Indigo,
-        Tag::Fx => T::Teal,
+        Tag::Fx => T::Green,
     }
 }
 
@@ -841,7 +854,7 @@ impl ModulesBrowser {
             PanelClick::Star(_) => None,
             PanelClick::Row(Entry::Section(label)) => {
                 self.open = Some(label);
-                self.panel.slide = Some((ctx.input(|i| i.time), 1.0));
+                self.panel.start_slide(1.0);
                 self.panel.refreshed();
                 self.panel.scroll_y = 0.0;
                 None
@@ -849,7 +862,7 @@ impl ModulesBrowser {
             // The back key held leads to the start page too.
             PanelClick::Back | PanelClick::Crumb(0) => {
                 self.open = None;
-                self.panel.slide = Some((ctx.input(|i| i.time), -1.0));
+                self.panel.start_slide(-1.0);
                 self.panel.refreshed();
                 self.panel.scroll_y = 0.0;
                 None
@@ -1077,8 +1090,8 @@ pub(crate) struct SidePanel {
     /// The breadcrumb's sideways scroll (points) and the path it was last placed for.
     crumb_scroll: f32,
     crumb_path: String,
-    /// A category was opened (+1) or left (-1) at this input time: the rows glide in from that side (owner 12.12.).
-    slide: Option<(f64, f32)>,
+    /// A category was opened (+1) or left (-1), and how far the slide is (0 to 1): the rows glide in from that side (owner 12.12.).
+    slide: Option<(f32, f32)>,
     /// The app's look: a browser that opens at half the window's height.
     deck: deck::Deck,
     /// What a pick is for: the title in the panel's place, whose it is, and that one's colour.
@@ -1093,7 +1106,7 @@ fn strip_h(gear: bool) -> f32 {
 }
 
 /// How long (seconds) the rows glide in after a category opens or closes.
-const SLIDE_SECS: f64 = 0.16;
+const SLIDE_SECS: f32 = 0.2;
 
 /// How long (seconds) a finger rests on a sample row before the row is picked and its audition starts (owner, 12.12.:
 /// a hold only picks; a drag down scrolls).
@@ -1176,8 +1189,8 @@ impl SidePanel {
     }
 
     /// The rows glide in from the right (`dir` 1: a folder opened) or the left (-1: back up).
-    pub(crate) fn start_slide(&mut self, ctx: &Context, dir: f32) {
-        self.slide = Some((ctx.input(|i| i.time), dir));
+    pub(crate) fn start_slide(&mut self, dir: f32) {
+        self.slide = Some((0.0, dir));
     }
 
     /// Whether the search line is always in sight (so there is no `Search` button).
@@ -1955,26 +1968,32 @@ impl SidePanel {
                     crate::haptics::notch(ctx, id, self.scroll_y, row_h);
                 }
 
-                let painter = ui.painter_at(list);
+                let mut painter = ui.painter_at(list);
                 focus::open(ui, rows_id, list);
                 // The picked row's full rect, what a click on it gives, its index and name, for the audition strip.
                 let mut picked = None;
                 // The flashing row's full rect, when it shows.
                 let mut flashed = None;
                 let now = ui.input(|i| i.time);
-                // The slide after a category opens (from the right) or closes (from the left): ease-out cubic.
+                // The slide after a category opens (from the right) or closes (from the left): a short way, ease-out cubic,
+                // coming out of the glass. It goes by the frames that are drawn, not by the clock: reading a folder takes
+                // a frame or two, and by the clock it had then lost half of its way (owner, 29.12.: it stuttered).
                 let shift = match self.slide {
-                    Some((t0, dir)) if anim::enabled(ui.ctx()) && now - t0 < SLIDE_SECS => {
-                        let k = 1.0 - ((now - t0) / SLIDE_SECS) as f32;
+                    Some((at, dir)) if anim::enabled(ui.ctx()) && at < 1.0 => {
+                        let k = 1.0 - at;
+                        let step = ui.input(|i| i.unstable_dt).min(1.0 / 50.0);
+                        self.slide = Some((at + step / SLIDE_SECS, dir));
                         ui.ctx().request_repaint();
-                        dir * k * k * k * list.width() * 0.5
+                        painter.multiply_opacity(1.0 - k * k);
+                        dir * k * k * k * list.width() * 0.14
                     }
                     _ => {
                         self.slide = None;
                         0.0
                     }
                 };
-                if decked {
+                // Nothing else is asked for while it moves.
+                if decked && self.slide.is_none() {
                     // The outlines of what comes next are read before it is in sight, those in sight first of all.
                     let y = |i: usize| tops[i] - scroll;
                     let near = |i: &usize| {

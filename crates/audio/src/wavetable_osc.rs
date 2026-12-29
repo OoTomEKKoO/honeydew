@@ -297,16 +297,20 @@ pub fn unison_weight(unison: usize, u: usize, blend: f32) -> f32 {
 }
 
 /// A warp mode applied to a phase `p` in 0…1 with `amount` in 0…1; returns a phase in 0…1.
+///
+/// Low amounts are as they always were; from the middle on it goes much further than it did (owner, 29.12.), so `far` is
+/// close to nothing in the lower half.
 pub fn warp(mode: usize, p: f32, amount: f32) -> f32 {
+    let far = amount * amount * amount;
     let q = match mode {
-        // Hard sync: a slave that runs 1…8 times as fast.
-        2 => p * (1.0 + amount * 7.0),
+        // Hard sync: a slave that runs 1…16 times as fast.
+        2 => p * (1.0 + amount * 7.0 + far * 8.0),
         // Bend: the cycle is squeezed towards its start (+) or its end (-).
-        4 => p.powf(1.0 + amount * 3.0),
-        6 => 1.0 - (1.0 - p).powf(1.0 + amount * 3.0),
+        4 => p.powf(1.0 + amount * 3.0 + far * 8.0),
+        6 => 1.0 - (1.0 - p).powf(1.0 + amount * 3.0 + far * 8.0),
         // Pulse width: the first part of the cycle plays the first half of the table, narrowed.
         8 => {
-            let duty = (0.5 - 0.45 * amount).max(0.05);
+            let duty = (0.5 - 0.45 * amount - 0.035 * far).max(0.015);
             if p < duty {
                 0.5 * p / duty
             } else {
@@ -316,7 +320,7 @@ pub fn warp(mode: usize, p: f32, amount: f32) -> f32 {
         // Pinch: the cycle is squeezed towards both its start and its end (the middle is stretched); Stretch is the
         // opposite. Both start at 0 and end at 1, so the wave stays closed (no click at the turn of the cycle).
         10 | 12 => {
-            let k = 1.0 + amount * 3.0;
+            let k = 1.0 + amount * 3.0 + far * 8.0;
             let k = if mode == 10 { k } else { 1.0 / k };
             if p < 0.5 {
                 0.5 * (2.0 * p).powf(k)
@@ -326,12 +330,12 @@ pub fn warp(mode: usize, p: f32, amount: f32) -> f32 {
         }
         // Phase Mod (one turn of a sine on the phase) and Twist (two turns): the table is read back and forth a
         // little, as FM does. The sine is 0 at both ends of the cycle, so the wave stays closed.
-        14 => p + amount * 0.12 * (std::f32::consts::TAU * p).sin(),
-        16 => p + amount * 0.07 * (2.0 * std::f32::consts::TAU * p).sin(),
+        14 => p + (amount * 0.12 + far * 0.45) * (std::f32::consts::TAU * p).sin(),
+        16 => p + (amount * 0.07 + far * 0.3) * (2.0 * std::f32::consts::TAU * p).sin(),
         // The same with three, five and eight turns: brighter, bell-like.
-        11 => p + amount * 0.08 * (3.0 * std::f32::consts::TAU * p).sin(),
-        13 => p + amount * 0.06 * (5.0 * std::f32::consts::TAU * p).sin(),
-        15 => p + amount * 0.04 * (8.0 * std::f32::consts::TAU * p).sin(),
+        11 => p + (amount * 0.08 + far * 0.25) * (3.0 * std::f32::consts::TAU * p).sin(),
+        13 => p + (amount * 0.06 + far * 0.2) * (5.0 * std::f32::consts::TAU * p).sin(),
+        15 => p + (amount * 0.04 + far * 0.15) * (8.0 * std::f32::consts::TAU * p).sin(),
         // Mirror: the cycle is read to its end and back again, the way back growing to half of the time.
         1 => {
             let turn = 1.0 - 0.5 * amount;
@@ -342,24 +346,24 @@ pub fn warp(mode: usize, p: f32, amount: f32) -> f32 {
             }
         }
         // Formant: the whole cycle in an ever shorter part of the time, then rest: a vowel that keeps its pitch.
-        3 => (p / (1.0 - 0.85 * amount)).min(0.999_999),
+        3 => (p / (1.0 - 0.85 * amount - 0.09 * far)).min(0.999_999),
         // Bend 2x: Bend + in either half of the cycle.
         5 => {
-            let k = 1.0 + amount * 3.0;
+            let k = 1.0 + amount * 3.0 + far * 8.0;
             if p < 0.5 {
                 0.5 * (2.0 * p).powf(k)
             } else {
                 0.5 + 0.5 * (2.0 * p - 1.0).powf(k)
             }
         }
-        // Steps: the cycle in ever fewer steps, from 256 down to 4, as an old digital synth reads it.
+        // Steps: the cycle in ever fewer steps, from 256 down to 2, as an old digital synth reads it.
         7 if amount > 0.0 => {
-            let steps = 2.0_f32.powf(8.0 - 6.0 * amount);
+            let steps = 2.0_f32.powf(8.0 - 6.0 * amount - far);
             (p * steps).floor() / steps
         }
         // The pulse width the other way: the first half of the table takes ever more of the time.
         9 => {
-            let duty = 0.5 + 0.45 * amount;
+            let duty = 0.5 + 0.45 * amount + 0.035 * far;
             if p < duty {
                 0.5 * p / duty
             } else {

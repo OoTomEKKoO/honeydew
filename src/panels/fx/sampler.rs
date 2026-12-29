@@ -1,52 +1,72 @@
-//! The Sampler panel (type 1018): one sound, large in a window ([`window`]) that shows what the hand turns, and under it how
-//! it is played. The upper part is always there: the ways to play, the window, its keys and fields, and the five knobs of
-//! the way that is chosen, with its three characters. The lower one holds SOUND (pitch, shaper, filter and envelope, as on
-//! the Sting: small pictures that are the choice), SLICES (a pad for each slice, and what is set for it alone) or ZONES (a
-//! map of the keys and how hard they are struck, with more sounds beside the first).
+//! The Sampler panel (type 1018), as high as every other module: the window ([`window`]) with the sound as this way of
+//! playing has it, a row of pages with the field MODE, one row of six knobs, and one of a field and five keys. All of it is
+//! always at the same place; a page changes what the knobs and the keys are.
 //!
 //! What is set for a slice is no param: it lies in the module's `CSTM` with the markers
-//! ([`crate::audio_engine::slicer_data`]), as the Slicer's, and [`slices::follow`] carries it to the knobs and back.
+//! ([`crate::audio_engine::slicer_data`]), as the Slicer's, and [`slices::follow`] carries it to the knobs and back. A song
+//! with more sounds than one (zones) plays them all; the window shows the first.
 
-use eframe::egui::{Align2, Color32, Id, Rect, Sense, Stroke, Ui, pos2, vec2};
+use eframe::egui::{Color32, Id, Rect, Sense, Ui, vec2};
 use honeydew_audio::sampler as s;
 
-use super::sting::pictures::{self, Picture, curve};
-use super::sting::{NO_MENU, Spec, names, scrub_row};
 use crate::metrics::FontSize;
 use crate::panels::build::*;
 use crate::panels::{Ink, PanelState, flag};
 use crate::song::ModuleInstance;
-use crate::theme::Accent;
 use crate::ui::widgets::gear::{self, Key};
+use crate::ui::widgets::pick;
 use crate::ui::{Touch, UiCtx, touches};
 
 pub(in crate::panels) mod slices;
-mod turned;
 mod window;
-mod zones;
 
-/// The rows of the card, in U.
+/// The rows under the window, in U.
+const PAGES_H: f32 = 1.4;
+const KNOBS_H: f32 = 3.35;
 const KEYS_H: f32 = 1.45;
-const LINE_H: f32 = 1.4;
-const OWN_H: f32 = 3.9;
-const PICTURES_H: f32 = 2.6;
-const KNOBS_H: f32 = 4.4;
-const CELL_H: f32 = 1.95;
-const GAP_H: f32 = 0.6;
-const LOWER_H: f32 = KEYS_H + PICTURES_H + KNOBS_H + 2.0 * CELL_H;
+const GAP: f32 = 0.1;
+/// How far the last row goes into the card's lower rim, which nothing else needs.
+const BELOW: f32 = 0.32;
 
-/// The card's height in U: two blocks and a half, which a phone held upright shows whole.
-pub const HEIGHT: f32 =
-    2.0 * crate::panels::BLOCK + crate::panels::HALF_BLOCK + 2.0 * crate::panels::BLOCK_GAP;
-/// Where the lower part starts, in U under the card's top: the rack's scroll rests there too.
-pub const LOWER_TOP: f32 = HEIGHT - 0.5 - LOWER_H - 0.5 * GAP_H;
+/// The card's height in U: one block.
+pub const HEIGHT: f32 = crate::panels::BLOCK;
 
-/// The picture that is chosen on the SOUND page (screen only).
-const PICTURE: &str = "sampler picture";
-/// LOAD was tapped: the rack opens the picker.
+/// LOAD: the name was tapped, and the rack opens the browser. STEP: an arrow beside it, back (0) or on (1).
 pub const LOAD: &str = "sampler load";
+pub const STEP: &str = "sampler step";
+/// The page that is open ([`PAGES`]), and which half of it where it has two (screen only).
+pub const PAGE: &str = "sampler page";
+const HALF: &str = "sampler half";
+/// START, END and the cuts are free of the beat (screen only).
+const FREE: &str = "sampler free";
 /// The window's id in the panel.
 const WINDOW: u32 = 2;
+
+const PAGES: [&str; 6] = ["PLAY", "FORM", "PITCH", "FILTER", "AMP", "SLICE"];
+const PLAY: usize = 0;
+const FORM: usize = 1;
+const PITCH: usize = 2;
+const FILTER: usize = 3;
+const AMP: usize = 4;
+const SLICE: usize = 5;
+
+/// The ways to play, in the order of the list. TEXTURE is only in the list of a song that plays it: GRAINS does all of it.
+const WAYS: [(&str, usize); 5] = [
+    ("SAMPLE", s::REPITCH),
+    ("CYCLES", s::CYCLES),
+    ("SPECTRAL", s::SPECTRAL),
+    ("GRAINS", s::GRAINS),
+    ("TEXTURE", s::TEXTURE),
+];
+
+fn page_of(state: &PanelState) -> usize {
+    let page = state.flags.get(PAGE).copied().unwrap_or(0);
+    page.min(PAGES.len() - 1)
+}
+
+fn half_of(state: &PanelState) -> usize {
+    state.flags.get(HALF).copied().unwrap_or(0)
+}
 
 fn knob_cell(id: u32, label: &'static str) -> Part {
     knob(id, label)
@@ -57,191 +77,211 @@ fn knob_cell(id: u32, label: &'static str) -> Part {
         .margins(0.05, 0.05, 0.0, 0.05)
 }
 
-fn cell(id: u32, label: &'static str) -> Part {
-    h_slider(id, label).margins(0.1, 0.1, 0.1, 0.1)
+type Dials = [(&'static str, usize); 6];
+
+fn knobs(base: u32, of: Dials) -> Part {
+    hstack((0u32..).zip(of).map(|(k, (label, param))| {
+        let part = knob_cell(base + k, label).p(param);
+        match param {
+            s::X_SHIFT => part.value_fn(|v| format!("{:+.0} Hz", s::shift_hz(v))),
+            s::X_STRETCH => part.value_fn(|v| match s::stretch_times(v) {
+                x if x < 9.95 => format!("{x:.1} x"),
+                x => format!("{x:.0} x"),
+            }),
+            s::C_UNISON => part.value_fn(|v| s::unison(v).to_string()),
+            _ => part,
+        }
+    }))
 }
 
-fn knobs(base: u32, of: [(&'static str, usize); 5]) -> Part {
-    hstack(
-        (0u32..)
-            .zip(of)
-            .map(|(k, (label, param))| knob_cell(base + k, label).p(param)),
-    )
-}
-
-fn picks(id: u32, draw: Draw) -> Part {
-    display(id).draw(draw).margins(0.15, 0.15, 0.15, 0.15)
-}
-
-/// The five knobs each way to play has of its own.
-fn own(mode: usize) -> [(&'static str, usize); 5] {
-    match mode {
-        s::REPITCH => [
+/// The six knobs of each way to play: on PLAY, and on FORM.
+fn own(mode: usize, form: bool) -> Dials {
+    match (mode, form) {
+        (s::REPITCH, false) => [
             ("SPEED", s::SPEED),
             ("DRIVE", s::DRIVE),
             ("WOBBLE", s::WOBBLE),
             ("AGE", s::AGE),
             ("TONE", s::TONE),
+            ("LEVEL", s::LEVEL),
         ],
-        s::CYCLES => [
+        (s::REPITCH, true) => [
+            ("FOLD", s::R_FOLD),
+            ("CRUSH", s::R_CRUSH),
+            ("RING", s::R_RING),
+            ("GATE", s::R_GATE),
+            ("SMEAR", s::R_SMEAR),
+            ("MIX", s::R_MIX),
+        ],
+        (s::CYCLES, false) => [
             ("POSITION", s::C_POSITION),
             ("SPEED", s::C_SPEED),
             ("WIDTH", s::C_WIDTH),
             ("WARP", s::C_WARP),
             ("ODD / EVEN", s::C_EVEN),
+            ("LEVEL", s::LEVEL),
         ],
-        s::SPECTRAL => [
+        (s::CYCLES, true) => [
+            ("WARP 2", s::C_WARP2),
+            ("FM", s::C_FM),
+            ("FOLD", s::C_FOLD),
+            ("UNISON", s::C_UNISON),
+            ("DETUNE", s::C_DETUNE),
+            ("STEREO", s::C_STEREO),
+        ],
+        (s::SPECTRAL, false) => [
             ("SPEED", s::X_SPEED),
             ("FORMANT", s::X_FORMANT),
             ("BEND", s::X_BEND),
             ("BLUR", s::X_BLUR),
             ("TO NOTE", s::X_NOTE),
+            ("LEVEL", s::LEVEL),
         ],
-        s::TEXTURE => [
+        (s::SPECTRAL, true) => [
+            ("SHIFT", s::X_SHIFT),
+            ("GATE", s::X_GATE),
+            ("SCATTER", s::X_SCATTER),
+            ("ROBOT", s::X_ROBOT),
+            ("STRETCH", s::X_STRETCH),
+            ("MIRROR", s::X_MIRROR),
+        ],
+        (s::TEXTURE, _) => [
             ("SPEED", s::T_SPEED),
             ("SIZE", s::T_SIZE),
             ("SCATTER", s::T_SCATTER),
             ("SHIMMER", s::T_SHIMMER),
             ("WIDTH", s::T_WIDTH),
+            ("LEVEL", s::LEVEL),
         ],
-        _ => [
-            ("DENSITY", s::DENSITY),
+        (_, false) => [
+            ("POSITION", s::G_POSITION),
+            ("SPEED", s::G_SPEED),
             ("SIZE", s::G_SIZE),
-            ("SPREAD", s::G_SPREAD),
+            ("DENSITY", s::DENSITY),
+            ("SPRAY", s::G_SPREAD),
             ("PITCH RND", s::G_PITCH),
+        ],
+        (_, true) => [
+            ("SIZE RND", s::G_SIZE_RND),
             ("REVERSE", s::G_REVERSE),
+            ("BURST", s::G_BURST),
+            ("ECHO", s::G_ECHO),
+            ("STEREO", s::G_STEREO),
+            ("LEVEL", s::LEVEL),
         ],
     }
 }
 
+/// The pages that are the same for every way to play, by page and half.
+const SHARED: [(usize, usize, Dials); 6] = [
+    (
+        PITCH,
+        0,
+        [
+            ("SEMI", s::SEMI),
+            ("FINE", s::FINE),
+            ("ENV", s::PITCH_ENV),
+            ("DECAY", s::PITCH_DECAY),
+            ("DRIFT", s::DRIFT),
+            ("GLIDE", s::GLIDE),
+        ],
+    ),
+    (
+        FILTER,
+        0,
+        [
+            ("CUTOFF", s::CUTOFF),
+            ("RESO", s::RESO),
+            ("ENV", s::F_ENV),
+            ("KEY", s::F_KEY),
+            ("DRIVE", s::F_DRIVE),
+            ("VELOCITY", s::F_VELOCITY),
+        ],
+    ),
+    (
+        FILTER,
+        1,
+        [
+            ("CUTOFF", s::CUTOFF),
+            ("RESO", s::RESO),
+            ("ENV", s::F_ENV),
+            ("ATTACK", s::F_ATTACK),
+            ("DECAY", s::F_DECAY),
+            ("VELOCITY", s::F_VELOCITY),
+        ],
+    ),
+    (
+        FILTER,
+        2,
+        [
+            ("DRIVE", s::S_DRIVE),
+            ("BIAS", s::S_BIAS),
+            ("CRUSH", s::S_CRUSH),
+            ("TONE", s::S_TONE),
+            ("MIX", s::S_MIX),
+            ("LEVEL", s::LEVEL),
+        ],
+    ),
+    (
+        AMP,
+        0,
+        [
+            ("ATTACK", s::ATTACK),
+            ("HOLD", s::HOLD),
+            ("DECAY", s::DECAY),
+            ("SUSTAIN", s::SUSTAIN),
+            ("RELEASE", s::RELEASE),
+            ("LEVEL", s::LEVEL),
+        ],
+    ),
+    (
+        AMP,
+        1,
+        [
+            ("VELOCITY", s::VELOCITY),
+            ("PUNCH", s::PUNCH),
+            ("PAN", s::PAN),
+            ("GLIDE", s::GLIDE),
+            ("LOOP FADE", s::LOOP_FADE),
+            ("LEVEL", s::LEVEL),
+        ],
+    ),
+];
+
 pub(in crate::panels) fn panel() -> Panel {
-    let upper = vstack([
-        display(1)
-            .draw(modes)
-            .h(Size::U(KEYS_H))
-            .margins(0.0, 0.05, 0.12, 0.05),
+    let ways = (0..s::MODES.len()).flat_map(|mode| {
+        [false, true].map(|form| {
+            let base = 100 + 20 * mode as u32 + if form { 10 } else { 0 };
+            let page = if form { FORM } else { PLAY };
+            layer([knobs(base, own(mode, form)).show(Show::Item(s::MODE, mode))])
+                .show(Show::Flag(PAGE, page))
+        })
+    });
+    let shared = SHARED.iter().zip(0u32..).map(|(&(page, half, of), k)| {
+        layer([knobs(300 + 10 * k, of).show(match page {
+            PITCH => Show::Always,
+            _ => Show::Flag(HALF, half),
+        })])
+        .show(Show::Flag(PAGE, page))
+    });
+    let cut = [0, 1].map(|half| {
+        layer([slices::knobs(half).show(Show::Flag(HALF, half))]).show(Show::Flag(PAGE, SLICE))
+    });
+    let row = |id: u32, draw: Draw, h: f32| {
+        (display(id).draw(draw).h(Size::U(h))).margins(0.0, 0.0, GAP, 0.0)
+    };
+    Panel::new(vstack([vstack([
         display(WINDOW)
             .draw(window::show)
             .h(Size::Flex(1.0))
-            .margins(0.0, 0.05, 0.12, 0.05),
-        display(3)
-            .draw(keys)
-            .h(Size::U(KEYS_H))
-            .margins(0.0, 0.05, 0.12, 0.05),
-        display(4)
-            .draw(fields)
-            .h(Size::U(LINE_H))
-            .margins(0.0, 0.05, 0.1, 0.05),
-        hstack([
-            layer([0, 1, 2, 3, 4].map(|mode| {
-                knobs(100 + 10 * mode as u32, own(mode)).show(Show::Item(s::MODE, mode))
-            }))
-            .w(Size::Flex(1.0)),
-            display(5)
-                .draw(characters)
-                .w(Size::U(3.6))
-                .margins(0.1, 0.05, 0.1, 0.1),
-        ])
-        .h(Size::U(OWN_H)),
+            .margins(0.0, 0.0, GAP, 0.0),
+        row(1, pages, PAGES_H + GAP),
+        layer(ways.chain(shared).chain(cut))
+            .h(Size::U(KNOBS_H + GAP))
+            .margins(0.0, 0.0, GAP, 0.0),
+        display(3).draw(keys).h(Size::U(KEYS_H)),
     ])
-    .h(Size::Flex(1.0));
-    let page = |k: usize, accent, of, row: Part| {
-        tint(
-            vstack([
-                knobs(200 + 20 * k as u32, of).h(Size::U(KNOBS_H)),
-                row.h(Size::U(CELL_H)),
-            ]),
-            accent,
-        )
-        .show(Show::Flag(PICTURE, k))
-    };
-    let sound = vstack([
-        display(70)
-            .draw(small)
-            .h(Size::U(PICTURES_H))
-            .margins(0.1, 0.05, 0.1, 0.05),
-        layer([
-            page(
-                0,
-                Accent::Osc,
-                [
-                    ("SEMI", s::SEMI),
-                    ("FINE", s::FINE),
-                    ("ENV", s::PITCH_ENV),
-                    ("DECAY", s::PITCH_DECAY),
-                    ("DRIFT", s::DRIFT),
-                ],
-                hstack([
-                    picks(300, play_pick).w(Size::Flex(1.0)),
-                    cell(301, "GLIDE").p(s::GLIDE).w(Size::Flex(3.0)),
-                ]),
-            ),
-            page(
-                1,
-                Accent::Mod,
-                [
-                    ("DRIVE", s::S_DRIVE),
-                    ("BIAS", s::S_BIAS),
-                    ("CRUSH", s::S_CRUSH),
-                    ("TONE", s::S_TONE),
-                    ("MIX", s::S_MIX),
-                ],
-                hstack([picks(310, shaper_pick)]),
-            ),
-            page(
-                2,
-                Accent::Filter,
-                [
-                    ("CUTOFF", s::CUTOFF),
-                    ("RESO", s::RESO),
-                    ("ENV", s::F_ENV),
-                    ("KEY", s::F_KEY),
-                    ("DRIVE", s::F_DRIVE),
-                ],
-                hstack([
-                    picks(320, filter_pick),
-                    cell(321, "VELOCITY").p(s::F_VELOCITY),
-                    cell(322, "ATTACK").p(s::F_ATTACK),
-                    cell(323, "DECAY").p(s::F_DECAY),
-                ]),
-            ),
-            page(
-                3,
-                Accent::Envelope,
-                [
-                    ("ATTACK", s::ATTACK),
-                    ("HOLD", s::HOLD),
-                    ("DECAY", s::DECAY),
-                    ("SUSTAIN", s::SUSTAIN),
-                    ("RELEASE", s::RELEASE),
-                ],
-                hstack([
-                    cell(330, "VELOCITY").p(s::VELOCITY),
-                    cell(331, "PUNCH").p(s::PUNCH),
-                ]),
-            ),
-        ])
-        .h(Size::Flex(1.0)),
-        hstack([cell(340, "LEVEL").p(s::LEVEL), cell(341, "PAN").p(s::PAN)]).h(Size::U(CELL_H)),
-    ]);
-    Panel::new(vstack([
-        upper,
-        spacer(41).h(Size::U(GAP_H)),
-        vstack([
-            display(6).draw(pages).h(Size::U(KEYS_H)),
-            layer([
-                sound.show(Show::Tab(0)),
-                slices::page().show(Show::Tab(1)),
-                zones::page().show(Show::Tab(2)),
-            ])
-            .h(Size::Flex(1.0)),
-        ])
-        .h(Size::U(LOWER_H)),
-    ]))
-    .underlay(|ui, cx, _, _, _, content, _| {
-        let y = content.top() + cx.m.u(LOWER_TOP - 1.5);
-        gear::groove(ui.painter(), cx, content.x_range(), y);
-    })
+    .margins(0.08, 0.12, -BELOW, 0.12)]))
 }
 
 /// The rect of the window, where a dragged library file is dropped ([`crate::ui::rack`]).
@@ -261,212 +301,75 @@ fn on(params: &[f32], param: usize) -> bool {
     params.get(param).is_some_and(|&v| v >= 0.5)
 }
 
-fn flip(ui: &Ui, module: &mut ModuleInstance, param: usize) -> Vec<usize> {
-    let now = !on(&module.params, param);
-    module.params[param] = if now { 1.0 } else { 0.0 };
-    crate::haptics::toggle(ui.ctx(), now);
-    vec![param]
+fn mode_of(module: &ModuleInstance) -> usize {
+    s::item(module.params[s::MODE], s::MODES.len())
 }
 
-/// Gives the parts of a rail their long-press menus (automation, MIDI).
-fn menus(ui: &mut Ui, id: Id, rect: Rect, params: &[Option<usize>]) {
-    let rects = gear::key_rects(rect, &vec![1.0; params.len()]);
-    for (k, (r, param)) in rects.into_iter().zip(params).enumerate() {
-        if let Some(param) = param {
-            let own = id.with(("menu", k));
-            crate::ui::widgets::add_field(ui, own, own.with(0), r, *param);
-        }
-    }
-}
-
-/// How the sound is played.
-fn modes(
-    ui: &mut Ui,
-    cx: &UiCtx,
-    id: Id,
-    rect: Rect,
-    module: &mut ModuleInstance,
-    _: &mut PanelState,
-    ink: Color32,
-) -> Vec<usize> {
-    if module.params.len() < s::PARAMS {
-        return Vec::new();
-    }
-    let mode = s::item(module.params[s::MODE], s::MODES.len());
-    let keys = [0, 1, 2, 3, 4].map(|k| Key::new(s::MODES[k], (k == mode).then_some(ink)));
-    match gear::rail(ui, cx, id, rect, &keys).tapped {
-        Some(k) if k != mode => {
-            module.params[s::MODE] = s::place(k, s::MODES.len());
-            crate::haptics::fine(ui.ctx());
-            vec![s::MODE]
-        }
-        _ => Vec::new(),
-    }
-}
-
-/// What the window does, a tap each.
-fn keys(
-    ui: &mut Ui,
-    cx: &UiCtx,
-    id: Id,
-    rect: Rect,
-    module: &mut ModuleInstance,
-    state: &mut PanelState,
-    ink: Color32,
-) -> Vec<usize> {
-    if module.params.len() < s::PARAMS {
-        return Vec::new();
-    }
-    const KEYS: [(&str, usize); 6] = [
-        ("LOOP", s::LOOP),
-        ("SLICE", s::SLICE),
-        ("REVERSE", s::REVERSE),
-        ("FREEZE", s::FREEZE),
-        ("TO BEAT", s::TO_BEAT),
-        ("KEY", s::KEY),
-    ];
-    let looped = s::item(module.params[s::LOOP], s::LOOPS.len()) > 0;
-    let lit = |param: usize| match param {
-        s::LOOP => looped,
-        _ => on(&module.params, param),
-    };
-    let rail = KEYS.map(|(word, param)| Key::new(word, lit(param).then_some(ink)));
-    let tapped = gear::rail(ui, cx, id, rect, &rail).tapped;
-    menus(ui, id, rect, &KEYS.map(|(_, param)| Some(param)));
-    let Some(k) = tapped else {
-        return Vec::new();
-    };
-    match KEYS[k].1 {
-        s::LOOP => {
-            module.params[s::LOOP] = s::place(usize::from(!looped), s::LOOPS.len());
-            crate::haptics::toggle(ui.ctx(), !looped);
-            vec![s::LOOP]
-        }
-        s::SLICE => {
-            let changed = flip(ui, module, s::SLICE);
-            // What it cuts is set on the page of the slices.
-            state.tab = usize::from(on(&module.params, s::SLICE));
-            changed
-        }
-        param => flip(ui, module, param),
-    }
-}
-
-/// A switch over the names of the keys.
-fn key_names(param: usize, caption: &'static str, state: &PanelState) -> Spec<'static> {
-    let c4 = state.flags.get(flag::OCTAVE_OFFSET) == Some(&1);
-    Spec {
-        count: 128,
-        name: Box::new(move |k| crate::ui::keyboard::key_name(k as u8, true, c4)),
-        ..names(param, caption, &[""])
-    }
-}
-
-/// The settings of the window in one line: of the sound as a whole, or of its cuts.
-fn fields(
-    ui: &mut Ui,
-    cx: &UiCtx,
-    id: Id,
-    rect: Rect,
-    module: &mut ModuleInstance,
-    state: &mut PanelState,
-    _: Color32,
-) -> Vec<usize> {
-    if module.params.len() < s::PARAMS {
-        return Vec::new();
-    }
-    gear::glass(ui.painter(), cx, rect, cx.m.u(0.24));
-    if on(&module.params, s::SLICE) {
-        let parts = gear::key_rects(rect, &[2.0, 3.0]);
-        slices::cuts(ui, cx, id.with("cuts"), parts[0], module);
-        let x = parts[1].left();
-        let line = [
-            pos2(x, rect.top() + 0.24 * rect.height()),
-            pos2(x, rect.bottom() - 0.24 * rect.height()),
-        ];
-        let faint = Stroke::new(cx.m.t() * 0.4, gear::ink(cx, 0.16));
-        ui.painter().line_segment(line, faint);
-        let specs = [
-            key_names(s::ROOT, "FIRST KEY", state),
-            names(s::BEATS, "LENGTH", &s::BEAT_LENGTHS),
-            names(s::ON_RELEASE, "RELEASE", &s::RELEASES),
-        ];
-        return scrub_row(ui, cx, id.with("sliced"), parts[1], module, false, &specs);
-    }
-    let fade = Spec {
-        count: 101,
-        name: Box::new(|k| k.to_string()),
-        ..names(s::LOOP_FADE, "LOOP FADE", &[""])
-    };
-    let mut specs = vec![
-        key_names(s::ROOT, "ROOT", state),
-        names(s::BEATS, "LENGTH", &s::BEAT_LENGTHS),
-        names(s::LOOP, "LOOP", &s::LOOPS),
-        fade,
-        names(s::ON_RELEASE, "RELEASE", &s::RELEASES),
-    ];
-    // Another sound than the first has its root among its own numbers.
-    if zones::seen(module, state) > 0 {
-        specs.remove(0);
-    }
-    scrub_row(ui, cx, id, rect, module, false, &specs)
-}
-
-/// The three characters of the way to play, one under the other.
-fn characters(
-    ui: &mut Ui,
-    cx: &UiCtx,
-    id: Id,
-    rect: Rect,
-    module: &mut ModuleInstance,
-    _: &mut PanelState,
-    ink: Color32,
-) -> Vec<usize> {
-    if module.params.len() < s::PARAMS {
-        return Vec::new();
-    }
-    let m = cx.m;
-    let words = s::characters(s::item(module.params[s::MODE], s::MODES.len()));
-    let mut chosen = s::item(module.params[s::CHARACTER], 3);
-    gear::glass(ui.painter(), cx, rect, m.u(0.24));
-    let mut changed = Vec::new();
-    let h = rect.height() / 3.0;
-    let place = |k: usize| {
-        Rect::from_min_size(rect.min + vec2(0.0, h * k as f32), vec2(rect.width(), h))
-            .shrink(m.u(0.07))
-    };
-    ui.interact(rect, id, Sense::click());
-    for touch in touches(ui, id) {
-        if let Touch::Release { at, tap: true, .. } = touch
-            && let Some(k) = (0..3).find(|&k| place(k).contains(at))
-            && k != chosen
-        {
-            chosen = k;
-            module.params[s::CHARACTER] = s::place(k, 3);
-            changed.push(s::CHARACTER);
-            crate::haptics::fine(ui.ctx());
-        }
-    }
+/// Gives a field or a key its long-press menu (automation, MIDI).
+fn menu(ui: &mut Ui, id: Id, rect: Rect, param: usize) {
     let own = id.with("menu");
-    crate::ui::widgets::add_field(ui, own, own.with(0), rect, s::CHARACTER);
-    for (k, word) in words.iter().enumerate() {
-        let light = (k == chosen).then_some(ink);
-        gear::key_cap(ui.painter(), cx, place(k), light, false);
-        let color = gear::key_ink(cx, light, 0.68);
-        gear::label(
-            ui.painter(),
-            cx,
-            place(k),
-            Align2::CENTER_CENTER,
-            word,
-            8,
-            color,
-        );
-    }
-    changed
+    crate::ui::widgets::add_field(ui, own, own.with(0), rect, param);
 }
 
-/// The lower part's own row: SOUND, SLICES and ZONES, and beside them what is done to the chosen slice or zone.
+/// The field for the list `items` of `param`.
+#[allow(clippy::too_many_arguments)]
+fn list(
+    ui: &mut Ui,
+    cx: &UiCtx,
+    id: Id,
+    rect: Rect,
+    module: &mut ModuleInstance,
+    (cap, param): (&str, usize),
+    items: &[&str],
+    ink: Color32,
+) -> Vec<usize> {
+    let id = id.with(cap);
+    let now = s::item(module.params[param], items.len());
+    menu(ui, id, rect, param);
+    match pick::pick(ui, cx, (id, rect), cap, items, now, ink) {
+        Some(k) => {
+            module.params[param] = s::place(k, items.len());
+            vec![param]
+        }
+        None => Vec::new(),
+    }
+}
+
+/// A field without a list: a value with many steps, turned up and down in place.
+fn turned(
+    ui: &mut Ui,
+    cx: &UiCtx,
+    (id, rect): (Id, Rect),
+    (cap, value): (&str, &str),
+    (now, count): (usize, usize),
+) -> Option<usize> {
+    ui.interact(rect, id, Sense::click_and_drag());
+    let rest = id.with("rest");
+    let mut next = now as i32;
+    for touch in touches(ui, id) {
+        match touch {
+            Touch::Press(_) => ui.data_mut(|d| d.insert_temp(rest, 0.0_f32)),
+            Touch::Drag(_, delta) => {
+                let step = cx.m.u(if count > 100 { 0.2 } else { 0.5 });
+                let mut way = ui.data(|d| d.get_temp::<f32>(rest)).unwrap_or(0.0) - delta.y;
+                let steps = (way / step).trunc();
+                way -= steps * step;
+                next += steps as i32;
+                ui.data_mut(|d| d.insert_temp(rest, way));
+            }
+            Touch::Release { .. } => ui.data_mut(|d| d.remove::<f32>(rest)),
+        }
+    }
+    let held = ui.data(|d| d.get_temp::<f32>(rest)).is_some();
+    pick::paint(ui.painter(), cx, rect, (cap, value), None, held);
+    let next = next.clamp(0, count as i32 - 1) as usize;
+    (next != now).then(|| {
+        crate::haptics::fine(ui.ctx());
+        next
+    })
+}
+
+/// The pages, and the field with the way to play.
 fn pages(
     ui: &mut Ui,
     cx: &UiCtx,
@@ -480,147 +383,229 @@ fn pages(
         return Vec::new();
     }
     let m = cx.m;
-    let row = rect.shrink2(vec2(m.u(0.05), 0.0));
-    let page = state.tab.min(2);
-    let words = ["SOUND", "SLICES", "ZONES"];
-    let rail = [0, 1, 2].map(|k| Key::new(words[k], (k == page).then_some(ink)));
-    let left = row.with_max_x(row.left() + m.u(8.4));
+    let mode = mode_of(module);
     let mut changed = Vec::new();
-    if let Some(k) = gear::rail(ui, cx, id.with("pages"), left, &rail).tapped {
-        state.tab = k;
-        // Slices are set where they sound, and zones where they do: cut, only the first sound plays.
-        let sliced = on(&module.params, s::SLICE);
-        if k == 1 && !sliced || k == 2 && sliced {
-            module.params[s::SLICE] = if k == 1 { 1.0 } else { 0.0 };
+    let field = rect.with_min_x(rect.right() - m.u(4.1));
+    let count = if mode == s::TEXTURE { 5 } else { 4 };
+    let words: Vec<&str> = WAYS[..count].iter().map(|w| w.0).collect();
+    let now = WAYS.iter().position(|w| w.1 == mode).unwrap_or(0);
+    let mode_id = id.with("mode");
+    menu(ui, mode_id, field, s::MODE);
+    if let Some(k) = pick::pick(ui, cx, (mode_id, field), "MODE", &words, now, ink) {
+        module.params[s::MODE] = s::place(WAYS[k].1, s::MODES.len());
+        changed.push(s::MODE);
+        // What the three characters were of GRAINS has fields of its own now.
+        if WAYS[k].1 == s::GRAINS && module.params[s::CHARACTER] > 0.0 {
+            module.params[s::CHARACTER] = 0.0;
+            changed.push(s::CHARACTER);
+        }
+    }
+    let row = rect.with_max_x(field.left() - m.u(GAP));
+    let page = page_of(state);
+    let keys: Vec<Key> = (PAGES.iter().enumerate())
+        .map(|(k, word)| Key::new(word, (k == page).then_some(ink)))
+        .collect();
+    if let Some(k) = gear::rail(ui, cx, id, row, &keys).tapped
+        && k != page
+    {
+        state.flags.insert(PAGE, k);
+        state.flags.insert(HALF, 0);
+        crate::haptics::fine(ui.ctx());
+        // The page of the slices cuts the sound, as the audio editor's does; CUT AT has OFF.
+        let loaded = crate::audio_engine::slicer::loop_path(module).is_some();
+        if k == SLICE && loaded && !on(&module.params, s::SLICE) {
+            module.params[s::SLICE] = 1.0;
             changed.push(s::SLICE);
         }
-        crate::haptics::fine(ui.ctx());
-    }
-    let right = row.with_min_x(left.right() + m.u(0.3));
-    match page {
-        1 => slices::tools(ui, cx, id.with("tools"), right, module, state, ink),
-        2 => changed.extend(zones::tools(
-            ui,
-            cx,
-            id.with("zones"),
-            right,
-            module,
-            state,
-            ink,
-        )),
-        _ => {}
     }
     changed
 }
 
-fn play_pick(
-    ui: &mut Ui,
-    cx: &UiCtx,
-    id: Id,
-    rect: Rect,
-    module: &mut ModuleInstance,
-    _: &mut PanelState,
-    _: Color32,
-) -> Vec<usize> {
-    let plays = [names(s::PLAY, "PLAY", &s::PLAYS)];
-    scrub_row(ui, cx, id, rect, module, true, &plays)
+/// One of the keys of the last row.
+enum Do {
+    /// Switches the param.
+    Flip(usize),
+    Loop,
+    /// Opens this half of the page.
+    Half(usize),
+    Snap,
 }
 
-fn shaper_pick(
-    ui: &mut Ui,
-    cx: &UiCtx,
-    id: Id,
-    rect: Rect,
-    module: &mut ModuleInstance,
-    _: &mut PanelState,
-    ink: Color32,
-) -> Vec<usize> {
-    if module.params.len() < s::PARAMS {
-        return Vec::new();
-    }
-    let kind = s::item(module.params[s::SHAPER], s::SHAPERS.len());
-    let keys = [0, 1, 2, 3].map(|k| Key::new(s::SHAPERS[k], (k == kind).then_some(ink)));
-    let tapped = gear::rail(ui, cx, id, rect, &keys).tapped;
-    let own = id.with("menu");
-    crate::ui::widgets::add_field(ui, own, own.with(0), rect, s::SHAPER);
-    match tapped {
-        Some(k) if k != kind => {
-            module.params[s::SHAPER] = s::place(k, s::SHAPERS.len());
-            crate::haptics::fine(ui.ctx());
-            vec![s::SHAPER]
-        }
-        _ => Vec::new(),
-    }
-}
-
-fn filter_pick(
-    ui: &mut Ui,
-    cx: &UiCtx,
-    id: Id,
-    rect: Rect,
-    module: &mut ModuleInstance,
-    _: &mut PanelState,
-    _: Color32,
-) -> Vec<usize> {
-    let kinds = [names(s::FILTER, "FILTER", &s::FILTERS)];
-    scrub_row(ui, cx, id, rect, module, true, &kinds)
-}
-
-/// The SOUND page's four small pictures: a tap chooses whose knobs are under them.
-fn small(
+/// The last row: a field, and the keys of the page.
+fn keys(
     ui: &mut Ui,
     cx: &UiCtx,
     id: Id,
     rect: Rect,
     module: &mut ModuleInstance,
     state: &mut PanelState,
-    _: Color32,
+    ink: Color32,
 ) -> Vec<usize> {
-    let p = &module.params;
-    if p.len() < s::PARAMS {
+    if module.params.len() < s::PARAMS {
         return Vec::new();
     }
-    let color = |a: Accent| a.color(&cx.theme.colors);
-    let bend = 2.0 * p[s::PITCH_ENV] - 1.0;
-    let tune = (2.0 * p[s::SEMI] - 1.0) * 0.3;
-    let fall = 2.0 + 10.0 * (1.0 - p[s::PITCH_DECAY]);
-    let wave = |x: f32| 0.8 * (std::f32::consts::TAU * 1.5 * x).sin();
-    let folds = s::item(p[s::SHAPER], s::SHAPERS.len()) > 0;
-    let filters = s::item(p[s::FILTER], s::FILTERS.len()) > 0;
-    let all = [
-        Picture {
-            name: "PITCH",
-            color: color(Accent::Osc),
-            curves: vec![curve(|x| {
-                0.5 + 0.44 * (tune + 0.7 * bend * (-fall * x).exp())
-            })],
-            floor: 0.5,
-            live: true,
-        },
-        Picture {
-            name: "SHAPER",
-            color: color(Accent::Mod),
-            curves: vec![curve(|x| {
-                0.5 + 0.46 * s::picture::shaped(p, wave(x)).clamp(-1.0, 1.0)
-            })],
-            floor: 0.5,
-            live: folds,
-        },
-        Picture {
-            name: "FILTER",
-            color: color(Accent::Filter),
-            curves: vec![curve(|x| turned::gain_height(p, 0.0, x))],
-            floor: 0.0,
-            live: filters,
-        },
-        Picture {
-            name: "ENVELOPE",
-            color: color(Accent::Envelope),
-            curves: vec![curve(|x| 0.03 + 0.9 * turned::Envelope::of(p).at(x))],
-            floor: 0.03,
-            live: true,
-        },
-    ];
-    pictures::row(ui, cx, id, rect, state, PICTURE, &all);
-    Vec::new()
+    let m = cx.m;
+    let (page, mode, half) = (page_of(state), mode_of(module), half_of(state));
+    let field = rect.with_max_x(rect.left() + m.u(3.3));
+    let row = rect.with_min_x(field.right() + m.u(GAP));
+    if page == SLICE {
+        return slices::keys(ui, cx, id, (field, row), module, state, ink);
+    }
+    let mut field_of = |ui: &mut Ui, what: (&str, usize), items: &[&str]| {
+        list(ui, cx, id, field, module, what, items, ink)
+    };
+    let mut changed = match (page, mode) {
+        (PLAY, s::GRAINS) => field_of(ui, ("SHAPE", s::G_SHAPE), &s::SHAPES),
+        (FORM, s::GRAINS) => {
+            let mut changed = field_of(ui, ("GRAIN NOTES", s::G_NOTES), &s::GRAIN_NOTES);
+            if !changed.is_empty() && module.params[s::CHARACTER] > 0.0 {
+                module.params[s::CHARACTER] = 0.0;
+                changed.push(s::CHARACTER);
+            }
+            changed
+        }
+        (FORM, s::REPITCH) => field_of(ui, ("RING", s::R_RING_TO), &s::RINGS),
+        (FORM, s::CYCLES) => field_of(ui, ("WARP 2", s::C_WARP2_KIND), &s::WARPS2),
+        (FORM, s::SPECTRAL) => field_of(ui, ("KEEP", s::X_KEEP), &s::KEEPS),
+        (PLAY | FORM, _) => {
+            let cap = match mode {
+                s::REPITCH => "SOUND",
+                s::CYCLES => "WARP",
+                s::SPECTRAL => "QUALITY",
+                _ => "GRAINS",
+            };
+            field_of(ui, (cap, s::CHARACTER), &s::characters(mode))
+        }
+        (PITCH, _) => return pitch_row(ui, cx, id, (field, row), module, state, ink),
+        (FILTER, _) if half == 2 => field_of(ui, ("SHAPER", s::SHAPER), &s::SHAPERS),
+        (FILTER, _) => field_of(ui, ("FILTER", s::FILTER), &s::FILTERS),
+        _ => field_of(ui, ("KEYS", s::PLAY), &s::PLAYS),
+    };
+    let looped = s::item(module.params[s::LOOP], s::LOOPS.len());
+    let all: &[(&str, Do)] = match page {
+        FILTER => &[
+            ("FILTER", Do::Half(0)),
+            ("ENVELOPE", Do::Half(1)),
+            ("SHAPER", Do::Half(2)),
+        ],
+        AMP => &[
+            ("ENVELOPE", Do::Half(0)),
+            ("TOUCH", Do::Half(1)),
+            ("PLAY ON", Do::Flip(s::ON_RELEASE)),
+            ("SNAP", Do::Snap),
+        ],
+        _ => &[
+            ("LOOP", Do::Loop),
+            ("REV", Do::Flip(s::REVERSE)),
+            ("FREEZE", Do::Flip(s::FREEZE)),
+            ("TO BEAT", Do::Flip(s::TO_BEAT)),
+            ("KEY", Do::Flip(s::KEY)),
+        ],
+    };
+    let free = state.flags.get(FREE) == Some(&1);
+    let rail: Vec<Key> = (all.iter())
+        .map(|(word, what)| {
+            let lit = match what {
+                Do::Flip(param) => on(&module.params, *param),
+                Do::Loop => looped > 0,
+                Do::Half(k) => half == *k,
+                Do::Snap => !free,
+            };
+            // Its third state has its own word.
+            let word = if looped == 2 && *word == "LOOP" {
+                "PING"
+            } else {
+                word
+            };
+            Key::new(word, lit.then_some(ink))
+        })
+        .collect();
+    let tapped = gear::rail(ui, cx, id.with(page), row, &rail).tapped;
+    for (r, (_, what)) in gear::key_rects(row, &vec![1.0; all.len()]).iter().zip(all) {
+        match what {
+            Do::Flip(param) => menu(ui, id.with(param), *r, *param),
+            Do::Loop => menu(ui, id.with(s::LOOP), *r, s::LOOP),
+            _ => {}
+        }
+    }
+    let Some((_, what)) = tapped.and_then(|k| all.get(k)) else {
+        return changed;
+    };
+    match *what {
+        Do::Flip(param) => {
+            let now = !on(&module.params, param);
+            module.params[param] = if now { 1.0 } else { 0.0 };
+            crate::haptics::toggle(ui.ctx(), now);
+            changed.push(param);
+            // An old song's GRAINS in BEATS: what TO BEAT is now.
+            if param == s::TO_BEAT
+                && mode == s::GRAINS
+                && s::item(module.params[s::CHARACTER], 3) == 1
+            {
+                module.params[s::CHARACTER] = 0.0;
+                changed.push(s::CHARACTER);
+            }
+        }
+        Do::Loop => {
+            let next = (looped + 1) % s::LOOPS.len();
+            module.params[s::LOOP] = s::place(next, s::LOOPS.len());
+            crate::haptics::toggle(ui.ctx(), next > 0);
+            changed.push(s::LOOP);
+        }
+        Do::Half(k) => {
+            state.flags.insert(HALF, k);
+            crate::haptics::fine(ui.ctx());
+        }
+        Do::Snap => {
+            state.flags.insert(FREE, usize::from(!free));
+            crate::haptics::toggle(ui.ctx(), free);
+        }
+    }
+    changed
+}
+
+/// PITCH: the key the sound has its own pitch on, how long it is taken to be, and whether it follows the beat and the keys.
+fn pitch_row(
+    ui: &mut Ui,
+    cx: &UiCtx,
+    id: Id,
+    (field, row): (Rect, Rect),
+    module: &mut ModuleInstance,
+    state: &mut PanelState,
+    ink: Color32,
+) -> Vec<usize> {
+    let m = cx.m;
+    let mut changed = Vec::new();
+    let c4 = state.flags.get(flag::OCTAVE_OFFSET) == Some(&1);
+    let root = (module.params[s::ROOT] * 127.0).round() as usize;
+    let name = crate::ui::keyboard::key_name(root as u8, true, c4);
+    let cap = if on(&module.params, s::SLICE) {
+        "FIRST KEY"
+    } else {
+        "ROOT"
+    };
+    let own = id.with("root");
+    menu(ui, own, field, s::ROOT);
+    if let Some(k) = turned(ui, cx, (own, field), (cap, &name), (root, 128)) {
+        module.params[s::ROOT] = k as f32 / 127.0;
+        changed.push(s::ROOT);
+    }
+    let long = row.with_max_x(row.left() + m.u(3.9));
+    let what = ("LENGTH", s::BEATS);
+    changed.extend(list(ui, cx, id, long, module, what, &s::BEAT_LENGTHS, ink));
+    let row = row.with_min_x(long.right() + m.u(GAP));
+    let two = [("TO BEAT", s::TO_BEAT), ("KEY", s::KEY)];
+    let keys = two.map(|(word, param)| Key::new(word, on(&module.params, param).then_some(ink)));
+    let tapped = gear::rail(ui, cx, id.with("pitch keys"), row, &keys).tapped;
+    for (r, (_, param)) in gear::key_rects(row, &[1.0; 2]).iter().zip(two) {
+        menu(ui, id.with(param), *r, param);
+    }
+    if let Some(k) = tapped {
+        let param = two[k].1;
+        let now = !on(&module.params, param);
+        module.params[param] = if now { 1.0 } else { 0.0 };
+        crate::haptics::toggle(ui.ctx(), now);
+        changed.push(param);
+    }
+    changed
 }

@@ -14,7 +14,10 @@ use widgets::gear;
 
 /// The head plate's height, in U, and the transport plate's: the bar and the foot under it at the screen's bottom.
 const HEAD_U: f32 = 1.54;
-pub(crate) const BAR_U: f32 = 2.14;
+pub(crate) const BAR_U: f32 = 2.3;
+/// How much more metal stands over the bar's troughs than under them: the edge of a plate that carries what is on it
+/// (owner, 29.12.: it was too thin).
+const EDGE_U: f32 = 0.16;
 const FOOT_U: f32 = 0.3;
 /// The keys' height as they first open.
 pub(crate) const KEYS_U: f32 = 6.8;
@@ -140,6 +143,7 @@ fn bar_slots(plate: Rect, under: f32, m: &Metrics) -> BarSlots {
     let round = m.u(ROUND);
     let row = plate
         .with_max_y(plate.top() + m.u(BAR_U))
+        .with_min_y(plate.top() + m.u(EDGE_U))
         .shrink2(vec2(0.0, m.u(MARGIN)));
     let side = crate::corners::side_inset(false, m.u(MARGIN) + under.max(0.0), round, m);
     let row = row.shrink2(vec2(m.u(SIDE).max(side), 0.0));
@@ -486,7 +490,7 @@ impl MainScreen {
             (housing::FOOT, housing::FOOT - 0.07),
         );
         // Its upper edge: the joint to what stands on it, and a lip high enough to be seen as the plate's thickness.
-        let lip = plate.with_max_y(plate.top() + m.u(0.1));
+        let lip = plate.with_max_y(plate.top() + m.u(0.18));
         let (up, low) = (gear::shade(cx, 0.3), gear::shade(cx, housing::FOOT));
         gear::slab(ui.painter(), lip, 0.0, up, low);
         gear::joint(ui.painter(), cx, plate.x_range(), plate.top());
@@ -532,7 +536,7 @@ impl MainScreen {
         ) {
             match (rack_open, editing) {
                 // The rack lies over it: it comes to the front.
-                (true, true) => nav = Some(Nav::Toggle(Overlay::Rack(input.selected))),
+                (true, true) => nav = Some(Nav::Show(input.view)),
                 (false, true) => nav = Some(Nav::Collapse),
                 (_, false) => actions.editor = true,
             }

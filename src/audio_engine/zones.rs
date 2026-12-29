@@ -212,14 +212,6 @@ pub(crate) fn store(module: &mut ModuleInstance, zones: &Zones) -> bool {
     turned
 }
 
-/// The sound of zone `k`.
-pub(crate) fn sound(module: &ModuleInstance, k: usize) -> Option<ContentPath> {
-    match k {
-        0 => super::slicer::loop_path(module),
-        k => zones(module).more.get(k - 1).map(|(path, _)| path.clone()),
-    }
-}
-
 /// Every sound `module` plays: a Slicer's loop, or a Sampler's own and those beside it.
 pub(crate) fn sounds(module: &ModuleInstance) -> Vec<ContentPath> {
     let own = super::slicer::loop_path(module);
@@ -228,6 +220,8 @@ pub(crate) fn sounds(module: &ModuleInstance) -> Vec<ContentPath> {
 }
 
 /// Takes zone `k` away. Of the module's own sound the next one takes the place; the last one stays.
+/// No control asks for it while the Sampler's card has no zones.
+#[cfg_attr(not(test), expect(dead_code))]
 pub(crate) fn remove(module: &mut ModuleInstance, k: usize) -> bool {
     let mut zones = zones(module);
     if zones.more.is_empty() || k >= zones.count() {

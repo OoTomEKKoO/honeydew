@@ -880,3 +880,35 @@ fn a_slice_pulled_out_lands_in_the_song_with_its_editor_open() {
     assert_eq!(rig.app.nav.view, View::AudioEditor(at));
     picture(&mut rig, "slice_landed");
 }
+
+/// The rack and the editors lie on each other as they were opened (owner, 29.12.): what is tapped last is in front, and
+/// what lay behind it is there again once it closes.
+#[test]
+fn the_panel_tapped_last_lies_in_front() {
+    use crate::ui::views::{Nav, Overlay, View};
+    let mut rig = roll(0);
+    let racked = |rig: &Rig| matches!(rig.overlays()[..], [Overlay::Rack(2)]);
+    let on_roll = |rig: &Rig| matches!(rig.app.nav.view, View::PianoRoll(2));
+    let rack = || Nav::Toggle(Overlay::Rack(2));
+    rig.app.navigate(rack());
+    assert!(racked(&rig) && on_roll(&rig));
+    // The editor's key under it: to the front, and closed the rack is there.
+    rig.app.navigate(Nav::Show(View::PianoRoll(2)));
+    assert!(!racked(&rig) && on_roll(&rig));
+    rig.app.navigate(Nav::Collapse);
+    assert!(racked(&rig) && rig.app.nav.view == View::Playlist);
+    // A clip's editor opens before the rack, and the mixer before both.
+    rig.app.navigate(Nav::Edit(2));
+    assert!(!racked(&rig) && on_roll(&rig));
+    rig.app.navigate(Nav::Show(View::Mixer));
+    assert!(!racked(&rig) && rig.app.nav.view == View::Mixer);
+    rig.app.navigate(rack());
+    assert!(racked(&rig) && rig.app.nav.view == View::Mixer);
+    rig.app.navigate(rack());
+    assert!(!racked(&rig) && rig.app.nav.view == View::Mixer);
+    // SONG: everything down.
+    rig.app.navigate(rack());
+    rig.app.navigate(Nav::Show(View::PianoRoll(2)));
+    rig.app.navigate(Nav::Show(View::Playlist));
+    assert!(!racked(&rig) && rig.app.nav.view == View::Playlist);
+}

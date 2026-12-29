@@ -402,19 +402,27 @@ impl Colour {
 }
 
 /// The frames of a random table: enough for a smooth way, small enough to be kept in a song.
-pub const RANDOM_FRAMES: usize = 17;
+pub const RANDOM_FRAMES: usize = 33;
 
-/// A table no one has heard before, by `seed`, and a name for it. Three or four colours are drawn and the table goes from
-/// one to the next; the partials keep their phases on the way, so it never cancels itself out. The key's own partial is
-/// always there, so a chord stays a chord. A draw that hardly moves, or is too thin or too shrill, is drawn again.
+/// The ways a random table can be made, each by a rule of its own, and the word its name begins with (owner, 29.12.:
+/// one rule for all made them too alike).
+const FAMILIES: [&str; 12] = [
+    "Colour", "Glass", "Sync", "Fold", "Voice", "Phase", "Ring", "Steps", "Drawn", "Pulse",
+    "Swarm", "Choir",
+];
+
+/// A table no one has heard before, by `seed`, and a name for it. The seed picks one of [`FAMILIES`], and that rule its own
+/// numbers; every third table goes through a second rule on top. The key's own partial is always there, so a chord stays a
+/// chord. Seeds in a row never give the same family twice.
 pub fn random_table(seed: u64) -> (String, Vec<Vec<f32>>) {
     let mut draw = Draw(seed.wrapping_mul(0x5851_F42D_4C95_7F2D));
+    let family = (seed % 12 * 5 % 12) as usize;
     let mut best = (f64::MIN, Vec::new());
-    for _ in 0..6 {
-        let levels = random_levels(&mut draw);
-        let score = quality(&levels.0);
+    for _ in 0..8 {
+        let frames = tidy(family_table(family, &mut draw));
+        let score = moves(&frames);
         if score > best.0 {
-            best = (score, frames_of(&levels.0, &levels.1));
+            best = (score, frames);
         }
         if score >= 1.0 {
             break;
@@ -429,13 +437,272 @@ pub fn random_table(seed: u64) -> (String, Vec<Vec<f32>>) {
         "tor", "wen", "ka",
     ];
     let pick = |x: f64| ((x * 16.0) as usize).min(15);
-    let number = (draw.next() * 90.0) as u32 + 10;
     let name = format!(
-        "{}{} {number}",
+        "{} {}{}",
+        FAMILIES[family],
         FIRST[pick(draw.next())],
         LAST[pick(draw.next())]
     );
     (name, best.1)
+}
+
+/// The cycles of one table of `family`, as its rule makes them: not yet of one loudness.
+fn family_table(family: usize, draw: &mut Draw) -> Vec<Vec<f64>> {
+    let whole = |d: &mut Draw, from: usize, to: usize| {
+        (from + (d.next() * (to - from + 1) as f64) as usize).min(to)
+    };
+    // The way through the table: straight on, there and back, late, or soon.
+    let way = draw.next();
+    let along = move |z: f64| match way {
+        w if w < 0.45 => z,
+        w if w < 0.6 => 1.0 - (2.0 * z - 1.0).abs(),
+        w if w < 0.8 => z * z,
+        _ => z.sqrt(),
+    };
+    let twist = (draw.next() > 0.66).then(|| (draw.between(0.05, 0.22), whole(draw, 1, 5)));
+    let table = |cycle: &mut dyn FnMut(f64, f64) -> f64| -> Vec<Vec<f64>> {
+        (0..RANDOM_FRAMES)
+            .map(|k| {
+                let z = along(k as f64 / (RANDOM_FRAMES - 1) as f64);
+                (0..POINTS)
+                    .map(|n| {
+                        let x = n as f64 / POINTS as f64;
+                        // The second rule: the cycle is read back and forth, more on its way.
+                        let x = twist.map_or(x, |(by, turns)| {
+                            (x + by * z * (TAU * turns as f64 * x).sin()).rem_euclid(1.0)
+                        });
+                        cycle(x, z)
+                    })
+                    .collect()
+            })
+            .collect()
+    };
+    let sine = |x: f64| (TAU * x).sin();
+    let saw = |x: f64| 1.0 - 2.0 * x.rem_euclid(1.0);
+    match family {
+        // Three or four spectra, and the way from one to the next.
+        0 => {
+            let (levels, phases) = random_levels(draw);
+            let made = frames_of(&levels, &phases);
+            (made.into_iter())
+                .map(|c| c.into_iter().map(f64::from).collect())
+                .collect()
+        }
+        // FM of two sines on a third, in whole ratios: bells, glass, metal.
+        1 => {
+            let (r1, r2) = (whole(draw, 1, 7) as f64, whole(draw, 2, 13) as f64);
+            let (a, b) = (draw.between(0.15, 0.9), draw.between(0.0, 0.5));
+            let (a0, chain) = (draw.between(0.0, 0.12), draw.next() > 0.5);
+            table(&mut |x, z| {
+                let deep = a0 + (a - a0) * z;
+                let second = b * z * sine(r2 * x);
+                match chain {
+                    true => sine(x + deep * sine(r1 * x + second)),
+                    false => sine(x + deep * sine(r1 * x) + 0.6 * second),
+                }
+            })
+        }
+        // A wave that starts over with every cycle, ever faster.
+        2 => {
+            let (from, to) = (draw.between(1.0, 2.2), draw.between(4.0, 13.0));
+            let (kind, soft) = (whole(draw, 0, 2), draw.between(0.0, 1.0));
+            table(&mut |x, z| {
+                let p = x * from * (to / from).powf(z);
+                let v = match kind {
+                    0 => saw(p),
+                    1 => sine(p),
+                    _ => saw(p) * sine(p),
+                };
+                // Its end is let down more or less softly.
+                v * (1.0 - soft * x.powi(2)) + 0.25 * sine(x)
+            })
+        }
+        // A wave that is turned up until it folds back on itself, off its middle.
+        3 => {
+            let (deep, off) = (draw.between(2.0, 9.0), draw.between(0.0, 0.8));
+            let (second, odd) = (draw.between(0.0, 0.7), whole(draw, 2, 4) as f64);
+            table(&mut |x, z| {
+                let v = sine(x) + second * sine(odd * x);
+                (0.5 * PI * ((1.0 + deep * z) * v + off * z)).sin()
+            })
+        }
+        // Two resonances in every pulse, that go their own ways: a voice.
+        4 => {
+            let peak = |d: &mut Draw| {
+                (
+                    d.between(1.5, 5.0),
+                    d.between(3.0, 26.0),
+                    d.between(3.0, 11.0),
+                )
+            };
+            let all = [peak(draw), peak(draw), peak(draw)];
+            let cross = draw.next() > 0.5;
+            table(&mut |x, z| {
+                let mut v = 0.35 * sine(x);
+                for (k, (a, b, fall)) in all.iter().enumerate() {
+                    let z = if cross && k == 1 { 1.0 - z } else { z };
+                    let at = a * (b / a).powf(z);
+                    // The pulse begins at rest, so there is no edge.
+                    v += (-fall * x).exp() * sine(at * x) * (1.0 - x) / (1.0 + k as f64 * 0.4);
+                }
+                v
+            })
+        }
+        // Resonance by phase, as the CZ made it: a fast cosine under a window that falls.
+        5 => {
+            let (from, to) = (draw.between(1.0, 3.0), draw.between(6.0, 24.0));
+            let kind = whole(draw, 0, 2);
+            let body = draw.between(0.0, 0.8);
+            table(&mut |x, z| {
+                let window = match kind {
+                    0 => 1.0 - x,
+                    1 => 1.0 - (2.0 * x - 1.0).abs(),
+                    _ => (2.0 - 2.0 * x).min(1.0),
+                };
+                let fast = (TAU * (from + (to - from) * z) * x).cos();
+                window * (1.0 - fast) + body * sine(x)
+            })
+        }
+        // One wave times another.
+        6 => {
+            let (a, b) = (whole(draw, 1, 5) as f64, whole(draw, 3, 17) as f64);
+            let (hard, dry) = (draw.between(0.0, 5.0), draw.between(0.2, 0.7));
+            table(&mut |x, z| {
+                let ring = sine(a * x) * sine(b * x + 0.25 * z);
+                let v = (1.0 - z) * sine(x) + z * ring;
+                (v * (1.0 + hard * z)).tanh() + dry * z * sine(x)
+            })
+        }
+        // Held values, as an old digital machine: their number and their heights change.
+        7 => {
+            let (few, many) = (whole(draw, 3, 7), whole(draw, 12, 40));
+            let heights: Vec<f64> = (0..64).map(|_| draw.between(-1.0, 1.0)).collect();
+            let smooth = draw.next() > 0.5;
+            table(&mut |x, z| {
+                let n =
+                    few as f64 * (many as f64 / few as f64).powf(if smooth { z } else { 1.0 - z });
+                let k = ((x * n) as usize).min(63);
+                let held = heights[k] * z + (1.0 - z) * sine((k as f64 + 0.5) / n.ceil());
+                0.8 * held + 0.35 * sine(x)
+            })
+        }
+        // Four shapes drawn through a few points, and the way from one to the next.
+        8 => {
+            let shapes: Vec<Vec<f64>> = (0..4)
+                .map(|_| {
+                    let n = whole(draw, 3, 11);
+                    (0..n).map(|_| draw.between(-1.0, 1.0)).collect()
+                })
+                .collect();
+            let edges = draw.next();
+            table(&mut |x, z| {
+                let through = |all: &[f64]| {
+                    let at = x * all.len() as f64;
+                    let (k, t) = (at as usize % all.len(), at.fract());
+                    let (a, b) = (all[k], all[(k + 1) % all.len()]);
+                    let round = t * t * (3.0 - 2.0 * t);
+                    let t = round + edges * ((8.0 * (t - 0.5)).clamp(-0.5, 0.5) + 0.5 - round);
+                    a + (b - a) * t
+                };
+                let at = z * 2.999;
+                let k = at as usize;
+                let t = at.fract();
+                through(&shapes[k]) * (1.0 - t) + through(&shapes[k + 1]) * t + 0.3 * sine(x)
+            })
+        }
+        // Edges that go through one another: a pulse, its copy and their wander.
+        9 => {
+            let (a, b) = (draw.between(0.1, 0.5), draw.between(0.5, 0.96));
+            let (c, d) = (draw.between(0.0, 1.0), draw.between(0.0, 1.0));
+            let level = draw.between(0.3, 1.0);
+            let sawed = draw.next() > 0.5;
+            table(&mut |x, z| {
+                let wide = a + (b - a) * z;
+                let edge = |x: f64| if x.rem_euclid(1.0) < wide { 1.0 } else { -1.0 };
+                let other = x + c + (d - c) * z;
+                let second = if sawed { saw(other) } else { edge(2.0 * other) };
+                edge(x) - level * second + 0.3 * sine(x)
+            })
+        }
+        // A few far partials that come and go one after another over the key's own.
+        10 => {
+            let all: Vec<(f64, f64, f64, f64)> = (0..whole(draw, 6, 12))
+                .map(|_| {
+                    let at = draw.between(1.0, 5.6).exp2().round();
+                    (at, draw.next(), draw.between(0.08, 0.35), draw.next())
+                })
+                .collect();
+            table(&mut |x, z| {
+                let far = all.iter().map(|&(h, at, wide, phase)| {
+                    0.6 * (-((z - at) / wide).powi(2)).exp() * sine(h * x + phase)
+                });
+                0.7 * sine(x) + far.sum::<f64>()
+            })
+        }
+        // Seven of one wave, that drift apart in their cycle: wide and hollow by turns.
+        _ => {
+            let kind = whole(draw, 0, 2);
+            let drift: Vec<f64> = (0..7).map(|_| draw.between(-1.0, 1.0)).collect();
+            let far = draw.between(0.2, 1.0);
+            table(&mut |x, z| {
+                let all = drift.iter().map(|d| {
+                    let x = x + far * z * d;
+                    match kind {
+                        0 => saw(x),
+                        1 => sine(x) + 0.5 * sine(3.0 * x) + 0.4 * sine(8.0 * x),
+                        _ => 1.0 - 4.0 * (x.rem_euclid(1.0) - 0.5).abs(),
+                    }
+                });
+                all.sum::<f64>() / 7.0 + 0.2 * sine(x)
+            })
+        }
+    }
+}
+
+/// `table` with nothing under or over it in the way: no offset, the key's own partial always in it, every frame as loud as
+/// the next, and nothing over full scale.
+fn tidy(mut table: Vec<Vec<f64>>) -> Vec<Vec<f32>> {
+    let turn = |n: usize| TAU * n as f64 / POINTS as f64;
+    let mut most = 0.0_f64;
+    for cycle in &mut table {
+        let mean = cycle.iter().sum::<f64>() / POINTS as f64;
+        cycle.iter_mut().for_each(|v| *v -= mean);
+        let (mut s, mut c, mut power) = (0.0, 0.0, 0.0);
+        for (n, v) in cycle.iter().enumerate() {
+            s += v * turn(n).sin();
+            c += v * turn(n).cos();
+            power += v * v;
+        }
+        let rms = (power / POINTS as f64).sqrt().max(1e-9);
+        let own = 2.0 * s.hypot(c) / POINTS as f64;
+        let short = (0.35 * rms - own).max(0.0);
+        let (ps, pc) = match own > 1e-6 {
+            true => (s / s.hypot(c), c / s.hypot(c)),
+            false => (1.0, 0.0),
+        };
+        for (n, v) in cycle.iter_mut().enumerate() {
+            *v += short * (ps * turn(n).sin() + pc * turn(n).cos());
+        }
+        let rms = (cycle.iter().map(|v| v * v).sum::<f64>() / POINTS as f64).sqrt();
+        cycle.iter_mut().for_each(|v| *v /= rms.max(1e-9));
+        most = cycle.iter().fold(most, |t, v| t.max(v.abs()));
+    }
+    let scale = 0.98 / most.max(1.0);
+    (table.into_iter())
+        .map(|c| c.into_iter().map(|v| (v * scale) as f32).collect())
+        .collect()
+}
+
+/// 1 and more for a table that sounds different at its start, in its middle and at its end.
+fn moves(table: &[Vec<f32>]) -> f64 {
+    let far = |a: &[f32], b: &[f32]| {
+        let d: f32 = a.iter().zip(b).map(|(a, b)| (a - b) * (a - b)).sum();
+        let own: f32 = a.iter().map(|v| v * v).sum();
+        f64::from((d / own.max(1e-9)).sqrt())
+    };
+    let last = table.len() - 1;
+    let (a, b, c) = (&table[0], &table[last / 2], &table[last]);
+    ((far(a, b) + far(b, c)) / 0.7).min(1.0)
 }
 
 /// The levels of every frame's partials, and the phases they all share.
@@ -466,28 +733,6 @@ fn random_levels(draw: &mut Draw) -> (Vec<Vec<f64>>, Vec<f64>) {
         })
         .collect();
     (frames, phases)
-}
-
-/// 1 and more for a table that moves enough and is neither dull nor shrill.
-fn quality(frames: &[Vec<f64>]) -> f64 {
-    let apart = |a: &[f64], b: &[f64]| {
-        let d = a.iter().zip(b).map(|(a, b)| (a - b) * (a - b)).sum::<f64>();
-        d.sqrt()
-    };
-    let way: f64 = frames.windows(2).map(|w| apart(&w[0], &w[1])).sum();
-    let centre = |f: &Vec<f64>| -> f64 {
-        let loud: f64 = f.iter().map(|v| v * v).sum();
-        (f.iter().enumerate())
-            .map(|(i, v)| (i + 1) as f64 * v * v)
-            .sum::<f64>()
-            / loud
-    };
-    let (low, high) = frames
-        .iter()
-        .map(centre)
-        .fold((f64::MAX, 0.0_f64), |(l, h), c| (l.min(c), h.max(c)));
-    let fits = |ok: bool| if ok { 1.0 } else { 0.5 };
-    (way / 0.6).min(1.0) * fits(high > 1.8) * fits(high < 28.0) * fits(low < 12.0)
 }
 
 fn frames_of(levels: &[Vec<f64>], phases: &[f64]) -> Vec<Vec<f32>> {
@@ -530,19 +775,22 @@ mod random_tests {
                 // Neither silent nor a needle.
                 assert!(rms > 0.05 && peak / rms < 9.0, "{seed}: {rms} {peak}");
             }
+            // A second throw is another kind of sound.
+            let kind = |seed: u64| random_table(seed).0.split(' ').next().unwrap().to_owned();
+            assert_ne!(kind(seed), kind(seed + 1));
             let moved: f32 = (frames[0].iter().zip(&frames[RANDOM_FRAMES / 2]))
                 .map(|(a, b)| (a - b).abs())
                 .sum();
             assert!(moved / POINTS as f32 > 0.01, "{seed}: {moved}");
             for other in &seen {
-                let d: f32 = frames[0]
+                let d: f32 = frames[RANDOM_FRAMES / 2]
                     .iter()
                     .zip(other)
                     .map(|(a, b)| (a - b).abs())
                     .sum();
                 assert!(d / POINTS as f32 > 0.01, "{seed} is like another");
             }
-            seen.push(frames[0].clone());
+            seen.push(frames[RANDOM_FRAMES / 2].clone());
             assert_eq!(random_table(seed).0, name);
         }
     }

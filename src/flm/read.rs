@@ -1039,7 +1039,7 @@ impl Reader {
                 b"HDMo" => {
                     let mut reader = child.reader();
                     let version = reader.u32_or(0);
-                    if (1..=2).contains(&version) {
+                    if (1..=3).contains(&version) {
                         while channel.file.mods.len() < MAX_SOURCES
                             && let Some(source) = mod_source(&mut reader, version)
                         {
@@ -1270,6 +1270,23 @@ fn mod_source(r: &mut Cursor<'_>, version: u32) -> Option<ModSource> {
         let v = unit(r)?;
         if version > 1 || k < 7 {
             source.params[k] = v;
+        }
+    }
+    if version < 3 {
+        // The rates began at 8 bars, and an envelope's one bend lay over all of it.
+        use crate::song::mods::{BEND, BEND_FALL, BEND_OUT, RATE, RATES, knob_at};
+        match kind {
+            ModKind::Lfo | ModKind::Curve | ModKind::Steps | ModKind::Random => {
+                let last = RATES.len() - 2;
+                let was = (source.params[RATE] * last as f32).round() as usize;
+                source.params[RATE] = knob_at(was + 1, RATES.len());
+            }
+            ModKind::Envelope => {
+                for k in [BEND, BEND_FALL, BEND_OUT] {
+                    source.params[k] = 0.5;
+                }
+            }
+            _ => {}
         }
     }
     source.picks[..4].copy_from_slice(&r.u32().ok()?.to_le_bytes());

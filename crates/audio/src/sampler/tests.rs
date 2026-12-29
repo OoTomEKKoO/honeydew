@@ -626,3 +626,142 @@ fn how_long_each_way_takes() {
         println!("turns {:?}", now.elapsed());
     }
 }
+
+/// A sound with pitch, noise and hits: something of everything the pages FORM work on.
+fn rich() -> Arc<SampleData> {
+    let mut rng = 7_u32;
+    let mut noise = move || 2.0 * voice::random(&mut rng) - 1.0;
+    let own: Vec<f32> = (0..48_000).map(|_| 0.05 * noise()).collect();
+    sound(48_000, move |t| {
+        let into = (t * 4.0).fract() / 4.0;
+        let saw = 2.0 * (t * 220.0).fract() - 1.0;
+        0.35 * saw * (-into * 6.0).exp() + own[(t * RATE) as usize % 48_000]
+    })
+}
+
+/// Every knob of every page FORM is heard at its half already and more at its end, and none gets loud or breaks.
+#[test]
+fn every_knob_of_the_form_pages_is_heard_and_none_breaks() {
+    let of = rich();
+    let pages: [(usize, &[usize]); 4] = [
+        (REPITCH, &[R_FOLD, R_CRUSH, R_RING, R_GATE, R_SMEAR]),
+        (CYCLES, &[C_WARP2, C_FM, C_FOLD, C_UNISON]),
+        (
+            SPECTRAL,
+            &[
+                X_SHIFT, X_GATE, X_SCATTER, X_ROBOT, X_STRETCH, X_MIRROR, X_KEEP,
+            ],
+        ),
+        (
+            GRAINS,
+            &[
+                G_SIZE_RND, G_REVERSE, G_BURST, G_ECHO, G_STEREO, G_POSITION, G_SPEED,
+            ],
+        ),
+    ];
+    let heard = |mode: usize, set: &[(usize, f32)]| {
+        let mut all = vec![(MODE, place(mode, 5)), (LOOP, 0.5), (G_NOTES, 0.2)];
+        all.extend(set);
+        let mut s = made(&of, &[], &all);
+        s.note_on(57, 1.0, 0.5);
+        run(&mut s, 48_000)
+    };
+    let mut wrong = Vec::new();
+    for (mode, knobs) in pages {
+        let plain = heard(mode, &[]);
+        for &knob in knobs {
+            let mut most = 0.0_f32;
+            for v in [0.75, 1.0] {
+                let out = heard(mode, &[(knob, v)]);
+                let (loud, own) = (rms(&out), rms(&plain));
+                let off: Vec<f32> = out.iter().zip(&plain).map(|(a, b)| a - b).collect();
+                let off = rms(&off) / own;
+                most = most.max(off);
+                let whole = out.iter().all(|x| x.is_finite()) && peak(&out) < 2.5;
+                if !whole || !(0.08..3.0).contains(&(loud / own)) || off < 0.12 {
+                    let at = (peak(&out), loud / own, off);
+                    wrong.push(format!("{knob} at {v}: {at:?}"));
+                }
+            }
+            if most < 0.2 {
+                wrong.push(format!("{knob} is hardly heard: {most}"));
+            }
+        }
+    }
+    assert!(wrong.is_empty(), "{wrong:#?}");
+}
+
+/// With SPEED at nothing the grains stand where POSITION is, and follow it through the sound.
+#[test]
+fn position_scrubs_through_the_sound_in_grains() {
+    // A tone that rises over the sound.
+    let of = sound(96_000, |t| {
+        0.5 * (std::f32::consts::TAU * (300.0 * t + 150.0 * t * t)).sin()
+    });
+    let set = [
+        (MODE, place(GRAINS, 5)),
+        (G_SPEED, 0.0),
+        (G_SPREAD, 0.0),
+        (G_SIZE, 0.6),
+        (DENSITY, 0.7),
+    ];
+    let mut s = made(&of, &[], &set);
+    s.note_on(60, 1.0, 0.5);
+    let grains = |s: &Sampler| Playing::read(s.analysis(), 0).grains;
+    run(&mut s, 24_000);
+    assert!(grains(&s).iter().all(|g| g[0] < 0.06), "{:?}", grains(&s));
+    s.set_parameter(G_POSITION, 0.8);
+    run(&mut s, 24_000);
+    let now = grains(&s);
+    assert!(!now.is_empty());
+    assert!(now.iter().all(|g| (0.79..0.87).contains(&g[0])), "{now:?}");
+}
+
+/// The bars tell what SPECTRAL puts out: the tone's own band stands, and it moves with SHIFT.
+#[test]
+fn the_bars_show_what_comes_out() {
+    let of = sine(1_000.0);
+    let highest = |shift: f32| {
+        let mut s = made(&of, &[], &[(MODE, place(SPECTRAL, 5)), (X_SHIFT, shift)]);
+        s.note_on(60, 1.0, 0.5);
+        run(&mut s, 24_000);
+        let bars = Playing::read(s.analysis(), 0).bars;
+        assert_eq!(bars.len(), LIVE_BARS);
+        let k = (0..bars.len()).max_by(|&a, &b| bars[a].total_cmp(&bars[b]));
+        let k = k.unwrap() as f32 + 0.5;
+        assert!(
+            (0.2..1.2).contains(&bars[k as usize]),
+            "{}",
+            bars[k as usize]
+        );
+        BARS_HZ[0] * (BARS_HZ[1] / BARS_HZ[0]).powf(k / LIVE_BARS as f32)
+    };
+    let own = highest(0.5);
+    assert!((own / 1_000.0).log2().abs() < 0.1, "{own}");
+    let moved = highest(1.0);
+    assert!((moved / 4_000.0).log2().abs() < 0.1, "{moved}");
+}
+
+/// ROBOT sings the note that is played, whatever the sound is made of.
+#[test]
+fn robot_sings_the_note() {
+    let of = sound(96_000, |t| {
+        let own = (t * 91_733.3).sin() * 43_758.547;
+        0.4 * (2.0 * (own - own.floor()) - 1.0)
+    });
+    let mut s = made(
+        &of,
+        &[],
+        &[(MODE, place(SPECTRAL, 5)), (X_ROBOT, 1.0), (LOOP, 0.5)],
+    );
+    s.note_on(60, 1.0, 0.5);
+    let out = &run(&mut s, 48_000)[16_000..];
+    // The root is a middle C, so the sound's own pitch counts as 261.6 Hz: it comes again after that long.
+    let after = (RATE / 261.63).round() as usize;
+    let alike = |by: usize| -> f32 {
+        out.iter().zip(&out[by..]).map(|(a, b)| a * b).sum::<f32>()
+            / out.iter().map(|a| a * a).sum::<f32>()
+    };
+    assert!(alike(after) > 0.6, "{}", alike(after));
+    assert!(alike(after / 2) < 0.4, "{}", alike(after / 2));
+}

@@ -10,8 +10,8 @@ use eframe::egui::{
 
 use super::mod_bar::{Did, LEFT, MID, text};
 use crate::song::mods::{
-    self, BEND, FM_AMOUNT, FM_FEEDBACK, FM_RATIO, MAX_NODES, ModKind, ModSource, PLAYS, SMOOTH,
-    SNAP, SNAPS, SWINGS,
+    self, BEND, FM_AMOUNT, FM_RATIO, MAX_NODES, ModKind, ModSource, PLAYS, SMOOTH, SNAP, SNAPS,
+    SWINGS,
 };
 use crate::theme::Tint;
 use crate::ui::UiCtx;
@@ -112,8 +112,11 @@ pub(super) fn small(
         return line(painter, cx, r, &made, ink, 1.0);
     }
     let (from, x) = page(s, now);
-    let secs = (s.cycle() * 60.0 / bpm.max(1.0)) as f32;
-    let all = s.trace((from, s.shown_cycles()), secs, fine(cx, r).min(160));
+    let secs = s.cycle_secs(bpm) as f32;
+    let mut all = s.trace((from, s.shown_cycles()), secs, fine(cx, r).min(160));
+    if s.kind == ModKind::Envelope {
+        all.iter_mut().for_each(|v| *v = reached(s, *v));
+    }
     bars(painter, cx, r, &all, floor(s), ink.gamma_multiply(0.3));
     line(painter, cx, r, &all, ink, 1.0);
     if let Some(p) = now.and_then(|n| place(s, &all, n, x)) {
@@ -123,7 +126,22 @@ pub(super) fn small(
 }
 
 fn floor(s: &ModSource) -> f32 {
-    if s.picks[SWINGS] == 0 { 0.5 } else { 0.0 }
+    match (s.picks[SWINGS], s.kind) {
+        (0, _) => 0.5,
+        (2, ModKind::Envelope) => 1.0,
+        _ => 0.0,
+    }
+}
+
+/// How far an ENVELOPE at `v` moves its knobs, as its window has it: with DEPTH, up from the floor, down from the top or
+/// both ways round the middle.
+fn reached(s: &ModSource, v: f32) -> f32 {
+    let deep = s.params[mods::DEPTH];
+    match s.picks[SWINGS] {
+        0 => 0.5 + 0.5 * deep * (2.0 * v - 1.0),
+        1 => deep * v,
+        _ => 1.0 - deep * v,
+    }
 }
 
 /// Where on the line `all` the source is: always on it.
@@ -133,19 +151,8 @@ fn place(s: &ModSource, all: &[f32], now: Now, x: Option<f32>) -> Option<Pos2> {
     match s.kind {
         ModKind::Fm | ModKind::Follow => None,
         ModKind::Envelope => {
-            // The stage it is in, and there the height it has.
-            let (top, up) = s.stages();
-            let (a, b) = match now.place? {
-                0.0 => (0.0, top),
-                1.0 => (top, up),
-                _ => (up, 1.0),
-            };
-            let of = |x: f32| ((x * last as f32) as usize).min(last);
-            (of(a)..=of(b))
-                .min_by(|&p, &q| {
-                    f32::total_cmp(&(all[p] - now.signal).abs(), &(all[q] - now.signal).abs())
-                })
-                .map(on)
+            // The engine says where in the picture it is; what it puts out is how far it moves its knobs.
+            now.place.map(|x| pos2(x, reached(s, now.signal)))
         }
         ModKind::Touch => Some(pos2(1.0, now.signal)),
         _ => x.map(|x| on(((x * last as f32).round() as usize).min(last))),
@@ -222,30 +229,9 @@ pub(super) fn large(
     let painter = ui
         .painter()
         .with_clip_rect(window.intersect(ui.clip_rect()));
-    let field = field(cx, window);
+    let field = signal(cx, s, window);
     let ghost = gear::ink(cx, 0.28);
     match s.kind {
-        ModKind::Fm => {
-            grid(&painter, cx, field, 8);
-            // The osc as a plain wave, and what the tone makes of it.
-            let n = fine(cx, field);
-            let ratio = honeydew_audio::fm_tone::RATIOS;
-            let ratio = ratio[(s.params[FM_RATIO] * 15.0).round() as usize % ratio.len()].1;
-            let deep = 1.6 * s.params[FM_AMOUNT] * f32::from(1_u8 << s.picks[PLAYS].min(3));
-            let mut last = 0.0;
-            let mut bent = Vec::with_capacity(n + 1);
-            for k in 0..=n {
-                let x = 2.0 * k as f32 / n as f32;
-                last = s.tone(ratio * x + 0.5 * s.params[FM_FEEDBACK] * last);
-                bent.push(0.5 + 0.42 * (TAU * (x + deep * last)).sin());
-            }
-            let plain: Vec<f32> = (0..=n)
-                .map(|k| 0.5 + 0.42 * (2.0 * TAU * k as f32 / n as f32).sin())
-                .collect();
-            line(&painter, cx, field, &plain, ghost, 0.8);
-            bars(&painter, cx, field, &bent, 0.5, ink.gamma_multiply(0.22));
-            line(&painter, cx, field, &bent, ink, 1.6);
-        }
         ModKind::Follow => {
             grid(&painter, cx, field, 8);
             match history(ui.ctx(), heard) {
@@ -289,11 +275,17 @@ pub(super) fn large(
                 ModKind::Motion => (s.beats as usize).clamp(4, 64),
                 _ => 8,
             };
-            grid(&painter, cx, field, parts);
+            if s.kind != ModKind::Envelope {
+                grid(&painter, cx, field, parts);
+            }
             let (from, x) = page(s, now);
-            let secs = (s.cycle() * 60.0 / bpm.max(1.0)) as f32;
+            let secs = s.cycle_secs(bpm) as f32;
             let (span, n) = ((from, s.shown_cycles()), fine(cx, field));
-            let all = s.trace(span, secs, n);
+            let mut all = s.trace(span, secs, n);
+            if s.kind == ModKind::Envelope {
+                all.iter_mut().for_each(|v| *v = reached(s, *v));
+                stages(ui, &painter, cx, field, s, ink);
+            }
             if s.params[SMOOTH] > 0.02 && s.kind != ModKind::Envelope && s.kind != ModKind::Touch {
                 // What SMOOTH rounds.
                 let mut raw = s.clone();
@@ -322,6 +314,147 @@ pub(super) fn field(cx: &UiCtx, window: Rect) -> Rect {
     window.shrink2(vec2(cx.m.u(0.34), cx.m.u(0.42)))
 }
 
+/// How high the band over an MSEG is where its loop's ends are held.
+const HOLD_H: f32 = 0.95;
+
+fn loops(s: &ModSource) -> bool {
+    s.kind == ModKind::Curve && s.picks[PLAYS] == 1 && s.picks[mods::STARTS] == 1
+}
+
+/// [`field`] of `s`: under the band of its loop, if it has one.
+fn signal(cx: &UiCtx, s: &ModSource, window: Rect) -> Rect {
+    let field = field(cx, window);
+    match loops(s) {
+        true => field.with_min_y(window.top() + cx.m.u(HOLD_H + 0.2)),
+        false => field,
+    }
+}
+
+/// Which stage of the ENVELOPE `id` its SKEW bends: the last that was moved, and when.
+pub(super) fn stage_id(id: i32) -> Id {
+    Id::new(("mod envelope stage", id))
+}
+
+pub(super) fn stage(ctx: &Context, id: i32) -> (usize, f64) {
+    ctx.data(|d| d.get_temp(stage_id(id)))
+        .unwrap_or((1, f64::NEG_INFINITY))
+}
+
+/// Before the ENVELOPE's picture: its three stages parted by fine lines, and for a second the one whose knob was moved
+/// last in light, with how long it is: that is the one SKEW bends (owner, 29.12.).
+fn stages(ui: &Ui, painter: &Painter, cx: &UiCtx, field: Rect, s: &ModSource, ink: Color32) {
+    let m = cx.m;
+    let [a, d, held] = s.stages();
+    let (k, since) = stage(ui.ctx(), s.id);
+    let x = |v: f32| field.left() + v * field.width();
+    let ends = [(0.0, a), (a, d), (held, 1.0)][k];
+    let left = 1.0 - (ui.input(|i| i.time) - since) as f32;
+    if left > 0.0 {
+        ui.ctx().request_repaint();
+        let light = (3.0 * left).min(1.0);
+        let r = Rect::from_x_y_ranges(
+            x(ends.0)..=x(ends.1).max(x(ends.0) + m.u(0.1)),
+            field.y_range(),
+        );
+        painter.rect_filled(r, 0.0, ink.gamma_multiply(0.2 * light));
+        let name = ["ATTACK", "DECAY", "RELEASE"][k];
+        let secs = s.times()[k];
+        let long = match secs < 1.0 {
+            true => format!("{name}  {:.0} ms", 1000.0 * secs),
+            false => format!("{name}  {secs:.2} s"),
+        };
+        let word = Rect::from_center_size(
+            pos2(
+                r.center().x.clamp(x(0.0) + m.u(2.0), x(1.0) - m.u(2.0)),
+                field.top() + m.u(0.25),
+            ),
+            vec2(m.u(4.0), m.u(0.5)),
+        );
+        text(painter, cx, word, MID, &long, 7, gear::ink(cx, light));
+    }
+    for v in [a, d, held] {
+        let line = Rect::from_x_y_ranges(x(v)..=x(v) + 0.5 * m.t(), field.y_range());
+        painter.rect_filled(line, 0.0, gear::grid(cx, Color32::WHITE, 0.14));
+    }
+}
+
+/// FM's window: the tone that bends on the left, as many of its waves as go into one of the note's; on the right two
+/// waves of what comes out. While a note sounds that is `scope`, the instrument itself; at rest it is what the tone
+/// makes of a sine, bent by the same sum the engine takes.
+pub(super) fn fm(
+    ui: &Ui,
+    cx: &UiCtx,
+    window: Rect,
+    s: &ModSource,
+    ink: Color32,
+    scope: Option<&[f32]>,
+) {
+    let m = cx.m;
+    let painter = ui
+        .painter()
+        .with_clip_rect(window.intersect(ui.clip_rect()));
+    let all = field(cx, window);
+    let split = all.left() + 0.3 * all.width();
+    let (left, right) = (
+        all.with_max_x(split - m.u(0.3)),
+        all.with_min_x(split + m.u(0.3)),
+    );
+    let rim = Rect::from_x_y_ranges(
+        split..=split + 0.5 * m.t(),
+        window.shrink(m.u(0.12)).y_range(),
+    );
+    painter.rect_filled(rim, 0.0, gear::grid(cx, Color32::WHITE, 0.2));
+    let ratio = honeydew_audio::fm_tone::RATIOS;
+    let ratio = mods::chosen(&ratio, s.params[FM_RATIO]).1;
+    let deep = 1.6 * s.params[FM_AMOUNT] * f32::from(1_u8 << s.picks[PLAYS].min(3));
+    let head = |r: Rect| r.with_max_y(r.top() + m.u(0.42));
+    let body = |r: Rect| r.with_min_y(r.top() + m.u(0.5));
+    text(
+        &painter,
+        cx,
+        head(left),
+        LEFT,
+        "TONE",
+        6,
+        gear::ink(cx, 0.6),
+    );
+    let name = if scope.is_some() {
+        "COMES OUT NOW"
+    } else {
+        "MAKES OF A SINE"
+    };
+    text(&painter, cx, head(right), LEFT, name, 6, gear::ink(cx, 0.6));
+    let draw = |r: Rect, all: &[f32], ink: Color32| {
+        let mid = Rect::from_x_y_ranges(r.x_range(), r.center().y..=r.center().y + 0.5 * m.t());
+        painter.rect_filled(mid, 0.0, gear::grid(cx, Color32::WHITE, 0.16));
+        bars(&painter, cx, r, all, 0.5, ink.gamma_multiply(0.24));
+        line(&painter, cx, r, all, ink, 1.4);
+    };
+    let (l, r) = (body(left), body(right));
+    let n = fine(cx, l);
+    // A tone far above the note is shown by its first waves.
+    let waves = ratio.min(6.0);
+    let tone: Vec<f32> = (0..=n)
+        .map(|k| 0.5 + 0.46 * s.tone(waves * k as f32 / n as f32))
+        .collect();
+    draw(l, &tone, gear::mix(ink, gear::ink(cx, 1.0), 0.35));
+    let out: Vec<f32> = match scope {
+        Some(all) => {
+            ui.ctx().request_repaint();
+            let top = all.iter().fold(1e-4_f32, |t, v| t.max(v.abs()));
+            all.iter().map(|v| 0.5 + 0.46 * v / top).collect()
+        }
+        None => {
+            let n = 2 * fine(cx, r);
+            let at = |k: usize| 2.0 * k as f32 / n as f32;
+            (0..=n)
+                .map(|k| 0.5 + 0.46 * (TAU * (at(k) + deep * s.tone(ratio * at(k)))).sin())
+                .collect()
+        }
+    };
+    draw(r, &out, ink);
+}
+
 fn snap(s: &ModSource) -> usize {
     SNAPS[usize::from(s.picks[SNAP]).min(SNAPS.len() - 1)].1
 }
@@ -343,7 +476,7 @@ pub(super) fn mseg(
     grab: &mut Option<Grab>,
 ) -> Did {
     let m = cx.m;
-    let field = field(cx, window);
+    let field = signal(cx, s, window);
     let r = ui.interact(window, id.with("draw"), Sense::click_and_drag());
     let to = |p: Pos2| {
         [
@@ -358,7 +491,7 @@ pub(super) fn mseg(
         0 => x,
         n => (x * n as f32).round() / n as f32,
     };
-    let holds = s.picks[PLAYS] == 1 && s.picks[mods::STARTS] == 1;
+    let holds = loops(s);
     match hand {
         Some(p) => {
             let q = to(p);
@@ -385,7 +518,8 @@ pub(super) fn mseg(
                     .map(|(k, b)| (near(b[0], b[1]), Grab::Bend(k)))
                     .min_by(|a, b| a.0.total_cmp(&b.0))
                     .filter(|n| n.0 < reach);
-                let strip = holds && p.y < field.top() - m.u(0.05);
+                // The band is the loop's alone, whatever points lie under it (owner, 29.12.).
+                let strip = holds && p.y < window.top() + m.u(HOLD_H);
                 let hold = usize::from((s.hold[1] - q[0]).abs() < (s.hold[0] - q[0]).abs());
                 match (strip, node, bend) {
                     (true, ..) => Grab::Hold(hold),
@@ -475,23 +609,29 @@ pub(super) fn mseg(
     let painter = ui.painter();
     if holds {
         // The part that goes round while a key is held.
-        let y = window.top() + m.u(0.06)..=window.top() + m.u(0.3);
+        let y = window.top() + m.u(0.14)..=window.top() + m.u(HOLD_H - 0.06);
         let x = |v: f32| field.left() + v * field.width();
-        let strip = Rect::from_x_y_ranges(x(s.hold[0])..=x(s.hold[1]), y);
-        painter.rect_filled(
-            strip,
-            m.u(0.08),
-            gear::hue(Tint::Ochre).gamma_multiply(0.45),
-        );
-        for v in s.hold {
+        let loops = crate::ui::main_screen::deck::loop_ink();
+        let band = Rect::from_x_y_ranges(field.x_range().expand(m.u(0.2)), y.clone());
+        gear::trough(painter, cx, band);
+        let strip =
+            Rect::from_x_y_ranges(x(s.hold[0])..=x(s.hold[1]), y).shrink2(vec2(0.0, m.u(0.14)));
+        painter.rect_filled(strip, m.u(0.08), loops.gamma_multiply(0.5));
+        text(painter, cx, strip, MID, "HOLD", 7, gear::ink(cx, 0.9));
+        for (k, v) in s.hold.into_iter().enumerate() {
             let c = pos2(x(v), strip.center().y);
+            let size = if *grab == Some(Grab::Hold(k)) {
+                0.62
+            } else {
+                0.5
+            };
             gear::cap(
                 painter,
                 cx,
-                Rect::from_center_size(c, vec2(m.u(0.28), m.u(0.42))),
+                Rect::from_center_size(c, vec2(m.u(size), m.u(0.72))),
             );
-            let line = Rect::from_x_y_ranges(c.x..=c.x + 0.5 * m.t(), field.y_range());
-            painter.rect_filled(line, 0.0, gear::hue(Tint::Ochre).gamma_multiply(0.4));
+            let line = Rect::from_x_y_ranges(c.x..=c.x + 0.6 * m.t(), field.y_range());
+            painter.rect_filled(line, 0.0, loops.gamma_multiply(0.55));
         }
     }
     for k in 0..s.nodes.len().saturating_sub(1) {

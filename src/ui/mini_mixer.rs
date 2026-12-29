@@ -566,7 +566,7 @@ fn shadow(painter: &egui::Painter, r: Rect, down: bool) {
     let mut mesh = egui::Mesh::default();
     for k in 0..=PARTS {
         let t = k as f32 / PARTS as f32;
-        let ink = Color32::from_black_alpha((165.0 * (1.0 - t) * (1.0 - t)) as u8);
+        let ink = Color32::from_black_alpha((80.0 * (1.0 - t) * (1.0 - t)) as u8);
         let (x, y) = (r.left() + t * r.width(), r.top() + t * r.height());
         let ends = match down {
             true => [pos2(r.left(), y), pos2(r.right(), y)],
@@ -598,14 +598,14 @@ fn group_side(painter: &egui::Painter, cx: &UiCtx, rect: Rect, (first, tail): (b
     painter.rect_filled(wall, 0.0, gear::shade(cx, 0.24));
     // The group's metal stands over the whole length of its members: their left edge lies in its shadow, and the first one's
     // upper edge in the bus's.
-    let reach = m.u(0.6);
+    let reach = m.u(0.42);
     let left = rect.with_min_x(side.right());
     shadow(painter, left.with_max_x(side.right() + reach), false);
     if first {
-        shadow(painter, rect.with_max_y(rect.top() + m.u(0.42)), true);
+        shadow(painter, rect.with_max_y(rect.top() + m.u(0.3)), true);
     }
     // All of the group is a step darker, so that none of its members looks as if it stood outside.
-    let low = Color32::from_black_alpha(62);
+    let low = Color32::from_black_alpha(44);
     painter.rect_filled(rect.with_min_x(side.right()), 0.0, low);
     if tail {
         let lip = side.with_min_y(side.bottom() - t);

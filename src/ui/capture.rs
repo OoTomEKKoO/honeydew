@@ -78,6 +78,8 @@ struct Seen {
     ends: (u64, u64),
     /// Where a part can begin and end, and where something new began.
     cuts: Vec<u64>,
+    /// The bars, as they are drawn.
+    bars: Vec<u64>,
     begins: Vec<u64>,
     /// The picture of the chosen source, and its colour.
     wave: Vec<(f32, f32)>,
@@ -100,6 +102,8 @@ pub(crate) struct Capture {
     /// The part taken, in frames; `None`: the last bars.
     taken: Option<(u64, u64)>,
     grip: Option<Grip>,
+    /// The grips go anywhere, not only to the bars and to where something began (owner, 29.12.).
+    free: bool,
     pub pick: Option<Pick>,
     seen: Option<Seen>,
     pub tray: [Option<Kept>; TRAY],
@@ -171,6 +175,17 @@ impl Capture {
         cuts.sort_unstable();
         // One that only a bend in the tempo sets off from another.
         cuts.dedup_by(|b, a| *b - *a < 256);
+        let bars = cuts.clone();
+        if self.free {
+            let fine = u64::from(bank.rate() / 100).max(1);
+            cuts = (ends.0..ends.1).step_by(fine as usize).collect();
+            cuts.push(ends.1);
+            // The ends of the part are where they are; the steps next to them give way.
+            for at in part.iter().flat_map(|p| [p.from, p.to]) {
+                let k = (0..cuts.len()).min_by_key(|&k| cuts[k].abs_diff(at));
+                cuts[k.unwrap_or(0)] = at;
+            }
+        }
         let mut sources = Vec::new();
         if let Some(part) = part {
             let steel = gear::tint(cx, Tint::Steel);
@@ -209,6 +224,7 @@ impl Capture {
         self.seen = Some(Seen {
             ends,
             cuts,
+            bars,
             begins: all.iter().skip(1).map(|s| s.from).collect(),
             wave: bank.wave(of, tape, TAPE),
             color,
@@ -326,11 +342,19 @@ impl Capture {
                 disabled: free.is_none() || !matches!(self.pick, Some(Pick::Source(_))),
                 ..Key::new("+ TRAY")
             },
+            Key {
+                weight: 0.9,
+                ..Key::lit("SNAP", !self.free)
+            },
         ];
         match block::keys(ui, cx, (id.with("keys"), row), &keys, light) {
             Some((0, _)) => asked = Some(Asked::Hear),
             Some((1, _)) => asked = Some(Asked::IntoSong),
             Some((2, _)) => asked = free.map(Asked::Keep),
+            Some((3, _)) => {
+                self.free = !self.free;
+                self.seen = None;
+            }
             _ => {}
         }
         // The tray.
@@ -418,7 +442,7 @@ impl Capture {
             let r = Rect::from_x_y_ranges(x - 0.5 * w..=x + 0.5 * w, tape.y_range());
             painter.rect_filled(r, 0.0, gear::grid(cx, Color32::WHITE, alpha));
         };
-        for &cut in &seen.cuts {
+        for &cut in &seen.bars {
             line(cut, 0.5 * m.t(), 0.1);
         }
         for &cut in &seen.begins {
@@ -553,7 +577,10 @@ impl Capture {
             }
         }
         if new != (from, to) {
-            crate::haptics::play(ui.ctx(), crate::haptics::Kind::Detent);
+            // Without the bars there is nothing it falls into.
+            if !self.free {
+                crate::haptics::play(ui.ctx(), crate::haptics::Kind::Detent);
+            }
             self.taken = Some((seen.cuts[new.0], seen.cuts[new.1]));
         }
         hear

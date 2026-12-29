@@ -940,7 +940,22 @@ fn paint_housed(
         let line = Stroke::new(m.t() * 0.8, gear::shade(cx, -0.65));
         // Its upper corners lie under the plate above.
         let seen = field.with_min_y(field.top() - round * 2.0);
-        keys.rect_stroke(seen, 0.0, line, egui::StrokeKind::Inside);
+        // In the screen's round corners the outermost keys are rounded with it (owner, 29.12.): the metal goes round them.
+        let soft = crate::corners::soft(field, 0.0);
+        for (r, corner, dir) in [
+            (soft.sw, field.left_bottom(), vec2(1.0, -1.0)),
+            (soft.se, field.right_bottom(), vec2(-1.0, -1.0)),
+        ] {
+            if r > 0 {
+                let ink = gear::shade(cx, 0.03);
+                painter.add(crate::ui::housing::corner_piece(
+                    corner,
+                    dir * f32::from(r),
+                    ink,
+                ));
+            }
+        }
+        keys.rect_stroke(seen, soft, line, egui::StrokeKind::Inside);
         gear::sheen(painter, field.x_range(), field.bottom(), m.t() * 0.45, 80);
     }
 }

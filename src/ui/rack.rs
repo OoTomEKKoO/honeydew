@@ -644,23 +644,6 @@ pub fn rack_tab(screen: Rect, area: Rect, floor: f32, u: f32, place: f32) -> Rec
     Rect::from_min_size(pos2(screen.right() - 2.1 * u + nudge, top), size)
 }
 
-/// What a held card throws on the ones under it, `t` seconds after it was taken up: it is lifted out of the rack, by its
-/// shadow alone (owner, 28.12.: no outline).
-fn lifted(ui: &Ui, cx: &UiCtx, card: Rect, t: f32) {
-    const RINGS: usize = 7;
-    let up = 1.0 - (1.0 - (t / 0.14).min(1.0)).powi(2);
-    if up < 1.0 {
-        ui.ctx().request_repaint();
-    }
-    for k in 1..=RINGS {
-        let e = cx.m.u(0.09) * up * k as f32;
-        let low = card.expand(e).translate(vec2(0.0, 1.1 * e));
-        let round = cx.m.u(CARD_CORNER) + e;
-        ui.painter()
-            .rect_filled(low, round, Color32::from_black_alpha(34));
-    }
-}
-
 /// Where a held card whose on-screen top is `top` goes with the finger at height `finger_y` (`u` per U and `gap`, the
 /// 5 px between cards, in the same unit). Held, every card is 1.5 U tall. Nowhere while the finger is in its band
 /// [top − gap, top + 1.5 U + gap], at any x; else a slot up (the card menu's `Move up`) while the finger is at most
@@ -1325,7 +1308,7 @@ fn rings_on_card(
                 color: match r.color {
                     SNAKE_RING => crate::theme::Accent::Lfo.color(colors),
                     color if color >= MOD_RINGS => {
-                        let kind = crate::song::mods::ModKind::ALL[(color - MOD_RINGS) % 8];
+                        let kind = crate::song::mods::ModKind::ALL[(color - MOD_RINGS) % 9];
                         crate::ui::mod_bar::color(cx, kind)
                     }
                     color => crate::panels::mseg_color(color, colors),
@@ -2591,7 +2574,6 @@ impl RackPanel {
                     .map(|m| match m.type_id {
                         _ if m.minimized => None,
                         honeydew_audio::sting::STING => Some(crate::panels::fx_sting_lower_top()),
-                        SAMPLER => Some(crate::panels::fx_sampler_lower_top()),
                         _ => None,
                     })
                     .collect();
@@ -2647,14 +2629,6 @@ impl RackPanel {
             // The held card goes on taking its press wherever it is.
             if held != Some(id) && !ui.clip_rect().intersects(card) {
                 continue;
-            }
-            if held == Some(id) {
-                lifted(
-                    ui,
-                    cx,
-                    card,
-                    crate::ui::anim::elapsed(ui.ctx(), ui.id().with("lifted")),
-                );
             }
             let edits = self.card(
                 ui,
@@ -4032,6 +4006,19 @@ impl RackPanel {
         if module.type_id == SAMPLER {
             edits.sample |= state.flags.remove(crate::panels::SAMPLER_LOAD).is_some();
             edits.audition = slicer::take_audition(state);
+            if let Some(way) = state.flags.remove(crate::panels::SAMPLER_STEP)
+                && let Some(from) = crate::audio_engine::slicer::loop_path(module)
+            {
+                let place = crate::ui::file_drag::Place::Slicer {
+                    channel: self.channel,
+                    instance_id: module.instance_id,
+                };
+                let by = if way == 0 { -1 } else { 1 };
+                crate::ui::file_drag::step(
+                    ui.ctx(),
+                    crate::ui::file_drag::Step { from, by, place },
+                );
+            }
             let u = cx.m.u(1.0);
             let window = crate::panels::sampler_window(module, state, content, u);
             crate::ui::file_drag::slicer_card(

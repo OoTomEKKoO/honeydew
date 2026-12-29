@@ -374,7 +374,7 @@ fn outer_edge(rect: Rect, r: f32) -> Vec<Pos2> {
 }
 
 /// The metal between the sharp corner of a window at `at` and its round one, whose centre lies `to` from it.
-fn corner_piece(at: Pos2, to: eframe::egui::Vec2, color: Color32) -> Shape {
+pub(crate) fn corner_piece(at: Pos2, to: eframe::egui::Vec2, color: Color32) -> Shape {
     const ARC: usize = 8;
     let centre = at + to;
     let mut mesh = Mesh::default();

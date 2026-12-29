@@ -526,7 +526,7 @@ fn write_channel(writer: &mut ChunkWriter, channel: &Channel, row: usize) -> Res
     // Honeydew's own MOD bar, only when it has a source: `u32` a version, then each source (`flm::read`).
     if !channel.file.mods.is_empty() {
         writer.chunk(*b"HDMo", |writer| {
-            writer.u32(2)?;
+            writer.u32(3)?;
             for s in &channel.file.mods {
                 writer.i32(s.id)?;
                 writer.u32(s.kind as u32)?;

@@ -31,6 +31,11 @@ use crate::wavetable_osc::{MAX_VOICES, envelope_seconds};
 /// The delay swing in seconds at an Amount × multiplier of 1 and a modulator at full scale: 1.6 cycles of a 1 kHz tone,
 /// as the Wavetable's FM gives 1.6 cycles at any pitch.
 const SWING_SECONDS: f32 = 0.0016;
+/// The key the swing is right for, and the most it grows towards the low ones, for the MOD bar's tone. A swing that is a
+/// time gives a bass next to no FM and a high note far too much; this takes most of that back (owner, 29.12.). An FM
+/// Mod in a rack keeps the swing its songs were made with.
+const SWING_KEY: f32 = 72.0;
+const MAX_WIDE: f32 = 3.0;
 /// The most Amount × multiplier there is (Amount 1, multiplier 8).
 const MAX_INDEX: f32 = 8.0;
 /// The shortest centre delay, in samples at the base rate: room for the interpolator.
@@ -143,7 +148,8 @@ impl FmCarrier {
     ) -> Self {
         let room = max_block.max(1);
         // The largest centre delay at the highest rate, and the interpolator's margin.
-        let swing = (SWING_SECONDS * MAX_INDEX * sample_rate) as usize + 16;
+        let wide = if link.tone() { MAX_WIDE } else { 1.0 };
+        let swing = (wide * SWING_SECONDS * MAX_INDEX * sample_rate) as usize + 16;
         let len = swing * 4 + 16;
         Self {
             inner,
@@ -242,7 +248,13 @@ impl FmCarrier {
         let target = settings.amount * settings.multiplier * velocity_scale * key_scale;
         let amount_glide = 1.0 - (-1.0 / (AMOUNT_GLIDE_SECONDS * rate)).exp();
         let centre_glide = 1.0 - (-1.0 / (CENTRE_GLIDE_SECONDS * rate)).exp();
-        let swing = SWING_SECONDS * rate;
+        let wide = match self.link.tone() {
+            true => ((SWING_KEY - f32::from(self.key)) / 12.0 * 0.7)
+                .exp2()
+                .clamp(0.25, MAX_WIDE),
+            false => 1.0,
+        };
+        let swing = wide * SWING_SECONDS * rate;
         let gate = self.held != 0;
         for i in 0..n {
             self.env = if !gate {

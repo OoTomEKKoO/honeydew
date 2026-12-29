@@ -78,6 +78,8 @@ pub(crate) struct FmSettings {
 pub struct FmLink {
     settings: [AtomicU32; PARAMS],
     pub(crate) modulator: Mutex<Modulator>,
+    /// The modulator is the MOD bar's own tone.
+    tone: bool,
     /// The modulator's block as the engine rendered it at the Mod's turn, when effects sit between the modulator and
     /// the Mod ([`Self::render_pre`]).
     pub(crate) pre: Mutex<PreRender>,
@@ -222,6 +224,7 @@ impl FmLink {
         let room = max_block.max(1);
         Arc::new(Self {
             settings: DEFAULTS.map(|v| AtomicU32::new(v.to_bits())),
+            tone: matches!(modulator, Modulator::Tone(_)),
             modulator: Mutex::new(modulator),
             pre: Mutex::new(PreRender {
                 left: vec![0.0; room],
@@ -231,6 +234,11 @@ impl FmLink {
                 ready: false,
             }),
         })
+    }
+
+    /// Whether the modulator is the MOD bar's own tone.
+    pub(crate) fn tone(&self) -> bool {
+        self.tone
     }
 
     /// Audio thread, at the Mod's turn in the rack when effects sit between the modulator and the Mod: renders the

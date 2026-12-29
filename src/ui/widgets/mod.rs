@@ -64,6 +64,7 @@ mod field;
 mod knob;
 mod list;
 mod menu_button;
+pub(crate) mod pick;
 mod plain;
 mod slider;
 mod spinner;

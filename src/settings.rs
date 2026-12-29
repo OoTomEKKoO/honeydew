@@ -389,8 +389,9 @@ pub struct Settings {
     #[serde(rename = "graphTabShift")]
     pub graph_tab_shift: f32,
     /// `Keyboard in pickers` (our own key, after #98): an instrument's preset and sample pickers have the keys
-    /// at their bottom ([`crate::ui::picker_preview::KeyStrip`]). On by default; off, the list takes their room.
-    #[serde(rename = "pickerKeys")]
+    /// at their bottom ([`crate::ui::picker_preview::KeyStrip`]). Off by default (owner, 29.12.: only the list; the key has
+    /// another name than when it was on, so that it is off for everyone once).
+    #[serde(rename = "keysInPickers")]
     pub picker_keys: bool,
     /// The channel rack's edge tab's place (our own key, 0.5.3): where a drag left it, as a share of the
     /// space the content area leaves it down the screen's right edge, 0 at the top, 1 at the bottom, kept over restarts
@@ -529,7 +530,7 @@ impl Default for Settings {
             editor_ribbon_shift: 0.0,
             rack_tab_shift: 0.0,
             graph_tab_shift: 0.0,
-            picker_keys: true,
+            picker_keys: false,
             rack_tab_place: 0.5,
             clip_editor_below: false,
             deck_layout: false,
@@ -1059,7 +1060,7 @@ mod tests {
         assert!(
             d.ghost_notes && d.range_labels && d.hardware_meters && d.count_in && d.rec_metronome
         );
-        assert!(d.picker_keys);
+        assert!(!d.picker_keys);
         // The latency toggle is ON: it compensates.
         assert!(d.latency_compensation);
         // The other toggles are off.
@@ -1330,6 +1331,7 @@ mod tests {
                 "interruptedWhenLoadingSong",
                 "keyWidthCells",
                 "keyboardKind",
+                "keysInPickers",
                 "lastAudioFileFormat",
                 "lastScreen",
                 "lastSong",
@@ -1351,7 +1353,6 @@ mod tests {
                 "pianoKeys",
                 "pianoRollPanSnap",
                 "pianoRollVelocitySnap",
-                "pickerKeys",
                 "pluginFolders",
                 "preferredKbdSizeCells",
                 "projectVersionSizeLimit",

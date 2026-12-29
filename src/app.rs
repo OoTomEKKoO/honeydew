@@ -305,6 +305,8 @@ pub struct HoneydewApp {
     gated: Vec<(f64, usize, u8)>,
     /// Audio files dropped on the app, decoding (`app/file_drop.rs`).
     importing: Option<file_drop::Importing>,
+    /// The rack lies behind the open view ([`Self::stack`]).
+    rack_waits: bool,
     #[cfg(all(not(target_arch = "wasm32"), not(mobile)))]
     control: Option<control::Bridge>,
     /// `Install sound library…` running (`app/sounds.rs`).
@@ -396,6 +398,7 @@ impl Default for HoneydewApp {
             fresh: Vec::new(),
             gated: Vec::new(),
             importing: None,
+            rack_waits: false,
             #[cfg(all(not(target_arch = "wasm32"), not(mobile)))]
             control: None,
             #[cfg(all(not(target_arch = "wasm32"), not(mobile)))]
@@ -728,7 +731,33 @@ impl HoneydewApp {
             nav,
             Nav::Show(_) | Nav::EditClip(_) | Nav::Toggle(_)
         ));
-        self.nav.apply(nav, &self.song);
+        if !crate::ui::sheet::housed(&self.theme) {
+            return self.nav.apply(nav, &self.song);
+        }
+        self.stack(nav);
+    }
+
+    /// [`Self::navigate`] in the housing: the rack and the view below the song lie on each other in the order they were
+    /// opened (owner, 29.12.). A view that opens lies before the rack, which waits behind it and comes back as that
+    /// view closes; the key of a view the rack covers brings it to the front.
+    fn stack(&mut self, nav: Nav) {
+        let racked = |nav: &Navigation| nav.overlays.iter().any(|o| matches!(o, Overlay::Rack(_)));
+        let (was, before) = (racked(&self.nav), self.nav.view);
+        let alone = matches!(nav, Nav::Show(View::Playlist));
+        let shut = matches!(nav, Nav::Toggle(_) | Nav::Close);
+        match nav {
+            Nav::Show(view) if was && view == before && !alone => self.nav.overlays.clear(),
+            nav => self.nav.apply(nav, &self.song),
+        }
+        let open = self.nav.view != View::Playlist;
+        if racked(&self.nav) || alone {
+            self.rack_waits = false;
+        } else if open {
+            // Only a view that has just come lies over it: a rack closed on its own stays closed.
+            self.rack_waits |= was && !shut;
+        } else if std::mem::take(&mut self.rack_waits) && before != View::Playlist {
+            (self.nav).apply(Nav::Open(Overlay::Rack(self.selected_channel)), &self.song);
+        }
     }
 
     /// The one funnel for song edits, from the screens ([`AppCtx::song_edited`]) and the app alike. `tick` is
@@ -819,6 +848,7 @@ impl HoneydewApp {
                 // Loading a song turns Preview off.
                 self.preview = None;
                 self.nav = Navigation::default();
+                self.rack_waits = false;
                 // Every note sounding stops in the old engine, which a failed build keeps: the pads' before the
                 // slots that keep them go, and the keyboard's.
                 self.stop_notes();
@@ -2656,6 +2686,10 @@ impl HoneydewApp {
                     (true, true) if self.settings.rack_half_open => regions.rack_half(&metrics),
                     (true, _) => 1.0,
                 };
+                let place = match styled && portrait && self.slots.rack.mods.open_plate() {
+                    true => place.max((metrics.u(crate::ui::split::TWO_U) / area_h).min(1.0)),
+                    false => place,
+                };
                 let open = self.slots.rack.slide(place, width, ui.ctx());
                 if open != place {
                     ui.ctx().request_repaint();
@@ -2949,6 +2983,7 @@ impl HoneydewApp {
                         // At once, so that no frame shows the editor's chrome (Undo, Preview) without it.
                         Some(None) => {
                             self.nav.view = View::Playlist;
+                            self.rack_waits = false;
                             navs.push(Nav::Collapse);
                         }
                         Some(Some(view)) => {

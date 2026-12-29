@@ -73,7 +73,20 @@ impl HoneydewApp {
             theme: &self.theme,
             m,
         };
-        if let Some(dropped) = file_drag::end_frame(ctx, &cx)
+        // The file beside the one a card plays comes the way a dropped one does.
+        let stepped = file_drag::take_step(ctx).and_then(|step| {
+            // Our own sounds are no files.
+            let from = match crate::project_files::built_in(&step.from) {
+                Some(own) => {
+                    let own = own.split_once('/').map_or("", |(_, own)| own);
+                    PathBuf::from(crate::content::ROOT).join(own)
+                }
+                None => self.files.resolve(&step.from)?,
+            };
+            let to = crate::ui::views::sample_picker::neighbour_file(&from, step.by)?;
+            Some(Dropped::Library(to, step.place))
+        });
+        if let Some(dropped) = file_drag::end_frame(ctx, &cx).or(stepped)
             && self.importing.is_none()
         {
             let edit = matches!(dropped, Dropped::Library(..));

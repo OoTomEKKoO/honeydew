@@ -6628,136 +6628,144 @@ fn a_tone() -> std::sync::Arc<honeydew_audio::sample::SampleData> {
     })
 }
 
-/// The Sampler `module` as `name`, with its small picture `picture` chosen, the param `held` in the hand and `grains`
-/// of them sounding.
+/// The Sampler `module` as `name` on `page` and its half `half`, with `grains` of them sounding, or what SPECTRAL puts out.
 fn sampler_card(
     name: &str,
     module: &mut ModuleInstance,
-    picture: usize,
-    held: Option<usize>,
+    (page, half): (usize, usize),
     grains: usize,
 ) {
     use honeydew_audio::sampler as s;
-    let turns = s::item(module.params[s::MODE], s::MODES.len()) == s::CYCLES;
-    let sound = if turns { a_tone() } else { a_break() };
+    let mode = s::item(module.params[s::MODE], s::MODES.len());
+    let sound = if mode == s::CYCLES {
+        a_tone()
+    } else {
+        a_break()
+    };
     PREVIEW_SOUND.with(|p| *p.borrow_mut() = Some(sound));
     // One voice, and in the grains some of them.
-    let mut slab = vec![0.0; 1 + 2 * s::VOICES + 1 + 4 * s::LIVE_GRAINS];
+    let mut slab = vec![0.0; 2 + 2 * s::VOICES + 4 * s::LIVE_GRAINS + s::LIVE_BARS];
     slab[..3].copy_from_slice(&[1.0, 0.31, 0.9]);
     let at = 1 + 2 * s::VOICES;
     slab[at] = grains as f32;
     for k in 0..grains {
         let f = |by: f32| ((k as f32 + 1.0) * by).sin();
         slab[at + 1 + 4 * k..][..4].copy_from_slice(&[
-            0.31 + 0.1 * f(12.9),
-            0.012,
+            0.42 + 0.1 * f(12.9),
+            0.03,
             9.0 * f(7.3),
             0.5 + 0.4 * f(3.1),
         ]);
     }
+    if mode == s::SPECTRAL {
+        for (k, bar) in slab[at + 1 + 4 * s::LIVE_GRAINS..].iter_mut().enumerate() {
+            let hz = 40.0 * 450.0_f32.powf(k as f32 / s::LIVE_BARS as f32);
+            let near = ((hz / 110.0).fract() - 0.5).abs() * 2.0;
+            *bar = 0.5 * (110.0 / hz).min(1.0) * near.powi(2) + 0.004;
+        }
+    }
     PREVIEW_FEED.with(|p| *p.borrow_mut() = vec![slab; 3]);
-    PREVIEW_FLAGS.with(|p| *p.borrow_mut() = vec![("sampler picture", picture)]);
-    let height = panels::fx_sampler_height();
-    render_card(name, module, "Sampler", height, held, None);
+    PREVIEW_FLAGS.with(|p| {
+        *p.borrow_mut() = vec![(panels::SAMPLER_PAGE, page), ("sampler half", half)];
+    });
+    render_card(
+        name,
+        module,
+        "Sampler",
+        panels::fx_sampler_height(),
+        None,
+        None,
+    );
     PREVIEW_FLAGS.with(|p| p.borrow_mut().clear());
     PREVIEW_FEED.with(|p| p.borrow_mut().clear());
     PREVIEW_SOUND.with(|p| *p.borrow_mut() = None);
 }
 
-/// [`sampler_card`] with some of its params set.
-fn set_sampler_card(name: &str, sets: &[(usize, f32)], picture: usize, held: Option<usize>) {
+/// A loaded Sampler that plays in the way `mode`, with some of its params set.
+fn set_sampler(mode: usize, sets: &[(usize, f32)]) -> ModuleInstance {
+    use honeydew_audio::sampler as s;
     let mut module = loaded_sampler();
+    module.params[s::MODE] = s::place(mode, s::MODES.len());
     for &(param, v) in sets {
         module.params[param] = v;
     }
-    sampler_card(name, &mut module, picture, held, 0);
+    module
 }
 
-/// A sound that is worked on: a loop, a filter with an envelope, a shaper.
-fn worked_on() -> Vec<(usize, f32)> {
+/// A sound that is worked on: a loop, a filter with an envelope, a level that falls.
+const WORKED_ON: [(usize, f32); 10] = {
     use honeydew_audio::sampler as s;
-    let looped = [(s::LOOP, 0.5), (s::LOOP_START, 0.5), (s::END, 0.875)];
-    let filter = [
+    [
+        (s::LOOP, 0.5),
+        (s::LOOP_START, 0.5),
+        (s::END, 0.875),
         (s::FILTER, 0.1),
         (s::CUTOFF, 0.55),
-        (s::RESO, 0.5),
-        (s::F_ENV, 0.62),
-    ];
-    let level = [
-        (s::ATTACK, 0.3),
-        (s::DECAY, 0.6),
+        (s::ATTACK, 0.35),
+        (s::DECAY, 0.5),
         (s::SUSTAIN, 0.5),
-        (s::RELEASE, 0.6),
-    ];
-    let shaper = [(s::SHAPER, 1.0), (s::S_DRIVE, 0.4), (s::S_BIAS, 0.6)];
-    let mut all = vec![(s::DRIVE, 0.4)];
-    all.extend(looped.iter().chain(&filter).chain(&level).chain(&shaper));
-    all
-}
+        (s::RELEASE, 0.5),
+        (s::DRIVE, 0.4),
+    ]
+};
 
 #[test]
-fn the_sampler_is_written_empty_and_with_a_sound() {
-    use honeydew_audio::sampler as s;
+fn the_sampler_is_written_empty() {
+    let mut empty = ModuleInstance::new(honeydew_audio::sampler::SAMPLER, 5);
     let height = panels::fx_sampler_height();
-    let mut empty = ModuleInstance::new(s::SAMPLER, 5);
     render_card("sampler_empty", &mut empty, "Sampler", height, None, None);
-    set_sampler_card("sampler_repitch", &worked_on(), 2, None);
 }
 
 #[test]
-fn the_sampler_is_written_with_its_filter_turned() {
-    let held = Some(honeydew_audio::sampler::CUTOFF);
-    set_sampler_card("sampler_cutoff", &worked_on(), 2, held);
-}
-
-#[test]
-fn the_sampler_is_written_with_its_envelope_turned() {
-    let held = Some(honeydew_audio::sampler::DECAY);
-    set_sampler_card("sampler_decay", &worked_on(), 3, held);
-}
-
-#[test]
-fn the_sampler_is_written_with_its_shaper_turned() {
-    let held = Some(honeydew_audio::sampler::S_DRIVE);
-    set_sampler_card("sampler_shaper", &worked_on(), 1, held);
-}
-
-#[test]
-fn the_sampler_is_written_with_its_speed_turned() {
+fn the_sampler_is_written_as_a_sample() {
     use honeydew_audio::sampler as s;
-    set_sampler_card("sampler_speed", &[(s::SPEED, 0.62)], 0, Some(s::SPEED));
+    let mut module = set_sampler(s::REPITCH, &WORKED_ON);
+    sampler_card("sampler_sample", &mut module, (0, 0), 0);
+    sampler_card("sampler_sample_form", &mut module, (1, 0), 0);
+    sampler_card("sampler_pitch", &mut module, (2, 0), 0);
 }
 
 #[test]
-fn the_sampler_is_written_with_its_pitch_envelope_turned() {
+fn the_sampler_is_written_with_its_filter_and_its_envelope() {
     use honeydew_audio::sampler as s;
-    let held = Some(s::PITCH_ENV);
-    set_sampler_card("sampler_pitch", &[(s::PITCH_ENV, 0.8)], 0, held);
-}
-
-/// The grains, sounding and with their length in the hand.
-#[test]
-fn the_sampler_is_written_with_its_grains_turned() {
-    use honeydew_audio::sampler as s;
-    let mode = (s::MODE, s::place(s::GRAINS, s::MODES.len()));
-    let sets = [mode, (s::G_PITCH, 0.6), (s::DENSITY, 0.5)];
-    set_sampler_card("sampler_size", &sets, 0, Some(s::G_SIZE));
+    let mut module = set_sampler(s::REPITCH, &WORKED_ON);
+    sampler_card("sampler_filter", &mut module, (3, 0), 0);
+    sampler_card("sampler_shaper", &mut module, (3, 2), 0);
+    sampler_card("sampler_amp", &mut module, (4, 0), 0);
+    sampler_card("sampler_touch", &mut module, (4, 1), 0);
 }
 
 #[test]
 fn the_sampler_is_written_in_grains() {
     use honeydew_audio::sampler as s;
-    let mut module = loaded_sampler();
-    module.params[s::MODE] = s::place(s::GRAINS, s::MODES.len());
-    sampler_card("sampler_grains", &mut module, 0, None, 18);
+    let mut module = set_sampler(s::GRAINS, &[(s::G_POSITION, 0.42), (s::G_SPREAD, 0.24)]);
+    sampler_card("sampler_grains", &mut module, (0, 0), 14);
+    sampler_card("sampler_grains_form", &mut module, (1, 0), 0);
+}
+
+#[test]
+fn the_sampler_is_written_in_cycles() {
+    use honeydew_audio::sampler as s;
+    let mut module = set_sampler(s::CYCLES, &[(s::C_POSITION, 0.2)]);
+    sampler_card("sampler_cycles", &mut module, (0, 0), 0);
+    module.params[s::C_WARP] = 0.6;
+    module.params[s::C_WARP2] = 0.3;
+    sampler_card("sampler_cycles_form", &mut module, (1, 0), 0);
+}
+
+#[test]
+fn the_sampler_is_written_in_spectral() {
+    use honeydew_audio::sampler as s;
+    let mut module = set_sampler(s::SPECTRAL, &[]);
+    sampler_card("sampler_spectral", &mut module, (0, 0), 0);
+    sampler_card("sampler_spectral_form", &mut module, (1, 0), 0);
 }
 
 /// Cut in eight, some with effects.
 #[test]
 fn the_sampler_is_written_in_slices() {
     use honeydew_audio::sampler as s;
-    let mut module = loaded_sampler();
-    module.params[s::SLICE] = 1.0;
+    let mut module = set_sampler(s::REPITCH, &[(s::SLICE, 1.0)]);
     let mut data = crate::audio_engine::slicer_data::SliceData::default();
     data.set_grid(a_break().frames(), 8);
     let set = data.settings_mut(2).unwrap();
@@ -6765,161 +6773,11 @@ fn the_sampler_is_written_in_slices() {
     data.settings_mut(1).unwrap().reverse = true;
     data.settings_mut(5).unwrap().pitch = -12.0;
     data.fx_mut(3).unwrap().roll = 3;
-    data.fx_mut(7).unwrap().chance = 0.5;
+    data.fx_mut(7).unwrap().chance = 0.0;
     let blob = data.write_into(module.file.custom_data.as_deref().unwrap());
     module.file.custom_data = Some(blob);
-    PREVIEW_STATE.with(|p| *p.borrow_mut() = (1, vec![(panels::inst::slicer::SEL, 2.0)]));
-    sampler_card("sampler_slices", &mut module, 0, None, 0);
+    PREVIEW_STATE.with(|p| *p.borrow_mut() = (0, vec![(panels::inst::slicer::SEL, 2.0)]));
+    sampler_card("sampler_slices", &mut module, (5, 0), 0);
+    sampler_card("sampler_slices_more", &mut module, (5, 1), 0);
     PREVIEW_STATE.with(|p| *p.borrow_mut() = (0, Vec::new()));
-}
-
-/// The turns of CYCLES over the sound, and what its knobs make of them.
-#[test]
-fn the_sampler_is_written_in_cycles() {
-    use honeydew_audio::sampler as s;
-    let mode = (s::MODE, s::place(s::CYCLES, s::MODES.len()));
-    let sets = [mode, (s::C_POSITION, 0.2)];
-    set_sampler_card("sampler_cycles", &sets, 0, None);
-}
-
-#[test]
-fn the_sampler_is_written_with_its_warp_turned() {
-    use honeydew_audio::sampler as s;
-    let mode = (s::MODE, s::place(s::CYCLES, s::MODES.len()));
-    let sets = [mode, (s::C_WARP, 0.6), (s::C_POSITION, 0.2)];
-    set_sampler_card("sampler_warp", &sets, 0, Some(s::C_WARP));
-}
-
-#[test]
-fn the_sampler_is_written_in_partials() {
-    use honeydew_audio::sampler as s;
-    let mode = (s::MODE, s::place(s::SPECTRAL, s::MODES.len()));
-    set_sampler_card("sampler_spectral", &[mode], 0, None);
-}
-
-#[test]
-fn the_sampler_is_written_with_its_bend_turned() {
-    use honeydew_audio::sampler as s;
-    let mode = (s::MODE, s::place(s::SPECTRAL, s::MODES.len()));
-    let sets = [mode, (s::X_BEND, 0.7), (s::X_NOTE, 0.4)];
-    set_sampler_card("sampler_bend", &sets, 0, Some(s::X_BEND));
-}
-
-/// Four sounds over the keys, one of them struck hard only.
-#[test]
-fn the_sampler_is_written_in_zones() {
-    use crate::audio_engine::zones::{store, zones};
-    let mut module = loaded_sampler();
-    let mut set = zones(&module);
-    for (k, name) in ["Upright Mid", "Upright High", "Upright Hard"]
-        .into_iter()
-        .enumerate()
-    {
-        let path = crate::flm::chunk::ContentPath::Plain(format!("/{name}.wav"));
-        set.put(k + 1, path);
-    }
-    let places = [
-        ([0, 47], [0, 127]),
-        ([48, 71], [0, 95]),
-        ([72, 127], [0, 127]),
-        ([48, 71], [96, 127]),
-    ];
-    for (k, (keys, hits)) in places.into_iter().enumerate() {
-        let z = set.get_mut(k).unwrap();
-        (z.keys, z.hits, z.root) = (keys, hits, 60);
-    }
-    set.get_mut(2).unwrap().fade = 5;
-    store(&mut module, &set);
-    PREVIEW_STATE.with(|p| *p.borrow_mut() = (2, vec![(500, 1.0)]));
-    sampler_card("sampler_zones", &mut module, 0, None, 0);
-    PREVIEW_STATE.with(|p| *p.borrow_mut() = (0, Vec::new()));
-}
-
-/// The next Sampler, on one block (owner, 29.12.): drafts to agree on.
-fn next_sampler(name: &str, page: crate::ui::sampler_next::Page, look: u8) {
-    let m = Metrics::from_pixels_per_point(1.0, UI_SCALE_PERCENT);
-    let u = m.u_px();
-    let high = panels::BLOCK;
-    let card = Rect::from_min_size(pos2(MARGIN, MARGIN), vec2(CARD_WIDTH_U * u, high * u));
-    let content = crate::ui::rack::content_rect(card, high, u);
-    let size = card.size() + egui::Vec2::splat(2.0 * MARGIN);
-    let (w, h) = (size.x as usize, size.y as usize);
-    let mut rig = Offscreen::with_app_font();
-    rig.ctx.set_pixels_per_point(1.0);
-    rig.scale_percent = UI_SCALE_PERCENT;
-    rig.theme_id = THEME_ID;
-    rig.screen = Rect::from_min_size(pos2(0.0, 0.0), size);
-    let mut canvas = Canvas::new(w, h);
-    for _ in 0..3 {
-        let out = rig.full_frame(Vec::new(), &mut |ui, cx| {
-            let painter = ui.painter().clone();
-            painter.rect_filled(card, CARD_RADIUS, CARD);
-            let header = Rect::from_min_size(card.min, vec2(card.width(), 1.5 * u));
-            painter.rect_filled(header, CARD_RADIUS, HEADER);
-            let font = egui::FontId::proportional(u * 0.6);
-            let mid = egui::Align2::CENTER_CENTER;
-            painter.text(header.center(), mid, "Sampler", font, Color32::BLACK);
-            crate::ui::sampler_next::card(ui, cx, content, page, look);
-        });
-        canvas.textures(&out);
-        let px = Canvas::new(w, h).px;
-        canvas = Canvas { px, ..canvas };
-        canvas.paint(&rig.ctx, out);
-    }
-    let _ = canvas.save(name);
-}
-
-#[test]
-fn the_next_sampler_is_written_as_pictures() {
-    use crate::ui::sampler_next::Page;
-    for (name, page, look) in [
-        ("next_sample", Page::Sample, 0),
-        ("next_sample_form", Page::SampleForm, 0),
-        ("next_cycles", Page::Cycles, 0),
-        ("next_cycles_form", Page::CyclesForm, 1),
-        ("next_spectral", Page::Spectral, 0),
-        ("next_spectral_form", Page::SpectralForm, 0),
-        ("next_grains", Page::Grains, 0),
-        ("next_grains_form", Page::GrainsForm, 1),
-        ("next_slice", Page::Slice, 0),
-        ("next_amp", Page::Amp, 0),
-    ] {
-        next_sampler(name, page, look);
-    }
-}
-
-/// Six ways to show a wavetable in bars, under one another (owner, 29.12.).
-#[test]
-fn the_wavetable_in_bars_is_written_as_a_picture() {
-    use crate::ui::sampler_next::{LOOKS, bars_look};
-    let m = Metrics::from_pixels_per_point(1.0, UI_SCALE_PERCENT);
-    let u = m.u_px();
-    let (high, gap) = (5.6 * u, 0.3 * u);
-    let size = vec2(
-        CARD_WIDTH_U * u + 2.0 * MARGIN,
-        LOOKS.len() as f32 * (high + gap) + 2.0 * MARGIN,
-    );
-    let (w, h) = (size.x as usize, size.y as usize);
-    let mut rig = Offscreen::with_app_font();
-    rig.ctx.set_pixels_per_point(1.0);
-    rig.scale_percent = UI_SCALE_PERCENT;
-    rig.theme_id = THEME_ID;
-    rig.screen = Rect::from_min_size(pos2(0.0, 0.0), size);
-    let mut canvas = Canvas::new(w, h);
-    for _ in 0..3 {
-        let out = rig.full_frame(Vec::new(), &mut |ui, cx| {
-            let painter = ui.painter().clone();
-            painter.rect_filled(ui.ctx().content_rect(), 0.0, CARD);
-            for k in 0..LOOKS.len() {
-                let top = MARGIN + k as f32 * (high + gap);
-                let r = Rect::from_min_size(pos2(MARGIN, top), vec2(CARD_WIDTH_U * u, high));
-                bars_look(&painter, cx, r, k);
-            }
-        });
-        canvas.textures(&out);
-        let px = Canvas::new(w, h).px;
-        canvas = Canvas { px, ..canvas };
-        canvas.paint(&rig.ctx, out);
-    }
-    let _ = canvas.save("wavetable_balken");
 }

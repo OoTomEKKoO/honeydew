@@ -92,6 +92,9 @@ pub const DEPTH: usize = 6;
 pub const BEND: usize = 7;
 /// How often RANDOM throws anew.
 pub const CHANCE: usize = 8;
+/// The ENVELOPE's bends: BEND is its rise's, these are its fall's and its release's.
+pub const BEND_FALL: usize = 9;
+pub const BEND_OUT: usize = 10;
 pub const PARAMS: usize = 12;
 
 // FM's, on the same places.
@@ -149,11 +152,14 @@ pub const SNAPS: [(&str, usize); 5] = [
     ("1/32", 32),
 ];
 pub const WAYS: [&str; 3] = ["BOTH WAYS", "UP", "DOWN"];
-pub const START: [&str; 2] = ["SONG", "ON NOTE"];
+/// [`STARTS`]: with the song, on each note, or on and on by itself, at a rate in Hz (owner, 29.12.).
+pub const START: [&str; 3] = ["SONG", "ON NOTE", "FREERUN"];
+pub const FREERUN: u8 = 2;
 pub const TOUCHES: [&str; 3] = ["KNOB", "HARD", "HIGH"];
 
 /// A cycle's lengths, in beats.
-pub const RATES: [(&str, f64); 13] = [
+pub const RATES: [(&str, f64); 14] = [
+    ("16 BARS", 64.0),
     ("8 BARS", 32.0),
     ("4 BARS", 16.0),
     ("2 BARS", 8.0),
@@ -226,7 +232,7 @@ impl ModSource {
         let mut params = [0.0; PARAMS];
         params[DEPTH] = 1.0;
         params[SKEW] = 0.5;
-        params[RATE] = knob_at(6, RATES.len());
+        params[RATE] = knob_at(7, RATES.len());
         params[BEND] = 0.5;
         params[CHANCE] = 1.0;
         let mut picks = [0; 8];
@@ -235,18 +241,19 @@ impl ModSource {
         match kind {
             ModKind::Lfo => {}
             ModKind::Curve => {
-                params[RATE] = knob_at(3, RATES.len());
+                params[RATE] = knob_at(4, RATES.len());
                 // Up and down again.
                 nodes = vec![[0.0, 0.0, 0.5], [0.5, 1.0, 0.5], [1.0, 0.0, 0.5]];
             }
             ModKind::Steps => {
-                params[RATE] = knob_at(10, RATES.len());
+                params[RATE] = knob_at(11, RATES.len());
                 steps = vec![1.0, 0.2, 0.6, 0.0, 0.8, 0.4, 1.0, 0.2];
             }
             ModKind::Motion => params[RATE] = 0.5,
             ModKind::Envelope => {
                 (params[RATE], params[SKEW]) = (0.0, 0.3);
                 (params[SUSTAIN], params[RELEASE]) = (0.4, 0.2);
+                (params[BEND_FALL], params[BEND_OUT]) = (0.5, 0.5);
                 picks[SWINGS] = 1;
             }
             ModKind::Follow => {
@@ -254,7 +261,7 @@ impl ModSource {
                 params[BEND] = 0.0;
                 picks[SWINGS] = 1;
             }
-            ModKind::Random => params[RATE] = knob_at(8, RATES.len()),
+            ModKind::Random => params[RATE] = knob_at(9, RATES.len()),
             ModKind::Touch => {
                 params[RATE] = 0.0;
                 params[SMOOTH] = 0.1;
@@ -305,17 +312,15 @@ impl ModSource {
             }
             ModKind::Random => self.throw(f64::from(phase) * 8.0),
             ModKind::Envelope => {
-                let ((a, held), d) = (self.stages(), 0.05 + 0.4 * self.params[SKEW]);
-                let (s, r) = (self.params[SUSTAIN], 0.02 + 0.25 * self.params[RELEASE]);
-                let top = |x: f32| match x {
-                    x if x < a => x / a,
-                    x => s + (1.0 - s) * (-(x - a) * 4.0 / d).exp(),
-                };
-                let v = match phase < held {
-                    true => top(phase),
-                    false => top(held) * (-(phase - held) * 4.0 / r).exp(),
-                };
-                bent(v, self.params[BEND])
+                let [a, d, held] = self.stages();
+                let part = |from: f32, to: f32| (phase - from) / (to - from).max(1e-6);
+                let sustain = self.params[SUSTAIN];
+                match phase {
+                    x if x < a => self.stage(0, part(0.0, a)),
+                    x if x < d => 1.0 + (sustain - 1.0) * self.stage(1, part(a, d)),
+                    x if x < held => sustain,
+                    _ => sustain * (1.0 - self.stage(2, part(held, 1.0))),
+                }
             }
             ModKind::Follow => {
                 let beat = (phase * 4.0).fract();
@@ -330,9 +335,38 @@ impl ModSource {
         }
     }
 
-    /// Where the envelope's picture stops rising, and where the key goes up in it.
-    pub fn stages(&self) -> (f32, f32) {
-        (0.02 + 0.2 * self.params[RATE], 0.72)
+    /// How long the ENVELOPE rises, falls and goes out, in seconds.
+    pub fn times(&self) -> [f32; 3] {
+        [
+            time(self.params[RATE], 0.001, 3.0),
+            time(self.params[SKEW], 0.005, 5.0),
+            time(self.params[RELEASE], 0.005, 5.0),
+        ]
+    }
+
+    /// Where the envelope's picture stops rising, where it has fallen, and where the key goes up in it. The picture is to
+    /// scale: every stage is as wide as it is long, with a fifth of that between them for the key held.
+    pub fn stages(&self) -> [f32; 3] {
+        let [a, d, r] = self.times();
+        let all = 1.2 * (a + d + r);
+        [a / all, (a + d) / all, 1.0 - r / all]
+    }
+
+    /// How much of its way the ENVELOPE's stage `k` (rise, fall, release) has gone `t` (0 … 1) of its time in, bent by that
+    /// stage's SKEW. The engine and the picture both read it here.
+    pub fn stage(&self, k: usize, t: f32) -> f32 {
+        let bend = self.params[[BEND, BEND_FALL, BEND_OUT][k]] - 0.5;
+        // Straight up and quick at first down, where the knob is in the middle.
+        let k = if k == 0 {
+            12.0 * bend
+        } else {
+            4.0 - 16.0 * bend
+        };
+        let t = t.clamp(0.0, 1.0);
+        match k.abs() < 1e-2 {
+            true => t,
+            false => (1.0 - (-k * t).exp()) / (1.0 - (-k).exp()),
+        }
     }
 
     /// How many cycles its picture shows.
@@ -406,6 +440,31 @@ impl ModSource {
         swing(self.kind, self.picks[SWINGS], v)
     }
 
+    /// It runs on by itself.
+    pub fn freerun(&self) -> bool {
+        self.picks[STARTS] == FREERUN && self.can_freerun()
+    }
+
+    pub fn can_freerun(&self) -> bool {
+        matches!(
+            self.kind,
+            ModKind::Lfo | ModKind::Curve | ModKind::Steps | ModKind::Random
+        )
+    }
+
+    /// How many seconds a cycle takes at `bpm`.
+    pub fn cycle_secs(&self, bpm: f64) -> f64 {
+        if !self.freerun() {
+            return self.cycle() * 60.0 / bpm.max(1.0);
+        }
+        let parts = match self.kind {
+            ModKind::Steps => self.steps.len().max(1) as f64,
+            ModKind::Random => 8.0,
+            _ => 1.0,
+        };
+        parts / f64::from(hertz(self.params[RATE]))
+    }
+
     /// How many beats a cycle takes.
     pub fn cycle(&self) -> f64 {
         let rate = chosen(&RATES, self.params[RATE]).1;
@@ -423,6 +482,16 @@ impl ModSource {
 /// How long the smoothing takes for 63 % of its way at `v` of the knob, in seconds: a little always, so that no edge clicks.
 pub fn tau(v: f32) -> f32 {
     0.002 + 0.6 * v * v
+}
+
+/// A knob's time in seconds: `low` … `high`, evenly by ear.
+pub fn time(v: f32, low: f32, high: f32) -> f32 {
+    low * (high / low).powf(v.clamp(0.0, 1.0))
+}
+
+/// The rate of a source that runs on by itself, in Hz: a round takes 50 seconds … 1/30.
+pub fn hertz(v: f32) -> f32 {
+    time(v, 0.02, 30.0)
 }
 
 /// `v` bent by a knob at `by`: ½ leaves it, less keeps it down, more lifts it.

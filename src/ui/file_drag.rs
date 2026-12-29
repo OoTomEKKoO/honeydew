@@ -135,6 +135,8 @@ struct State {
     p: f32,
     /// The files [`send`] hands over.
     sent: Vec<PathBuf>,
+    /// The neighbour a card asked for ([`step`]).
+    step: Option<Step>,
     /// The track header the drag is over: which, since when, and whether its dwell already fired.
     header: Option<HeaderDwell>,
 }
@@ -176,6 +178,31 @@ pub fn send(ctx: &Context, paths: Vec<PathBuf>) {
     s.sent.extend(paths);
     keep(ctx, s);
     ctx.request_repaint();
+}
+
+/// A card wants the sound file before (-1) or after (1) `from` in its folder, as if it had been dropped on `place`.
+#[derive(Clone)]
+pub struct Step {
+    pub from: crate::flm::chunk::ContentPath,
+    pub by: i32,
+    pub place: Place,
+}
+
+/// Asks for a [`Step`]; the app takes it with this frame's drops.
+pub fn step(ctx: &Context, step: Step) {
+    let mut s = state(ctx);
+    s.step = Some(step);
+    keep(ctx, s);
+    ctx.request_repaint();
+}
+
+pub fn take_step(ctx: &Context) -> Option<Step> {
+    let mut s = state(ctx);
+    let step = s.step.take();
+    if step.is_some() {
+        keep(ctx, s);
+    }
+    step
 }
 
 /// An in-app drag is under way: the browser's list does not scroll with it.

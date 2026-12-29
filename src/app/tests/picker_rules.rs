@@ -55,6 +55,7 @@ fn picker(channel: usize, target: PresetTarget) -> Overlay {
 /// [`Rig::with_synth`] with a MiniSynth preset `Bass` in the user's files, the MiniSynth's rack open.
 fn with_bass() -> Rig {
     let mut rig = Rig::with_synth();
+    rig.app.settings.picker_keys = true;
     let mut bass = ModuleInstance::new(0, 0);
     bass.params[1] = 0.25;
     let path = Path::new("My Presets/MiniSynth/Bass.flmpst");

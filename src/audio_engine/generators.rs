@@ -235,10 +235,8 @@ fn fm_chains(
             }),
         };
         let Some(inner) = carrier else { continue };
-        let carrier = Box::new(fm_tone::Toned {
-            inner,
-            link: link.clone(),
-        });
+        let carrier = fm_tone::Toned::new(inner, link.clone(), sample_rate, max_block);
+        let carrier = Box::new(carrier);
         used[at] = true;
         let id = crate::song::mods::instance(source.id);
         (id, modules[at].instance_id).hash(&mut hash);

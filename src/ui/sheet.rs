@@ -23,7 +23,7 @@ pub(crate) const DANGER: Color32 = Color32::from_rgb(0xd4, 0x62, 0x5a);
 /// Measures in U: the edge at the sides and the bottom, the head with its grip, the gap between keys, a heading, an
 /// action's key, a list's row, an answer's key, a line of a question, and the widest sheet.
 pub(crate) const EDGE: f32 = 0.45;
-const HEAD: f32 = 1.75;
+pub(crate) const HEAD: f32 = 1.75;
 const TITLE: f32 = 0.85;
 const KEY: f32 = 1.95;
 const ROW: f32 = 1.4;
@@ -40,7 +40,12 @@ const SEARCHED: usize = 25;
 /// Whether menus have the app's look: always in the app. The many tests of the menus' layout measure the classic grid,
 /// but for a theme that asks for the `roomyMenus` look.
 pub(crate) fn styled(cx: &UiCtx) -> bool {
-    !cfg!(test) || cx.theme.options.roomy_menus
+    housed(cx.theme)
+}
+
+/// [`styled`] by the theme alone.
+pub(crate) fn housed(theme: &crate::theme::Theme) -> bool {
+    !cfg!(test) || theme.options.roomy_menus
 }
 
 /// What a menu of the app is: every one is a sheet from below (owner, 25.12.: like the sound browser).

@@ -13,9 +13,10 @@ use honeydew_audio::fm_mod::MULTIPLIER_ITEMS;
 use honeydew_audio::{fm_tone, mseg, snake};
 
 use crate::song::mods::{
-    self, BEND, CHANCE, DEPTH, FADE, FROM, MAX_SOURCES, MAX_STEPS, MAX_TARGETS, ModKind, ModSource,
-    ModTarget, PER_BEAT, PLAYING, PLAYS, RATE, RATES, RELEASE, SHAPE, SHAPES, SKEW, SMOOTH, SNAP,
-    SNAPS, SPEEDS, START, STARTS, SUSTAIN, SWINGS, THROWS, TOUCHES, WAYS, chosen,
+    self, BEND, BEND_FALL, BEND_OUT, CHANCE, DEPTH, FADE, FROM, MAX_SOURCES, MAX_STEPS,
+    MAX_TARGETS, ModKind, ModSource, ModTarget, PER_BEAT, PLAYING, PLAYS, RATE, RATES, RELEASE,
+    SHAPE, SHAPES, SKEW, SMOOTH, SNAP, SNAPS, SPEEDS, START, STARTS, SUSTAIN, SWINGS, THROWS,
+    TOUCHES, WAYS, chosen,
 };
 use crate::song::{AutomationTarget, Channel, PPQ, Rack, Song};
 use crate::theme::{Accent, Tint, channel_color};
@@ -29,8 +30,19 @@ use crate::ui::{UiCtx, block, mod_window, sheet};
 pub(crate) const ROW: f32 = 2.3;
 /// The least width of a source on it, and how many share it before it is pulled along.
 const SLOT_W: f32 = 2.7;
+/// The rows of a source's plate, which is as high as a module.
+const KEYS_H: f32 = 1.5;
+const PAGE_H: f32 = 3.42;
+const FOOT_H: f32 = 1.5;
+/// How long a tap takes at most, in seconds.
+const TAP_S: f64 = 0.35;
+/// How far a tapped knob is moved.
+const TAPPED: f32 = 0.5;
 /// A target's row on a plate.
 const TARGET_H: f32 = 1.65;
+
+/// How long the sources take to close a gap, in seconds.
+const CLOSE_UP_S: f32 = 0.16;
 
 /// FM's oversampling ([`honeydew_audio::fm_mod::ALIAS_ITEMS`]), as the keys write it.
 const ALIAS: [&str; 3] = ["OFF", "2x", "4x"];
@@ -104,6 +116,8 @@ pub(crate) struct ModBar {
     armed: Option<Armed>,
     turning: Option<Turning>,
     taking: Option<Taking>,
+    /// A knob a finger went down on, with its channel's id and when.
+    pressed: Option<(i32, AutomationTarget, f64)>,
     plate: Option<Plate>,
     list: Option<(List, Pos2)>,
     /// A knob of a source or a depth moved, and the hand is still on it.
@@ -139,7 +153,8 @@ pub(crate) fn color(cx: &UiCtx, kind: ModKind) -> Color32 {
         ModKind::Motion => gear::tint(cx, Tint::Ochre),
         ModKind::Envelope => Accent::Envelope.color(colors),
         ModKind::Follow => gear::mix(gear::tint(cx, Tint::Coral), Color32::WHITE, 0.1),
-        ModKind::Random => gear::tint(cx, Tint::Steel),
+        // Not the grey of the housing: it has to stand out on it (owner, 29.12.).
+        ModKind::Random => gear::mix(gear::tint(cx, Tint::Teal), Color32::WHITE, 0.22),
         ModKind::Touch => gear::tint(cx, Tint::Olive),
         ModKind::Fm => gear::tint(cx, Tint::Rose),
     }
@@ -270,6 +285,71 @@ impl ModBar {
     /// A source is given to the knobs.
     pub(crate) fn armed(&self) -> bool {
         self.armed.is_some()
+    }
+
+    /// A source's plate is open: the rack is high enough for a module over it, whose knobs it can take.
+    pub(crate) fn open_plate(&self) -> bool {
+        matches!(self.plate, Some(Plate::Source(_)))
+    }
+
+    /// The source that takes the knob tapped next: the one that is given, or whose plate is open.
+    fn waits(&self) -> Option<Key> {
+        match (self.armed, self.plate) {
+            (Some(a), _) => Some(a.source),
+            (None, Some(Plate::Source(key))) => Some(key),
+            _ => None,
+        }
+    }
+
+    /// The hand on the knobs of channel `channel` this frame: `pressed` just now, or it `turned` one. One let go soon and
+    /// not turned was tapped, which is enough to give it to the source that waits for one (owner, 29.12.).
+    pub(crate) fn touched(
+        &mut self,
+        ctx: &eframe::egui::Context,
+        app: &mut AppCtx,
+        channel: i32,
+        (pressed, turned): (Option<AutomationTarget>, bool),
+    ) {
+        let (now, down) = ctx.input(|i| (i.time, i.pointer.any_down() || i.any_touches()));
+        if let Some(target) = pressed.filter(|_| self.waits().is_some()) {
+            self.pressed = Some((channel, target, now));
+        }
+        if turned || self.pressed.is_some_and(|p| now - p.2 > TAP_S) {
+            self.pressed = None;
+        }
+        if let Some((channel, target, _)) = self.pressed.filter(|_| !down) {
+            self.pressed = None;
+            self.tapped(ctx, app, channel, target);
+        }
+    }
+
+    /// See [`Self::touched`].
+    fn tapped(
+        &mut self,
+        ctx: &eframe::egui::Context,
+        app: &mut AppCtx,
+        channel: i32,
+        target: AutomationTarget,
+    ) {
+        let Some((c, k)) = self.waits().and_then(|key| find(app.song, key)) else {
+            return;
+        };
+        let source = &mut app.song.channels[c].file.mods[k];
+        if matches!(source.kind, ModKind::Motion | ModKind::Fm) {
+            return;
+        }
+        let there = |t: &ModTarget| (t.channel, t.target) == (channel, target);
+        if source.targets.iter().any(there) || source.targets.len() >= MAX_TARGETS {
+            return crate::haptics::play(ctx, crate::haptics::Kind::Reject);
+        }
+        source.targets.push(ModTarget {
+            channel,
+            target,
+            depth: TAPPED,
+        });
+        self.armed = None;
+        crate::haptics::play(ctx, crate::haptics::Kind::Confirm);
+        app.song_edited(true);
     }
 
     /// The knobs a hand turned while a source was given (`changes`, whose channel was `before`): they go back to where
@@ -625,7 +705,12 @@ impl ModBar {
         self.along = self.along.clamp(0.0, max);
         let painter = ui.painter().with_clip_rect(row.intersect(ui.clip_rect()));
         for (k, source) in all.iter().enumerate() {
-            let x = row.left() + k as f32 * w - self.along;
+            // One that goes lets the others move up softly.
+            let place = bar.with(("place", id, source.id));
+            let x = row.left()
+                + ui.ctx()
+                    .animate_value_with_time(place, k as f32 * w, CLOSE_UP_S)
+                - self.along;
             let whole = Rect::from_x_y_ranges(x..=x + w, row.y_range());
             let seen = whole.intersect(row);
             if !seen.is_positive() {
@@ -703,13 +788,14 @@ impl ModBar {
             }
         }
         if max > 0.0 {
-            // Where it goes on.
-            let reach = m.u(0.7);
-            if self.along > 1.0 {
-                gear::fade(&painter, &cx, row.left(), reach, row.y_range());
-            }
-            if self.along < max - 1.0 {
-                gear::fade(&painter, &cx, row.right(), -reach, row.y_range());
+            // Where it goes on: a breath of shade that comes with the way that is left (owner, 29.12.: it popped up).
+            let reach = m.u(0.5);
+            for (edge, reach, left) in [
+                (row.left(), reach, self.along),
+                (row.right(), -reach, max - self.along),
+            ] {
+                let share = 0.45 * (left / m.u(0.8)).clamp(0.0, 1.0);
+                gear::fade_by(&painter, &cx, edge, (reach, share), row.y_range());
             }
         }
     }
@@ -770,13 +856,8 @@ impl ModBar {
                 let head = head(was.kind.name(), &name, Some(hue));
                 let mut now = was.clone();
                 let mut did = Did::Nothing;
-                // FM has a second row of knobs there.
-                let rows = match was.kind {
-                    ModKind::Fm => 2.0,
-                    _ => was.targets.len().clamp(1, 4) as f32,
-                };
-                let h =
-                    m.u(4.4 + 0.14 + 1.6 + 0.1 + 3.5 + 0.2 + rows * (TARGET_H + 0.08) + 0.12 + 1.6);
+                // As high as a module (owner, 29.12.).
+                let h = m.u(crate::panels::BLOCK - sheet::HEAD - sheet::EDGE);
                 let id = Id::new(("mod source", key));
                 let close = sheet::beside(&ctx, id, &cx, (head, bottom), h, |ui, room| {
                     did = self.source(ui, app, (c, key), &mut now, room);
@@ -871,7 +952,10 @@ impl ModBar {
             top = r.bottom() + m.u(gap);
             r
         };
-        let window = strip(4.4, 0.14);
+        let window = strip(
+            room.height() / m.u(1.0) - KEYS_H - PAGE_H - FOOT_H - 0.3,
+            0.12,
+        );
         did = did.max(self.window(ui, app, (c, id), s, window, ink));
 
         let hears = s
@@ -892,7 +976,7 @@ impl ModBar {
         let into = into.map_or("NOTHING", |m| crate::ui::rack::module_name(m.type_id));
         let into = into.to_uppercase();
         let ways = list("SWINGS", pick(SWINGS, &WAYS));
-        let starts = list("STARTS", pick(STARTS, &START));
+        let starts = list("RUNS", pick(STARTS, &START));
         let on = block::Key {
             weight: 0.7,
             ..block::Key::lit("ON", s.on)
@@ -952,7 +1036,7 @@ impl ModBar {
         };
         let last = keys.len();
         let keys: Vec<_> = keys.into_iter().chain([on]).collect();
-        let row = strip(1.6, 0.1);
+        let row = strip(KEYS_H, 0.08);
         if let Some((k, at)) = block::keys(ui, cx, (id.with("keys"), row), &keys, ink) {
             match lists.get(k) {
                 Some(&l) => self.list = Some((l, at)),
@@ -965,21 +1049,23 @@ impl ModBar {
         }
         did = did.max(self.lists(ui, app, c, s));
 
-        did = did.max(knobs(ui, cx, (id, strip(3.5, 0.1)), s, (ink, false)));
-        gear::groove(ui.painter(), cx, room.x_range(), top);
-        top += m.u(0.1);
-        let foot = room.with_min_y(room.bottom() - m.u(1.6));
-        let rows = Rect::from_x_y_ranges(room.x_range(), top..=foot.top() - m.u(0.12));
-        if s.kind == ModKind::Fm {
-            did = did.max(knobs(ui, cx, (id.with("more"), rows), s, (ink, true)));
-            let (_, last) = foot.split_left_right_at_fraction(2.0 / 3.0);
-            let keys = [block::Key::new("DELETE")];
-            if block::keys(ui, cx, (id.with("foot"), last), &keys, ink).is_some() {
-                did = Did::Deleted;
-            }
-            return did;
-        }
-        did = did.max(targets(ui, app, (id, rows), s, ink));
+        // Its knobs, or what it moves; FM's second four.
+        let page = id.with("page");
+        let mut second = ui.data(|d| d.get_temp::<bool>(page)).unwrap_or(false);
+        let rows = strip(PAGE_H, 0.1);
+        let fm = s.kind == ModKind::Fm;
+        did = did.max(match second {
+            true if fm => knobs(ui, cx, (id.with("more"), rows), s, (ink, true)),
+            true => targets(ui, app, (id, rows), s, ink),
+            false => knobs(ui, cx, (id, rows), s, (ink, false)),
+        });
+        let foot = room.with_min_y(room.bottom() - m.u(FOOT_H));
+        let count = s.targets.len();
+        let moves = match count {
+            0 => "MOVES NOTHING".to_owned(),
+            1 => "MOVES 1 KNOB".to_owned(),
+            n => format!("MOVES {n} KNOBS"),
+        };
 
         let song = matches!(
             s.kind,
@@ -987,25 +1073,34 @@ impl ModBar {
         ) && s.picks[STARTS] == 0
             && (s.kind != ModKind::Random || s.picks[PLAYS] != 2)
             && !s.targets.is_empty();
-        let keys = [
+        let first = if fm { "TONE" } else { "KNOBS" };
+        let mut keys = vec![
+            block::Key::lit(first, !second),
             block::Key {
-                weight: 1.5,
-                ..block::Key::new("GIVE TO A KNOB")
+                weight: 1.6,
+                ..block::Key::lit(if fm { "OVER TIME" } else { &moves }, second)
             },
-            block::Key {
-                disabled: !song,
-                ..block::Key::new("INTO SONG")
-            },
-            block::Key::new("DELETE"),
         ];
+        if !fm {
+            keys.push(block::Key {
+                disabled: !song,
+                weight: 1.2,
+                ..block::Key::new("INTO SONG")
+            });
+        }
+        keys.push(block::Key::new("DELETE"));
+        let last = keys.len() - 1;
         match block::keys(ui, cx, (id.with("foot"), foot), &keys, ink) {
-            Some((0, _)) => self.arm(key),
-            Some((1, _)) => {
+            Some((k, _)) if k < 2 => {
+                second = k == 1;
+                ui.data_mut(|d| d.insert_temp(page, second));
+            }
+            Some((k, _)) if k == last => did = Did::Deleted,
+            Some(_) => {
                 self.asked = Some(Asked::IntoSong(key));
                 self.plate = None;
             }
-            Some((2, _)) => did = Did::Deleted,
-            _ => {}
+            None => {}
         }
         did
     }
@@ -1057,6 +1152,20 @@ impl ModBar {
         }
         let now = shown(app, c, s.id);
         let bpm = app.song.tempo_bpm;
+        if s.kind == ModKind::Fm {
+            let ch = &app.song.channels[c];
+            let into = crate::audio_engine::fm_carrier(ch, s);
+            let scope = into.and_then(|into| {
+                let key = honeydew_audio::device::ModuleKey {
+                    channel: c,
+                    instance_id: into,
+                };
+                let all = &app.snapshot?.module_meters;
+                fm_tone::Toned::scope(&all.iter().find(|m| m.key == key)?.analysis)
+            });
+            mod_window::fm(ui, cx, window, s, ink, scope);
+            return did;
+        }
         mod_window::large(ui, cx, window, (s, bpm), ink, (now, heard(s.id, c)));
         if s.kind == ModKind::Curve {
             did = mod_window::mseg(ui, cx, (id, window), s, ink, &mut self.grab);
@@ -1089,7 +1198,8 @@ impl ModBar {
                     (SNAP, ModKind::Fm) => &ALIAS,
                     (SHAPE, _) => &SHAPES,
                     (SWINGS, _) => &WAYS,
-                    (STARTS, _) => &START,
+                    (STARTS, _) if s.can_freerun() => &START,
+                    (STARTS, _) => &START[..2],
                     (PLAYS, ModKind::Random) => &THROWS,
                     (PLAYS, _) => &PLAYING,
                     (SNAP, _) => &snaps,
@@ -1432,7 +1542,15 @@ fn knobs(
     (ink, more): (Color32, bool),
 ) -> Did {
     use crate::audio_engine::mod_time as time;
-    let rate = |v: f32| chosen(&RATES, v).0.to_owned();
+    let free = s.freerun();
+    let rate = |v: f32| match free {
+        true => match mods::hertz(v) {
+            hz if hz < 10.0 => format!("{hz:.2} Hz"),
+            hz => format!("{hz:.1} Hz"),
+        },
+        false => chosen(&RATES, v).0.to_owned(),
+    };
+    let rates = (!free).then_some(RATES.len());
     let speed = |v: f32| chosen(&SPEEDS, v).0.to_owned();
     let hundred = |v: f32| format!("{:.0}", 100.0 * v);
     let skew = |v: f32| percent(2.0 * v - 1.0);
@@ -1457,8 +1575,9 @@ fn knobs(
         false => seconds(5000.0_f32.powf(v) / 1000.0),
     };
     let new = ModSource::new(s.kind, &[]);
+    let stage = mod_window::stage(ui.ctx(), s.id).0;
     type Text<'a> = &'a dyn Fn(f32) -> String;
-    let rated: (&str, usize, Text, Option<usize>) = ("RATE", RATE, &rate, Some(RATES.len()));
+    let rated: (&str, usize, Text, Option<usize>) = ("RATE", RATE, &rate, rates);
     let depth: (&str, usize, Text, Option<usize>) = ("DEPTH", DEPTH, &hundred, None);
     let smooth: (&str, usize, Text, Option<usize>) = ("SMOOTH", SMOOTH, &hundred, None);
     let all: Vec<(&str, usize, Text, Option<usize>)> = match s.kind {
@@ -1470,7 +1589,7 @@ fn knobs(
             ("FADE IN", FADE, &fade, None),
         ],
         ModKind::Curve => vec![
-            ("LENGTH", RATE, &rate, Some(RATES.len())),
+            ("LENGTH", RATE, &rate, rates),
             depth,
             smooth,
             ("FADE IN", FADE, &fade, None),
@@ -1501,7 +1620,12 @@ fn knobs(
             ("DECAY", SKEW, &decay, None),
             ("SUSTAIN", SUSTAIN, &hundred, None),
             ("RELEASE", RELEASE, &decay, None),
-            ("SKEW", BEND, &skew, None),
+            (
+                ["SKEW ATT", "SKEW DEC", "SKEW REL"][stage],
+                [BEND, BEND_FALL, BEND_OUT][stage],
+                &skew,
+                None,
+            ),
             depth,
         ],
         ModKind::Follow => vec![
@@ -1526,6 +1650,17 @@ fn knobs(
     let out = block::knobs(ui, cx, (id.with("knobs"), row), &list, ink, false);
     match out.to {
         Some((k, v)) => {
+            if s.kind == ModKind::Envelope {
+                // SKEW bends the stage whose knob was moved last, and the window says which.
+                let to = match all[k].1 {
+                    RATE => 0,
+                    SKEW => 1,
+                    RELEASE => 2,
+                    _ => stage,
+                };
+                let now = ui.input(|i| i.time);
+                ui.data_mut(|d| d.insert_temp(mod_window::stage_id(s.id), (to, now)));
+            }
             s.params[all[k].1] = v;
             Did::Live
         }
@@ -1552,7 +1687,7 @@ fn targets(
         .map_or(0, |c| c.id);
     if s.targets.is_empty() {
         gear::glass(ui.painter(), cx, rows, m.u(0.2));
-        let words = "HOLD IT IN THE BAR AND TURN A KNOB";
+        let words = "TAP A KNOB IN THE RACK: IT MOVES IT";
         text(ui.painter(), cx, rows, MID, words, 8, gear::ink(cx, 0.5));
         return Did::Nothing;
     }

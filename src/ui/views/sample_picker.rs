@@ -1211,10 +1211,16 @@ fn factory_table(item: usize) -> PathBuf {
         .join(format!("{name}.wav"))
 }
 
-/// Gives the Wavetable Osc `module` a table nobody has heard yet, made of `seed`.
+/// Gives the Wavetable Osc `module` a table nobody has heard yet, made of `seed`; never of the family it has now, so that
+/// every throw is another kind of sound.
 pub(crate) fn random_table(module: &mut ModuleInstance, seed: u64) -> bool {
+    use honeydew_audio::wavetable_factory::random_table as made;
     use honeydew_audio::wavetable_osc as w;
-    let (name, cycles) = honeydew_audio::wavetable_factory::random_table(seed);
+    let family = |name: &str| name.split(' ').next().map(str::to_owned);
+    let (mut name, mut cycles) = made(seed);
+    if (module.file.tables[0].as_ref()).is_some_and(|t| family(&t.name) == family(&name)) {
+        (name, cycles) = made(seed.wrapping_add(1));
+    }
     let data = honeydew_audio::wavetable::quantize(&cycles);
     let Some(table) = crate::song::TableData::new(&name, cycles[0].len(), data) else {
         return false;
@@ -1238,7 +1244,7 @@ fn remember_table(channel: usize, id: i32, path: &Path) {
 
 /// The sound file after (`step` 1) or before (`step` -1) `current` in its folder, by name, wrapping round; `None` for a
 /// folder that cannot be read or holds no other sound file.
-fn neighbour_file(current: &Path, step: i32) -> Option<PathBuf> {
+pub(crate) fn neighbour_file(current: &Path, step: i32) -> Option<PathBuf> {
     let folder = current.parent()?;
     if crate::content::is_factory(current) {
         use crate::ui::main_menu::SongLibrary as _;

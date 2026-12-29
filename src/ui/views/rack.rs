@@ -366,6 +366,11 @@ pub fn show(
     if actions.toggle_mods {
         app.settings.mod_bar ^= true;
     }
+    let pressed = (actions.touch.as_ref()).filter(|t| t.pick.is_none());
+    let hand = (pressed.map(|t| t.target), !actions.params.is_empty());
+    if let Some(id) = app.song.channels.get(channel).map(|c| c.id) {
+        state.mods.touched(ui.ctx(), app, id, hand);
+    }
     if let Some(before) = before {
         let given = (state.mods).turned(app.song, channel, &before, &mut actions.params);
         state.mods.give(ui.ctx(), app, given);

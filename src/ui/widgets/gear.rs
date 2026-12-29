@@ -1012,6 +1012,13 @@ pub fn fade_soft(painter: &Painter, cx: &UiCtx, edge: f32, reach: f32, y: Rangef
     fade_of(painter, floor(cx).gamma_multiply(0.55), edge, reach, y);
 }
 
+/// [`fade`] over `reach`, `share` (0 … 1) as strong.
+pub fn fade_by(painter: &Painter, cx: &UiCtx, edge: f32, (reach, share): (f32, f32), y: Rangef) {
+    if share > 0.0 {
+        fade_of(painter, floor(cx).gamma_multiply(share), edge, reach, y);
+    }
+}
+
 fn fade_of(painter: &Painter, color: Color32, edge: f32, reach: f32, y: Rangef) {
     let mut mesh = Mesh::default();
     for (x, c) in [(edge, color), (edge + reach, color.gamma_multiply(0.0))] {
@@ -1297,7 +1304,10 @@ pub fn knob_face(
     if let Some(now) = c.modulation.as_ref().and_then(|m| m.now) {
         let at = on_dial(center, 0.43 * d, now.clamp(0.0, 1.0));
         let r = 1.9 * (0.017 * d).max(t * 0.45);
-        painter.circle_filled(at, r, Color32::WHITE);
+        // In its modulator's colour (owner, 29.12.), light enough to be found among the marks.
+        let ink = c.modulation.map_or(Color32::WHITE, |m| m.color);
+        painter.circle_filled(at, 1.35 * r, Color32::from_black_alpha(130));
+        painter.circle_filled(at, r, mix(ink, Color32::WHITE, 0.3));
     }
     let body = cx.theme.skin.map(|s| s.knob.to_color32());
     let lift = if lit { 0.06 } else { 0.0 };
@@ -1462,7 +1472,8 @@ fn travel(
                     }
                 }
             }
-            slot(t);
+            slot(1.25 * t);
+            shaded(1.25 * t);
             bar(0.62 * t, 1.4 * t);
         }
         Track::Bar => {
@@ -1614,7 +1625,9 @@ pub(super) fn slider(
         let bar = Rect::from_x_y_ranges(x(a)..=x(b), y - t * 0.45..=y + t * 0.45);
         painter.rect_filled(bar, t * 0.45, color);
         if let Some(now) = c.modulation.as_ref().and_then(|m| m.now) {
-            painter.circle_filled(pos2(x(now.clamp(0.0, 1.0)), y), t, Color32::WHITE);
+            let at = pos2(x(now.clamp(0.0, 1.0)), y);
+            painter.circle_filled(at, 1.35 * t, Color32::from_black_alpha(130));
+            painter.circle_filled(at, t, mix(color, Color32::WHITE, 0.3));
         }
     }
     let held = primary_down_on(ui, &response) || hovered(ui, &response);
@@ -1969,10 +1982,10 @@ pub fn level(
     if let Some(peaks) = peaks {
         lamps(painter, cx, lights, peaks, c.channel);
     }
-    let groove = slot.expand2(vec2(m.u(0.1), 0.0));
-    let round = groove.height() / 2.0;
-    painter.rect_filled(groove.expand(t * 0.3), round, shade(cx, 0.12));
-    painter.rect_filled(groove, round, shade(cx, -0.75));
+    // The slot every slider has (owner, 29.12.); beside running lights it has none of its own.
+    let lit = if peaks.is_some() { 0.0 } else { v };
+    let track = Rect::from_x_y_ranges(slot.x_range(), slot.center().y - t..=slot.center().y + t);
+    travel(painter, cx, track, (0.0, lit), c.channel, &[]);
     let held = primary_down_on(ui, &response) || hovered(ui, &response);
     let x = slot.left() + v * slot.width();
     let cap = Rect::from_center_size(pos2(x, slot.center().y), vec2(m.u(0.46), cap_h));
@@ -2026,8 +2039,7 @@ pub fn mix_fader(
         x - m.u(0.07)..=x + m.u(0.07),
         y.min - m.u(0.25)..=y.max + m.u(0.25),
     );
-    painter.rect_filled(slot.expand(t * 0.3), m.u(0.1), shade(cx, 0.12));
-    painter.rect_filled(slot, m.u(0.07), shade(cx, -0.75));
+    travel(painter, cx, slot, (0.0, 0.0), c.channel, &[]);
 
     // The level.
     lamps(

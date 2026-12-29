@@ -150,8 +150,15 @@ pub fn turn(p: &[f32], read: &dyn Fn(f32) -> f32, x: f32) -> f32 {
         let (a, b) = (read(x), read(x + 0.5));
         0.5 * (odd * (a - b) + even * (a + b))
     };
-    let (x, warp) = (x.rem_euclid(1.0), p[C_WARP]);
-    match item(p[CHARACTER], 3) {
+    let (fm, warp2) = (p[C_FM], p[C_WARP2]);
+    let mut x = x + 0.9 * fm * fm * (std::f32::consts::TAU * 2.0 * x).sin();
+    x = x.rem_euclid(1.0);
+    if warp2 > 1e-3 {
+        let kind = WARP2_MODES[item(p[C_WARP2_KIND], WARPS2.len())];
+        x = crate::wavetable_osc::warp(kind, x, warp2);
+    }
+    let warp = p[C_WARP];
+    let y = match item(p[CHARACTER], 3) {
         0 => own(bent_phase(x, warp)),
         1 => own(x * sync_turns(warp)),
         _ if warp > 1e-3 => {
@@ -160,7 +167,14 @@ pub fn turn(p: &[f32], read: &dyn Fn(f32) -> f32, x: f32) -> f32 {
             own(x) + (y - own(x)) * (8.0 * warp).min(1.0)
         }
         _ => own(x),
+    };
+    let fold = p[C_FOLD];
+    if fold < 1e-3 {
+        return y;
     }
+    let k = 1.0 + 11.0 * fold * fold;
+    let folded = 0.7 * k.powf(-0.3) * bent(3, f64::from(y * k)) as f32;
+    y + (folded - y) * (6.0 * fold).min(1.0)
 }
 
 #[cfg(test)]
