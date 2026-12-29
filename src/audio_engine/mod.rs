@@ -3310,6 +3310,8 @@ mod tests {
         engine.render(&mut output, 2);
         assert!(output.iter().any(|s| s.abs() > 0.1), "the preview plays");
         engine.play();
+        // It fades out in 14 ms, 672 frames, instead of being cut off.
+        (0..3).for_each(|_| engine.render(&mut output, 2));
         engine.render(&mut output, 2);
         assert!(output.iter().all(|s| *s == 0.0), "stopped at Play");
     }

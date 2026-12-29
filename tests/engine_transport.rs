@@ -435,7 +435,7 @@ fn stop_puts_every_param_back_to_its_value_before_automation() {
 }
 
 /// The pickers' sample preview: once from its frame at gain 0.7, centred, rate 1, past the
-/// master; `None` stops it, and an engine that replaces this one plays it on.
+/// master; `None` fades it out, and an engine that replaces this one plays it on.
 #[test]
 fn the_sample_preview_plays_once_at_0_7_past_the_master_and_survives_a_rebuild() {
     use honeydew_audio::sample::SampleData;
@@ -456,7 +456,14 @@ fn the_sample_preview_plays_once_at_0_7_past_the_master_and_survives_a_rebuild()
     }
     assert!(out[100..].iter().all(|s| *s == 0.0), "it plays once");
 
-    // From a frame; a rebuilt engine takes it over; `None` stops it.
+    // From a frame of a longer one; a rebuilt engine takes it over; `None` fades it out.
+    let samples: Vec<f32> = (0..5000).map(|i| (i as f32 * 0.01).cos()).collect();
+    let data = Arc::new(SampleData {
+        sample_rate: 48_000,
+        left: samples.clone().into(),
+        right: None,
+        meta: Default::default(),
+    });
     engine.preview(Some((data, 50)));
     let first = render(&mut engine, 10, 10);
     assert!((first[0] - 0.7 * samples[50]).abs() < 1e-6);
@@ -465,7 +472,15 @@ fn the_sample_preview_plays_once_at_0_7_past_the_master_and_survives_a_rebuild()
     let next = render(&mut rebuilt, 10, 10);
     assert!((next[0] - 0.7 * samples[60]).abs() < 1e-6, "{}", next[0]);
     rebuilt.preview(None);
-    assert!(render(&mut rebuilt, 10, 10).iter().all(|s| *s == 0.0));
+    // It goes out within 14 ms, not at once: cut off, a deep sound cracks.
+    let out = render(&mut rebuilt, 40, 10);
+    let last = 0.7 * samples[70];
+    assert!((out[0] - last).abs() < 1e-2, "{} from {last}", out[0]);
+    assert!(
+        render(&mut rebuilt, 1000, 10)[672..]
+            .iter()
+            .all(|s| *s == 0.0)
+    );
 }
 
 /// Without a play loop the
