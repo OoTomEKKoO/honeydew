@@ -38,7 +38,7 @@ pub(crate) struct Canvas {
     pub(crate) w: usize,
     pub(crate) h: usize,
     pub(crate) px: Vec<u8>,
-    textures: HashMap<TextureId, egui::ColorImage>,
+    textures: HashMap<TextureId, std::sync::Arc<egui::ColorImage>>,
 }
 
 impl Canvas {
@@ -61,10 +61,11 @@ impl Canvas {
             let egui::ImageData::Color(img) = &delta.image;
             match delta.pos {
                 None => {
-                    self.textures.insert(*id, (**img).clone());
+                    self.textures.insert(*id, img.clone());
                 }
                 Some([x0, y0]) => {
                     if let Some(tex) = self.textures.get_mut(id) {
+                        let tex = std::sync::Arc::make_mut(tex);
                         for y in 0..img.size[1] {
                             for x in 0..img.size[0] {
                                 tex.pixels[(y0 + y) * tex.size[0] + x0 + x] =

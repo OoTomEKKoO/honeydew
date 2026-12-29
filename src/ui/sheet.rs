@@ -229,7 +229,7 @@ fn stand(
                 .fixed_pos(rect.min)
                 .constrain(false)
                 .fade_in(false)
-                .show(ctx, |ui| fill(ui));
+                .show(ctx, fill);
             popup::raise(ctx, id, backdrop.map_or(layer, |b| b.layer_id));
         }
     }

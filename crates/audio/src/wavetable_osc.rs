@@ -1065,7 +1065,7 @@ impl WavetableOsc {
             }
             // Twice the highest overtone the voice's table has, and how far one reading goes, for the tone alone: the FM Mod's
             // songs keep the sound they were made with.
-            let top_harmonic = (2 * (crate::wavetable::FRAME_LEN / 2) >> table_level) as f32;
+            let top_harmonic = (crate::wavetable::FRAME_LEN >> table_level) as f32;
             let clean = fm.is_some_and(|f| f.tone);
             let tone_way = |step: u32, bent: f32| match clean {
                 true => step as f32 * to_unit + bent,

@@ -1620,11 +1620,14 @@ fn while_playing_the_rolls_play_box_fades_out_and_the_playlists_handle_stays() {
 }
 
 /// The playlist's playhead: its play box on the ruler as its playhead x ([`r3`]) and alpha, if drawn, and whether its
-/// line (`text`, narrower than U) runs down the track area.
+/// line (`text`, narrower than U) runs down the tracks, to the last one's foot and no further (owner, 29.12.).
 fn playlist_playhead(rig: &Rig) -> (Option<(f32, u8)>, bool) {
     let text = rig.app.theme.colors.text.to_color32();
     let tracks = egui::Rangef::new(ROWS, PANEL_TOP);
-    let line = (rig.rects(text).iter()).any(|r| r.width() < U && r.y_range() == tracks);
+    let line = (rig.rects(text).iter()).any(|r| {
+        let ends = r.top() == tracks.min && r.bottom() < tracks.max;
+        r.width() < U && r.height() > U && ends
+    });
     (rig.play_box_in(0.0..ROWS), line)
 }
 

@@ -741,6 +741,55 @@ fn capture_brings_back_what_was_heard() {
     let now = rig.ctx.input(|i| i.time);
     assert!(rig.app.captured.plate.heard.1 <= now);
     picture(&mut rig, "capture_longer");
+    // Two fingers draw the tape nearer, and what is taken stays; one finger on its seconds moves it along.
+    let view = |rig: &Rig| rig.app.captured.plate.view.unwrap();
+    let all = view(&rig);
+    let touch = |id, phase, x: f32| egui::Event::Touch {
+        device_id: egui::TouchDeviceId(0),
+        id: egui::TouchId(id),
+        phase,
+        pos: pos2(x, tape.center().y),
+        force: None,
+    };
+    let mid = tape.center().x;
+    let at = |x: f32| egui::Event::PointerMoved(pos2(x, tape.center().y));
+    use egui::TouchPhase::{End, Move, Start};
+    rig.frame(vec![
+        touch(1, Start, mid - 20.0),
+        at(mid - 20.0),
+        press(pos2(mid - 20.0, tape.center().y), true),
+    ]);
+    rig.frame(vec![touch(2, Start, mid + 20.0)]);
+    for k in 1..=10 {
+        let x = 20.0 + 6.0 * k as f32;
+        rig.frame(vec![
+            touch(1, Move, mid - x),
+            at(mid - x),
+            touch(2, Move, mid + x),
+        ]);
+    }
+    rig.frame(vec![touch(2, End, mid + 80.0)]);
+    let lift = pos2(mid - 80.0, tape.center().y);
+    rig.frame(vec![
+        touch(1, End, lift.x),
+        press(lift, false),
+        egui::Event::PointerGone,
+    ]);
+    frames(&mut rig, 3);
+    let near = view(&rig);
+    assert!(near.1 - near.0 < 0.6 * (all.1 - all.0), "{all:?} {near:?}");
+    assert_eq!(rig.app.captured.plate.part(), Some(longer));
+    picture(&mut rig, "capture_near");
+    let secs = tape.left_top() + vec2(40.0, 12.0);
+    rig.frame(vec![egui::Event::PointerMoved(secs), press(secs, true)]);
+    for k in 1..=5 {
+        rig.frame(vec![egui::Event::PointerMoved(
+            secs + vec2(10.0 * k as f32, 0.0),
+        )]);
+    }
+    rig.frame(vec![press(secs + vec2(50.0, 0.0), false)]);
+    frames(&mut rig, 3);
+    assert!(view(&rig).0 < near.0, "{near:?} {:?}", view(&rig));
     rig.click_id(id.with("keys").with("INTO SONG"));
     for _ in 0..200 {
         frames(&mut rig, 1);

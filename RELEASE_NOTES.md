@@ -1,5 +1,15 @@
 ## Honeydew 0.5.5 with fork changes (not in the upstream release)
 
+- **Filter One**, a new filter in place of the Dual Filter: ten types chosen by their picture (low, band and high pass, notch, bell, tilt, comb, phaser, vowel, resonator), five characters from clean to scream, an envelope of its own, and a window of small lamps that shows what is heard and what is taken away. Hold its needle to look closer while another finger turns a knob. Songs with the Dual Filter play as before.
+- **Sampler**: no more clicks when a knob is turned. GRAINS has POSITION, SCAN, SIZE, DENSITY, SPRAY and PITCH RND, and EDGE, TIMING, COLOR, REVERSE, BURST and STEREO under FORM. SCAN stands still in the middle, to the left it runs back. SPECTRAL's knobs reach further, also together with ROBOT. PUNCH in SAMPLE. SLICE: CUT AT HITS counts, one more each step, and a slice's knobs are heard while it sounds. SPECTRAL needs a third less CPU.
+- **FM** in the MOD bar: clean waves, each key bent by a tone of its own, ratios as far down as up, and one picture: the wave that bends.
+- **Wavetable Osc**: twelve warps that each do something of their own, STUTTER, SHUFFLE, FOLD and ODD/EVEN among them.
+- **MSEG**: the loop stands over the picture, with slim yellow needles as in the song. An LFO's picture shows its DEPTH.
+- **CAPTURE** goes back two minutes: two fingers on the tape draw it nearer or show all of it, one on its seconds moves it along.
+- Rack, editor and mixer lie on each other and stay open until their key closes them; nothing behind an open one takes a touch.
+- Several fingers at once everywhere: hold a key or a knob, and all other keys still work.
+- Less battery: racks that are silent rest, and the screen is drawn only when something on it moves. The frames per second stand beside the CPU.
+- The playhead ends with the last track, the pads have the housing's frame, the head's corners are as round as the foot's, the sound browser's play key is a key like the others, and every key in the settings is felt.
 - **Sampler**, a new instrument, one module high: load a sound or drop one on its window, step through its folder with the arrows, set START, LOOP and END on the rail. Four ways to play it: SAMPLE (clean, tape or 12 bit), CYCLES (single turns cut out of the sound, played as a wavetable that is in tune on every key), SPECTRAL (time, pitch and the colour of the voice apart from each other, with the live spectrum in the window) and GRAINS (a cloud you can move through the sound). Each has a FORM page for going far: fold, crush, ring, gate and smear; a second warp, FM and unison; robot, shift, scatter and mirror; bursts, echoes, notes and shapes of grains. SLICE cuts the sound over the keys and works like the audio editor, each slice with its own pitch, filter, repeats and chance. The Slicer stays, and songs with it play as before.
 - Rack, editors, mixer and browser open over each other in the order you tap them; a second tap closes one. Importing goes on in the background, without a black screen.
 - **MOD bar** under the rack (key MOD in its head): sources that move knobs by themselves. LFO (twelve shapes, up to 16 bars, FREERUN), MSEG (points you set, pull and bend, a part that loops while a key is held, or draw it by hand), STEPS, MOTION, ENVELOPE, FOLLOW, RANDOM (steps, a glide, or a new value for each note, with SKEW and CHANCE), TOUCH and FM. Each on up to eight knobs of any track, and the dot at a knob has its source's colour. Hold a source and tap a knob to give it that knob, or turn it to say how far it goes. Tap a source for its signal, its knobs and all it moves; the rest of the app goes on beside that plate. INTO SONG writes it as automation you can go on editing.
@@ -11,7 +21,7 @@
 - Pads and keyboard slide as one piece, the housing follows the round corners of the screen (SETTINGS), a module in the hand throws a shadow, and the keyboard keeps the width you gave it.
 - **MOTION**: give it to a knob and turn it; the bar shows the move while it is recorded, as long as you turn, and it goes on in time with the song.
 - **FLIP** in the audio editor: rolls new orders of a loop, with four takes to compare, a knob for each kind of change and slices that are held as they are.
-- **CAPTURE** (hold REC): the last 30 seconds you heard, the mix or single tracks, into the song, onto a pad or into a tray of four.
+- **CAPTURE** (hold REC): the last two minutes you heard, the mix or single tracks, into the song, onto a pad or into a tray of four.
 - **ROUNDS** in the piano roll and the drum editor: what you played while the loop went round, to keep afterwards.
 - Hold AUTO: TOUCH, LATCH or WRITE, and the control touched last.
 - Drag slices out of the audio editor and sounds off the drum pads into the song; the DW Sampler, the 3x Osc and the open audio editor take sounds dropped on them too. What lands in the song opens in its editor.

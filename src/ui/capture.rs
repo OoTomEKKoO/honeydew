@@ -1,10 +1,12 @@
 //! CAPTURE (owner, 28.12.): the plate a held REC opens over the transport. A tape shows what was heard last
-//! ([`honeydew_audio::capture`]), and under it the song and every track that sounded in the part taken. The part lies
+//! ([`honeydew_audio::capture`]), and under it the song and every track that sounded in the part taken. It opens on the last half
+//! minute; two fingers on it go back to two (owner, 29.12.), and one on its seconds moves it along. The part lies
 //! between two grips that snap to the bars; a tap in it plays it, a tap beside it takes it there. A source is pulled out to
 //! wherever a sound can go; `INTO SONG` lays it down where it was played. The tray under them keeps up to four sounds for
 //! later. The app does what is asked (`app/capture.rs`).
 
 use std::path::PathBuf;
+use std::sync::Arc;
 
 use eframe::egui::{Align2, Color32, Context, Id, Painter, Rect, Sense, Ui, pos2, vec2};
 use honeydew_audio::capture::Part;
@@ -18,6 +20,9 @@ use crate::ui::{UiCtx, focus, sheet};
 
 /// How many bars are taken at first: the last ones.
 const BARS: u32 = 4;
+/// How many seconds the tape shows at first, and the least it can be drawn to.
+const SHOWN: f64 = 30.0;
+const CLOSE: f64 = 2.0;
 /// Bars of the tape's picture.
 const TAPE: usize = 200;
 pub(crate) const TRAY: usize = 4;
@@ -74,8 +79,9 @@ struct Source {
 /// What the plate shows, worked out once for a choice.
 #[derive(Clone, Debug)]
 struct Seen {
-    /// From where to where the tape goes, in frames.
+    /// From where to where the tape goes, in frames, and what of it is in the window.
     ends: (u64, u64),
+    view: (u64, u64),
     /// Where a part can begin and end, and where something new began.
     cuts: Vec<u64>,
     /// The bars, as they are drawn.
@@ -94,6 +100,8 @@ enum Grip {
     From,
     To,
     All(usize),
+    /// The seconds over the tape: it moves along.
+    Tape,
 }
 
 #[derive(Default)]
@@ -101,11 +109,13 @@ pub(crate) struct Capture {
     pub open: bool,
     /// The part taken, in frames; `None`: the last bars.
     taken: Option<(u64, u64)>,
+    /// What of the tape is in the window, in frames; `None`: the last [`SHOWN`].
+    pub view: Option<(f64, f64)>,
     grip: Option<Grip>,
     /// The grips go anywhere, not only to the bars and to where something began (owner, 29.12.).
     free: bool,
     pub pick: Option<Pick>,
-    seen: Option<Seen>,
+    seen: Option<Arc<Seen>>,
     pub tray: [Option<Kept>; TRAY],
     /// The sound is heard from then until then, in seconds.
     pub heard: (f64, f64),
@@ -115,6 +125,7 @@ impl Capture {
     /// It opens with the last four bars of the song.
     pub fn opened(&mut self) {
         (self.open, self.taken, self.grip) = (true, None, None);
+        self.view = None;
         (self.pick, self.seen) = (Some(Pick::Source(MIX)), None);
     }
 
@@ -214,15 +225,27 @@ impl Capture {
             Some(Pick::Source(id)) => id,
             _ => MIX,
         };
+        let (first, last) = (ends.0 as f64, ends.1 as f64);
+        let (a, b) = self.view.unwrap_or_else(|| {
+            let from = last - SHOWN * f64::from(bank.rate());
+            // The whole part is there to be seen.
+            (from.min(part.map_or(from, |p| p.from as f64)), last)
+        });
+        let least = (CLOSE * f64::from(bank.rate())).min(last - first);
+        let long = (b - a).clamp(least, (last - first).max(least));
+        let a = a.clamp(first, (last - long).max(first));
+        self.view = Some((a, a + long));
+        let view = (a as u64, (a + long) as u64);
         let tape = Part {
-            from: ends.0,
-            to: ends.1,
+            from: view.0,
+            to: view.1,
             tick: None,
         };
         let color = (sources.iter().find(|s| s.id == of))
             .map_or_else(|| gear::tint(cx, Tint::Steel), |s| s.color);
-        self.seen = Some(Seen {
+        self.seen = Some(Arc::new(Seen {
             ends,
+            view,
             cuts,
             bars,
             begins: all.iter().skip(1).map(|s| s.from).collect(),
@@ -230,7 +253,7 @@ impl Capture {
             color,
             part,
             sources,
-        });
+        }));
     }
 
     /// The plate, standing on `bottom`, while it is open.
@@ -284,6 +307,7 @@ impl Capture {
         let mut asked = None;
         let mid = Align2::CENTER_CENTER;
         let was = (self.pick, self.taken);
+        let view = self.view;
         // How far the sound that is heard has come.
         let (now, (since, until)) = (ui.input(|i| i.time), self.heard);
         let sounds = until > now;
@@ -410,6 +434,9 @@ impl Capture {
                 None => {}
             }
         }
+        if view != self.view {
+            self.seen = None;
+        }
         if was != (self.pick, self.taken) {
             self.seen = None;
             // What is heard is no longer what is chosen.
@@ -435,10 +462,17 @@ impl Capture {
         let painter = &painter;
         let ruler = field.with_max_y(field.top() + m.u(0.62));
         let tape = field.with_min_y(ruler.bottom() + m.u(0.1));
-        let (first, long) = (seen.ends.0, (seen.ends.1 - seen.ends.0).max(1) as f32);
-        let x_of = |f: u64| tape.left() + f.saturating_sub(first) as f32 / long * tape.width();
+        let whole = painter;
+        // What lies beside the window is not drawn; the grips reach over its ends.
+        let within = field.expand2(vec2(m.u(0.14), 0.0));
+        let painter = &painter.with_clip_rect(within.intersect(painter.clip_rect()));
+        let (first, long) = (seen.view.0, (seen.view.1 - seen.view.0).max(1) as f32);
+        let x_of = |f: u64| tape.left() + (f as f64 - first as f64) as f32 / long * tape.width();
         let line = |f: u64, w: f32, alpha: f32| {
             let x = x_of(f);
+            if !tape.x_range().contains(x) {
+                return;
+            }
             let r = Rect::from_x_y_ranges(x - 0.5 * w..=x + 0.5 * w, tape.y_range());
             painter.rect_filled(r, 0.0, gear::grid(cx, Color32::WHITE, alpha));
         };
@@ -497,9 +531,11 @@ impl Capture {
         let secs = long / rate.max(1) as f32;
         let every = [2.0, 5.0, 10.0_f32].into_iter().find(|e| secs / e < 5.0);
         let every = every.unwrap_or(10.0);
-        for k in 0..=(secs / every) as u32 {
+        // How long before the end of all the window ends.
+        let past = (seen.ends.1 - seen.view.1) as f32 / rate.max(1) as f32;
+        for k in (past / every).ceil() as u32..=((past + secs) / every) as u32 {
             let back = k as f32 * every;
-            let x = tape.right() - back / secs * tape.width();
+            let x = tape.right() - (back - past) / secs * tape.width();
             let (align, r) = match k {
                 0 => (Align2::RIGHT_CENTER, ruler.with_min_x(x - m.u(1.2))),
                 _ => (
@@ -507,7 +543,8 @@ impl Capture {
                     Rect::from_x_y_ranges(x - m.u(0.7)..=x + m.u(0.7), ruler.y_range()),
                 ),
             };
-            if r.left() < ruler.left() - 1.0 || r.intersects(at) {
+            let (l, end) = (ruler.left() - 1.0, ruler.right() + m.u(0.3));
+            if r.left() < l || r.right() > end || r.intersects(at) {
                 continue;
             }
             let word = if k == 0 {
@@ -517,9 +554,39 @@ impl Capture {
             };
             gear::label(painter, cx, r, align, &word, 7, ink);
         }
+        if seen.view != seen.ends {
+            // Where in all of it the window is.
+            let all = (seen.ends.1 - seen.ends.0).max(1) as f32;
+            let x = |f: u64| tape.left() + (f - seen.ends.0) as f32 / all * tape.width();
+            let y = field.bottom() - m.u(0.07)..=field.bottom();
+            let track = Rect::from_x_y_ranges(tape.x_range(), y.clone());
+            whole.rect_filled(track, 0.0, gear::ink(cx, 0.12));
+            let here = Rect::from_x_y_ranges(x(seen.view.0)..=x(seen.view.1), y);
+            whole.rect_filled(here, 0.0, gear::ink(cx, 0.6));
+        }
         // The finger: the grip nearest to it, or the whole part.
         let touch = focus::interact(ui, field.expand(m.u(0.12)), id, Sense::click_and_drag());
         let (pos, origin) = ui.input(|i| (i.pointer.interact_pos(), i.pointer.press_origin()));
+        // Two fingers: the place under them stays there, near or far.
+        let two = ui.input(|i| i.multi_touch().filter(|t| t.num_touches >= 2));
+        if let (Some(two), Some(at), Some((a, b))) = (two, pos, self.view)
+            && field.expand(m.u(0.3)).contains(at)
+        {
+            self.grip = None;
+            let share = f64::from((two.center_pos.x - tape.left()) / tape.width());
+            let by = f64::from(two.translation_delta.x / tape.width());
+            let zoom = f64::from(crate::ui::navigator::zoom_delta(ui)).max(0.05);
+            let new = ((b - a) / zoom).clamp(
+                CLOSE * f64::from(rate),
+                ((seen.ends.1 - seen.ends.0) as f64).max(CLOSE * f64::from(rate)),
+            );
+            let under = a + (share - by) * (b - a);
+            let from = under - share * new;
+            if zoom != 1.0 || by != 0.0 {
+                self.view = Some((from, from + new));
+            }
+            return false;
+        }
         let frame = |x: f32| {
             let share = ((x - tape.left()) / tape.width()).clamp(0.0, 1.0);
             first + (share * long) as u64
@@ -535,6 +602,7 @@ impl Capture {
             let near = |x: f32| (at.x - x).abs();
             let reach = m.u(0.9).min((b - a) / 3.0).max(m.u(0.4));
             self.grip = match (near(a), near(b)) {
+                _ if at.y < ruler.bottom() && seen.view != seen.ends => Some(Grip::Tape),
                 (p, q) if p.min(q) > reach => match (a..b).contains(&at.x) {
                     true => nearest(frame(at.x)).map(Grip::All),
                     false if at.x < a => Some(Grip::From),
@@ -549,6 +617,13 @@ impl Capture {
         if let (Some(grip), Some(at), true) = (self.grip, pos, touch.dragged()) {
             let k = nearest(frame(at.x)).unwrap_or(0);
             match grip {
+                Grip::Tape => {
+                    let by = ui.input(|i| i.pointer.delta().x) / tape.width();
+                    if let Some((a, b)) = self.view.filter(|_| by != 0.0) {
+                        let by = f64::from(by) * (b - a);
+                        self.view = Some((a - by, b - by));
+                    }
+                }
                 Grip::From => new.0 = k.min(to - 1),
                 Grip::To => new.1 = k.max(from + 1),
                 Grip::All(began) => {

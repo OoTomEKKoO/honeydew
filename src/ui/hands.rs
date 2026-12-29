@@ -19,6 +19,8 @@ struct Down {
     id: TouchId,
     /// The device it was given, if it is on a control that reads it.
     own: Option<TouchDeviceId>,
+    /// That control.
+    on: Option<Id>,
 }
 
 #[derive(Clone, Default)]
@@ -48,6 +50,17 @@ pub(super) fn reads(ctx: &Context, id: Id) {
     });
 }
 
+fn pinched_id() -> Id {
+    Id::new("hands' pinched")
+}
+
+/// Two fingers on the control `id`, which reads them itself, are a pinch too (a preset list's small keys); said as
+/// [`reads`] is.
+pub(super) fn pinches(ctx: &Context, id: Id) {
+    let pass = ctx.cumulative_pass_nr();
+    ctx.data_mut(|d| d.insert_temp(pinched_id(), (id, pass)));
+}
+
 /// Whether a finger went down on the control `id` in this frame that is not the pointer.
 pub(crate) fn pressed(ctx: &Context, id: Id) -> bool {
     ctx.data(|d| {
@@ -71,6 +84,9 @@ pub(crate) fn sort(ctx: &Context, raw: &mut RawInput) {
         all.retain(|_, last| *last + 2 >= pass);
         all.clone()
     });
+    let pinched = (ctx.data(|d| d.get_temp::<(Id, u64)>(pinched_id())))
+        .filter(|(_, last)| *last + 2 >= pass)
+        .map(|(id, _)| id);
     // The last mouse button event the backend sends is of the touch before it.
     let mut backends = hands.pointer == hands.backend;
     let mut out = Vec::with_capacity(raw.events.len() + 4);
@@ -84,12 +100,18 @@ pub(crate) fn sort(ctx: &Context, raw: &mut RawInput) {
                 device_id,
             } => {
                 let was = hands.down.iter().find(|d| d.id == id).copied();
+                let mut on = was.and_then(|w| w.on);
                 let own = match phase {
                     TouchPhase::Start => {
                         let top =
                             super::topmost_widget_at(ctx, pos).filter(|w| readers.contains_key(w));
                         hands.pressed.extend(top);
-                        top.map(|_| free_device(&hands.down))
+                        on = top;
+                        // The other finger's device where the two of them pinch.
+                        let beside = (hands.down.iter())
+                            .find(|d| top.is_some() && top == pinched && d.on == top)
+                            .and_then(|d| d.own);
+                        beside.or(top.map(|_| free_device(&hands.down)))
                     }
                     _ => was.and_then(|w| w.own),
                 };
@@ -127,7 +149,7 @@ pub(crate) fn sort(ctx: &Context, raw: &mut RawInput) {
                             hands.pointer = Some(id);
                         }
                         hands.down.retain(|d| d.id != id);
-                        hands.down.push(Down { id, own });
+                        hands.down.push(Down { id, own, on });
                     }
                     TouchPhase::Move => {
                         backends = hands.backend == Some(id) && hands.pointer == Some(id);

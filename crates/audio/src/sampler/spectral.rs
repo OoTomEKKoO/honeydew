@@ -835,9 +835,9 @@ mod tests {
             plan.run(&mut x, &mut work);
             // One of its numbers, worked out by hand.
             let mut third = [0.0_f64; 2];
-            for k in 0..n {
+            for (k, (re, im)) in own[0].iter().zip(&own[1]).enumerate() {
                 let (sin, cos) = (std::f64::consts::TAU * (3 * k) as f64 / n as f64).sin_cos();
-                let (re, im) = (f64::from(own[0][k]), f64::from(own[1][k]));
+                let (re, im) = (f64::from(*re), f64::from(*im));
                 third[0] += re * cos + im * sin;
                 third[1] += im * cos - re * sin;
             }

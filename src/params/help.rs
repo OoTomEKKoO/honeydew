@@ -3,6 +3,8 @@
 //! most modules share: Mix, Attack, Cutoff …). A control with no entry shows no help. The sentences are German, like
 //! the owner's talk with the app; the names stay as the specs have them.
 
+use honeydew_audio::filter::FILTER;
+use honeydew_audio::sampler::SAMPLER;
 use honeydew_audio::{dual_filter, fm_mod, mseg, ott, sting, trance_gate};
 
 /// The help for the param called `name` of the module of type `type_id`, if there is some.
@@ -26,6 +28,27 @@ fn own(type_id: u16, name: &str) -> Option<&'static str> {
             "Wie viele Werte sich wiederholen, bevor das Muster von vorn beginnt."
         }
         (mseg::RANDOM, "Shape") => "Form zwischen den Werten: eckig oder weich.",
+        (FILTER, "Shape") => {
+            "Der eigene Regler des gewählten Typs, zum Beispiel wie weit der Tiefpass zum Hochpass wird oder welcher Vokal klingt."
+        }
+        (FILTER, "Drive") => "Sättigung mitten im Filter: mehr Biss, ohne lauter zu werden.",
+        (FILTER, "Stereo") => "Links und rechts filtern verschieden: der Klang wird breit.",
+        (FILTER, "Env Amount") => {
+            "Wie weit jeder Ton das Filter öffnet, nach links schließt er es."
+        }
+        (FILTER, "Key Track") => "Hohe Töne öffnen das Filter weiter als tiefe.",
+        (SAMPLER, "Grain Scan" | "Cycle Scan") => {
+            "Wie schnell der Klang durchlaufen wird: Mitte steht, links rückwärts, rechts vorwärts."
+        }
+        (SAMPLER, "Grain Edge") => "Wie hart jedes Korn beginnt und endet.",
+        (SAMPLER, "Grain Timing") => "Körner gleichmäßig wie ein Uhrwerk oder zufällig verteilt.",
+        (SAMPLER, "Grain Color") => "Jedes Korn klingt verschieden hell.",
+        (SAMPLER, "Spread") => "Wie weit um POSITION herum die Körner geholt werden.",
+        (SAMPLER, "Form Punch") => "Hebt jeden Anschlag im Sample hervor.",
+        (SAMPLER, "Robot") => "Alle Stimmen sprechen auf einem Ton, wie ein Roboter.",
+        (SAMPLER, "Thin") => "Lässt nur die stärksten Obertöne übrig.",
+        (SAMPLER, "Scramble") => "Wirft die Obertöne durcheinander.",
+        (SAMPLER, "Flip") => "Dreht das Spektrum um: tief wird hoch.",
         (fm_mod::FM_MOD, "Anti-Alias") => "Mehr Oversampling gegen Zischen, braucht mehr CPU.",
         (trance_gate::TRANCE_GATE, "Steps") => "Länge des Musters, bis 32 Steps.",
         (trance_gate::TRANCE_GATE, "Attack") => "Wie schnell das Gate sich öffnet.",

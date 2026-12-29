@@ -1,4 +1,5 @@
-//! What was just heard: the last half minute of the mix and of every channel, so that something good comes back without a
+//! What was just heard: the last two minutes of the mix and of the channels that sounded first ([`LONG`]), half a minute of the
+//! others, so that something good comes back without a
 //! recording (owner, 28.12.). The audio thread writes into rings the app made ([`CaptureBank::seat`]) and neither waits
 //! nor allocates; the app reads them while the writing is held ([`CaptureBank::hold`]). Silence is not written: after a
 //! moment of it the rings stand still, so a pause never pushes out what was played before it.
@@ -6,8 +7,12 @@
 use std::sync::OnceLock;
 use std::sync::atomic::{AtomicBool, AtomicI32, AtomicU32, AtomicU64, Ordering::Relaxed};
 
-/// The frames of a ring: 30 s at 48 kHz.
-pub const FRAMES: usize = 1_440_000;
+/// The frames of a ring: 2 min at 48 kHz (owner, 29.12.).
+pub const FRAMES: usize = 5_760_000;
+/// The frames a channel that comes after the first [`LONG`] uses of its ring: 30 s. Only what is written takes memory.
+pub const SHORT: usize = FRAMES / 4;
+/// How many channels have a whole ring: 23 MB each.
+const LONG: u32 = 8;
 /// A mark of where the transport stood every so many frames.
 const MARK: usize = 64;
 const MARKS: usize = FRAMES / MARK;
@@ -31,6 +36,10 @@ const TICK: u64 = ROLLED - 1;
 pub struct CaptureBank {
     rings: [OnceLock<Box<[AtomicU32]>>; SOURCES],
     ids: [AtomicI32; SOURCES],
+    /// The frames each ring goes round in; 0 until it sounds.
+    round: [AtomicU32; SOURCES],
+    /// How many channels have a whole ring.
+    long: AtomicU32,
     marks: Box<[AtomicU64]>,
     /// Frames written since the start.
     written: AtomicU64,
@@ -65,6 +74,8 @@ impl Default for CaptureBank {
         Self {
             rings: std::array::from_fn(|_| OnceLock::new()),
             ids: std::array::from_fn(|k| AtomicI32::new(if k == 0 { MIX } else { FREE })),
+            round: std::array::from_fn(|k| AtomicU32::new(if k == 0 { FRAMES as u32 } else { 0 })),
+            long: AtomicU32::new(0),
             marks: (0..MARKS).map(|_| AtomicU64::new(0)).collect(),
             written: AtomicU64::new(0),
             rate: AtomicU32::new(0),
@@ -164,10 +175,22 @@ impl CaptureBank {
         let Some(ring) = self.rings.get(seat).and_then(OnceLock::get) else {
             return;
         };
+        let mut round = self.round[seat].load(Relaxed) as usize;
         let pack = |v: f32| (v * SCALE).clamp(-32_768.0, 32_767.0) as i16 as u16;
         for (k, (l, r)) in left.iter().zip(right).enumerate() {
-            let cell = &ring[(at as usize + k) % FRAMES];
             let v = u32::from(pack(*l)) << 16 | u32::from(pack(*r));
+            if round == 0 {
+                if v == 0 {
+                    continue;
+                }
+                // Its first sound: the whole ring for the first channels, a part of it for the others.
+                round = match self.long.fetch_add(1, Relaxed) < LONG {
+                    true => FRAMES,
+                    false => SHORT,
+                };
+                self.round[seat].store(round as u32, Relaxed);
+            }
+            let cell = &ring[(at as usize + k) % round];
             // A ring nothing sounded in stays untouched, and so takes no memory.
             if v != 0 || cell.load(Relaxed) != 0 {
                 cell.store(v, Relaxed);
@@ -307,18 +330,28 @@ impl CaptureBank {
         Some(tick.round() as u64)
     }
 
+    /// What channel `id` sounded like at a frame, both sides packed: silence where its ring no longer has it.
+    fn heard(&self, id: i32) -> Option<impl Fn(u64) -> u32> {
+        let k = self.ids.iter().position(|i| i.load(Relaxed) == id)?;
+        let ring = self.rings[k].get()?;
+        let round = Some(self.round[k].load(Relaxed) as usize).filter(|r| *r > 0)?;
+        let written = self.written.load(Relaxed);
+        let first = written.saturating_sub((round - 16 * MARK) as u64);
+        Some(move |at: u64| match at >= first {
+            true => ring[at as usize % round].load(Relaxed),
+            false => 0,
+        })
+    }
+
     /// The app's: the ring of channel `id` over `part`, left and right; silence where it has none.
     pub fn read(&self, id: i32, part: Part) -> [Vec<f32>; 2] {
-        let ring = (self.ids.iter())
-            .position(|i| i.load(Relaxed) == id)
-            .and_then(|k| self.rings[k].get());
         let n = (part.to - part.from) as usize;
-        let Some(ring) = ring else {
+        let Some(heard) = self.heard(id) else {
             return [vec![0.0; n], vec![0.0; n]];
         };
         let (mut left, mut right) = (Vec::with_capacity(n), Vec::with_capacity(n));
         for at in part.from..part.to {
-            let v = ring[at as usize % FRAMES].load(Relaxed);
+            let v = heard(at);
             left.push(f32::from((v >> 16) as u16 as i16) / SCALE);
             right.push(f32::from(v as u16 as i16) / SCALE);
         }
@@ -328,10 +361,7 @@ impl CaptureBank {
     /// The app's: the wave of channel `id` over `part` in `n` steps, the lowest and the highest of each, its two sides as
     /// one.
     pub fn wave(&self, id: i32, part: Part, n: usize) -> Vec<(f32, f32)> {
-        let ring = (self.ids.iter())
-            .position(|i| i.load(Relaxed) == id)
-            .and_then(|k| self.rings[k].get());
-        let Some(ring) = ring else {
+        let Some(heard) = self.heard(id) else {
             return vec![(0.0, 0.0); n];
         };
         let long = part.to - part.from;
@@ -342,7 +372,7 @@ impl CaptureBank {
                 (a..b)
                     .step_by(every)
                     .fold((0.0_f32, 0.0_f32), |(low, high), at| {
-                        let v = ring[(part.from + at) as usize % FRAMES].load(Relaxed);
+                        let v = heard(part.from + at);
                         let sum = i32::from((v >> 16) as u16 as i16) + i32::from(v as u16 as i16);
                         let v = sum as f32 / (2.0 * SCALE);
                         (low.min(v), high.max(v))
@@ -353,10 +383,7 @@ impl CaptureBank {
 
     /// The app's: how loud channel `id` was over `part`, in `n` steps, looked at here and there.
     pub fn peaks(&self, id: i32, part: Part, n: usize) -> Vec<f32> {
-        let ring = (self.ids.iter())
-            .position(|i| i.load(Relaxed) == id)
-            .and_then(|k| self.rings[k].get());
-        let Some(ring) = ring else {
+        let Some(heard) = self.heard(id) else {
             return vec![0.0; n];
         };
         let long = part.to - part.from;
@@ -365,7 +392,7 @@ impl CaptureBank {
                 let (a, b) = (k * long / n as u64, (k + 1) * long / n as u64);
                 let every = ((b - a) / 96).max(1) as usize;
                 (a..b).step_by(every).fold(0.0, |p: f32, at| {
-                    let v = ring[(part.from + at) as usize % FRAMES].load(Relaxed);
+                    let v = heard(part.from + at);
                     let (l, r) = ((v >> 16) as u16 as i16, v as u16 as i16);
                     p.max(f32::from(l.unsigned_abs().max(r.unsigned_abs())) / SCALE)
                 })
@@ -474,6 +501,34 @@ mod tests {
         bank.hold(false);
         play(&bank, 48_000, 0.0, true, 0.1);
         assert_eq!(bank.stretches().len(), 2);
+    }
+
+    /// The first eight channels to sound are kept for two minutes, a ninth for half a minute; one that is silent takes no place.
+    #[test]
+    fn the_first_channels_to_sound_are_kept_the_longest() {
+        let bank = bank();
+        let seats: Vec<usize> = (0..10).map(|id| bank.seat(id).unwrap()).collect();
+        let (loud, none) = ([0.5; 480], [0.0; 480]);
+        for _ in 0..60 * 100 {
+            let at = bank.begin(480, (0.0, STEP, false), 0.5).unwrap();
+            bank.write(0, at, &loud, &loud);
+            for (id, &seat) in seats.iter().enumerate() {
+                let of = if id == 3 { &none } else { &loud };
+                bank.write(seat, at, of, of);
+            }
+            bank.end(480);
+        }
+        let all = Part {
+            from: 0,
+            to: 48_000 * 60,
+            tick: None,
+        };
+        let begins = |id| bank.peaks(id, all, 4).iter().position(|&p| p > 0.4);
+        assert_eq!(begins(MIX), Some(0));
+        assert_eq!((begins(0), begins(8), begins(3)), (Some(0), Some(0), None));
+        assert_eq!(begins(9), Some(2));
+        assert_eq!(bank.read(9, all)[0][48_000 * 20], 0.0);
+        assert!((bank.read(9, all)[0][48_000 * 40] - 0.5).abs() < 1e-3);
     }
 
     #[test]

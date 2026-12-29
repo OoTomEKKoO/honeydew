@@ -47,3 +47,33 @@ genommen.
 (`CENTRE_GLIDE_SECONDS`). (2) Klingt ein Akkord matschig? → Mono-Mix-Verhalten, evtl. pro Taste eine Instanz nachrüsten
 (mehr CPU). (3) Aliasing? → Anti-Alias auf 4x. (4) Zu viel/zu wenig FM bei hohen/tiefen Tönen? → `SWING_SECONDS` und
 Key Track.
+
+## FM in der MOD-Leiste (Aufräum-Build, 29.12.)
+
+**Was.** Jede Taste hat ihren eigenen Modulator, und das Instrument wird dafür je Taste einzeln gerechnet. Die Wellen sind bandbegrenzt.
+**Folgen.** Ein Akkord mit FM kostet mehr CPU als vorher. Bei MONO, GLIDE und mit einem Arpeggiator bleibt es eine gemeinsame Spur. Alte FM-Songs klingen sauberer als früher
+(ihr Anti-Alias 2x zählt jetzt als 4x). RATIO geht in beide Richtungen gleich weit: feste Werte alter Songs werden übersetzt, eine **aufgenommene Automation auf RATIO** kann daneben liegen.
+**Wo.** `crates/audio/src/fm_tone.rs`, `fm_lanes.rs`, `fm_carrier.rs`.
+
+## Sampler: alte Songs klingen in CYCLES und GRAINS etwas anders
+
+**Was.** Die Körner lesen nie über das Ende des Sounds, überlappen in Phase, und POSITION setzt den Kopf, statt zur Laufposition addiert zu werden. CYCLES gleitet bei jedem Wert.
+**Folgen.** Sauberer und ohne Knacken, aber nicht bitgleich mit dem Build vom 29.12. davor. SPEED, GATE, ECHO und SIZE RND alter Songs wirken weiter, haben aber keinen Knob mehr.
+**Slices nach Zahl.** `SENS` im `CSTM` über 1 heißt „so viele Treffer“ (`crates/audio/src/slicer.rs`, `sensitivity_for`). Nur der Sampler liest das; der alte Slicer nimmt dafür 1.
+**Wo.** `crates/audio/src/sampler/`.
+
+## Wavetable Osc: Liste der WARP-Modi
+
+**Was.** `WARP_MODES` hat 33 Plätze, die Karte bietet nur zwölf an (`WARPS_OFFERED`). Die anderen gibt es nur für alte Songs; ein freier Platz ist „Off“.
+**Warum.** Ein Song speichert den Modus als Anteil an der Liste. Neue Modi kommen deshalb immer **zwischen** die alten, nie ans Ende.
+**STUTTER und SHUFFLE** schneiden die Welle und klingen hart; sie werden wie FOLD und ODD/EVEN doppelt so fein gerechnet (etwas mehr CPU).
+
+## Stille Racks ruhen
+
+**Was.** Ein Rack, in dem nichts klingt und nichts mehr ausklingt, wird nicht gerechnet, bis wieder ein Ton oder Audio kommt (`process_or_rest`).
+**Folgen.** Fehlt einmal der Anfang eines Tons oder ein sehr leiser Nachhall: zuerst hier suchen.
+
+## CAPTURE: zwei Minuten nur für die ersten Spuren
+
+Der Song und die ersten acht Spuren, die klingen, werden 2 Minuten behalten (je 23 MB, erst wenn etwas klingt), alle weiteren 30 Sekunden. Weiter vorn im Tape sind diese Spuren still.
+**Wo.** `crates/audio/src/capture.rs`, `LONG` und `SHORT`.

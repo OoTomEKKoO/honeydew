@@ -263,6 +263,7 @@ impl KeyStrip {
     /// distance since the second went down (two fingers held still play a chord).
     fn pinch(&mut self, ui: &Ui, id: Id, m: &Metrics) -> bool {
         // Not [`fingers`]: two of these pinch.
+        crate::ui::hands::pinches(ui.ctx(), id);
         for step in crate::ui::fingers_on(ui, |w| w == id) {
             match step {
                 Finger::Down(f, p) => self.spots.push((f, p)),

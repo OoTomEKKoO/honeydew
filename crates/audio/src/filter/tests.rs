@@ -48,7 +48,7 @@ fn each_type(test: impl Fn(usize) + Sync) {
 #[test]
 fn the_picture_is_the_sound() {
     each_type(|kind| {
-        for character in 0..CHARACTERS.len() {
+        for (character, character_name) in CHARACTERS.iter().enumerate() {
             for option in 0..3 {
                 let mut p = params(kind, character, option);
                 p[LEVEL] = 2.0 / 3.0;
@@ -58,7 +58,7 @@ fn the_picture_is_the_sound() {
                 for hz in [90.0, 700.0, 1013.0, 2300.0, 9000.0] {
                     let (seen, heard) = (setup.db(hz), measured(&p, hz, 1e-4));
                     if seen > -70.0 {
-                        let name = (TYPES[kind], CHARACTERS[character], option, hz);
+                        let name = (TYPES[kind], character_name, option, hz);
                         assert!(
                             (seen - heard).abs() < 0.5,
                             "{name:?}: {seen} drawn, {heard} heard"
@@ -79,7 +79,7 @@ fn nothing_runs_away() {
             seed = seed.wrapping_mul(1_664_525).wrapping_add(1_013_904_223);
             seed as f32 / u32::MAX as f32 * 2.0 - 1.0
         };
-        for character in 0..CHARACTERS.len() {
+        for (character, character_name) in CHARACTERS.iter().enumerate() {
             let mut state = FilterState::new(&params(kind, character, 1), SR);
             let mut top = 0.0_f32;
             for turn in 0..12 {
@@ -97,7 +97,7 @@ fn nothing_runs_away() {
                     top = top.max(l.abs()).max(r.abs());
                 }
             }
-            let name = (TYPES[kind], CHARACTERS[character]);
+            let name = (TYPES[kind], character_name);
             assert!(top.is_finite() && top < 60.0, "{name:?}: {top}");
             let mut later = || {
                 let end = (0..80_000).map(|_| state.process_frame(0.0, 0.0).0);
@@ -128,7 +128,7 @@ fn spectrum_line(y: &[f32], hz: f32) -> f32 {
 /// DRIVE is no louder, and what it adds does not fold back into the range.
 #[test]
 fn drive_keeps_the_level_and_folds_nothing_back() {
-    for character in 0..CHARACTERS.len() {
+    for (character, character_name) in CHARACTERS.iter().enumerate() {
         for drive in [0.25, 0.6, 1.0] {
             let mut p = params(LOW_PASS, character, 0);
             (p[CUTOFF], p[RESO], p[DRIVE]) = (1.0, 0.0, drive);
@@ -146,7 +146,7 @@ fn drive_keeps_the_level_and_folds_nothing_back() {
                 * (y.iter().map(|y| y * y).sum::<f32>() / 48_000.0)
                     .sqrt()
                     .log10();
-            let name = (CHARACTERS[character], drive);
+            let name = (character_name, drive);
             assert!((loud + 9.9).abs() < 2.5, "{name:?}: {loud} dB");
             // Folded partials lie at 48 kHz less a partial's pitch.
             let folded = (20..40)
@@ -217,7 +217,7 @@ fn it_follows_the_keys_and_the_window_hears_it() {
 #[test]
 #[ignore = "a benchmark"]
 fn cost() {
-    for kind in 0..TYPES.len() {
+    for (kind, name) in TYPES.iter().enumerate() {
         let line: Vec<String> = (0..CHARACTERS.len())
             .map(|character| {
                 let mut p = params(kind, character, 1);
@@ -233,6 +233,6 @@ fn cost() {
                 format!("{took:.2} %{}", if sum.is_nan() { "!" } else { "" })
             })
             .collect();
-        println!("{:10} {}", TYPES[kind], line.join("  "));
+        println!("{:10} {}", name, line.join("  "));
     }
 }
