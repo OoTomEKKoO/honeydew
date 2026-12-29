@@ -20,6 +20,16 @@ Kurz halten: nur, was jetzt gilt. Ist ein Auftrag erledigt und vom Besitzer best
 1. Verbrauch immer noch hoch, wird warm, „deutlich erhöht seit heute“ (29.12.). Verdacht des Besitzers: ausgewählter, blinkender Clip läuft dauerhaft mit 120 FPS; der Sampler; läuft alle Grafik sauber über die GPU?
 2. Wenn die Ursache nicht sicher zu finden ist: Performance-Anzeige in den Einstellungen umbauen, sodass sie je Spur und Modul den Verbrauch zeigt.
 
+**Gemessen am 29.12. (Cloud, `src/app/tests/calm.rs`; Aufruf `run-tests.sh 100 calm` bzw. mit `CALM_AREAS=1 … --nocapture` je Fläche; am Handy nicht gemessen):**
+- **In Ruhe** verlangt kein Bildschirm neue Bilder (nur eine Uhr je Sekunde). Ausnahme: das Blinken der Auswahl, `clips::paint_pulse` (Playlist, Piano Roll, Drum-Editor, Automation, Step-Sequencer): **immer volle Bildrate**, auch beim Abspielen,
+  und die Grenze von 60 Bildern gilt dann nicht mehr. Der Schritt zählt je Bild, bei 120 Bildern blinkt es doppelt so schnell.
+- **Beim Abspielen** gilt die Grenze von 60 Bildern, aber viele Karten hebeln sie mit eigenem `request_repaint` aus (Compressor, Snake, Random, Arpeggiator, Gate, Multiband, Leveller, Spacer, Pitcher, Tuner …): durch `anim::moves` ersetzen.
+- **Ein Bild ist teuer für die GPU:** Rack 7,8-mal, Rack mit Modulator-Fenster 14,2-mal, Song 4,1-mal der ganze Bildschirm übereinander. Hauptgrund: Der Schatten jedes Panels sind fünf volle Flächen übereinander, sichtbar ist nur der Rand;
+  dazu werden Raster und Rack hinter dem Panel ganz gemalt. Lösung: Schatten nur als Rand, Verdecktes gar nicht. Bild muss gleich bleiben (Bildvergleich im Test).
+- **Vergleich mit 28.12. abends (`946a2ca`):** alles gleich, nur das Modulator-Fenster ist teurer geworden (11,3 → 14,2). Der höhere Verbrauch „seit heute“ ist damit **nicht ganz erklärt**; FM je Taste kostet auch mehr CPU.
+- **Ton:** Der Audio-Stream läuft immer, auch wenn alles still ist und **auch, wenn die App im Hintergrund ist**. Das hält das Handy wach. Lösung: im Hintergrund ohne Wiedergabe anhalten.
+- Ecken: je Knob rund 3000 Ecken für die Schatten, Rack 72 000 je Bild: als fertiges Bild (Textur) zeichnen.
+
 ### B. Fehler
 3. Modulator-Fenster: der Sound-Browser öffnet sich dahinter; das Fenster schwebt dann in der Luft, weil der Browser die MOD-Zeile nicht kennt. Editor öffnen legt sich darüber, beim Schließen „ploppt“ der Modulator wieder auf. Gut ist, dass der Modulator das Instrument nach oben schiebt.
    Gesucht: eine Lösung, die „die Immersion nicht zerstört“. (Karte a2: „Modulator schließt sich“.)

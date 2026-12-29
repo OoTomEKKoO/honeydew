@@ -3883,6 +3883,7 @@ mod tests {
     mod automation;
     mod automation_editor;
     mod blocks;
+    mod calm;
     mod chrome;
     mod demo_songs;
     mod drumsets;
