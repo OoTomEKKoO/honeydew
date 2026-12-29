@@ -2459,3 +2459,47 @@ fn the_editors_sign_is_dark_on_light_metal() {
     let (edge, low) = sign.expect("the sign");
     assert!(edge.r() < 90 && low.r() < 90, "{edge:?} {low:?}");
 }
+
+/// The ≡ menu of a module has its levels over its actions, and a tap on its name does nothing.
+#[test]
+fn a_modules_menu_has_its_levels_and_its_actions() {
+    let mut rig = rig();
+    song(&mut rig);
+    rig.app.navigate(Nav::Open(Overlay::Rack(2)));
+    for _ in 0..40 {
+        rig.frame(vec![]);
+    }
+    let instance = rig.app.song.channels[2].rack.modules[0].instance_id;
+    let rack = egui::Id::new(("rack", 2_usize));
+    let card = rack.with(("rack card", instance));
+    let menu = rack.with(("rack card menu", instance));
+    let open = |rig: &Rig| rig.ctx.read_response(menu.with(-1_i32)).is_some();
+    for part in ["header", "icon"] {
+        rig.click_id(card.with(part));
+        for _ in 0..30 {
+            rig.frame(vec![]);
+        }
+        assert!(!open(&rig) && !rig.painted("Post Gain"), "{part}");
+    }
+    rig.click_id(card.with("menu"));
+    for _ in 0..40 {
+        rig.frame(vec![]);
+    }
+    assert!(open(&rig));
+    picture(&mut rig, "app_module_menu");
+    // Each of the three is moved by a drag, and is heard as that param.
+    for (index, was) in [(-1_i32, 0.5_f32), (-2, 1.0), (-3, 0.5)] {
+        let r = rig.ctx.read_response(menu.with(index)).unwrap().rect;
+        let from = r.center();
+        rig.press(from);
+        for k in 1..6 {
+            rig.drag_to(from - vec2(0.05 * k as f32 * r.width(), 0.0));
+        }
+        rig.release(from - vec2(0.25 * r.width(), 0.0));
+        rig.frame(vec![]);
+        let module = &mut rig.app.song.channels[2].rack.modules[0];
+        let now = *module.param_mut(index).unwrap();
+        assert!(now < was - 0.05, "{index}: {now}");
+    }
+    assert!(open(&rig), "it stays open");
+}

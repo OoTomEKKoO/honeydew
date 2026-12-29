@@ -1017,7 +1017,9 @@ impl WavetableOsc {
         };
         let from_sub = if self.primed { self.last_sub } else { sub };
         let ramp = 1.0 / frames.max(1) as f32;
-        let late = [mode1, mode2].iter().any(|m| [FOLD, ODD_EVEN].contains(m));
+        let late = [mode1, mode2]
+            .iter()
+            .any(|m| [FOLD, ODD_EVEN, BOOST].contains(m));
         // How much of the way to its next place a wandering pitch goes in this block.
         let wander = (frames as f32 / (DRIFT_SECONDS * self.sample_rate)).min(1.0);
         // One-pole glide of the FM amount: about 5 ms.

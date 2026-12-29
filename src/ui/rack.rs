@@ -1076,6 +1076,124 @@ fn card_menu(minimized: bool, type_id: u16, full: bool, keyed: bool) -> Vec<Popu
     .collect()
 }
 
+impl CardAction {
+    /// The icon of its key on the sheet, and the group it is in: the module itself, its place in the rack, or the rest,
+    /// which ends with what takes it away.
+    fn on_sheet(self) -> (IconId, usize) {
+        use CardAction::*;
+        match self {
+            SavePreset => (IconId::Download, 0),
+            Copy => (IconId::PatternClip, 0),
+            Replace => (IconId::Import, 0),
+            Minimize => (IconId::Collapse, 0),
+            MoveUp => (IconId::Up, 1),
+            MoveDown => (IconId::Down, 1),
+            InsertAbove | InsertBelow => (IconId::AddLarge, 1),
+            SetRange | SetFullRange => (IconId::Piano, 2),
+            Sidechain | Modulate => (IconId::Routing, 2),
+            ClearTarget => (IconId::Close, 2),
+            NewFromSamples => (IconId::AudioClip, 2),
+            CopySettings => (IconId::PatternClip, 2),
+            PasteSettings => (IconId::Import, 2),
+            TogglePages => (IconId::RackTab, 2),
+            Delete => (IconId::Close, 2),
+        }
+    }
+}
+
+/// The items of the ≡ menu as the sheet has them: each group under its heading, in the order of [`CardAction::on_sheet`].
+fn sheet_groups(items: Vec<PopupItem<CardAction>>) -> Vec<PopupItem<CardAction>> {
+    use CardAction::*;
+    const ORDER: [CardAction; 4] = [SavePreset, Copy, Replace, Minimize];
+    let mut out = Vec::new();
+    for (group, name) in ["Module", "Place in the rack", "More"].iter().enumerate() {
+        let of = |i: &&PopupItem<CardAction>| i.id.is_some_and(|a| a.on_sheet().1 == group);
+        let mut own: Vec<_> = items.iter().filter(of).cloned().collect();
+        own.sort_by_key(|i| {
+            let at = ORDER.iter().position(|a| Some(*a) == i.id);
+            (i.id == Some(Delete), at)
+        });
+        if own.is_empty() {
+            continue;
+        }
+        out.push(PopupItem::header(0, out.len(), *name));
+        for mut item in own {
+            (item.col, item.row) = (0, out.len());
+            out.push(item);
+        }
+    }
+    out
+}
+
+/// The ≡ menu in the app's look: how loud the module is, how much of it is heard and where it stands, over its actions
+/// in groups (owner, 29.12.). Returns what the menu says, the common params changed and a slider's touch.
+fn card_sheet(
+    ui: &Ui,
+    cx: &UiCtx,
+    id: Id,
+    module: &mut ModuleInstance,
+    items: Vec<PopupItem<CardAction>>,
+    bottom: f32,
+) -> (popup::PopupResult<CardAction>, Vec<i32>, Option<Touch>) {
+    use crate::ui::{sheet, widgets::gear};
+    const LEVELS: [(i32, &str); 3] = [(-1, "GAIN"), (-2, "WET"), (-3, "PANNING")];
+    /// A slider's row, and the room under them, in U.
+    const ROW: f32 = 1.45;
+    const UNDER: f32 = 0.25;
+    let m = cx.m;
+    let title = module.title().to_owned();
+    let head = sheet::Head {
+        title: &title,
+        ..Default::default()
+    };
+    // Notes have no level.
+    let levels: &[(i32, &str)] = match is_note_effect(module.type_id) {
+        true => &[],
+        false => &LEVELS,
+    };
+    let height = match levels.len() {
+        0 => 0.0,
+        n => ROW * n as f32 + 0.2 + UNDER,
+    };
+    let (mut changed, mut touch) = (Vec::new(), None);
+    let linked = panels::cc_links(ui);
+    let instance_id = module.instance_id;
+    let above = |ui: &mut Ui, room: Rect| {
+        let trough = room.with_max_y(room.bottom() - m.u(UNDER));
+        gear::glass(ui.painter(), cx, trough, m.u(0.24));
+        let rows = trough.shrink2(vec2(m.u(0.3), m.u(0.1)));
+        for (k, &(index, name)) in levels.iter().enumerate() {
+            let top = rows.top() + k as f32 * m.u(ROW);
+            let row = Rect::from_x_y_ranges(rows.x_range(), top..=top + m.u(ROW));
+            let spec = COMMON.iter().find(|c| c.0 == index).expect("common").1;
+            let value = module.param_mut(index).expect("a common param");
+            let word = row.with_max_x(row.left() + m.u(2.6));
+            let track = row.with_min_x(word.right());
+            let c = Control {
+                menu: ParamMenu::bound(links::has(&linked, instance_id, index)),
+                fine_tune: crate::ui::fine_tune::module_param(&spec),
+                gear: true,
+                ..Control::new(id.with(index), track, "", gear::light(cx), spec.default)
+            };
+            if widgets::h_slider(ui, cx, &c, value, |v| spec.display_text(v)).changed() {
+                changed.push(index);
+            }
+            let target = AutomationTarget {
+                instance_id,
+                param: index,
+            };
+            touch = Touch::new(target, widgets::signal(ui, c.id)).or(touch);
+            let quiet = gear::ink(cx, 0.6);
+            gear::label(ui.painter(), cx, word, Align2::LEFT_CENTER, name, 8, quiet);
+        }
+    };
+    let items = sheet_groups(items);
+    let icon = |a: CardAction| a.on_sheet().0;
+    let own = (height, above);
+    let r = sheet::actions_under(ui.ctx(), id, &items, head, icon, bottom, cx, own);
+    (r, changed, touch)
+}
+
 /// A new Snake's Custom page would move its new target `slot` by nothing: that one's Amount is 0 % and every step is at rest. What is
 /// still at rest is woken, so that a mapping is heard at once: the Amount to +50 %, the steps to a wave to work on, one
 /// rise and fall over the grid.
@@ -3561,7 +3679,9 @@ impl RackPanel {
         // The dialog opens on a tap, a long press (mouse or touch) or a secondary click. Issue #68: an
         // instrument's level popup on a tap too, as an effect's.
         let long = gesture::long_press(ui, &mut r, m);
-        if r.clicked_by(eframe::egui::PointerButton::Secondary) || long || r.clicked() {
+        // In the app's look the levels are in the ≡ menu, and the name and its picture do nothing (owner, 29.12.).
+        if crate::ui::sheet::styled(cx) {
+        } else if r.clicked_by(eframe::egui::PointerButton::Secondary) || long || r.clicked() {
             self.dialog = Some((id, icon.center()));
         }
         // Truncated, keeping 5 tail characters.
@@ -4479,7 +4599,21 @@ impl RackPanel {
                 items.push(PopupItem::new(CardAction::TogglePages, 1, 5, label));
             }
             let menu_id = ui.id().with(("rack card menu", id));
-            let r = popup::show(ctx, menu_id, at, screen, &items, cx);
+            let r = if crate::ui::sheet::styled(cx) {
+                let module = channel.rack.get_mut(id).expect("it was there above");
+                let bottom = ui.clip_rect().bottom().min(screen.bottom());
+                let (r, changed, touch) = card_sheet(ui, cx, menu_id, module, items, bottom);
+                actions.touch = touch.or(actions.touch);
+                self.report(actions, index, module, changed);
+                // As in the dialog: fine tuning takes over.
+                if touch.is_some_and(|t| t.pick == Some(CtrlAction::FineTune)) {
+                    self.card_menu = None;
+                    ctx.request_repaint();
+                }
+                r
+            } else {
+                popup::show(ctx, menu_id, at, screen, &items, cx)
+            };
             if r.close {
                 self.card_menu = None;
                 ctx.request_repaint();

@@ -718,6 +718,21 @@ pub(crate) fn actions<T: Copy>(
     bottom: f32,
     cx: &UiCtx,
 ) -> PopupResult<T> {
+    actions_under(ctx, id, items, head, icon, bottom, cx, (0.0, |_, _| {}))
+}
+
+/// [`actions`] under something of the caller's own: `above` draws it in the rect it is given, `above_h` U tall.
+#[expect(clippy::too_many_arguments)]
+pub(crate) fn actions_under<T: Copy>(
+    ctx: &Context,
+    id: Id,
+    items: &[PopupItem<T>],
+    head: Head,
+    icon: impl Fn(T) -> IconId,
+    bottom: f32,
+    cx: &UiCtx,
+    (above_h, above): (f32, impl FnOnce(&mut Ui, Rect)),
+) -> PopupResult<T> {
     let m = cx.m;
     let order = in_order(items);
     let screen = ctx.content_rect();
@@ -734,7 +749,12 @@ pub(crate) fn actions<T: Copy>(
         selected: None,
         close: false,
     };
-    result.close = plate(ctx, id, cx, (head, bottom), height, |ui, room| {
+    let own = m.u(above_h);
+    result.close = plate(ctx, id, cx, (head, bottom), own + height, |ui, room| {
+        let (top, room) = room.split_top_bottom_at_y(room.top() + own);
+        if own > 0.0 {
+            above(ui, top);
+        }
         let room = room.with_max_y(room.bottom() + m.u(0.2));
         let done = rows(
             ui,
