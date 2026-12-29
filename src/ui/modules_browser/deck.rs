@@ -1,4 +1,4 @@
-//! The sample browser in the app's housing (`DESIGN.md`, owner's design `prototypes/midi/92_browser.png`): its keys in its
+//! The sample browser in the app's housing (`DESIGN.md`, owner's design): its keys in its
 //! head, the coloured filters in a trough under it, a window of glass with the sounds or the start page's drawers, and the
 //! player at its foot, right on the transport plate. It stands at the heights everything in the housing has
 //! ([`crate::ui::split`]) and goes down behind the transport as one piece.

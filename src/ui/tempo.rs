@@ -327,7 +327,7 @@ impl TempoEditor {
             .map(|(bpm, done)| TempoAction::Set { bpm, done })
     }
 
-    /// The dialog in the app's look (owner's pick, `prototypes/midi/79_fertig_browser_tempo.png`), with all that the dial
+    /// The dialog in the app's look (owner's pick), with all that the dial
     /// has: the scale takes its turn, whose undo step is the same.
     fn plate(
         &mut self,

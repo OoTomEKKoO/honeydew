@@ -1,4 +1,4 @@
-//! The side browsers' panel in the app's look (owner's design, `prototypes/menus/1_browser.png`): a plate with its title
+//! The side browsers' panel in the app's look (owner's design): a plate with its title
 //! and a raised key that closes it, the path on a line of its own, the panel's buttons as the keys of a rail along its
 //! foot, and rows that show what they are: a waveform, a folder, a category's light.
 

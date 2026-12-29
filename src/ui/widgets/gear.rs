@@ -1,4 +1,4 @@
-//! The studio gear look (owner, `prototypes/gear/README.md`): plates, glass, knobs, sliders and keys that are cut from one
+//! The studio gear look (owner): plates, glass, knobs, sliders and keys that are cut from one
 //! piece, for the cards built as [`crate::panels::Panel::gear`]. Every colour is worked out from the theme's own panel
 //! colour, so that the look follows the theme; what is lit takes the colour of its function ([`crate::theme::Accent`]).
 //!

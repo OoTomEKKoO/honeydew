@@ -2463,7 +2463,7 @@ impl PresetPicker {
         rows.into_iter().chain(roots).map(Item::Entry).collect()
     }
 
-    /// The sample browser's start page (`prototypes/midi/79_fertig_browser_tempo.png`): three big drawers for what the
+    /// The sample browser's start page: three big drawers for what the
     /// app brings and the user's own sounds, and `FAVORITES`, the folders with a star, as the rows of a cabinet.
     fn start_page<'a>(&'a self) -> Vec<PanelRow<'a, Item<'a>>> {
         let mut rows = Vec::new();

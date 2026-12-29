@@ -1,4 +1,4 @@
-//! The roll's lower block (owner, `prototypes/midi/44_piano_roll.png`), in the look and with the parts of the drum
+//! The roll's lower block (owner), in the look and with the parts of the drum
 //! editor's ([`crate::ui::block`]), each kind of thing at that one's place: `NOTE` works on the chosen notes (on all of
 //! them while none is chosen), `GROOVE` has the tools for their time and keys, `VALUES` shows every note's velocity or pan
 //! under the grid's columns. `GENERATE` ([`super::generate_page`]) has no tab for now (owner, 26.12.).

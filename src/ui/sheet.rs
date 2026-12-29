@@ -1,4 +1,4 @@
-//! The sheet that comes up from the bottom of the window (owner's design, `prototypes/menus/3_menues.png`), and what the
+//! The sheet that comes up from the bottom of the window (owner's design), and what the
 //! app's menus show on it: a track's actions as keys with icons ([`actions`]), a list in columns, a long one with a
 //! search field ([`list`]), and a question over its big answer keys ([`question`]).
 //!

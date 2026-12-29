@@ -2046,7 +2046,7 @@ fn handle_rects(b: Rect, scale: bool, split: bool, m: &Metrics) -> Vec<(Part, Re
     handles
 }
 
-/// The app's own grips on the selection box `b` (owner, `prototypes/midi/64_griffe_neu.png`, C): the metal rim itself is a
+/// The app's own grips on the selection box `b` (owner): the metal rim itself is a
 /// little thicker where it is pulled, in the middle of its left and right edge, and under an audio clip that can be
 /// stretched near its lower right corner. Repeating is a small key at the right end of the clip's title.
 fn grips(b: Rect, scale: bool, split: bool, m: &Metrics) -> Vec<(Part, Rect)> {

@@ -1,88 +1,93 @@
-# Gestaltungsregeln (Maßstab: der Drum-Editor)
+# Gestaltungsregeln („Gehäuse-Theme“)
 
-Vor jedem neuen Bild und jeder UI-Änderung lesen. Der Besitzer nennt den Drum-Editor „so gut gelungen“; alles andere sieht aus wie er.
-(Stand 26.12., vierte Runde: Bilder `prototypes/midi/` 88–93, vom Besitzer freigegeben und gebaut. „**Gehäuse-Theme**“ nennt der Besitzer dieses Design; sagt er das zu einem Bildschirm, wirkt der wie ein Fremdkörper und muss angepasst werden.)
+Vor jedem neuen Bild und jeder UI-Änderung lesen. Stand 29.12., zusammengeführt aus allen Entscheidungen des Besitzers; bei Widerspruch zu älteren
+Texten gilt diese Datei. Maßstab ist der **Drum-Editor** („so gut gelungen“). Sagt der Besitzer „Gehäuse-Theme“ zu einem Bildschirm, wirkt der wie
+ein Fremdkörper und muss angepasst werden.
 
-## Bauteile
-1. **Platte:** graues, mattes Metall, von Rand zu Rand, leicht gerundete Ecken. Jede Leiste ist eine Platte. Nichts schwebt frei darüber. **Überall dasselbe Metall** mit feiner Körnung und Licht von oben; zwei Platten trennt nur eine dünne dunkle Fuge mit heller Unterkante (`gear::metal`, `gear::joint`).
-2. **Mulde:** dunkle, flache Vertiefung in der Platte. **Jede Taste sitzt in einer Mulde**, zusammengehörige Tasten teilen sich eine.
-3. **Taste:** in Ruhe nur Schrift oder Symbol in der Mulde. **Nur was an oder gewählt ist, ist erhaben: eine hellere Metallkappe, deren Schrift oder Symbol von hinten in der Spur- oder Zustandsfarbe leuchtet** (`gear::raised`, `gear::key_ink`). **Kein Strich, kein Streifen, kein Schein drumherum.** Einzige Ausnahme: PLAY ist immer erhaben, sein Dreieck ist grün, ohne Schein. So schreit nicht alles gleich laut.
-4. **Anzeige:** dunkles Feld für alles, was man sieht statt drückt (Lineal, Loop, Parts, Wellenform, Raster). Ohne Lichtverlauf, durch eine dunkle Fuge vom Raster getrennt. **Wellenformen** sind feine Balken in **einer** Farbe und **einer** Helligkeit, mit echtem Ausschlag nach oben und unten (`gear::wave_bar`). Unterschiede zeigt nur die Form.
-5. **Knob:** Metallrand, Striche außen leuchten, Name oben, Wert unten.
-6. **Farbe** nur für Werte, Licht und Spurfarbe. **Eine Palette mit 16 Farben für die ganze App** (`theme::Tint`): Spuren, Clips, Parts, Mixer, Module, jede Farbauswahl. Drums haben zusätzlich helle und dunkle Töne davon. Nie feste Farben in den Code schreiben: `gear::tint(cx, …)` oder `gear::hue(…)`, Auswahl immer mit `gear::swatches`. Das Theme bestimmt, in welcher Palette alles steht (MATT, WARM, COOL, SOFT, DEEP, NEON), **nie zwei gemischt**. Normal ist MATT: kein Pastell, kein Neon, kein tiefes Schwarz, keine harten Kanten.
-7. **Schrift:** Großbuchstaben für Tasten, nie überlappend. Name der Sache rechts auf der Platte in Spurfarbe.
-8. **Feste Plätze** (Muskelgedächtnis): gleiche Aufgabe, gleiche Stelle in jedem Editor. Keine zweite Leiste, die von selbst aufklappt. Keine Funktion verlieren.
+## Leitbild
 
-9. **Transportleiste bleibt fest unten.** Nur Spielflächen (Klaviatur, Pads) liegen darunter und schieben sie hoch. Editoren, Mixer, Rack und Browser setzen oben auf ihr auf.
-10. **Rahmen:** Jeder Editor und das Rack haben einen dünnen, massiven Metallrahmen mit runden oberen Ecken und Lichtkante, unten schließt er bündig an die Transportleiste an. Nicht dick, nicht klobig. Der Rahmen oben ist zugleich der Griff zum Ziehen. **Rahmen und Block (auch zugeklappt) sind ein Stück Metall ohne Naht**; Loop, Lineal und Raster liegen darin wie in einem Fenster.
-11. **Loop ist immer gelb** (Band, Griffe und das Wort LOOP), in jedem Bildschirm. An beiden Enden sitzt ein kleiner Griff mit Rillen, breit genug für den Finger; die Trefferfläche ist größer als das Bild.
+Die App sieht aus wie **ein echtes, massives Gerät**: ein Stück mattes Metall, in das Fenster und Mulden eingelassen sind.
 
-12. **Schrank und Schublade:** Listen aus Ordnern oder Einstellungen stehen als Front in der Platte (`gear::front`), Zeilen durch Fugen getrennt, Symbole in einer kleinen Mulde. Die Startseite des Browsers hat drei Schubladen nebeneinander (FACTORY, MY SAMPLES, RECORDINGS), darunter die Favoriten als Zeilen. Dunkel ist eine Liste nur hinter der Wellenform, nicht als Ganzes. **Der Player steht fest am unteren Rand** als eigene Platte mit runder Kante und dezentem Schatten; die Liste ruht immer auf ganzen Zeilen.
-13. **Griffe** sind Teil des Rahmens: am Clip zwei kaum sichtbare Verdickungen, Wiederholen als kleine Taste im Titel. In den Zeilen FADE und HITS sitzen Metallgriffe. Die Fingerfläche ist immer viel größer als das Bild.
-14. **Genau arbeiten:** Griff 0,6 s still halten zoomt weich heran, kurz (0,3 s) nach dem Loslassen geht es zurück. Keine Lupe, kein schwebendes Fenster.
-15. **Eine Höhe:** Alles öffnet genau **ein Modul hoch** (`split::ONE_U`, 15,85 U): Rack, Editoren, Mixer, Browser. Nur der Drum-Editor öffnet so hoch wie seine Spuren. Die Klaviatur macht dafür Platz, ein aufgeklappter Block schiebt den Editor nach oben. Zwei Module (`TWO_U`, 29,55 U) und ganz sind nur leichte Einrastpunkte beim Höherziehen (`split::places`, `pull_by`), nie die Höhe beim Öffnen. **Beim Kleinerziehen wird nur Liste oder Raster kürzer**, Player und Leisten bleiben unten stehen, nichts schiebt sich übereinander.
-16. **Parts** sind mattes Beschriftungsband mit dunkler Schrift; der Name bleibt am linken Rand stehen, solange der Part im Bild ist.
-17. **Schließen:** Jedes Fenster sinkt **als ein Stück** hinter die Transportleiste (`Split::housed`, `src/ui/leaving.rs`), nichts verschwindet auf den letzten Millimetern.
-18. **Lichteffekte sparsam:** Nur was es an echter Hardware gibt. Lieber keiner als ein unechter.
-19. **Mixer** steht im selben Gehäuse wie die Editoren: halb offen über dem Song, ganz hochgezogen zeigt er zusätzlich die Rack-Module. MASTER steht links fest.
-20. **Kleine Menüs** (Tempo) sind Platten, die hinter der Transportleiste hochkommen; der Song wird dabei nicht abgedunkelt.
-21. **Symbole:** Jedes Modul hat ein eigenes Symbol in der Farbe seiner Art (`rack/glyph.rs`): Rack, Mixer, Modul-Auswahl. Modul aus = Symbol grau.
-22. **Menüs (Build 5):** Alles, was von unten kommt, ist eine Metallplatte mit feinem Rahmen und dunklem Griffschlitz in der Mitte. Tasten sind Metallkappen in einer dunklen Mulde (`gear::seated` in `gear::glass`), leere Plätze schließt eine Blindplatte; Gewähltes leuchtet und hat ein Lämpchen (`gear::lamp`). Kleine Menüs am Clip oder an Noten sind dieselbe Bauart im Kleinen (`gear::pod`). **Löschtasten haben überall rote Schrift** (`PopupItem::red`, `sheet::deletes`). Der gewählte Clip hat einen Metallrahmen direkt an seiner Kante (`gear::rim`).
-23. **Pegel** sind überall kleine Lampen (`gear::lamps`), Fader haben überall die Metallkappe des Mixers, auch quer im Spurkopf.
-24. **Arbeitsfläche im Gehäuse:** Der Rahmen läuft rundherum und geht oben in den Kopf über (`housing::field`), keine Fuge, die im Metall endet.
-22. **Themes:** Massive Themes bestehen aus einem `theme::look::Look` (Metall, Glas, Licht, Kappen, Kanten, Palette). Alles wird über `gear` gezeichnet, dann passt es in jedem Theme. Auf Metall schreiben mit `gear::engraved`, im Glas mit `gear::ink`. Auf hellem Metall dreht `src/ui/contrast.rs` Schrift und Zeichen selbst ins Dunkle. Neue Bildschirme immer in einem dunklen **und** einem hellen Theme ansehen (Graphite, Silver Deck).
-23. **Kein Schatten an Scrollkanten:** Was scrollt, fährt sauber unter eine Gehäusekante.
+- Materialien wirken echt und schwer. **Nichts schwebt**, nichts ist aufgesetzt, nichts überlappt.
+- **Minimalistisch und eindeutig.** Kein Spielzeug, kein Comic, kein Neon, kein Pastell, kein tiefes Schwarz, keine harten Kanten, keine Serifen.
+- **Licht nur, wie es echte Hardware hat.** Kein Schein drumherum; lieber kein Effekt als ein unechter.
+- **Kein Funktionsverlust, keine kleineren Knobs.** Mehr Inhalt = Reiter, nicht kleiner und nicht höher.
+- **Bilder unterstützen, sie sind nie Selbstzweck** (siehe „Bilder im Modul“).
+- Lob als Richtung: die Balken-Wellenform, „Session Gray“, der Soundbrowser, die alten Osc-Overlays (DETUNE usw.).
 
-- **Tasten, die etwas auslösen** (SAVE, DELETE, EDIT …): immer eine Metallkappe in einer dunklen Mulde (`settings_tab::text_key`), mehrere nebeneinander teilen sich eine Mulde (`key_row`). Nie nur ein Umriss, nie nur ein Wort im Glas; flache Wörter im Glas gibt es nur bei Umschaltern, von denen eine Kappe leuchtet.
-- **Schriften:** vier zur Wahl (`src/fonts.rs`), modern und technisch, keine Serifen. Neue Schriften müssen so breit laufen wie die erste, sonst passen Beschriftungen nicht (Test in `fonts.rs`).
-- **Farbe eines Sample-Typs:** überall dieselbe (`modules_browser::tag_color`): Liste, Player, Blatt „Sample type“, neue Spur.
+## Bauteile (alles über `src/ui/widgets/gear.rs`, nie selbst zeichnen)
 
-- **Reihen über einer Timeline (Build 8):** PARTS und LOOP sind Rinnen in einer durchgehenden Metallplatte (`gear::milled_row`), ihre Namen darauf gedruckt, kein eigenes Feld, das wie eine Taste aussieht. Der Playhead endet oben in einem schmalen Metallgriff (`timeline::paint_grip`).
-- **Automation:** Punkte nur im Editor, als flache Metallscheiben (`gear::grip`), gewählt in Spurfarbe; Linien fein, darunter feine Balken. Die Skala links ist dunkel, ihre Striche stehen auf einer Metallkante.
-- **Gruppen:** Das Metall des Gruppenkopfs läuft als Rahmen neben und unter den Spuren der Gruppe weiter, mit einer feinen Linie in Gruppenfarbe. Kein zweiter Farbbalken.
-- **Wiederholtes** (Spurlänge, Loop im Drum-Raster) liegt versenkt und dunkler, das Ende markiert ein Metallpfosten.
-- **Plattenkanten**, unter die etwas fährt oder auf die etwas folgt: `gear::shelf`.
+| Teil | Regel | Code |
+|---|---|---|
+| **Platte** | Graues mattes Metall mit feiner Körnung, Licht von oben, von Rand zu Rand. Zwei Platten trennt nur eine dünne dunkle Fuge mit heller Unterkante. | `metal`, `joint`, `shelf` (Kante, unter die etwas fährt) |
+| **Fenster** | Dunkles Glas für alles, was man sieht statt drückt. In die Platte **eingelassen, nie aufgesetzt**: oben Schatten, unten ein Hauch Licht. **Mitten im Fenster steht kein Gehäuseteil und keine Metalltaste.** | `glass`, `sunk_hole` + `sunk_rim`, `well` |
+| **Mulde** | Dunkle flache Vertiefung. Jede Taste sitzt in einer, zusammengehörige teilen sich eine. | `trough`, `milled_row` (Rinnen für PARTS, LOOP, CUT, FADE …) |
+| **Taste** | **Aus = Metallkappe. An = dunkle Mulde mit Schrift oder Symbol in Spur- oder Zustandsfarbe.** Kein Strich, kein Schein. Im Theme-Editor gibt es andere Arten; darum immer die gemeinsamen Funktionen nehmen. Ausnahme PLAY im Transport: Dreieck immer grün. | `key_cap` + `key_ink`, `raised`, `seated` |
+| **Auslöser** (SAVE, EDIT …) | Immer Metallkappe in einer Mulde, nie nur Umriss oder nur ein Wort. **Löschtasten haben rote Schrift.** | `settings_tab::text_key`, `key_row`, `sheet::deletes` |
+| **Listenfeld** | Jedes Feld, das eine Liste öffnet: **Mulde** mit kleinem Namen, Wahl und Listenzeichen rechts, nie eine Metallkappe. Texte müssen hineinpassen. | `widgets/pick.rs` (`pick::pick`), `list_sign` |
+| **Knob** | Metall, Striche außen leuchten bis zum Wert, Name oben, Wert unten. Modulationspunkt und Ring in der Farbe des Modulators. | `knob_face` |
+| **Slider, Fader** | Überall dieselbe eingelassene Bahn und die Metallkappe des Mixers. | `slider`, `level`, `mix_fader` |
+| **Pegel** | Kleine Lampen. | `lamps` |
+| **Griff** | Schmal, aus Metall, Teil der Schiene oder des Rahmens; Fingerfläche viel größer als das Bild. Der Playhead ist ein Metallstab mit schmalem Griff (rot bei scharfer Aufnahme) und endet an der letzten Spur. | `timeline::slim_grip`, `grip` |
+| **Wellenform** | Feine Balken in **einer** Farbe und **einer** Helligkeit, echter Ausschlag. Beim Zoomen ruhig. | `wave_bar` |
+| **Rundung** | Immer glatt, nie stufig. | `slab` |
 
-## Tasten an und aus, MOD-Leiste (Besitzer, 28.12., gilt vor Regel 3)
+Schrift auf Metall mit `engraved`, im Glas mit `ink`. Auf hellem Metall dreht `src/ui/contrast.rs` Schrift ins Dunkle.
 
-- **Aus = Metallkappe, an = dunkle Mulde mit farbiger Schrift** (`Keys::Inverted`, Standard). Die anderen Arten stehen im Theme-Editor. Immer über `gear::key_cap` + `gear::key_ink` zeichnen, nie selbst.
-- **MOD-Leiste** (`ui/mod_bar.rs`): eine Platte zwischen Rack und Transport. Jede Quelle ist eine Taste mit kleinem Fenster. Zettel stehen auf der Leiste. Jede Quellenart hat ihre feste Farbe (`mod_bar::color`), auch am Ring des Knobs.
+## Farbe und Schrift
 
-## Aufbau von oben nach unten
-Kopfplatte → Parts (schmal) → Loop (schmal) → Lineal (schmal) → Raster → Editor (wenn offen) → Transportplatte → Klaviatur oder Pads (wenn offen).
-Editor: Loop → Lineal → Raster → Block (Reiterzeile, Knobs, eine Tastenreihe).
+- **Eine Palette mit 16 Farben für die ganze App** (`theme::Tint`), nie zwei gemischt. Keine festen Farben im Code: `gear::tint`, `gear::hue`; Auswahl
+  immer `gear::swatches`. Normal ist MATT.
+- Farbe nur für Werte, Zustand und Spur. **Loop ist immer gelb.** Jeder Sample-Typ hat überall dieselbe eigene Farbe (`modules_browser::tag_color`),
+  jede Modulatorart auch (`mod_bar::color`).
+- Trackfarbe am Spurkopf: eine kurze Linie im Metall. Gruppen: die ganze Gruppe liegt eine Stufe tiefer, mit feiner Linie in Gruppenfarbe.
+- Tasten in Großbuchstaben, nie überlappend. Vier moderne, technische Schriften (`src/fonts.rs`).
+- Neue Bildschirme immer in einem dunklen **und** einem hellen Theme ansehen (Graphite 9, Silver Deck). Themes bestehen aus `theme/look.rs` (`Look`).
+- Der Theme-Editor zeigt in seiner Vorschau alles, was man dort ändern kann (`theme_picture.rs`), und darf nichts Unrealistisches zulassen.
 
-## Plätze
+## Aufbau des Bildschirms (Hochformat zuerst)
+
+Kopfplatte → PARTS → LOOP → Lineal → Raster → Panel (Editor, Rack, Mixer, Browser) → MOD-Leiste (wenn an) → Transportplatte → Klaviatur oder Pads.
+
+- **Die Transportleiste ist fest.** Nur Klaviatur und Pads liegen darunter und schieben sie hoch. Alles andere setzt oben auf ihr auf, im gleichen dünnen
+  Metallrahmen mit runden oberen Ecken; der obere Rand ist der Griff.
+- **Panels stapeln sich** in der Reihenfolge, in der man sie antippt (noch nicht erfüllt, siehe `FORK_STATUS.md`, Aufgabe 1): das zuletzt getippte liegt
+  vorn, sichtbare Teile dahinter bleiben bedienbar, nichts schließt sich ungefragt. Die Taste eines offenen Panels ist an; ein Tipp darauf schließt es,
+  auch wenn es hinten liegt, ohne es nach vorn zu holen. **Berührungen gehen nie durch ein Panel hindurch.**
+- **Eine Öffnungshöhe:** alles öffnet genau ein Modul hoch (`split::ONE_U`), nur der Drum-Editor so hoch wie seine Spuren. Zwei Module und ganz sind
+  leichte Einrastpunkte beim Höherziehen. Beim Kleinerziehen wird nur Raster oder Liste kürzer.
+- **Drei Modulhöhen** (`panels/mod.rs`): `HALF_BLOCK`, `BLOCK`, `DOUBLE_BLOCK` (nur Sting, alter Slicer, Snake groß). Neue Module und alle Modulatorfenster:
+  **ein Block**.
+- **Schließen:** jedes Fenster sinkt als ein Stück hinter die Transportleiste (`leaving.rs`). Im Querformat ebenso von unten nach unten.
+- **Bewegungen** sind flüssig und ohne Nachspringen; Pads und Tasten gleiten starr wie Hardware.
+- **Menüs von unten** sind Metallplatten mit Griffschlitz (`sheet.rs`), kleine Menüs am Clip oder an Noten dieselbe Bauart im Kleinen (`pod`). Das Clip-Menü
+  liegt auf der Ebene der Timeline, unter allen Panels.
+- **Feste Plätze** (Muskelgedächtnis): gleiche Aufgabe, gleiche Stelle. Nichts klappt von selbst auf.
+- **Mehrere Finger** gehen überall: eine Taste halten und gleichzeitig Knobs, Zoom oder Tasten bedienen.
+- **Genau arbeiten:** Griff 0,6 s still halten zoomt weich heran. Keine Lupe, kein schwebendes Fenster.
+- Was scrollt, fährt sauber unter eine Kante, ohne Schatten. Listen ruhen auf ganzen Zeilen, das Rack auf ganzen Modulen.
+
 | Wo | Was |
 |---|---|
-| Kopfplatte links | Magnet mit Rasterwert (Tipp = an/aus, Halten = Wert), + TRACK |
-| Kopfplatte Mitte | BPM (Tipp = Tempo-Menü) und Songname in einer Anzeige |
-| Kopfplatte rechts | AUTO, MAP, KEYS (Tipp = Klaviatur zeigen/verstecken, Halten = Einstellungen; ersetzt HIDE), Menü |
-| Transportplatte | MIXER SAMPLES SONG EDITOR RACK, REWIND PLAY REC, UNDO REDO |
-| Editor, links neben Loop und Lineal | Magnet mit Rasterwert des Clips |
-| Reiterzeile des Blocks, rechts | Name (im Audio-Editor MODE), Clip allein anhören (**S**), Editor schließen |
-| Rack-Kopf (Teil des Rahmens, oben) | Modulnamen und + in einer Mulde, Spurname mittig zwischen den Mulden, Menü, Schließen; Module darunter im Fenster mit schmaler Fuge |
-| Block, Reiter | 1 Klang, 2 Timing, 3 Einzelheiten |
-| Block, Knobs | Lautstärke, Pan, Pitch, Länge/Tempo, Shift, Hold/Human (Audio: Fades in der Zeile FADE unter dem Lineal, Marker in der Zeile HITS) |
+| Kopfplatte | links Magnet (Tipp an/aus, Halten Wert), + TRACK · Mitte BPM und Songname · rechts AUTO (Halten: TOUCH/LATCH/WRITE), MAP, KEYS, Menü |
+| Transportplatte | MIXER SAMPLES SONG EDITOR RACK · REWIND PLAY REC (Halten: CAPTURE) · UNDO REDO |
+| Kopffeld links über den Spuren | Position (Tipp springt), PARTS, LOOP |
+| Rack-Kopf | Modulnamen und + in einer Mulde · MOD, Menü, Schließen in einer Mulde |
+| Editor | Magnet mit Raster links neben Loop und Lineal · Reiterzeile: 1 Klang, 2 Timing, 3 Einzelheiten, rechts Name, **S**, Schließen |
+| Block im Editor | Reiterzeile, eine Knob-Reihe (Lautstärke, Pan, Pitch, Länge/Tempo, Shift, Hold/Human), eine Tastenreihe |
 
-## Felder, die eine Liste öffnen (Besitzer, 27.12.)
+## Bilder im Modul
 
-Überall gleich: `gear::trough` (dunkle Mulde, nach innen eingelassen, siehe unten) und rechts `gear::list_sign` (drei Striche in Spurfarbe) statt eines Pfeils. Felder, die beim Tippen nur weiterschalten, bleiben Tasten ohne Zeichen. In Modulen zeichnet das `widgets/pick.rs` (`pick::pick`): kleiner Name oben, Wahl darunter, Zeichen rechts.
+- Die Wirkung eines Knobs zeigt sich **im Klang oder direkt an der Wellenform**. Kein Vorschaufenster, kein erfundenes Bild, kein Scope, das keins ist.
+  Ausnahme, wo es wirklich nützt (Hüllkurve): dann **exakt maßstäblich**.
+- Bilder sind **ruhig**: sie ändern sich, wenn sich etwas ändert, und springen nicht.
+- Samples als Balken. GRAINS als leuchtende Balken in der Welle. Wavetables als Linien-Landschaft wie im Wavetable Osc, klingende Welle vorn und nie
+  verdeckt (Balken für Wavetables verworfen). SPECTRAL als echtes Live-Spektrum.
+- Hüllkurven: Vorbild sind Drum-Editor und Wavetable Osc.
+- Jeder Knob hat eine **deutlich hörbare** Wirkung über den ganzen Weg. Der wichtigste (SCAN/POSITION) steht links, im Wavetable Osc rechts unten.
 
-## Bilder im Modul (Besitzer, 29.12.)
+## Verworfen (nicht wieder vorschlagen)
 
-- Ein Modul ist **genau ein Block hoch** (`panels::BLOCK`), auch die Modulatorfenster. Mehr Inhalt = Reiter, nie mehr Höhe.
-- Die Wirkung eines Knobs zeigt sich **im Klang oder direkt an der Wellenform**. Kein Vorschaufenster, kein erfundenes Bild. Ausnahme, wo es wirklich nützt (Envelope): dann **exakt maßstäblich**.
-- Samples als Balken, Körner als leuchtende Balken in der Welle, Wavetables als Linien-Landschaft (Balken dort verworfen).
-
-## Kanten: Fenster und Mulden nach innen, gewählte Tasten nach außen (Besitzer, 27.12.)
-
-- Jedes Fenster und jede Mulde ist **in die Platte eingelassen, nie aufgesetzt**: das Metall fällt zur Mulde hin ab, oben im Schatten, unten ein Hauch Licht, im Ton des Moduls oder Themes. Alles läuft über `gear::glass` und `gear::trough`; ein Fenster mit eigenem Hintergrund nimmt `gear::sunk_hole` und `gear::sunk_rim`.
-- Die Stärke ist fest (Tiefe 3) und bei kleinen Mulden etwas geringer. Sehr schmale Streifen (Pegellampen) haben keine Kante.
-- Die Fenster des Gehäuses (Rack, Editoren, Mixer, Browser) haben dieselbe Innenkante (`gear::well`).
-- Die gewählte Taste (`gear::raised`) **sitzt leicht vertieft in ihrer Mulde**: ringsum eine dunkle Fuge, oben der Schatten der Muldenkante, nie weit herausstehend. Bei `SOFT` gerundet, bei `DOUBLE` mit einer einzelnen gefrästen Schräge, nie doppelt.
-- Auch Pegellampen und schmale Schlitze sind weich eingelassen.
-- **Knobs und Slider** (Theme-Editor, je drei Varianten, einzeln wählbar): Knob `SMOOTH/SEATED/KNURLED`, Lichter um den Knob `FINE LINES/LIGHT RING/SEGMENTS`, Slider-Kopf `SCOOPED/RIBBED/BEVELLED`, Slider-Bahn `FINE LINES/LIGHT BAR/SEGMENTS`. Voreinstellung: glatt, feine Striche, Griffmulde. Alle Varianten bleiben im selben Platz (Lichter höchstens 0,5 des Durchmessers), damit nie etwas überlappt. Licht auf hellem Metall leuchtet immer aus einem dunklen Schlitz. Keine Leuchtpunkte, kein Kopf mit Lichtfenster, keine dicken Striche.
-- **Die Vorschau im Theme-Editor zeigt alles, was man dort ändern kann** (`theme_picture.rs`): Neues im Editor dort ergänzen.
-- **Rundungen sind immer glatt**, nie kantig oder stufig: Flächen nur über `gear::slab` zeichnen, das über den letzten Pixel weich ausläuft.
-- Im Theme-Editor wählbar (`RIM OF WINDOWS AND KEYS`): `SOFT` weich eingedrückt oder `DOUBLE` mit einer Stufe. In engen Reihen dürfen sich die Stufen nie berühren.
+Farbbalken oder 3D-Label am Spurkopf · Glow um Schalter oder gewählte Spur · Lichtpunkte und Lichtfenster an Knobs · Balken für Wavetables · Körner als
+Berge · Schatten unter gehaltenen Modulen · Clip-Griffe als Beulen · Mini-Tastatur im Preset-Menü · eigener Wavetable-Browser · Rack-Navigator ·
+Groovebox-Startbildschirm · Serifenschriften. **Ruht nur noch im Archiv** (Besitzer, 29.12.): DECK, SESSION/Szenen, PLAY.

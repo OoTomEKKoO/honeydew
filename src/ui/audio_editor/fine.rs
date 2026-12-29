@@ -1,4 +1,4 @@
-//! Holding a handle still zooms in on it (owner, `prototypes/midi/67_halten_zoomt.png`): a marker, a cut or a fade that is
+//! Holding a handle still zooms in on it (owner): a marker, a cut or a fade that is
 //! held for [`HOLD_S`] is set finely, in a picture that shows [`SHOWN_S`] of the sound. The handle stays where it is on the
 //! screen, under the finger. [`BACK_S`] after it is let go the view returns to exactly what it was; a finger that takes
 //! a handle again before that keeps it close.

@@ -1,6 +1,6 @@
 # Rücksprung-Punkte (bekannte gute Stände)
 
-Jeder Eintrag ist ein Commit im Branch `claude/honeydew-fork-setup-b6pc8o`, von dem eine APK gebaut wurde und der sich auf dem Handy
+Jeder Eintrag ist ein Commit im Verlauf von `claude/exciting-johnson-fcsrtx`, von dem eine APK gebaut wurde und der sich auf dem Handy
 des Besitzers bewährt hat (oder getestet wurde). Der Branch wird nie überschrieben (kein Force-Push), alle Commits bleiben erhalten.
 Git-Tags lassen sich aus der Cloud-Sitzung nicht auf GitHub setzen (der Proxy erlaubt es nicht), deshalb steht der Commit hier.
 
@@ -15,6 +15,7 @@ Die APK eines alten Standes lässt sich auch ohne Zurücksetzen neu bauen: GitHu
 
 | Commit | Datum | Was funktioniert | Build |
 |---|---|---|---|
+| `32fc07b` | 29.12. | **Sampler-Build:** neuer Sampler mit SAMPLE, SLICE, GRAINS, CYCLES, SPECTRAL und FORM, Modulatoren und Wavetable Osc neu; vom Besitzer getestet („schon mal deutlich besser“), Liste der Korrekturen in `FORK_STATUS.md` | Lauf 52433017027 |
 | `f613b11` | 28.12. | **Gehäuse-Build 9:** Tasten versenkt, MOD-Leiste, FLIP, CAPTURE, ROUNDS, AUTO-Modi, Slices ziehen; vom Besitzer getestet, danach Build 10 beauftragt | Lauf 52294854684 |
 | `54b81f0` | 27.12. | **Gehäuse-Build 8:** gefräste Reihen, Gruppen-Rahmen, CUT-Reihe, Swing je Zeile; vom Besitzer getestet, danach Build 9 beauftragt | Lauf 52188795796 |
 | `a7285fe` | 27.12. | **Gehäuse-Build 7:** eingelassene Kanten, Tasten in der Mulde, Theme-Editor mit Formen, neue Schriften, PROJECT und SONGS neu; vom Besitzer getestet | Lauf 52150131945 |

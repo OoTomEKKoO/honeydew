@@ -1,4 +1,4 @@
-//! A module's symbol (owner, `prototypes/midi/91_modul_symbole.png`): a picture of what it does to the sound (a bell for an
+//! A module's symbol (owner): a picture of what it does to the sound (a bell for an
 //! equalizer, arrows on bars for a compressor, fading dots for a delay …), in the colour of its kind: green makes sound, rose
 //! makes notes, sky shapes the tone, ochre the loudness, coral bites, violet moves, blue repeats, indigo is a room, teal
 //! gates, and sand is a tool. A module that is off has its symbol in grey.

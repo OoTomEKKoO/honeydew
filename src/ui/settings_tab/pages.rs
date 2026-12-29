@@ -1,4 +1,4 @@
-//! SETTINGS as the app shows it (owner's design, `prototypes/menus/2_einstellungen.png`): a start page with a search
+//! SETTINGS as the app shows it (owner's design): a start page with a search
 //! field, the four settings changed most as `QUICK` keys and a row for each of nine topics, and behind each row a short
 //! page of plates with switches, faders and pick fields. What a row edits is the parent's [`ROWS`]; this file only says
 //! where each one stands and what it is called here. A row the parent shows and no topic names stands at the end of

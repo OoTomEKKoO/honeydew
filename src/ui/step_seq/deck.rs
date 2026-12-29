@@ -1,4 +1,4 @@
-//! The step sequencer's lower block (owner's design, `prototypes/gear/ton_4_drums.png`): three tabs that all work on the
+//! The step sequencer's lower block (owner's design): three tabs that all work on the
 //! selected row, and nothing that opens or slides about.
 //!
 //! - `SAMPLE`: the row's sound, drawn by the host ([`crate::ui::drums::show_sample`]) in [`Deck::sample`].

@@ -1,4 +1,4 @@
-//! The solid looks of the app's housing (owner, `prototypes/midi/89_themes_massiv.png` and `93_theme_editor.png`): what a
+//! The solid looks of the app's housing (owner): what a
 //! theme of ours is made of, as the choices of the theme editor, and the colours worked out from them ([`Skin`]). Every
 //! choice goes with every other: what is written follows the tone it stands on, so that nothing unreadable can be made.
 

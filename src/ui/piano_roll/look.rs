@@ -1,4 +1,4 @@
-//! The roll in the studio gear look (owner, `prototypes/midi/`: `6_tasten.png` B and `7_block.png`): matt notes with a
+//! The roll in the studio gear look (owner): matt notes with a
 //! little roundness whose depth is their velocity, a real piano's ivory and black with every key as high as its row, and
 //! the project's scale shown by the rows alone.
 

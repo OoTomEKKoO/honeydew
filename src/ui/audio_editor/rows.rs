@@ -1,4 +1,4 @@
-//! The narrow row under the ruler, at the same place on every page (owner, `prototypes/midi/60_fades.png` to `68`):
+//! The narrow row under the ruler, at the same place on every page (owner):
 //! `FADE` with the clip's fades or the slices', `HITS` with the warp's pegs. Its handles are small metal grips as the
 //! loop's; a fade is the ramp it is, and the sound's bars under it shrink with it.
 

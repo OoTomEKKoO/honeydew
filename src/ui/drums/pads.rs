@@ -1,4 +1,4 @@
-//! The drum pads: dark raised plates with a small line in the lane's colour (owner's design, `prototypes/drums2`, D).
+//! The drum pads: dark raised plates with a small line in the lane's colour (owner's design).
 //! Only pads with a sound show, and as many share the room as there are: up to eight in two rows of four, up to
 //! sixteen in two rows of eight, more on pages a quick sideways swipe turns. A square room takes 3 × 3 or 4 × 4, a
 //! strip one row.

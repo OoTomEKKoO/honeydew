@@ -1,4 +1,4 @@
-//! The block's `GENERATE` page (owner, `prototypes/midi/8_generate.png`): what [`super::ideas`] writes, shaped by hand.
+//! The block's `GENERATE` page (owner): what [`super::ideas`] writes, shaped by hand.
 //!
 //! - **The window** shows the picked idea with its curve, whose four points a finger lifts and lowers, and the chord of
 //!   every bar; or, by `8 IDEAS`, eight ideas at once: a tap takes one into the clip and plays it.

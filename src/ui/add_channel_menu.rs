@@ -1,5 +1,5 @@
-//! The sheet that adds a track, opened from the playlist's `+` and by `Insert Channel` (owner's design,
-//! `prototypes/drums2/3_menue_details.png`): keys with an icon in groups by what one wants to do, `BEAT`, `SYNTH`,
+//! The sheet that adds a track, opened from the playlist's `+` and by `Insert Channel` (owner's design): keys
+//! with an icon in groups by what one wants to do, `BEAT`, `SYNTH`,
 //! `SAMPLES` and `AUDIO`, and a line that opens the list of the instrument plugins. On a wide window the groups stand in
 //! two halves.
 

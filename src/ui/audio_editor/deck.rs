@@ -1,4 +1,4 @@
-//! The audio editor in the studio gear look (owner, `prototypes/midi/47_audio.png`): the lower block with `CLIP`,
+//! The audio editor in the studio gear look (owner): the lower block with `CLIP`,
 //! `WARP` and `SLICE` ([`crate::ui::block`], as the drum editor and the piano roll have it), and over it the sound as the
 //! gear's bars, lit where it has just played.
 //!

@@ -1,4 +1,4 @@
-//! The mixer in the housing (owner's pick, `prototypes/midi/80_fertig_editoren.png`): a head with what is chosen, the
+//! The mixer in the housing (owner's pick): a head with what is chosen, the
 //! master standing still at the left and the tracks sliding sideways beside it. A strip is a tape with its name, the pan, a
 //! fader on a scale in dB with the running level beside it, its level in figures, and M and S. Pulled up all the way the
 //! strips show what is in the tracks' racks too. The controls, their ids and their rules are those of the classic view.

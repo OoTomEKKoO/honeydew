@@ -1,4 +1,4 @@
-//! The Sting panel (type 1017), the first card of the one module system (owner, `prototypes/gear/README.md`): two blocks, each
+//! The Sting panel (type 1017), the first card of the one module system (owner): two blocks, each
 //! as tall as a phone lying on its side has room for. The upper one is the instrument's main page and always there: the
 //! generator's keys, the pattern in a roll ([`roll`]), its settings and the seven macro knobs. The lower one holds SOUND or
 //! FX: a row of small pictures ([`pictures`]) that follow the knobs, the main knobs, which never move, and under them
