@@ -143,7 +143,11 @@ Am Code nachgesehen, noch nichts geändert. „Vermutung“ heißt: nicht bewies
   **Zoom:** Nadel halten zoomt heran, **gleichzeitig mit dem anderen Finger Knobs drehen**; der Zoom bleibt, solange gehalten oder ein Knob bewegt wird, und geht erst zurück, wenn sich nichts mehr ändert.
   Vier neue Versionen gezeigt (`visualizer_wahl.py`): **1 Kurve in hellerer Spurfarbe (empfohlen)**, 2 helle Spitzen und dunklere Kurve, 3 helle Spitzen und blaugraue Kurve, 4 RESO gelb und sandfarbene Kurve.
   **Antwort (29.12.):** Die Kurve als Linie „sieht irgendwie immer schlecht aus, macht das Bild kaputt“: keine Kurvenlinie mehr. Vier Ideen ohne Linie gezeigt (`visualizer_ohne_kurve.py`): **A Grenze zwischen Klang und Weggenommenem (empfohlen,
-  dazu die Öffnung aus B nur, wenn nichts spielt)**, B das Feld selbst leicht getönt in Filterform, C Farbe je Spalte, D Lichtleiste unten. Wahl und „so bauen“ stehen aus.
+  dazu die Öffnung aus B nur, wenn nichts spielt)**, B das Feld selbst leicht getönt in Filterform, C Farbe je Spalte, D Lichtleiste unten.
+  **Gewählt (29.12.): A mit der Öffnung aus B, nur wenn nichts spielt. „Dann alles so bauen wie besprochen und Go“: der ganze Build ist freigegeben.** Dazu:
+  - Der Filter muss **wirklich besser klingen und wirken als der alte**: in normalen Einstellungen schön clean, aber mit Charakter, und klanglich extreme Bereiche.
+  - **Kleine hochauflösende Filtervorschau in der Mulde, in der man den Typ wählt** (wie bei den Instrumenten). Sie und der ganze Filter **immer in Spurfarbe**.
+  - Genug kreative Typen, aber **handverlesen, nicht tausend**, jeder mit guten Optionen, ihn zu verändern (z. B. SKEW), logisch und klar, mit starkem Einfluss auf den Klang.
 - **24 CAPTURE:** Besitzer fragt, ob der Puffer viel CPU kostet und ob 2 Minuten gehen, weiter als Tape, **nur wenn die Kosten minimal sind**.
   Gemessen (Cloud-Rechner, Song und 8 Spuren): 30 s und 2 min kosten gleich viel, rund 0,2 % eines Kerns. Nur der Speicher wächst: je klingende Spur 23 statt 6 MB. Vorschlag: 2 min für Song und die ersten 8 klingenden Spuren
   (Grenze rund 200 MB), weitere Spuren 30 s; das Tape öffnet mit den letzten 30 s, zwei Finger zoomen auf 2 min.
