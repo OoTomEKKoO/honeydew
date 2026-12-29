@@ -141,7 +141,9 @@ Am Code nachgesehen, noch nichts geändert. „Vermutung“ heißt: nicht bewies
   Hz, Note und dB. Die dunklen Lampen links (Filter offen, aber kein Ton dort) entfallen. Klang und Kurve im selben dB-Maßstab.
   **Antwort (29.12.):** DRIVE in anderer Farbe **nein** (Spurfarbe). ENVELOPE bewegt **die eine echte Kurve**, keine zweite. Weiße Lampen **nein**. Gut: die hellen Spitzen und was der Filter wegnimmt (Blaugrau).
   **Zoom:** Nadel halten zoomt heran, **gleichzeitig mit dem anderen Finger Knobs drehen**; der Zoom bleibt, solange gehalten oder ein Knob bewegt wird, und geht erst zurück, wenn sich nichts mehr ändert.
-  Vier neue Versionen gezeigt (`visualizer_wahl.py`): **1 Kurve in hellerer Spurfarbe (empfohlen)**, 2 helle Spitzen und dunklere Kurve, 3 helle Spitzen und blaugraue Kurve, 4 RESO gelb und sandfarbene Kurve. Wahl und „so bauen“ stehen aus.
+  Vier neue Versionen gezeigt (`visualizer_wahl.py`): **1 Kurve in hellerer Spurfarbe (empfohlen)**, 2 helle Spitzen und dunklere Kurve, 3 helle Spitzen und blaugraue Kurve, 4 RESO gelb und sandfarbene Kurve.
+  **Antwort (29.12.):** Die Kurve als Linie „sieht irgendwie immer schlecht aus, macht das Bild kaputt“: keine Kurvenlinie mehr. Vier Ideen ohne Linie gezeigt (`visualizer_ohne_kurve.py`): **A Grenze zwischen Klang und Weggenommenem (empfohlen,
+  dazu die Öffnung aus B nur, wenn nichts spielt)**, B das Feld selbst leicht getönt in Filterform, C Farbe je Spalte, D Lichtleiste unten. Wahl und „so bauen“ stehen aus.
 - **24 CAPTURE:** Besitzer fragt, ob der Puffer viel CPU kostet und ob 2 Minuten gehen, weiter als Tape, **nur wenn die Kosten minimal sind**.
   Gemessen (Cloud-Rechner, Song und 8 Spuren): 30 s und 2 min kosten gleich viel, rund 0,2 % eines Kerns. Nur der Speicher wächst: je klingende Spur 23 statt 6 MB. Vorschlag: 2 min für Song und die ersten 8 klingenden Spuren
   (Grenze rund 200 MB), weitere Spuren 30 s; das Tape öffnet mit den letzten 30 s, zwei Finger zoomen auf 2 min.
