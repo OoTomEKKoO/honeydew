@@ -21,7 +21,7 @@ Kurz halten: nur, was jetzt gilt. Ist ein Auftrag erledigt und vom Besitzer best
 2. Wenn die Ursache nicht sicher zu finden ist: Performance-Anzeige in den Einstellungen umbauen, sodass sie je Spur und Modul den Verbrauch zeigt.
 
 **Entschieden (Besitzer, 29.12. abends, Fragen-Panel):**
-- **Erst eine kleinere APK nur mit Akku (A) und Fehlern (B)**, damit er den Verbrauch sauber messen kann. Währenddessen PNG-Entwürfe für Distortion, Filterfenster und Modulmenü. „So bauen“ steht noch aus.
+- **Erst eine kleinere APK nur mit Akku (A) und Fehlern (B)**, damit er den Verbrauch sauber messen kann. Währenddessen PNG-Entwürfe für Distortion, Filterfenster und Modulmenü. **„So bauen“ gesagt (29.12. abends)**, Performance-Seite wie im Entwurf `target/preview/draft_performance.png` (`src/ui/settings_tab/draft.rs`): „Passt so“.
 - Verbrauchsanzeige je Spur und Modul: „Ja, gleich mit, aber nur im Performance Panel in den Settings. Sollte auch schön sein, übersichtlich, optisch ansprechend im Gehäusethema.“
 - Ton schläft: „Auswahl in den Settings dafür einbauen“ (AUS / im Hintergrund / auch in der App nach 30 s; was voreingestellt ist, dem Besitzer sagen).
 - Modulator-Fenster **gehört fest zum Rack**: Rack, MOD-Zeile und Modulator sind ein Stück; Browser und Editor fahren davor und verdecken alles bis zur Transportleiste; beim Schließen steht das Rack darunter wie vorher.
