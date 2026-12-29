@@ -8518,8 +8518,9 @@ mod tests {
             }
         }
         let tracks = f.area.y_range();
-        let on_x =
-            |r: Rect| r.y_range() == tracks && r.left() >= 48.0 && r.x_range().contains(GRID_X);
+        let on_x = |r: Rect| {
+            r.y_range() == down(tracks) && r.left() >= 48.0 && r.x_range().contains(GRID_X)
+        };
         let line = (shapes.iter()).position(|&(r, fill)| fill == c.text.to_color32() && on_x(r));
         let shadow = (shapes.iter()).position(|&(r, fill)| {
             fill == c.background.to_color32().gamma_multiply(0.3) && on_x(r)
@@ -8562,7 +8563,7 @@ mod tests {
             }
         }
         let x = GRID_X + 5.0 * BEAT_PT;
-        let line = (order.iter()).position(|s| matches!(s, egui::Shape::Rect(r) if r.fill == text && r.rect.y_range() == f.area.y_range() && (r.rect.center().x - x).abs() < 1.0));
+        let line = (order.iter()).position(|s| matches!(s, egui::Shape::Rect(r) if r.fill == text && r.rect.y_range() == down(f.area.y_range()) && (r.rect.center().x - x).abs() < 1.0));
         // The selection's chrome is its pulsing box (beats 4 … 8 of row 2) and its handles; the light outline is the
         // current clip's, drawn with it.
         let sbox = Rect::from_min_max(
@@ -8581,11 +8582,17 @@ mod tests {
         assert!(clip < line && line < frame, "{clip} {line} {frame}");
     }
 
+    /// How far down the playlist's playhead line goes in [`song_with_a_clip`]: over its three rows (the master's and two
+    /// tracks'), not to the foot of the `area` (owner, 29.12.).
+    fn down(area: egui::Rangef) -> egui::Rangef {
+        egui::Rangef::new(area.min, area.min + 3.0 * 64.0)
+    }
+
     /// The playlist's playhead line: the x of its `text` rect down the track area, if drawn.
     fn line_x(f: &Frame) -> Option<f32> {
         let text = theme_colors().text.to_color32();
         (rects(f).into_iter())
-            .find(|&(r, fill)| fill == text && r.y_range() == f.area.y_range())
+            .find(|&(r, fill)| fill == text && r.y_range() == down(f.area.y_range()))
             .map(|(r, _)| crate::ui::timeline::testing::line_x(r, 1.0))
     }
 
