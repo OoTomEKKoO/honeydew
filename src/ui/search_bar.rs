@@ -673,7 +673,7 @@ impl SearchBar {
         if response.clicked() {
             crate::haptics::fine(ui.ctx());
         }
-        crate::android_text::edit_inline(&mut response, &mut self.text, TEXT_LIMIT);
+        crate::android_text::edit(&mut response, &mut self.text, TEXT_LIMIT);
         if take {
             response.request_focus();
         }

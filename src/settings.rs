@@ -250,8 +250,8 @@ pub struct Settings {
     /// original app, whatever the theme asks for.
     #[serde(rename = "legacyKnobs")]
     pub legacy_knobs: bool,
-    /// `Classic text input dialog` (our own key): off, the browsers' search lines take the keyboard inline; on, a tap
-    /// on them opens the text dialog as every other field does (the way back should typing inline fail on a phone).
+    /// `Classic text input dialog` (our own key): off, every text field takes the keyboard inline; on, a tap on one
+    /// opens Android's text dialog (the way back should typing inline fail on a phone).
     #[serde(rename = "classicTextDialog")]
     pub classic_text_dialog: bool,
     /// `Show CPU and RAM meters`.

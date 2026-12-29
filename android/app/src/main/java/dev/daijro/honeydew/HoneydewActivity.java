@@ -53,10 +53,12 @@ public final class HoneydewActivity extends NativeActivity {
     static { System.loadLibrary("honeydew"); }
 
     private android.app.Dialog editorDialog;
+    private EditText editorInput;
     private long activeRequestId;
 
     private static native void onTextResult(long requestId, String text, boolean accepted);
-    private static native void onTextLive(long requestId, String text);
+    private static native void onTextLive(long requestId, String text, int cursor);
+    private static native void onKeyboard(int height);
     private static native void onDisplayDpi(float dpi);
     private static native void onCorners(int topLeft, int topRight, int bottomRight, int bottomLeft);
     private static native void onDocumentPicked(String path, String error);
@@ -314,9 +316,10 @@ public final class HoneydewActivity extends NativeActivity {
         });
     }
 
-    // The search lines of the browsers: the keyboard types straight into the app's own line, with no visible dialog. A
-    // 1 x 1 pixel, transparent window holds the EditText the keyboard needs, takes no touch (taps go to the app below
-    // it) and reports every change at once (onTextLive). Back or Done close it and hand the text back as accepted.
+    // The keyboard types straight into the app's own field, with no visible dialog. A transparent window one pixel wide
+    // holds the EditText the keyboard needs, takes no touch (taps go to the app below it) and reports every change at
+    // once (onTextLive). It is as tall as the screen, so that it sees how much of it the keyboard takes (onKeyboard: the
+    // app moves its field clear). Done hands the text back as accepted; Back only puts the keyboard away.
     public void editTextLive(long requestId, String text, boolean multiline) {
         runOnUiThread(() -> {
             if (isFinishing() || isDestroyed()) {
@@ -333,15 +336,21 @@ public final class HoneydewActivity extends NativeActivity {
             input.setText(text);
             input.setSelection(input.length());
             input.addTextChangedListener(new android.text.TextWatcher() {
+                private int end;
+
                 @Override
                 public void beforeTextChanged(CharSequence s, int start, int count, int after) {}
 
                 @Override
-                public void onTextChanged(CharSequence s, int start, int before, int count) {}
+                public void onTextChanged(CharSequence s, int start, int before, int count) {
+                    end = start + count;
+                }
 
                 @Override
                 public void afterTextChanged(android.text.Editable s) {
-                    onTextLive(requestId, s.toString());
+                    // In letters as Rust counts them, not in Java's halves of one.
+                    String text = s.toString();
+                    onTextLive(requestId, text, text.codePointCount(0, Math.min(end, text.length())));
                 }
             });
 
@@ -352,30 +361,70 @@ public final class HoneydewActivity extends NativeActivity {
             if (window != null) {
                 window.setBackgroundDrawable(new android.graphics.drawable.ColorDrawable(android.graphics.Color.TRANSPARENT));
                 window.clearFlags(WindowManager.LayoutParams.FLAG_DIM_BEHIND);
-                window.addFlags(WindowManager.LayoutParams.FLAG_NOT_TOUCH_MODAL);
-                window.setLayout(1, 1);
+                window.addFlags(WindowManager.LayoutParams.FLAG_NOT_TOUCH_MODAL
+                        | WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE);
+                boolean sees = Build.VERSION.SDK_INT >= Build.VERSION_CODES.R;
+                window.setLayout(1, sees ? WindowManager.LayoutParams.MATCH_PARENT : 1);
                 window.setGravity(android.view.Gravity.TOP | android.view.Gravity.START);
                 window.setSoftInputMode(WindowManager.LayoutParams.SOFT_INPUT_STATE_ALWAYS_VISIBLE
-                        | WindowManager.LayoutParams.SOFT_INPUT_ADJUST_NOTHING);
+                        | (sees ? WindowManager.LayoutParams.SOFT_INPUT_ADJUST_RESIZE
+                                : WindowManager.LayoutParams.SOFT_INPUT_ADJUST_NOTHING));
+                if (sees) {
+                    WindowManager.LayoutParams lp = window.getAttributes();
+                    lp.setFitInsetsTypes(0);
+                    window.setAttributes(lp);
+                    window.setDecorFitsSystemWindows(false);
+                    int[] height = {0};
+                    boolean[] came = {false};
+                    window.getDecorView().setOnApplyWindowInsetsListener((view, insets) -> {
+                        if (activeRequestId != requestId) return WindowInsets.CONSUMED;
+                        height[0] = insets.getInsets(WindowInsets.Type.ime()).bottom;
+                        onKeyboard(height[0]);
+                        came[0] |= height[0] > 0;
+                        // Put away with Back (not for a moment, while another keyboard is chosen): the field is left.
+                        if (came[0] && height[0] == 0) {
+                            view.postDelayed(() -> {
+                                if (activeRequestId == requestId && height[0] == 0) dialog.dismiss();
+                            }, 400);
+                        }
+                        return WindowInsets.CONSUMED;
+                    });
+                }
             }
+            boolean[] accepted = {false};
             dialog.setOnDismissListener(whichDialog -> {
                 if (editorDialog == dialog) {
                     editorDialog = null;
+                    editorInput = null;
                     activeRequestId = 0;
+                    onKeyboard(0);
                 }
-                onTextResult(requestId, input.getText().toString(), true);
+                onTextResult(requestId, input.getText().toString(), accepted[0]);
             });
             input.setOnEditorActionListener((view, action, event) -> {
                 if (action == EditorInfo.IME_ACTION_DONE) {
+                    accepted[0] = true;
                     dialog.dismiss();
                     return true;
                 }
                 return false;
             });
             editorDialog = dialog;
+            editorInput = input;
             activeRequestId = requestId;
             dialog.show();
             input.requestFocus();
+        });
+    }
+
+    // The cursor of the field typed into (editTextLive), or what is selected in it, from letter `from` up to `to`.
+    public void selectText(long requestId, int from, int to) {
+        runOnUiThread(() -> {
+            if (editorInput == null || activeRequestId != requestId) return;
+            String text = editorInput.getText().toString();
+            int letters = text.codePointCount(0, text.length());
+            editorInput.setSelection(text.offsetByCodePoints(0, Math.max(0, Math.min(from, letters))),
+                    text.offsetByCodePoints(0, Math.max(0, Math.min(to, letters))));
         });
     }
 

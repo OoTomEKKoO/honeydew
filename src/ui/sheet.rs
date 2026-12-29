@@ -645,7 +645,7 @@ pub(crate) fn search_field(
         .hint_text(egui::RichText::new(hint).color(quiet));
     let mut response = ui.put(text, edit);
     // The phone's own keyboard types into it in place.
-    crate::android_text::edit_inline(&mut response, query, 64);
+    crate::android_text::edit(&mut response, query, 64);
     changed | (*query != before)
 }
 

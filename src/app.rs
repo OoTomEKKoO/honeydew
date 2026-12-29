@@ -2398,6 +2398,9 @@ impl eframe::App for HoneydewApp {
     /// Several fingers at once ([`crate::ui::hands`]).
     #[cfg(not(any(target_os = "ios", target_arch = "wasm32", test)))]
     fn raw_input_hook(&mut self, ctx: &egui::Context, raw: &mut egui::RawInput) {
+        // The keyboard may have raised the app.
+        #[cfg(target_os = "android")]
+        crate::android_text::lower_input(ctx, raw);
         crate::ui::hands::sort(ctx, raw);
     }
 

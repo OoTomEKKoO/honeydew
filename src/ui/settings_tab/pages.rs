@@ -279,7 +279,7 @@ fn names(label: &'static str) -> (&'static str, &'static str) {
         "Navigator bar" => ("Navigator bar", "The whole song as a strip"),
         "Enable ghost notes" => ("Ghost notes", "Notes of other clips in the background"),
         "Continuous scrolling during playback" => ("Scroll with the playhead", ""),
-        "Classic text input dialog" => ("Classic text dialog", ""),
+        "Classic text input dialog" => ("Classic text dialog", "Names in a window of Android's"),
         "Show key names on keyboard and piano roll" => {
             ("Key names", "On the keyboard and the piano roll")
         }
