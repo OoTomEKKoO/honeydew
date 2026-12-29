@@ -337,8 +337,8 @@ pub(super) fn show(
         return Vec::new();
     };
     let at = Places::of(rect, cx);
-    let slot = Color32::from_black_alpha(90);
-    ui.painter().rect_filled(at.rail, m.u(0.12), slot);
+    // The grips' trough, milled as the audio editor's.
+    gear::glass(ui.painter(), cx, at.rail, m.u(0.14));
     let name = file_name(&path);
     let posted = ui.data(|d| d.get_temp::<old::Posted>(old::loop_id(&path)));
     let found = posted.and_then(|p| Some((p.data.upgrade()?, p.summary)));
@@ -407,10 +407,13 @@ pub(super) fn show(
                 let [a, _, b] = flags(&module.params);
                 scene.envelope(&module.params, a..b)
             });
-            if let Some(e) = &envelope {
-                says = format!("KEY HELD {:.2} s", e.0.held);
+            if envelope.is_some() {
+                says.clear();
             }
-            sound(&clipped, cx, body, &module.params, &scene, envelope);
+            match envelope {
+                None => sound(&clipped, cx, body, &module.params, &scene, None),
+                Some(_) => shape(&clipped, cx, body, &module.params, &scene),
+            }
         }
         Look::Cuts => {
             let part = scene.slice(scene.chosen);
@@ -446,7 +449,7 @@ pub(super) fn show(
                 ),
             };
             let all = if all.is_empty() { vec![still] } else { all };
-            landscape(&clipped, cx, body, &known.turns, p, &all, ink);
+            turning(&clipped, cx, body, &known.turns, p, first, ink);
         }
         Look::Spectrum => {
             if !playing.bars.is_empty() {
@@ -474,26 +477,39 @@ pub(super) fn show(
     changed
 }
 
-/// The window before there is a sound: a key that asks for one.
+/// The window before there is a sound: a quiet wave in the glass and what to do. A tap anywhere asks for one.
 fn empty(ui: &mut Ui, cx: &UiCtx, id: Id, r: Rect, state: &mut PanelState, ink: Color32) {
     let m = cx.m;
-    let key = Rect::from_center_size(r.center(), vec2(m.u(6.4), m.u(1.7)));
     let response = ui.interact(r, id.with("load"), Sense::click());
     if response.clicked() {
         state.flags.insert(LOAD, 1);
         crate::haptics::fine(ui.ctx());
     }
-    gear::trough(ui.painter(), cx, key.expand(m.u(0.07)));
     let down = response.is_pointer_button_down_on();
-    gear::key_cap(ui.painter(), cx, key, None, down);
-    let light = gear::mix(ink, Color32::WHITE, 0.2);
-    gear::label(ui.painter(), cx, key, MID, "LOAD A SOUND", 9, light);
-    let low = Rect::from_x_y_ranges(
-        r.x_range(),
-        key.bottom() + m.u(0.3)..=key.bottom() + m.u(1.1),
-    );
+    let p = ui.painter().with_clip_rect(r.shrink(m.u(0.1)));
+    // The place of a sound: bars that swell towards the middle, as faint as a grid.
+    let room = r.shrink2(vec2(m.u(0.5), m.u(0.7)));
+    let n = 72;
+    for k in 0..n {
+        let t = (k as f32 + 0.5) / n as f32;
+        let swell = (std::f32::consts::PI * t).sin().powi(2);
+        let v = 0.05 + swell * (0.35 + 0.5 * (k as f32 * 2.7).sin().abs());
+        let bar = Rect::from_center_size(
+            pos2(room.left() + t * room.width(), room.center().y),
+            vec2(0.5 * room.width() / n as f32, v * room.height()),
+        );
+        p.rect_filled(
+            bar,
+            0.5 * bar.width(),
+            ink.gamma_multiply(if down { 0.3 } else { 0.16 }),
+        );
+    }
+    let light = gear::ink(cx, 0.95);
+    let line =
+        |y: f32| Rect::from_center_size(r.center() + vec2(0.0, m.u(y)), vec2(r.width(), m.u(0.8)));
+    gear::label(&p, cx, line(-0.35), MID, "TAP TO LOAD A SOUND", 10, light);
     let words = "or drag one here from the browser";
-    gear::label(ui.painter(), cx, low, MID, words, 8, gear::ink(cx, 0.45));
+    gear::label(&p, cx, line(0.5), MID, words, 8, gear::ink(cx, 0.6));
 }
 
 /// The line over the sound: the name between its arrows, and what there is to say at the right.
@@ -891,6 +907,57 @@ fn sound(p: &Painter, cx: &UiCtx, body: Rect, params: &[f32], scene: &Scene, e: 
     heads(p, cx, body, scene);
 }
 
+/// The envelope of the level as the Wavetable Osc has it: its stages large and named, the sound faint behind it.
+fn shape(p: &Painter, cx: &UiCtx, body: Rect, params: &[f32], scene: &Scene) {
+    let m = cx.m;
+    let base = body.bottom() - m.u(0.55);
+    let r = body.with_min_y(body.top() + m.u(0.2)).with_max_y(base);
+    wave(p, r, &scene.values(r, cx), |_| {
+        (scene.ink.gamma_multiply(0.11), 1.0)
+    });
+    let e = Envelope::of(params, 60.0);
+    let [a, h, d, rel] = e.parts;
+    let sustain = e.sustain.clamp(0.0, 1.0);
+    // Squeezed by square roots, so that a short attack and a long release both show.
+    let held = 0.4 * (a + h + d + rel).max(0.05).sqrt();
+    let wide = [a, h, d].map(f32::sqrt);
+    let wide = [wide[0], wide[1], wide[2], held, rel.sqrt()];
+    let total: f32 = wide.iter().sum();
+    let mut ends = [0.0_f32; 6];
+    for k in 0..5 {
+        ends[k + 1] = ends[k] + wide[k] / total;
+    }
+    let at = |x: f32, v: f32| pos2(r.left() + x * r.width(), base - v * (r.height() - m.u(0.1)));
+    let mut line = vec![at(0.0, 0.0), at(ends[1], 1.0), at(ends[2], 1.0)];
+    let down = |t: f32| (-4.6 * t).exp();
+    let steps = (1..=32).map(|k| k as f32 / 32.0);
+    line.extend(steps.clone().map(|t| {
+        at(
+            ends[2] + t * (ends[3] - ends[2]),
+            sustain + (1.0 - sustain) * down(t),
+        )
+    }));
+    line.push(at(ends[4], sustain));
+    line.extend(steps.map(|t| {
+        let v = sustain * (down(t) - down(1.0)) / (1.0 - down(1.0));
+        at(ends[4] + t * (1.0 - ends[4]), v)
+    }));
+    area(p, &line, base, scene.ink.gamma_multiply(0.3));
+    let bright = gear::mix(scene.ink, Color32::WHITE, 0.6);
+    p.add(gear::wire(line, 1.6 * m.t(), bright));
+    let faint = Stroke::new(0.5 * m.t(), gear::ink(cx, 0.16));
+    for (k, name) in ["A", "H", "D", "S", "R"].into_iter().enumerate() {
+        let (from, to) = (at(ends[k], 0.0).x, at(ends[k + 1], 0.0).x);
+        if k > 0 && to - from > 1.0 {
+            p.vline(from, r.y_range(), faint);
+        }
+        if to - from > m.u(0.35) {
+            let cell = Rect::from_x_y_ranges(from..=to, base..=body.bottom());
+            gear::label(p, cx, cell, MID, name, 8, gear::ink(cx, 0.7));
+        }
+    }
+}
+
 /// The beats, when the sound has any; the bars stronger.
 fn beats(p: &Painter, cx: &UiCtx, r: Rect, scene: &Scene) {
     let Some(beats) = scene.beats.filter(|&b| b * scene.view.1 <= 64.0) else {
@@ -959,8 +1026,41 @@ fn grains(p: &Painter, cx: &UiCtx, body: Rect, params: &[f32], scene: &Scene) {
     });
 }
 
+/// CYCLES: the drive through the turns, as the Wavetable Osc's: the one that is heard in front.
+fn turning(
+    p: &Painter,
+    cx: &UiCtx,
+    r: Rect,
+    all: &[Vec<f32>],
+    params: &[f32],
+    at: f32,
+    ink: Color32,
+) {
+    if all.is_empty() {
+        return;
+    }
+    let last = all.len() - 1;
+    let peak = (all.iter().flatten()).fold(1e-3_f32, |a, v| a.max(v.abs()));
+    let wave = |z: f32| -> Vec<f32> {
+        let at = z.clamp(0.0, 1.0) * last as f32;
+        let (low, high) = (&all[at as usize], &all[(at.ceil() as usize).min(last)]);
+        let read = |x: f32| {
+            let x = x.rem_euclid(1.0) * POINTS as f32;
+            let (i, f) = (x as usize % POINTS, x.fract());
+            let of = |t: &[f32]| t[i] + (t[(i + 1) % POINTS] - t[i]) * f;
+            of(low) + (of(high) - of(low)) * at.fract()
+        };
+        (0..=168)
+            .map(|q| s::picture::turn(params, &read, q as f32 / 168.0) / peak)
+            .collect()
+    };
+    let r = r.with_min_y(r.top() + cx.m.u(0.2));
+    super::super::wavetable_osc::drive(p, cx, r, &wave, at, ink);
+}
+
 /// CYCLES: the turns cut out of the sound as a landscape, the first in front, each as the knobs bend it; bright the one that
 /// is heard, at its own place between them.
+#[allow(dead_code)]
 fn landscape(
     p: &Painter,
     cx: &UiCtx,

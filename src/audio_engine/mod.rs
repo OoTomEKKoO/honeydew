@@ -100,6 +100,78 @@ fn process_rack(
     audio.process_effects(done..usize::MAX, left, right, context)
 }
 
+/// How long a rack puts out nothing, with nothing coming in, before it rests while the song is stopped: longer than any
+/// echo's gap.
+const REST_S: f32 = 10.0;
+
+/// Under this (−140 dB) a sample is silence to a rack that would rest.
+const REST_PEAK: f32 = 1e-7;
+
+fn silent(left: &[f32], right: &[f32], floor: f32) -> bool {
+    left.iter().chain(right).all(|v| v.abs() <= floor)
+}
+
+/// [`process_rack`] that lets a rack rest (owner, 29.12.: the phone's battery). `quiet`: the frames it has put out nothing
+/// in; `rest`: from how many on it may rest, `None` while the song plays or a key is down. A playing song is computed as
+/// ever, to the bit.
+fn process_or_rest(
+    (audio, instruments): (&mut PlaybackChannel, &mut [(i32, InstrumentModule)]),
+    (quiet, rest): (&mut u64, Option<u64>),
+    left: &mut [f32],
+    right: &mut [f32],
+    context: ProcessContext,
+) -> Result<(), PlaybackError> {
+    let Some(rest) = rest else {
+        *quiet = 0;
+        return process_rack(audio, instruments, left, right, context);
+    };
+    let fed = !silent(left, right, 0.0);
+    if !fed && *quiet >= rest {
+        return Ok(());
+    }
+    process_rack(audio, instruments, left, right, context)?;
+    *quiet = match !fed && silent(left, right, REST_PEAK) {
+        true => *quiet + left.len() as u64,
+        false => 0,
+    };
+    Ok(())
+}
+
+/// Whether the racks are worth more than one core: waking the workers for every block costs more than a small song.
+/// Kept for a while once it was, and from Play on, so that a full chord never waits for the switch.
+#[cfg(multi_core)]
+#[derive(Default)]
+struct Spread {
+    /// Frames left in which the racks are spread.
+    left: u64,
+}
+
+#[cfg(multi_core)]
+impl Spread {
+    /// The share of a block's time from which on the racks are spread.
+    const FROM: f32 = 0.12;
+    const KEEP_S: f32 = 4.0;
+
+    fn stir(&mut self, rate: f32) {
+        self.left = (Self::KEEP_S * rate) as u64;
+    }
+
+    /// A segment of `frames` took `took` seconds.
+    fn heard(&mut self, frames: usize, took: f32, rate: f32) {
+        self.left = self.left.saturating_sub(frames as u64);
+        // Spread, it takes a part of what it takes alone.
+        let from = if self.left > 0 {
+            0.4 * Self::FROM
+        } else {
+            Self::FROM
+        };
+        // A few frames between two notes are no measure.
+        if frames >= 64 && took * rate > from * frames as f32 {
+            self.stir(rate);
+        }
+    }
+}
+
 /// Channel param 4: Pitch Bend.
 const PITCH_BEND: usize = 4;
 /// Channel param 7 + 64: MIDI CC #64, the sustain pedal.
@@ -137,6 +209,10 @@ pub struct SongAudioEngine {
     mixer: Mixer,
     /// Enabled by the audio command; the pool itself is prepared by the UI.
     multi_core: bool,
+    #[cfg(multi_core)]
+    spread: Spread,
+    /// How long each rack has put out nothing, in frames ([`process_or_rest`]).
+    quiet: Vec<u64>,
     /// Per channel, its instruments in rack order, by instance id.
     instruments: Vec<Vec<(i32, InstrumentModule)>>,
     /// Per channel, its pad sampler; `None` without drum slots.
@@ -525,6 +601,9 @@ impl SongAudioEngine {
             audio: bridge.audio,
             mixer,
             multi_core: false,
+            #[cfg(multi_core)]
+            spread: Spread::default(),
+            quiet: vec![0; count],
             instruments,
             kits,
             clips,
@@ -966,15 +1045,28 @@ impl SongAudioEngine {
     }
 
     fn process_racks(&mut self, context: ProcessContext, frames: usize) -> bool {
+        #[cfg(multi_core)]
+        let begun = std::time::Instant::now();
+        let done = self.run_racks(context, frames);
+        #[cfg(multi_core)]
+        (self.spread).heard(frames, begun.elapsed().as_secs_f32(), self.sample_rate);
+        done
+    }
+
+    fn run_racks(&mut self, context: ProcessContext, frames: usize) -> bool {
         // Only the multi-core path reads the block size.
         #[cfg(not(multi_core))]
         let _ = frames;
+        let still = !self.playing && self.sounding.iter().all(|keys| *keys == 0);
+        let rest = still.then_some((REST_S * self.sample_rate) as u64);
         #[cfg(multi_core)]
         if self.multi_core
+            && self.spread.left > 0
             && frames >= 128
             && self.mixer.has_parallel_stage()
             && let Some(pool) = parallel::pool()
         {
+            let quiet = &mut self.quiet;
             let (mixer, buffers, instruments, audio) = (
                 &self.mixer,
                 &mut self.buffers,
@@ -986,9 +1078,9 @@ impl SongAudioEngine {
             for stage in 0..mixer.stages().len() {
                 if let [index] = mixer.stages()[stage].as_slice() {
                     let buffer = &mut buffers[*index];
-                    if process_rack(
-                        &mut processors[*index],
-                        &mut instruments[*index],
+                    if process_or_rest(
+                        (&mut processors[*index], &mut instruments[*index]),
+                        (&mut quiet[*index], rest),
                         &mut buffer.left,
                         &mut buffer.right,
                         context,
@@ -1006,12 +1098,13 @@ impl SongAudioEngine {
                         .par_iter_mut()
                         .zip(instruments.par_iter_mut())
                         .zip(buffers.par_iter_mut())
+                        .zip(quiet.par_iter_mut())
                         .enumerate()
                         .filter(|(index, _)| stages[*index] == stage)
-                        .try_for_each(|(_, ((audio, instruments), buffer))| {
-                            process_rack(
-                                audio,
-                                instruments,
+                        .try_for_each(|(_, (((audio, instruments), buffer), quiet))| {
+                            process_or_rest(
+                                (audio, instruments),
+                                (quiet, rest),
                                 &mut buffer.left,
                                 &mut buffer.right,
                                 context,
@@ -1031,12 +1124,13 @@ impl SongAudioEngine {
         // As `Mixer::mix`, each channel's rack output keying the channels it keys before its strip.
         let audio = self.audio.channels_mut();
         let (instruments, buffers) = (&mut self.instruments, &mut self.buffers);
+        let quiet = &mut self.quiet;
         for &index in self.mixer.order() {
             let buffer = &mut buffers[index];
             let (left, right) = (&mut buffer.left, &mut buffer.right);
-            if process_rack(
-                &mut audio[index],
-                &mut instruments[index],
+            if process_or_rest(
+                (&mut audio[index], &mut instruments[index]),
+                (&mut quiet[index], rest),
                 left,
                 right,
                 context,
@@ -1069,6 +1163,8 @@ fn tap_keys(
 impl AudioRenderer for SongAudioEngine {
     fn set_multi_core(&mut self, on: bool) {
         self.multi_core = on;
+        #[cfg(multi_core)]
+        self.spread.stir(self.sample_rate);
     }
     fn render(&mut self, output: &mut [f32], channels: usize) {
         output.fill(0.0);
@@ -1136,6 +1232,7 @@ impl AudioRenderer for SongAudioEngine {
     }
 
     fn set_param(&mut self, channel: usize, instance_id: i32, index: i32, value: f32) {
+        self.quiet.fill(0);
         if !value.is_finite() || !(0.0..=1.0).contains(&value) {
             return;
         }
@@ -1197,6 +1294,8 @@ impl AudioRenderer for SongAudioEngine {
             self.count_in = end.ok().filter(|end| *end > 0).map(|end| (0, end, beats));
         }
         (self.playing, self.clicked_beat) = (true, None);
+        #[cfg(multi_core)]
+        self.spread.stir(self.sample_rate);
         self.audio.reset_effects();
         if self.rolling() {
             self.resync();
@@ -1232,6 +1331,7 @@ impl AudioRenderer for SongAudioEngine {
 
     /// A live key: it sounds from the next rendered frame, routed by `channel`'s current lane ([`live`]).
     fn note_on(&mut self, channel: usize, key: u8, velocity: f32) {
+        self.quiet.fill(0);
         self.live_key_down(channel, key, velocity);
     }
 
@@ -1500,6 +1600,38 @@ mod parallel_tests {
         serial.render(&mut expected, 2);
         parallel.render(&mut actual, 2);
         assert_eq!(actual, expected);
+    }
+
+    /// Stopped and silent, the racks rest; a key wakes them at once, and a song played after it is what it is without.
+    #[test]
+    fn silent_racks_rest_and_the_song_does_not_hear_it() {
+        let song = crate::flm::read(&crate::content::demo_songs().remove(0).1).unwrap();
+        let mut cache = SampleCache::default();
+        cache.load(&song, &|_| None);
+        let new = || SongAudioEngine::with_samples(&song, 48_000.0, &cache).unwrap();
+        let (mut rests, mut wakes) = (new(), new());
+        let (mut a, mut b) = (vec![0.0; 4096], vec![0.0; 4096]);
+        for _ in 0..(12.0 * 48_000.0 / 2048.0) as usize {
+            rests.render(&mut a, 2);
+            wakes.quiet.fill(0);
+            wakes.render(&mut b, 2);
+        }
+        let rest = (REST_S * 48_000.0) as u64;
+        assert!(rests.quiet.iter().all(|q| *q >= rest), "{:?}", rests.quiet);
+        for engine in [&mut rests, &mut wakes] {
+            engine.play();
+        }
+        for block in 0..60 {
+            rests.render(&mut a, 2);
+            wakes.render(&mut b, 2);
+            assert!(a == b, "block {block}");
+        }
+        assert!(a.iter().any(|v| v.abs() > 1e-3));
+        // Asleep again, a key sounds in its own block.
+        rests.stop();
+        rests.quiet.fill(rest);
+        rests.note_on(2, 60, 0.8);
+        assert!(rests.quiet.iter().all(|q| *q == 0));
     }
 
     /// A big song's CPU time per 512-frame block (10.7 ms at 48 kHz), sequential and multi-core: our demo with its

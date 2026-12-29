@@ -54,6 +54,7 @@ pub(super) mod denoise;
 pub(super) mod dual_filter;
 mod dual_filter_overlay;
 pub(super) mod dynamic_eq;
+pub(crate) mod filter_draft; // DRAFT
 pub(super) mod fm_mod;
 pub(super) mod half_time;
 pub(super) mod lemon;

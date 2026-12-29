@@ -42,7 +42,7 @@ const FREE: &str = "sampler free";
 /// The window's id in the panel.
 const WINDOW: u32 = 2;
 
-const PAGES: [&str; 6] = ["PLAY", "FORM", "PITCH", "FILTER", "AMP", "SLICE"];
+const PAGES: [&str; 6] = ["PLAY", "FORM", "PITCH", "FILTER", "VOLUME", "SLICE"];
 const PLAY: usize = 0;
 const FORM: usize = 1;
 const PITCH: usize = 2;
@@ -490,7 +490,7 @@ fn keys(
         ],
         AMP => &[
             ("ENVELOPE", Do::Half(0)),
-            ("TOUCH", Do::Half(1)),
+            ("MORE", Do::Half(1)),
             ("PLAY ON", Do::Flip(s::ON_RELEASE)),
             ("SNAP", Do::Snap),
         ],

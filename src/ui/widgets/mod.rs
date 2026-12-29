@@ -555,6 +555,8 @@ struct OtherFinger {
     dragging: bool,
     acc: f32,
     pass: u64,
+    /// It is the pointer's finger still: the control's drag has it.
+    shadow: bool,
 }
 
 /// Issue #68: egui's pointer follows the first finger down only, so a knob or slider turns with a later one by its touch
@@ -577,9 +579,25 @@ fn other_finger(
     let click = ui.ctx().options(|o| o.input_options.max_click_dist);
     let fine = crate::keymap::held(ui.ctx(), "fineTweak");
     let mut moved = None;
+    if let Some(h) = &mut held {
+        h.shadow &= response.is_pointer_button_down_on();
+    }
     for f in fingers(ui, c.id) {
         match f {
-            Finger::Down(finger, at) if finger != MOUSE && !pointer => {
+            // The pointer's own finger: known here, so that it goes on when the pointer goes over to another one
+            // ([`crate::ui::hands`]).
+            Finger::Down(finger, at) if finger != MOUSE && pointer => {
+                held = Some(OtherFinger {
+                    finger,
+                    origin: at,
+                    last: at,
+                    dragging: false,
+                    acc: v,
+                    pass,
+                    shadow: true,
+                });
+            }
+            Finger::Down(finger, at) if finger != MOUSE => {
                 // A double tap by this finger resets the control, as the pointer's does, while the pointer plays a
                 // key: the second touch-down within [`DOUBLE_TAP_S`] of the first sets the default (Honeydew change).
                 let (tap_key, now) = (c.id.with("other touch-down"), ui.input(|i| i.time));
@@ -598,6 +616,7 @@ fn other_finger(
                     dragging: false,
                     acc: v,
                     pass,
+                    shadow: false,
                 });
                 if matches!(c.menu, ParamMenu::Bound | ParamMenu::Linked) {
                     post(ui, c.id, |s| s.pressed = true);
@@ -607,7 +626,10 @@ fn other_finger(
                 let Some(h) = held.as_mut().filter(|h| h.finger == finger) else {
                     continue;
                 };
-                if h.dragging || at.distance(h.origin) > click {
+                if h.shadow {
+                    (h.last, h.acc) = (at, v);
+                    h.dragging |= at.distance(h.origin) > click;
+                } else if h.dragging || at.distance(h.origin) > click {
                     h.acc = drag(h.acc, law.delta(at - h.last, cx.m), fine);
                     (h.last, h.dragging, moved) = (at, true, Some(h.acc));
                 }

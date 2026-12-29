@@ -5,7 +5,7 @@
 cd "$(dirname "$0")/../.." || exit 1
 mkdir -p target/fork
 tests=target/fork/lib-tests
-cp -f "$(ls -t target/debug/deps/honeydew-* | grep -v '\.' | head -1)" "$tests"
+cp -f "$(tools/fork/test-program.sh)" "$tests"
 "$tests" --list 2>/dev/null | sed -n 's/: test$//p' >target/fork/all
 for part in 0 1 2; do
     awk "NR % 3 == $part" target/fork/all >"target/fork/part-$part"

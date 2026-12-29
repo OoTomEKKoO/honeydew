@@ -465,6 +465,8 @@ pub struct Regions {
     pub map: Rect,
     /// The MOD bar's plate under the rack ([`crate::ui::mod_bar`]). No height while it is off.
     pub mods: Rect,
+    /// The editor or the mixer where it stands before the rack; no size where nothing does.
+    pub front: Rect,
     /// The keys' area (the pads', the sample row's): the keyboard band, less the settings strip while that is open
     /// ([`Self::with_strip`]).
     pub keyboard: Rect,
@@ -504,6 +506,7 @@ impl Regions {
             transport,
             map: transport.with_max_y(transport.top()),
             mods: transport.with_max_y(transport.top()),
+            front: Rect::NOTHING,
             keyboard,
             strip: strip_rect(transport, 0.0, m),
             ctrl: ctrl_rect(transport, m),
@@ -726,9 +729,11 @@ pub struct MainScreen {
     /// The loop band's touch.
     band: LoopBand,
     /// The touch on the row of the song's parts.
-    parts: crate::ui::sections::PartsRow,
+    pub(crate) parts: crate::ui::sections::PartsRow,
     knob: PlayheadKnob,
     ram: RamReadout,
+    /// When the frames of the last second were drawn, for the readout beside the CPU's.
+    drawn: std::collections::VecDeque<f64>,
     /// The shared performance data's smoothed load, for the `CPU` meter; the app sets it every frame.
     pub meter: Load,
     /// The CPU/RAM readout was tapped: the app opens PROJECT scrolled to the Performance block, once.
@@ -807,6 +812,13 @@ pub struct MainScreen {
     /// An editor is opening under the song and pushes the current track up with its edge: the track area's height the
     /// frame before, 0 at first ([`Self::lift`]). Over once it stands, or with the next touch.
     pub(crate) lifting: Option<f32>,
+    /// Where the rack's upper edge was in the last frame.
+    #[cfg(test)]
+    pub(crate) rack_top: f32,
+    /// The view the shown one was opened over ([`crate::ui::views::Navigation::under`]; the app sets it).
+    pub(crate) under: Option<View>,
+    /// Where the editor or the mixer stood before the rack in the last frame.
+    pub(crate) front: Option<Rect>,
     /// The panel's height a hand resize asks for, in points: the panel itself is held a little at the one that fits
     /// ([`crate::ui::split::magnet`]).
     pulled: Option<f32>,
@@ -976,6 +988,18 @@ impl MainScreen {
             Some(a) => a.1 = target,
             None => self.active.push((channel, target)),
         }
+    }
+
+    /// The frames drawn in the last second, this one with them.
+    pub(crate) fn frames(&mut self, ctx: &egui::Context) -> usize {
+        let now = ctx.input(|i| i.time);
+        if self.drawn.back() != Some(&now) {
+            self.drawn.push_back(now);
+        }
+        while self.drawn.front().is_some_and(|t| *t < now - 1.0) {
+            self.drawn.pop_front();
+        }
+        self.drawn.len()
     }
 
     /// The transport `RAM` readout's last value (`NNN MB`; `--` where the platform does not report it; empty before the
@@ -1193,10 +1217,13 @@ impl MainScreen {
         let line_painter = ui.painter_at(track_area.with_min_x(column.right()));
         let trail = (ui.ctx()).animate_bool_with_time(Id::new("playhead_trail"), self.playing, 0.2);
         let mut line = Vec::new();
+        // It ends with the last track (owner, 29.12.).
+        let foot = tracks.iter().map(|t| t.rows()).sum::<f32>() * row_h - scroll;
+        let ends = grid.with_max_y((grid.top() + foot.max(0.0)).min(grid.bottom()));
         if trail > 0.0 && grid.x_range().contains(x) {
-            line.push(playhead_trail(grid, x, trail, &cx));
+            line.push(playhead_trail(ends, x, trail, &cx));
         }
-        line.extend(timeline::playhead_line_shapes(grid, x, &cx));
+        line.extend(timeline::playhead_line_shapes(ends, x, &cx));
         match self.clips.line_slot.take() {
             Some(slot) => line_painter.set(slot, line),
             None => line_painter.extend(line),

@@ -1002,7 +1002,7 @@ pub(crate) fn raised_key(
     response.widget_info(|| {
         eframe::egui::WidgetInfo::labeled(eframe::egui::WidgetType::Button, true, name)
     });
-    crate::haptics::pressed(ui.ctx(), &response, crate::haptics::Kind::Detent);
+    crate::haptics::pressed(ui.ctx(), &response, crate::haptics::Kind::Key);
     let down = response.is_pointer_button_down_on();
     // A cap of metal in a trough of its own; pressed it sinks under the trough's edge.
     gear::glass(ui.painter(), cx, r, cx.m.u(0.18));
@@ -1029,7 +1029,7 @@ pub(crate) fn flat_key(
     response.widget_info(|| {
         eframe::egui::WidgetInfo::labeled(eframe::egui::WidgetType::Button, true, name)
     });
-    crate::haptics::pressed(ui.ctx(), &response, crate::haptics::Kind::Detent);
+    crate::haptics::pressed(ui.ctx(), &response, crate::haptics::Kind::Key);
     let down = response.is_pointer_button_down_on();
     face(ui, down);
     if down {
@@ -1082,7 +1082,7 @@ pub(crate) fn pick_field(ui: &mut Ui, cx: &UiCtx, id: Id, r: Rect, value: &str) 
     response.widget_info(|| {
         eframe::egui::WidgetInfo::labeled(eframe::egui::WidgetType::Button, true, value)
     });
-    crate::haptics::pressed(ui.ctx(), &response, crate::haptics::Kind::Detent);
+    crate::haptics::pressed(ui.ctx(), &response, crate::haptics::Kind::Key);
     gear::trough(ui.painter(), cx, r);
     let end = r.with_min_x(r.right() - m.u(1.1));
     gear::list_sign(ui.painter(), cx, end.center(), gear::ink(cx, 0.7));
@@ -1177,7 +1177,7 @@ pub(crate) fn rail_of(
             let kind = eframe::egui::WidgetType::RadioButton;
             eframe::egui::WidgetInfo::selected(kind, true, value == now, name)
         });
-        crate::haptics::pressed(ui.ctx(), &response, crate::haptics::Kind::Detent);
+        crate::haptics::pressed(ui.ctx(), &response, crate::haptics::Kind::Key);
         let on = value == now;
         let face = key.shrink(m.u(0.07));
         let down = response.is_pointer_button_down_on();

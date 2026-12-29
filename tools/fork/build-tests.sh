@@ -4,7 +4,7 @@
 cd "$(dirname "$0")/../.." || exit 1
 mkdir -p target/fork
 cargo fmt
-cargo test --lib --no-run >target/fork/build.txt 2>&1
+CARGO_PROFILE_DEV_DEBUG=0 CARGO_PROFILE_TEST_DEBUG=0 cargo test --lib --no-run >target/fork/build.txt 2>&1
 code=$?
 grep -a -A14 "^\(error\|warning\)" target/fork/build.txt | head -60
 echo "EXIT $code"

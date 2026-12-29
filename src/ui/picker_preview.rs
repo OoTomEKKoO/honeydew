@@ -262,7 +262,8 @@ impl KeyStrip {
     /// This frame's fingers on the keys `id`: whether two of them pinch, their spread changed by more than the calm
     /// distance since the second went down (two fingers held still play a chord).
     fn pinch(&mut self, ui: &Ui, id: Id, m: &Metrics) -> bool {
-        for step in fingers(ui, id) {
+        // Not [`fingers`]: two of these pinch.
+        for step in crate::ui::fingers_on(ui, |w| w == id) {
             match step {
                 Finger::Down(f, p) => self.spots.push((f, p)),
                 Finger::Move(f, p) => (self.spots.iter_mut())
@@ -531,7 +532,8 @@ impl SampleStrip {
         let [_, play, wave, name, _] = Self::layout(panel, cx);
         let window = Rect::from_min_max(name.min, wave.max).expand2(vec2(m.u(0.35), m.u(0.12)));
         gear::glass(painter, cx, window, m.u(0.24));
-        gear::push_key(painter, cx, play, false, gear::light(cx));
+        gear::trough(painter, cx, play.expand(m.u(0.12)));
+        gear::key_cap(painter, cx, play, None, false);
         let green = crate::ui::widgets::gear::light(cx).gamma_multiply(0.35);
         draw_icon(painter, play, IconId::Play, green, 1.0, m);
         let mid = Align2::CENTER_CENTER;
@@ -560,13 +562,14 @@ impl SampleStrip {
             let window = Rect::from_min_max(name.min, wave_rect.max);
             let window = window.expand2(vec2(m.u(0.35), m.u(0.12)));
             gear::glass(&painter, cx, window, m.u(0.24));
-            // It stands out lit from behind, and goes in as it plays.
-            let down = self.playing.is_some()
-                || ui
-                    .ctx()
-                    .read_response(id.with("sample play"))
-                    .is_some_and(|r| r.is_pointer_button_down_on());
-            gear::push_key(&painter, cx, play, down, light);
+            // A cap as every other; while it plays it is on: pressed in, its sign lit.
+            let on = self.playing.is_some().then_some(light);
+            let down = ui
+                .ctx()
+                .read_response(id.with("sample play"))
+                .is_some_and(|r| r.is_pointer_button_down_on());
+            gear::trough(&painter, cx, play.expand(m.u(0.12)));
+            gear::key_cap(&painter, cx, play, on, down);
         } else {
             painter.rect_filled(strip, 0.0, c.menu_fill.to_color32());
         }

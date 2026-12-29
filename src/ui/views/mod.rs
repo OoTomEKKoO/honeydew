@@ -223,6 +223,8 @@ pub enum Nav {
     /// From an overlay: closes that overlay and opens this one on top in its place, as [`Self::Open`] does. From a view
     /// or the playlist screen: the same for the topmost overlay.
     Swap(Overlay),
+    /// Closes the open clip editor, or with `true` the mixer, wherever it lies; what else is open stays as it is.
+    Shut(bool),
     /// The bottom editor collapses (its shared close X, or no current clip on the current track): the playlist alone,
     /// every overlay kept.
     Collapse,
@@ -250,6 +252,11 @@ pub struct Navigation {
     pub view: View,
     /// Bottom to top: the last one is drawn last and takes input first.
     pub overlays: Vec<Overlay>,
+    /// In the housing: what opened last below the song is the view, not the rack, which lies behind it. It stays so for
+    /// as long as one of them is on its way out.
+    pub rack_behind: bool,
+    /// In the housing: the editor or the mixer the one shown was opened over. It is there again once that closes.
+    pub under: Option<View>,
     /// The last message's tag and answer, until its asker takes it; a new message clears it.
     answer: Option<(&'static str, Answer)>,
 }
@@ -301,7 +308,7 @@ impl Navigation {
                 self.overlays.pop();
                 self.apply(Nav::Open(overlay), song);
             }
-            Nav::Collapse => self.view = View::Playlist,
+            Nav::Collapse | Nav::Shut(_) => self.view = View::Playlist,
         }
     }
 
@@ -776,6 +783,7 @@ impl Slots {
         if !(overlays.iter()).any(|o| matches!(o, Overlay::SoundFontPicker { .. })) {
             soundfont_picker::stop(&mut self.soundfont_picker, app.audio);
         }
+        let behind = std::mem::take(&mut self.rack.drawn_behind);
         let top = overlays.len().saturating_sub(1);
         self.rack.full = overlays.iter().find_map(|o| match o {
             Overlay::LemonEditor { channel, module } => Some((*channel, *module)),
@@ -784,7 +792,7 @@ impl Slots {
         let above = (overlays.iter())
             .rposition(|o| matches!(o, Overlay::Rack(_)))
             .map_or(0, |i| i + 1);
-        if above == 0 {
+        if above == 0 && !behind {
             rack::show_closing(&mut self.rack, ui, app, &mut self.clipboard);
         }
         let mut corner = Some(corner);
@@ -800,12 +808,44 @@ impl Slots {
             if i == top && escape {
                 crate::ui::hand_close(ui.ctx());
             }
+            if behind && matches!(overlay, Overlay::Rack(_)) {
+                continue;
+            }
             navs.extend(self.overlay(overlay, ui, app, i == top).map(|nav| (i, nav)));
         }
         if let Some(corner) = corner {
             corner(ui);
         }
         navs
+    }
+
+    /// The rack with its MOD bar and what is open of it, under the editor or the mixer drawn after it, which was opened
+    /// last ([`Navigation::rack_behind`]). [`Self::overlays`] of the same frame leaves it out. What is seen of it works.
+    pub fn rack_behind(
+        &mut self,
+        overlays: &mut [Overlay],
+        ui: &mut egui::Ui,
+        app: &mut AppCtx,
+    ) -> Vec<(usize, Nav)> {
+        self.rack.drawn_behind = true;
+        self.rack.mods.behind = true;
+        let at = overlays.iter().rposition(|o| matches!(o, Overlay::Rack(_)));
+        let Some(i) = at else {
+            self.rack.mods.closed();
+            rack::show_closing(&mut self.rack, ui, app, &mut self.clipboard);
+            return Vec::new();
+        };
+        let Overlay::Rack(channel) = overlays[i] else {
+            return Vec::new();
+        };
+        let was = app.covered;
+        let front = app.regions.front;
+        app.covered = covered(&overlays[i + 1..], &app.regions, ui)
+            || ui.input(|i| i.pointer.latest_pos().is_some_and(|p| front.contains(p)));
+        self.rack.mods.show(ui, app, channel);
+        let nav = self.overlay(&mut overlays[i], ui, app, false);
+        app.covered = was;
+        nav.map(|nav| (i, nav)).into_iter().collect()
     }
 
     /// `top`: `overlay` is the topmost one.
@@ -1039,7 +1079,7 @@ pub fn covered(overlays: &[Overlay], regions: &Regions, ui: &egui::Ui) -> bool {
         return false;
     };
     overlays.iter().any(|o| match o {
-        Overlay::Rack(_) => regions.rack.contains(at),
+        Overlay::Rack(_) => regions.rack.contains(at) && !regions.front.contains(at),
         Overlay::KeyboardSettings => false,
         _ => true,
     })
@@ -1068,7 +1108,7 @@ pub fn main_clip(song: &Song, channel: usize) -> Option<ClipKey> {
 }
 
 /// The editor of `channel`'s lane `lane`, if it has one.
-fn editor(song: &Song, channel: usize, lane: usize) -> Option<View> {
+pub(crate) fn editor(song: &Song, channel: usize, lane: usize) -> Option<View> {
     match song.channels.get(channel)?.lanes.get(lane)?.kind {
         LaneKind::Notes => Some(View::PianoRoll(channel)),
         LaneKind::Drums => Some(View::DrumEditor(channel)),
@@ -1120,6 +1160,7 @@ mod tests {
             view,
             overlays: overlays.to_vec(),
             answer: None,
+            ..Default::default()
         }
     }
 

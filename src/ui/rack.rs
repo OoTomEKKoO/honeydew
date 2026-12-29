@@ -2604,7 +2604,7 @@ impl RackPanel {
             }
         }
         // Clicks that nothing on the rack takes are the rack's (not a control a few points off, such as the collapse
-        // tab).
+        // tab). A drag is the scroller's; that none reaches what lies behind is [`crate::ui::leaving::under`]'s.
         ui.interact(rect, ui.id().with("rack clicks"), Sense::click());
         let at = (self.scroll * ppp).round();
         let f = flow_sends(rack, at, u, input, &heights, sends);

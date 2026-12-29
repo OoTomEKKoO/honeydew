@@ -190,6 +190,18 @@ fn tunnel(
     (pos, live): (f32, &[f32]),
     color: Color32,
 ) {
+    drive(painter, cx, rect, &|at| wave(table, at, live), pos, color);
+}
+
+/// [`tunnel`] of any waves: `wave` gives the one at a place, 0 … 1.
+pub(super) fn drive(
+    painter: &egui::Painter,
+    cx: &UiCtx,
+    rect: Rect,
+    wave: &dyn Fn(f32) -> Vec<f32>,
+    pos: f32,
+    color: Color32,
+) {
     /// How far apart the waves stand in the table, and how many can be seen.
     const APART: f32 = 1.0 / 12.0;
     const DEEP: f32 = 9.0;
@@ -208,7 +220,7 @@ fn tunnel(
             swing: swing * s,
         }
     };
-    let front = fitted(wave(table, pos, live));
+    let front = fitted(wave(pos));
     for k in (0..=12).rev() {
         let at = k as f32 * APART;
         let deep = (at - pos) / APART;
@@ -220,8 +232,8 @@ fn tunnel(
         let s = 1.0 / (1.0 + 0.16 * deep);
         let ink = gear::mix(glass, color, 0.92 * s * shown);
         let body = [gear::mix(glass, color, 0.16 * s * shown), glass];
-        let wave = fitted(wave(table, at, live));
-        ridge(painter, &lay(deep), &wave, body, (t * 0.9, ink));
+        let line = fitted(wave(at));
+        ridge(painter, &lay(deep), &line, body, (t * 0.9, ink));
     }
     let body = [gear::mix(glass, color, 0.42), gear::mix(glass, color, 0.05)];
     ridge(
@@ -1161,20 +1173,10 @@ pub(in crate::panels) fn panel() -> Panel {
         hstack([
             warp_mode(15, w::WARP1_MODE),
             caption(9, "WARP 1").p(w::WARP1_AMOUNT),
-            caption(2, "WT POS").p(w::POSITION),
             caption(4, "DETUNE").p(w::DETUNE),
             caption(5, "BLEND").p(w::BLEND),
             caption(3, "SPREAD").p(w::SPREAD),
             caption(7, "PAN").p(w::PAN),
-        ])
-        .h(Size::U(ROWS[2])),
-        hstack([
-            warp_mode(20, w::WARP2_MODE),
-            caption(19, "WARP 2").p(w::WARP2_AMOUNT),
-            caption(21, "ATTACK").p(w::ATTACK),
-            caption(22, "DECAY").p(w::DECAY),
-            caption(23, "SUSTAIN").p(w::SUSTAIN),
-            caption(24, "RELEASE").p(w::RELEASE),
             // While an envelope knob is held the Level knob is that stage's Skew knob.
             hstack([
                 caption(8, "LEVEL")
@@ -1190,6 +1192,16 @@ pub(in crate::panels) fn panel() -> Panel {
                     .p(w::RELEASE_SKEW)
                     .show(Show::Flag(SKEW_STAGE, 3)),
             ]),
+        ])
+        .h(Size::U(ROWS[2])),
+        hstack([
+            warp_mode(20, w::WARP2_MODE),
+            caption(19, "WARP 2").p(w::WARP2_AMOUNT),
+            caption(21, "ATTACK").p(w::ATTACK),
+            caption(22, "DECAY").p(w::DECAY),
+            caption(23, "SUSTAIN").p(w::SUSTAIN),
+            caption(24, "RELEASE").p(w::RELEASE),
+            caption(2, "WT POS").p(w::POSITION),
         ])
         .h(Size::U(ROWS[3])),
     ]))

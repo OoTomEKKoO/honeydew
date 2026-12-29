@@ -445,7 +445,8 @@ impl MainScreen {
             self.ram.poll(ui.input(|i| i.time));
             ui.ctx().request_repaint_after(Duration::from_secs(1));
             let load = self.meter.smoothed.clamp(0.0, 1.0) * 100.0;
-            small.push(format!("{load:.0} %  {}", self.ram.text()));
+            let frames = self.frames(ui.ctx());
+            small.push(format!("{load:.0} %  {frames} FPS  {}", self.ram.text()));
         }
         let tap = focus::interact(ui, room, Id::new("head_name"), Sense::click());
         if tap.clicked() {
@@ -515,8 +516,11 @@ impl MainScreen {
         // From the mix and the material to the song, its clip and the clip's sound (the owner's order).
         let [mixer, browser, song, editor, rack] = slots.views;
         let samples = crate::ui::modules_browser::deck::sounds(ui.ctx());
-        let mixing = input.view == View::Mixer;
-        let editing = !matches!(input.view, View::Mixer | View::Playlist);
+        let mixing = input.view == View::Mixer || self.under == Some(View::Mixer);
+        // A key is lit as long as its panel is open, in front or behind, and closes it where it lies (owner, 29.12.).
+        let under = self.under;
+        let editing = !matches!(input.view, View::Mixer | View::Playlist)
+            || under.is_some_and(|v| v != View::Mixer);
         let look = BarButton::icon(IconId::MidiClip).caption("SONG");
         if button(
             ui,
@@ -530,30 +534,21 @@ impl MainScreen {
             });
         }
         let look = BarButton::glyph(EDITOR_SIGN).caption("EDITOR");
-        if button(
-            ui,
-            "editor",
-            editor,
-            look.lit(editing && !rack_open && !samples),
-        ) {
-            match (rack_open, editing) {
-                // The rack lies over it: it comes to the front.
-                (true, true) => nav = Some(Nav::Show(input.view)),
-                (false, true) => nav = Some(Nav::Collapse),
-                (_, false) => actions.editor = true,
+        if button(ui, "editor", editor, look.lit(editing)) {
+            match editing {
+                true => nav = Some(Nav::Shut(false)),
+                false => actions.editor = true,
             }
         }
         let look = BarButton::icon(IconId::Mixer).caption("MIXER");
-        if button(
-            ui,
-            "mixer",
-            mixer,
-            look.lit(mixing && !rack_open && !samples),
-        ) {
-            nav = Some(Nav::Show(View::Mixer));
+        if button(ui, "mixer", mixer, look.lit(mixing)) {
+            nav = Some(match mixing {
+                true => Nav::Shut(true),
+                false => Nav::Show(View::Mixer),
+            });
         }
         let look = BarButton::icon(IconId::RackTab).caption("RACK");
-        if button(ui, "rack", rack, look.lit(rack_open && !samples)) {
+        if button(ui, "rack", rack, look.lit(rack_open)) {
             nav = Some(Nav::Toggle(Overlay::Rack(input.selected)));
         }
         // A sound carried onto RACK: its ring fills for a second, then the rack opens for the drop.

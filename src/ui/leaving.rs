@@ -38,6 +38,8 @@ struct Sheets {
     now: Vec<Shown>,
     last: Vec<Shown>,
     leaving: Vec<Leaving>,
+    /// When the pictures were taken, in egui time.
+    drawn: f64,
 }
 
 fn sheets_id() -> Id {
@@ -77,7 +79,22 @@ pub(crate) fn settle(ctx: &Context) {
     if sheets.now.is_empty() && sheets.last.is_empty() && sheets.leaving.is_empty() {
         return;
     }
+    // The pictures are only for the way out, so while nobody touches anything an older one will do: copying every shape
+    // of every open plate in every frame of a playing song is dear.
+    let (now, busy) = ctx.input(|i| {
+        let touched = i.pointer.any_down() || i.pointer.any_released() || !i.events.is_empty();
+        (i.time, touched)
+    });
+    let fresh = busy || now - sheets.drawn > 0.3;
+    if fresh {
+        sheets.drawn = now;
+    }
     for sheet in &mut sheets.now {
+        let was = sheets.last.iter_mut().find(|l| l.layer == sheet.layer);
+        if let Some(was) = was.filter(|w| !fresh && w.rect == sheet.rect && !w.shapes.is_empty()) {
+            sheet.shapes = std::mem::take(&mut was.shapes);
+            continue;
+        }
         sheet.shapes = ctx.graphics(|g| {
             let list = g.get(sheet.layer);
             list.map_or(Vec::new(), |l| {
@@ -136,6 +153,33 @@ pub(crate) fn mark(ui: &Ui) -> ShapeIdx {
     (ui.ctx()).graphics_mut(|g| g.entry(ui.layer_id()).next_idx())
 }
 
+/// Draws what lies under a panel whose top is at `y`: nothing under the panel takes a touch, but what is drawn goes on
+/// `corner` points under it, behind its round corners. A floor in the panel is not enough: egui gives a press to a thin
+/// widget behind (the parts' row, the loop band) that sticks out from under a big one.
+pub(crate) fn under<R>(ui: &mut Ui, y: f32, corner: f32, draw: impl FnOnce(&mut Ui) -> R) -> R {
+    let clip = ui.clip_rect();
+    if y >= clip.bottom() {
+        return draw(ui);
+    }
+    let cut = clip.with_max_y(y.max(clip.top()));
+    let from = mark(ui);
+    ui.set_clip_rect(cut);
+    let out = draw(ui);
+    ui.set_clip_rect(clip);
+    let (to, low) = (mark(ui), (y + corner).min(clip.bottom()));
+    ui.ctx().graphics_mut(|g| {
+        let list = g.entry(ui.layer_id());
+        for k in from.0..to.0 {
+            list.mutate_shape(ShapeIdx(k), |s| {
+                if s.clip_rect.max.y == cut.bottom() {
+                    s.clip_rect.max.y = low;
+                }
+            });
+        }
+    });
+    out
+}
+
 /// The ids of a window that draws into the screen's own layer: what it drew, and its way out.
 fn ids(window: &str) -> (Id, Id) {
     let id = Id::new("leaving window").with(window);
@@ -157,7 +201,6 @@ pub(crate) fn drawn(ui: &Ui, window: &str, from: ShapeIdx, rect: Rect, dim: Colo
 }
 
 /// `window` is on its way out.
-#[cfg(test)]
 pub(crate) fn going(ctx: &Context, window: &str) -> bool {
     ctx.data(|d| d.get_temp::<Leaving>(ids(window).1)).is_some()
 }

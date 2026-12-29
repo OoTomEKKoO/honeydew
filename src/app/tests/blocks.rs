@@ -881,34 +881,118 @@ fn a_slice_pulled_out_lands_in_the_song_with_its_editor_open() {
     picture(&mut rig, "slice_landed");
 }
 
-/// The rack and the editors lie on each other as they were opened (owner, 29.12.): what is tapped last is in front, and
-/// what lay behind it is there again once it closes.
+/// The rack, the editors and the mixer lie on each other as they were opened (owner, 29.12.): what was opened last is in
+/// front, what lies behind it stays open and works where it is seen, and a key closes its panel wherever it lies.
 #[test]
-fn the_panel_tapped_last_lies_in_front() {
-    use crate::ui::views::{Nav, Overlay, View};
+fn panels_lie_on_each_other_and_nothing_closes_by_itself() {
+    use crate::ui::views::{Overlay, View};
     let mut rig = roll(0);
     let racked = |rig: &Rig| matches!(rig.overlays()[..], [Overlay::Rack(2)]);
     let on_roll = |rig: &Rig| matches!(rig.app.nav.view, View::PianoRoll(2));
-    let rack = || Nav::Toggle(Overlay::Rack(2));
-    rig.app.navigate(rack());
-    assert!(racked(&rig) && on_roll(&rig));
-    // The editor's key under it: to the front, and closed the rack is there.
-    rig.app.navigate(Nav::Show(View::PianoRoll(2)));
-    assert!(!racked(&rig) && on_roll(&rig));
-    rig.app.navigate(Nav::Collapse);
-    assert!(racked(&rig) && rig.app.nav.view == View::Playlist);
-    // A clip's editor opens before the rack, and the mixer before both.
-    rig.app.navigate(Nav::Edit(2));
-    assert!(!racked(&rig) && on_roll(&rig));
-    rig.app.navigate(Nav::Show(View::Mixer));
-    assert!(!racked(&rig) && rig.app.nav.view == View::Mixer);
-    rig.app.navigate(rack());
-    assert!(racked(&rig) && rig.app.nav.view == View::Mixer);
-    rig.app.navigate(rack());
-    assert!(!racked(&rig) && rig.app.nav.view == View::Mixer);
-    // SONG: everything down.
-    rig.app.navigate(rack());
-    rig.app.navigate(Nav::Show(View::PianoRoll(2)));
-    rig.app.navigate(Nav::Show(View::Playlist));
+    let key = |rig: &mut Rig, name: &str| {
+        rig.click_id(egui::Id::new(("transport", name)));
+        frames(rig, 14);
+    };
+    key(&mut rig, "editor");
     assert!(!racked(&rig) && rig.app.nav.view == View::Playlist);
+    rig.app.settings.mod_bar = true;
+    // The rack with a modulator's window, then the editor: it stands before both, and both are still open.
+    key(&mut rig, "rack");
+    let id = rig.app.song.channels[2].id;
+    let mods = &mut rig.app.song.channels[2].file.mods;
+    let source = crate::song::mods::ModSource::new(crate::song::mods::ModKind::Lfo, mods);
+    let source_key = (id, source.id);
+    mods.push(source);
+    rig.app.slots.rack.mods.open(source_key);
+    frames(&mut rig, 14);
+    picture(&mut rig, "stack_rack_mod");
+    key(&mut rig, "editor");
+    assert!(racked(&rig) && on_roll(&rig) && rig.app.nav.rack_behind);
+    assert!(rig.app.slots.rack.mods.is_open(source_key));
+    picture(&mut rig, "stack_editor_first");
+    let front = rig.app.main_screen.front.expect("the editor in front");
+    // Its whole face is its own: no tap and no drag on it reaches the rack.
+    let rack = rig.app.song.channels[2].rack.clone();
+    for k in 0..40 {
+        let at = front.min
+            + front.size() * egui::vec2((k % 5) as f32 / 5.0 + 0.1, (k / 5) as f32 / 8.0 + 0.02);
+        let hit = rig.ctx.layer_id_at(at).map(|l| l.order);
+        let screen = [None, Some(egui::Order::Background)];
+        assert!(
+            screen.contains(&hit),
+            "a window lies over the editor at {at:?}"
+        );
+    }
+    assert_eq!(rack, rig.app.song.channels[2].rack);
+    // The browser over them closes nothing.
+    key(&mut rig, "sample_browser");
+    assert!(rig.app.slots.rack.mods.is_open(source_key) && on_roll(&rig));
+    key(&mut rig, "sample_browser");
+    assert!(racked(&rig) && on_roll(&rig));
+    // RACK closes the rack behind the editor, and opens it again before it.
+    key(&mut rig, "rack");
+    assert!(!racked(&rig) && on_roll(&rig));
+    key(&mut rig, "rack");
+    assert!(racked(&rig) && on_roll(&rig) && !rig.app.nav.rack_behind);
+    picture(&mut rig, "stack_rack_first");
+    // EDITOR closes the editor behind it, and nothing else.
+    key(&mut rig, "editor");
+    assert!(racked(&rig) && rig.app.nav.view == View::Playlist);
+    // The mixer over the editor: the editor is there again once it closes.
+    key(&mut rig, "editor");
+    key(&mut rig, "mixer");
+    assert!(racked(&rig) && rig.app.nav.view == View::Mixer);
+    assert!(rig.app.nav.under.is_some());
+    key(&mut rig, "mixer");
+    assert!(racked(&rig) && on_roll(&rig));
+    // Its key closes it behind the mixer.
+    key(&mut rig, "mixer");
+    key(&mut rig, "editor");
+    assert!(rig.app.nav.view == View::Mixer && rig.app.nav.under.is_none());
+    // SONG: everything down.
+    key(&mut rig, "song");
+    assert!(rig.overlays().is_empty() && rig.app.nav.view == View::Playlist);
+}
+
+/// The rack drawn up over the whole song, a hair short of its highest place: no press on it, of a tap or of a drag, reaches what lies under it.
+#[test]
+fn the_rack_lets_no_touch_through() {
+    let mut rig = roll(0);
+    rig.click_id(egui::Id::new(("transport", "editor")));
+    frames(&mut rig, 20);
+    rig.click_id(egui::Id::new(("transport", "rack")));
+    rig.app.slots.rack.rest = Some(1702.0);
+    frames(&mut rig, 40);
+    rig.app.song.section_at(0, 1 << 16);
+    rig.app.song.section_at(1 << 16, 1 << 17);
+    frames(&mut rig, 2);
+    let before = rig.app.song.sections.clone();
+    let head = rig.app.main_screen.scroll_y;
+    let screen = rig.ctx.content_rect();
+    // Under it lie the song's parts and its loop band, under the keys of the rack's own head.
+    let mut held = Vec::new();
+    for k in 0..66 {
+        let at = pos2(
+            screen.width() * ((k % 22) as f32 + 0.5) / 22.0,
+            82.0 + (k / 22) as f32 * 5.0,
+        );
+        rig.frame(vec![egui::Event::PointerMoved(at)]);
+        rig.frame(vec![press(at, true)]);
+        if rig.app.main_screen.parts.busy() {
+            held.push(at);
+        }
+        // Let go elsewhere, so that no key of the rack does its work.
+        let off = pos2(430.0, at.y);
+        rig.frame(vec![egui::Event::PointerMoved(off)]);
+        rig.frame(vec![press(off, false)]);
+        assert_eq!(rig.overlays(), [crate::ui::views::Overlay::Rack(2)]);
+        rig.app.slots.rack.rest = Some(1702.0);
+    }
+    let top = rig.app.main_screen.rack_top;
+    assert!(
+        held.is_empty(),
+        "the rack at {top}: PARTS took the press at {held:?}"
+    );
+    assert_eq!(rig.app.song.sections.clone(), before);
+    assert_eq!(rig.app.main_screen.scroll_y, head);
 }

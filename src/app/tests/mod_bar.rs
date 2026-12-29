@@ -249,8 +249,9 @@ fn the_plates_show_what_each_source_does_and_leave_the_rest_alone() {
         match kind {
             ModKind::Lfo => {
                 new.picks[crate::song::mods::SHAPE] = 4;
-                new.params[crate::song::mods::SMOOTH] = 0.45;
+                new.params[crate::song::mods::DEPTH] = 0.55;
             }
+            ModKind::Fm => new.params[0] = 0.8,
             ModKind::Curve => (new.picks[4], new.picks[2]) = (1, 1),
             ModKind::Follow => new.params[crate::song::mods::BEND] = 0.7,
             ModKind::Motion => {

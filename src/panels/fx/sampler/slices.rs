@@ -76,8 +76,6 @@ pub(super) fn knobs(half: usize) -> Part {
             })
             .default(0.5),
             knob(CHANCE, "CHANCE", old::percent_text).default(1.0),
-            knob(START, "START", percent),
-            knob(END, "END", percent).default(1.0),
         ]),
     }
 }
@@ -234,24 +232,6 @@ pub(super) fn keys(
             };
             old::store(module, &data);
         }
-        // How readily HITS cuts, beside it.
-        let sense = row.with_max_x(row.left() + cx.m.u(3.0));
-        row = row.with_min_x(sense.right() + cx.m.u(GAP));
-        let now = (100.0 * sensitivity(module)).round() as usize;
-        let says = if cut == 1 {
-            count.to_string()
-        } else {
-            "-".to_owned()
-        };
-        let at = (id.with("hits"), sense);
-        if let Some(to) = turned(ui, cx, at, ("HITS", &says), (now, 101))
-            && cut == 1
-        {
-            let blob = module.file.custom_data.as_deref().unwrap_or_default();
-            if let Some(blob) = crate::panels::cstm::with_sensitivity(blob, to as f32 / 100.0) {
-                module.file.custom_data = Some(blob);
-            }
-        }
     } else if let Some(to) = pick::pick(ui, cx, (id.with("cut"), field), "CUT AT", &CUTS, cut, ink)
         && found.is_some()
     {
@@ -267,6 +247,25 @@ pub(super) fn keys(
         if (to > 0) != on(&module.params, s::SLICE) {
             module.params[s::SLICE] = if to > 0 { 1.0 } else { 0.0 };
             changed.push(s::SLICE);
+        }
+    }
+    if !more {
+        let sense = row.with_max_x(row.left() + cx.m.u(2.7));
+        row = row.with_min_x(sense.right() + cx.m.u(GAP));
+        let now = (100.0 * sensitivity(module)).round() as usize;
+        let says = match cut {
+            0 => "-".to_owned(),
+            1 => format!("{count}"),
+            _ => count.to_string(),
+        };
+        let cap = if cut == 1 { "SENSE" } else { "SLICES" };
+        if let Some(to) = turned(ui, cx, (id.with("hits"), sense), (cap, &says), (now, 101))
+            && cut == 1
+        {
+            let blob = module.file.custom_data.as_deref().unwrap_or_default();
+            if let Some(blob) = crate::panels::cstm::with_sensitivity(blob, to as f32 / 100.0) {
+                module.file.custom_data = Some(blob);
+            }
         }
     }
     let set = data.settings_of(k);

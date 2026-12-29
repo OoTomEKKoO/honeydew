@@ -90,7 +90,7 @@ pub(crate) fn show(
     body_h: f32,
     body: impl FnOnce(&mut Ui, Rect) -> bool,
 ) -> bool {
-    stand(ctx, id, cx, (head, None, true), body_h, body)
+    stand(ctx, None, id, cx, (head, None, true), body_h, body)
 }
 
 /// [`show`] as a plate of the housing's metal: it comes up from behind the transport (`bottom`), and the song over it
@@ -103,20 +103,22 @@ pub(crate) fn plate(
     body_h: f32,
     body: impl FnOnce(&mut Ui, Rect) -> bool,
 ) -> bool {
-    stand(ctx, id, cx, (head, Some(bottom), true), body_h, body)
+    stand(ctx, None, id, cx, (head, Some(bottom), true), body_h, body)
 }
 
 /// [`plate`] that the rest of the app goes on around (owner, 28.12.): a tap beside it is for what it hits, and the plate
-/// stays until its X, a pull or the back key closes it.
+/// stays until its X, a pull or the back key closes it. With a `host` it is drawn into that, where the host's own order
+/// has it: under an editor that stands before the rack.
 pub(crate) fn beside(
     ctx: &Context,
+    host: Option<&mut Ui>,
     id: Id,
     cx: &UiCtx,
     (head, bottom): (Head, f32),
     body_h: f32,
     body: impl FnOnce(&mut Ui, Rect) -> bool,
 ) -> bool {
-    stand(ctx, id, cx, (head, Some(bottom), false), body_h, body)
+    stand(ctx, host, id, cx, (head, Some(bottom), false), body_h, body)
 }
 
 /// Where the app writes how often the user went to another view.
@@ -126,6 +128,7 @@ pub(crate) fn moves_id() -> Id {
 
 fn stand(
     ctx: &Context,
+    host: Option<&mut Ui>,
     id: Id,
     cx: &UiCtx,
     (head, bottom, alone): (Head, Option<f32>, bool),
@@ -135,7 +138,8 @@ fn stand(
     let m = cx.m;
     let mut screen = ctx.content_rect();
     screen.max.y = bottom.unwrap_or(screen.max.y);
-    // It belongs to the view it was opened in, and goes with it.
+    // One that has the screen to itself belongs to the view it was opened in, and goes with it. One beside the others
+    // stays (owner, 29.12.: nothing closes by itself).
     let (opened, now) = (
         id.with("moves"),
         ctx.data(|d| d.get_temp::<u64>(moves_id())),
@@ -143,12 +147,13 @@ fn stand(
     if popup::just_opened(ctx, id) {
         ctx.data_mut(|d| d.insert_temp(opened, now));
     }
-    let left = ctx.data(|d| d.get_temp::<Option<u64>>(opened)) != Some(now);
+    let left = alone && ctx.data(|d| d.get_temp::<Option<u64>>(opened)) != Some(now);
     let backdrop = alone.then(|| popup::backdrop(ctx, id));
     let beside = backdrop
         .as_ref()
         .is_some_and(|b| b.clicked() || b.secondary_clicked() || b.middle_clicked());
-    let mut close = left || crate::ui::close_pressed(ctx) || beside;
+    // Behind another panel it leaves the back key to that one.
+    let mut close = left || host.is_none() && crate::ui::close_pressed(ctx) || beside;
     let head_h = match head.title {
         "" => 0.7,
         _ => HEAD,
@@ -178,45 +183,56 @@ fn stand(
         dim
     };
     let layer = LayerId::new(Order::Foreground, id);
-    ctx.layer_painter(layer).rect_filled(screen, 0.0, dim);
+    if host.is_none() {
+        ctx.layer_painter(layer).rect_filled(screen, 0.0, dim);
+    }
     // However far a hand pulled it, it goes away behind what it stands on.
     let seen = rect.with_max_y(rect.bottom().min(screen.bottom()));
-    crate::ui::leaving::shown(ctx, layer, seen, dim, 1);
-    Area::new(id)
-        .order(Order::Foreground)
-        .fixed_pos(rect.min)
-        .constrain(false)
-        .fade_in(false)
-        .show(ctx, |ui| {
-            // The sheet swallows what misses its keys.
-            ui.allocate_exact_size(rect.size(), Sense::hover());
-            ui.interact(rect, id.with("sheet"), Sense::click());
-            if bottom.is_some() {
-                ui.set_clip_rect(ui.clip_rect().intersect(screen));
-            }
-            let painter = ui.painter().clone();
-            metal_face(&painter, cx, rect);
-            let top = rect.with_max_y(rect.top() + m.u(head_h));
-            let grab = ui.interact(top, id.with("head"), Sense::click_and_drag());
-            if grab.dragged() {
-                let to = (pull + grab.drag_delta().y).max(0.0);
-                ui.data_mut(|d| d.insert_temp(pulled, to));
-            }
-            if grab.drag_stopped() {
-                close |= pull > m.u(PULL);
-                ui.data_mut(|d| d.remove::<f32>(pulled));
-            }
-            grip(&painter, cx, rect);
-            if !head.title.is_empty() {
-                close |= title(ui, cx, id, top, head);
-            }
-            let room = Rect::from_min_max(
-                pos2(rect.left() + m.u(EDGE), top.bottom()),
-                pos2(rect.right() - m.u(EDGE), rect.bottom() - m.u(EDGE)),
-            );
-            close |= body(ui, room);
-        });
-    popup::raise(ctx, id, backdrop.map_or(layer, |b| b.layer_id));
+    let fill = |ui: &mut Ui| {
+        // The sheet swallows what misses its keys.
+        ui.allocate_exact_size(rect.size(), Sense::hover());
+        ui.interact(rect, id.with("sheet"), Sense::click_and_drag());
+        if bottom.is_some() {
+            ui.set_clip_rect(ui.clip_rect().intersect(screen));
+        }
+        let painter = ui.painter().clone();
+        metal_face(&painter, cx, rect);
+        let top = rect.with_max_y(rect.top() + m.u(head_h));
+        let grab = ui.interact(top, id.with("head"), Sense::click_and_drag());
+        if grab.dragged() {
+            let to = (pull + grab.drag_delta().y).max(0.0);
+            ui.data_mut(|d| d.insert_temp(pulled, to));
+        }
+        if grab.drag_stopped() {
+            close |= pull > m.u(PULL);
+            ui.data_mut(|d| d.remove::<f32>(pulled));
+        }
+        grip(&painter, cx, rect);
+        if !head.title.is_empty() {
+            close |= title(ui, cx, id, top, head);
+        }
+        let room = Rect::from_min_max(
+            pos2(rect.left() + m.u(EDGE), top.bottom()),
+            pos2(rect.right() - m.u(EDGE), rect.bottom() - m.u(EDGE)),
+        );
+        close |= body(ui, room);
+    };
+    match host {
+        Some(host) => {
+            let inner = egui::UiBuilder::new().id(id).max_rect(rect);
+            fill(&mut host.new_child(inner));
+        }
+        None => {
+            crate::ui::leaving::shown(ctx, layer, seen, dim, 1);
+            Area::new(id)
+                .order(Order::Foreground)
+                .fixed_pos(rect.min)
+                .constrain(false)
+                .fade_in(false)
+                .show(ctx, |ui| fill(ui));
+            popup::raise(ctx, id, backdrop.map_or(layer, |b| b.layer_id));
+        }
+    }
     if close {
         ctx.data_mut(|d| {
             d.remove::<f32>(pulled);

@@ -86,11 +86,5 @@ const PARAM_SPECS: [P; d::PARAMS] = {
 };
 
 /// The module. Not in [`super::modules`]: that is the song format's effects.
-pub static MODULE: ModuleSpec = ModuleSpec::effect(
-    d::DUAL_FILTER,
-    "Dual Filter",
-    "Dual Filter",
-    false,
-    &PARAM_SPECS,
-    &[],
-);
+pub static MODULE: ModuleSpec =
+    ModuleSpec::effect(d::DUAL_FILTER, "Filter", "Filter", false, &PARAM_SPECS, &[]);

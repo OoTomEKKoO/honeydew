@@ -5,7 +5,7 @@ cd "$(dirname "$0")/../.." || exit 1
 mkdir -p target/fork
 seconds=$1
 shift
-tests=$(ls -t target/debug/deps/honeydew-* | grep -v '\.' | head -1)
+tests=$(tools/fork/test-program.sh)
 out="target/fork/run-${1//[^a-zA-Z0-9_]/_}.txt"
 timeout "$seconds" "$tests" "$@" >"$out" 2>&1
 code=$?

@@ -13,7 +13,7 @@ const PAGE: usize = 16;
 const NARROW: f32 = 1.45;
 /// The gap between two pads, the room round them, and the page dots' line, in U.
 const GAP: f32 = 0.16;
-const MARGIN: f32 = 0.2;
+const MARGIN: f32 = 0.3;
 const DOTS: f32 = 0.45;
 /// A swipe: this far sideways (U) within this time of the press (s). Pads on pages are picked up only after it.
 const SWIPE_U: f32 = 1.6;
@@ -370,15 +370,17 @@ pub fn show_pads(
     let slide = vec2(-state.pad_slide * rect.width(), 0.0);
     let styled = crate::ui::sheet::styled(cx);
     if styled {
-        // They lie in one trough in the metal.
-        let mut trough = rect.shrink(m.u(MARGIN - 0.12));
+        // They lie in one trough in the housing's metal, with a frame all round it as the keys have.
+        // Over them it is as it was: they come from under the transport.
+        let plate = ui.painter_at(rect);
+        gear::metal(&plate, cx, rect, (0.03, 0.03));
+        let mut trough = rect
+            .shrink(m.u(MARGIN - 0.13))
+            .with_min_y(rect.top() + m.u(0.08));
         if paged {
             trough.max.y -= m.u(DOTS);
-        } else if rect.bottom() > ui.ctx().content_rect().bottom() - m.u(0.3) {
-            // At the foot of the screen it runs on into the phone's own black rim: no light line is left under the pads.
-            trough.max.y = rect.bottom() + m.u(0.6);
         }
-        gear::glass(&painter, cx, trough, m.u(0.24));
+        gear::glass(&plate, cx, trough, m.u(0.26));
     }
     for seat in &grid.empty {
         let seat = seat.translate(slide);

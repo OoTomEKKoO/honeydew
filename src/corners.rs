@@ -55,8 +55,10 @@ pub(crate) fn round(rect: Rect, radius: f32) -> [f32; 4] {
     let (own, outer) = (ends(rect), ends(screen));
     std::array::from_fn(|i| {
         let d = (own[i] - outer[i]).abs();
-        // Half of a small key at most, so that it keeps its shape.
-        let most = 0.5 * rect.width().min(rect.height());
+        // What the corner beside it leaves of a small one, so that the metal round it is as wide in the corner as beside it
+        // (owner, 29.12.: the head's was not).
+        let side = rect.width().min(rect.height());
+        let most = (side - radius).max(0.5 * side);
         (radii[i] - d.x.max(d.y)).min(most).max(radius)
     })
 }

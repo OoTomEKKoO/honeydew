@@ -128,6 +128,8 @@ pub(crate) struct ModBar {
     grab: Option<mod_window::Grab>,
     along: f32,
     pub(crate) asked: Option<Asked>,
+    /// An editor stands before the rack: the plates stay behind it too.
+    pub(crate) behind: bool,
 }
 
 /// What a frame did to a source.
@@ -783,8 +785,8 @@ impl ModBar {
             }
             let bpm = app.song.tempo_bpm;
             mod_window::small(&painter, &cx, pic, (source, bpm), ink, (now, heard));
-            if now.is_some() {
-                ui.ctx().request_repaint();
+            if let Some(now) = now {
+                follow(ui, heard.with("small"), now);
             }
         }
         if max > 0.0 {
@@ -801,7 +803,7 @@ impl ModBar {
     }
 
     /// The plate that is open, on the bar.
-    fn plates(&mut self, ui: &Ui, app: &mut AppCtx, (owner, id): (usize, i32), bottom: f32) {
+    fn plates(&mut self, ui: &mut Ui, app: &mut AppCtx, (owner, id): (usize, i32), bottom: f32) {
         let (ctx, cx) = (ui.ctx().clone(), app.cx);
         let m = cx.m;
         let head = |title, word, color| sheet::Head { title, word, color };
@@ -859,14 +861,15 @@ impl ModBar {
                 // As high as a module (owner, 29.12.).
                 let h = m.u(crate::panels::BLOCK - sheet::HEAD - sheet::EDGE);
                 let id = Id::new(("mod source", key));
-                let close = sheet::beside(&ctx, id, &cx, (head, bottom), h, |ui, room| {
+                let host = self.behind.then_some(&mut *ui);
+                let close = sheet::beside(&ctx, host, id, &cx, (head, bottom), h, |ui, room| {
                     did = self.source(ui, app, (c, key), &mut now, room);
                     did == Did::Deleted || self.armed.is_some_and(|a| a.source == key)
                 });
                 self.keep(&ctx, app, (c, k), &was, now, did);
                 close
             }
-            Some(Plate::Knob(channel, target)) => self.knob(&ctx, app, (channel, target), bottom),
+            Some(Plate::Knob(channel, target)) => self.knob(ui, app, (channel, target), bottom),
         };
         if close {
             (self.plate, self.list, self.grab) = (None, None, None);
@@ -989,10 +992,7 @@ impl ModBar {
             ),
             ModKind::Curve => (
                 vec![
-                    block::Key {
-                        disabled: s.picks[STARTS] == 0,
-                        ..list("PLAYS", pick(PLAYS, &PLAYING))
-                    },
+                    list("LOOP", pick(PLAYS, &["ALL", "PART", "OFF"])),
                     list("SNAP", pick(SNAP, &SNAPS.map(|s| s.0))),
                     ways,
                     starts,
@@ -1254,11 +1254,13 @@ impl ModBar {
     /// add. Whether it closes.
     fn knob(
         &mut self,
-        ctx: &eframe::egui::Context,
+        ui: &mut Ui,
         app: &mut AppCtx,
         (channel, target): (i32, AutomationTarget),
         bottom: f32,
     ) -> bool {
+        let ctx = &ui.ctx().clone();
+        let host = self.behind.then_some(ui);
         let cx = app.cx;
         let m = cx.m;
         let owners = [channel, 0];
@@ -1296,7 +1298,7 @@ impl ModBar {
         let h = m.u(rows * (TARGET_H + 0.08) + 0.2 + 1.6 + 0.1);
         let mut deep: Option<(usize, usize, ModSource, Did)> = None;
         let id = Id::new("mod knob");
-        let close = sheet::beside(ctx, id, &cx, (head, bottom), h, |ui, room| {
+        let close = sheet::beside(ctx, host, id, &cx, (head, bottom), h, |ui, room| {
             let foot = room
                 .with_min_y(room.bottom() - m.u(1.7))
                 .with_max_y(room.bottom() - m.u(0.1));
@@ -1492,6 +1494,12 @@ fn shown(app: &AppCtx, c: usize, id: i32) -> Option<mod_window::Now> {
         signal,
         place: of(1),
     })
+}
+
+/// The next frame, if what a source puts out has moved.
+pub(super) fn follow(ui: &Ui, id: Id, now: mod_window::Now) {
+    crate::ui::anim::follows(ui.ctx(), id, now.signal);
+    crate::ui::anim::follows(ui.ctx(), id.with("place"), now.place.unwrap_or(0.0));
 }
 
 /// Where what FOLLOW hears is kept.

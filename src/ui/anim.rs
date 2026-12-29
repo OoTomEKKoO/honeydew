@@ -48,6 +48,34 @@ pub fn elapsed(ctx: &Context, id: Id) -> f32 {
     t
 }
 
+/// Something seen shows `value`, which the audio moves. Only a change asks for another frame, and that one comes at the
+/// playing song's rate, not at the screen's ([`take_moved`]): what stands still costs nothing (owner, 29.12.: the
+/// battery).
+pub fn follows(ctx: &Context, id: Id, value: f32) {
+    let id = id.with("follows");
+    let shown = (value * 512.0).round() as i64;
+    let now = ctx.input(|i| i.time);
+    let (was, since) = ctx.data(|d| d.get_temp(id)).unwrap_or((i64::MIN, now));
+    if was != shown {
+        ctx.data_mut(|d| d.insert_temp(id, (shown, now)));
+        moves(ctx);
+    } else if now - since < 2.0 {
+        // Steps stand for a while before they jump.
+        ctx.request_repaint_after(std::time::Duration::from_millis(50));
+    }
+}
+
+/// Something seen goes on by itself at the playing song's rate.
+pub fn moves(ctx: &Context) {
+    ctx.data_mut(|d| d.insert_temp(Id::new("moves with the sound"), true));
+}
+
+/// Whether anything of this frame moves with the sound: the app draws the next in time.
+pub fn take_moved(ctx: &Context) -> bool {
+    let id = Id::new("moves with the sound");
+    ctx.data_mut(|d| std::mem::take(d.get_temp_mut_or_default::<bool>(id)))
+}
+
 /// The share of the way an ease that keeps `keep` of it each 1/60 s moves this frame, 1 − keep^(60·Δt); all of it with
 /// `Animation` reduced.
 pub fn step(ctx: &Context, keep: f32) -> f32 {

@@ -172,6 +172,9 @@ pub fn chord_editor(ui: &mut Ui, cx: &UiCtx, rect: Rect, chord: &Chord) -> Edite
             cells.push(((row, i), r));
         }
     }
+    for &(cell, _) in &cells {
+        crate::ui::hands::reads(ui.ctx(), id.with(cell));
+    }
     for finger in fingers_on(ui, |w| cells.iter().any(|&(cell, _)| w == id.with(cell))) {
         match finger {
             // On the top button there: the last drawn, as egui's hit test picks it.

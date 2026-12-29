@@ -306,7 +306,6 @@ pub struct HoneydewApp {
     /// Audio files dropped on the app, decoding (`app/file_drop.rs`).
     importing: Option<file_drop::Importing>,
     /// The rack lies behind the open view ([`Self::stack`]).
-    rack_waits: bool,
     #[cfg(all(not(target_arch = "wasm32"), not(mobile)))]
     control: Option<control::Bridge>,
     /// `Install sound library…` running (`app/sounds.rs`).
@@ -398,7 +397,6 @@ impl Default for HoneydewApp {
             fresh: Vec::new(),
             gated: Vec::new(),
             importing: None,
-            rack_waits: false,
             #[cfg(all(not(target_arch = "wasm32"), not(mobile)))]
             control: None,
             #[cfg(all(not(target_arch = "wasm32"), not(mobile)))]
@@ -737,27 +735,61 @@ impl HoneydewApp {
         self.stack(nav);
     }
 
-    /// [`Self::navigate`] in the housing: the rack and the view below the song lie on each other in the order they were
-    /// opened (owner, 29.12.). A view that opens lies before the rack, which waits behind it and comes back as that
-    /// view closes; the key of a view the rack covers brings it to the front.
+    /// [`Self::navigate`] in the housing: the rack, an editor and the mixer lie on each other in the order they were opened,
+    /// the last in front, and nothing closes that was not asked to (owner, 29.12.). A panel's key closes it where it lies;
+    /// only SONG clears the song of all of them.
     fn stack(&mut self, nav: Nav) {
-        let racked = |nav: &Navigation| nav.overlays.iter().any(|o| matches!(o, Overlay::Rack(_)));
-        let (was, before) = (racked(&self.nav), self.nav.view);
-        let alone = matches!(nav, Nav::Show(View::Playlist));
-        let shut = matches!(nav, Nav::Toggle(_) | Nav::Close);
-        match nav {
-            Nav::Show(view) if was && view == before && !alone => self.nav.overlays.clear(),
-            nav => self.nav.apply(nav, &self.song),
+        let before = self.nav.view;
+        let racked = |o: &Overlay| matches!(o, Overlay::Rack(_));
+        let mixes = |v: View| v == View::Mixer;
+        let wanted = match &nav {
+            Nav::Show(view) => Some(*view),
+            Nav::EditClip(key) => match views::editor(&self.song, key.channel, key.lane) {
+                None => return,
+                view => view,
+            },
+            _ => None,
+        };
+        match (wanted, nav) {
+            (Some(View::Playlist), _) => {
+                self.nav.under = None;
+                self.nav.view = View::Playlist;
+                self.nav.overlays.clear();
+            }
+            // The view's own key.
+            (Some(view), Nav::Show(_)) if view == before => self.shut_view(),
+            (Some(view), _) => {
+                self.nav.view = view;
+                // The rack and the keys' strip stay; a menu or a browser gives way to what it opened.
+                (self.nav.overlays).retain(|o| racked(o) || matches!(o, Overlay::KeyboardSettings));
+                self.nav.rack_behind = true;
+                if before != View::Playlist && mixes(before) != mixes(view) {
+                    self.nav.under = Some(before);
+                }
+            }
+            (_, Nav::Collapse) => self.shut_view(),
+            (_, Nav::Shut(mixer)) => {
+                if before != View::Playlist && mixes(before) == mixer {
+                    self.shut_view();
+                } else if self.nav.under.is_some_and(|v| mixes(v) == mixer) {
+                    self.nav.under = None;
+                }
+            }
+            (_, Nav::Toggle(Overlay::Rack(_))) if self.nav.overlays.iter().any(racked) => {
+                self.nav.overlays.retain(|o| !racked(o));
+            }
+            (_, nav) => {
+                if matches!(&nav, Nav::Toggle(o) | Nav::Open(o) if racked(o)) {
+                    self.nav.rack_behind = false;
+                }
+                self.nav.apply(nav, &self.song);
+            }
         }
-        let open = self.nav.view != View::Playlist;
-        if racked(&self.nav) || alone {
-            self.rack_waits = false;
-        } else if open {
-            // Only a view that has just come lies over it: a rack closed on its own stays closed.
-            self.rack_waits |= was && !shut;
-        } else if std::mem::take(&mut self.rack_waits) && before != View::Playlist {
-            (self.nav).apply(Nav::Open(Overlay::Rack(self.selected_channel)), &self.song);
-        }
+    }
+
+    /// The editor or the mixer that is shown closes; the one it was opened over is there again.
+    fn shut_view(&mut self) {
+        self.nav.view = self.nav.under.take().unwrap_or_default();
     }
 
     /// The one funnel for song edits, from the screens ([`AppCtx::song_edited`]) and the app alike. `tick` is
@@ -848,7 +880,7 @@ impl HoneydewApp {
                 // Loading a song turns Preview off.
                 self.preview = None;
                 self.nav = Navigation::default();
-                self.rack_waits = false;
+                self.nav.under = None;
                 // Every note sounding stops in the old engine, which a failed build keeps: the pads' before the
                 // slots that keep them go, and the keyboard's.
                 self.stop_notes();
@@ -2201,6 +2233,9 @@ fn rack_channel_picker(at: Option<usize>) -> Nav {
     Nav::Open(Overlay::PresetPicker { channel: 0, target })
 }
 
+/// Under this (−84 dB) no meter shows anything: a tail that goes on below it is not worth a frame.
+const METER_FLOOR: f32 = 6e-5;
+
 /// #172: a phone redraws the playing song at most 60 times a second (not at every refresh of its 120 or 144 Hz screen),
 /// which leaves its CPU to the audio; input still redraws at once. Elsewhere at every refresh. `begun`: when the frame
 /// began.
@@ -2269,6 +2304,13 @@ impl eframe::App for HoneydewApp {
             *insets = crate::ios::notch_only(*insets);
         }
         selftest::input(ctx, raw);
+        crate::ui::hands::sort(ctx, raw);
+    }
+
+    /// Several fingers at once ([`crate::ui::hands`]).
+    #[cfg(not(any(target_os = "ios", target_arch = "wasm32", test)))]
+    fn raw_input_hook(&mut self, ctx: &egui::Context, raw: &mut egui::RawInput) {
+        crate::ui::hands::sort(ctx, raw);
     }
 
     /// The theme's background, also where the app does not draw: iOS's notch side.
@@ -2304,6 +2346,7 @@ impl eframe::App for HoneydewApp {
             } if touch => std::mem::replace(&mut down, pressed) != pressed,
             _ => true,
         });
+        crate::ui::hands::sort(ctx, raw);
     }
 }
 
@@ -2470,8 +2513,12 @@ impl HoneydewApp {
         match snapshot.as_ref().filter(|_| dots) {
             Some(s) => {
                 let now = self.modulation_now(&s.modulated);
-                if !now.is_empty() {
-                    ctx.request_repaint();
+                // Its rings are on the knobs: a closed rack shows none, and a value that stands moves nothing.
+                if (self.nav.overlays.iter()).any(|o| matches!(o, Overlay::Rack(_))) {
+                    for (module, param, value) in &now {
+                        let id = egui::Id::new(("ring", module, param));
+                        crate::ui::anim::follows(ctx, id, *value);
+                    }
                 }
                 crate::panels::set_modulation_now(ctx, now);
             }
@@ -2672,6 +2719,7 @@ impl HoneydewApp {
                 );
                 // The rack slides in and out a step per frame; the view is laid out left of it.
                 let racked = (self.nav.overlays.iter()).any(|o| matches!(o, Overlay::Rack(_)));
+                let over_mods = regions.editor;
                 if racked && styled && self.settings.mod_bar {
                     regions = regions.with_mods(&metrics);
                 }
@@ -2703,9 +2751,22 @@ impl HoneydewApp {
                     View::Mixer => styled,
                     _ => true,
                 };
+                // What was opened after the rack stands before it, the MOD bar too.
+                let going = crate::ui::leaving::going(ui.ctx(), "editor");
+                let behind = styled && self.nav.rack_behind && (editing || going);
                 if styled && portrait && editing {
-                    regions.editor = regions.area;
+                    regions.editor = match behind {
+                        true => over_mods,
+                        false => regions.area,
+                    };
                 }
+                let front = self.main_screen.front.take();
+                if behind {
+                    regions.front = front.unwrap_or(egui::Rect::NOTHING);
+                }
+                self.main_screen.under = self.nav.under;
+                #[cfg(test)]
+                (self.main_screen.rack_top = regions.rack.top());
                 // The keyboard settings strip takes its height off the top of the keys.
                 regions = regions.with_strip(strip, &metrics);
                 let input = ScreenInput {
@@ -2759,6 +2820,7 @@ impl HoneydewApp {
                     ..ScreenActions::default()
                 };
                 let mut navs = Vec::new();
+                let mut under_navs = Vec::new();
                 let mut solo_tapped = false;
                 // A clip editor opens under the playlist (`ui::split`); the mixer replaces both.
                 // `clipEditorBelow`: the editor of the current clip takes the keyboard's place (the keys' area, resized
@@ -2902,6 +2964,17 @@ impl HoneydewApp {
                         false => split.layout(view_rect, &metrics),
                     };
                     let top = if split_open { top } else { view_rect };
+                    // Where what lies in front begins, for the song and for the panel in the middle.
+                    let corner_h = metrics.u(0.5);
+                    let rack_top = match racked && styled && portrait {
+                        true => app.regions.rack.top(),
+                        false => f32::INFINITY,
+                    };
+                    let shown_top = match split_open && styled {
+                        true => shown.top(),
+                        false => f32::INFINITY,
+                    };
+                    let song_ends = rack_top.min(shown_top);
                     app.regions.editor = top;
                     // The editors may fill the window. A playlist under its ruler's height is 0 (`ui::split`) and not
                     // drawn: nothing of it takes touches or the focus over the editor.
@@ -2911,9 +2984,26 @@ impl HoneydewApp {
                             keys(focus::PLAYLIST, !editor && !mixing),
                             top,
                             |ui| {
-                                self.main_screen.playlist(ui, &mut app, input, &mut actions);
+                                let screen = &mut self.main_screen;
+                                crate::ui::leaving::under(ui, song_ends, corner_h, |ui| {
+                                    screen.playlist(ui, &mut app, input, &mut actions);
+                                });
                             },
                         );
+                    }
+                    if behind {
+                        let editor = std::mem::replace(&mut app.regions.editor, view_rect);
+                        let (slots, overlays) = (&mut self.slots, &mut self.nav.overlays);
+                        under_navs = crate::ui::leaving::under(ui, shown_top, corner_h, |ui| {
+                            slots.rack_behind(overlays, ui, &mut app)
+                        });
+                        app.regions.editor = editor;
+                        // Nothing under it takes a touch, whatever it hears.
+                        if split_open {
+                            let floor = egui::Sense::click_and_drag();
+                            ui.interact(shown, egui::Id::new("editor floor"), floor);
+                            self.main_screen.front = Some(shown);
+                        }
                     }
                     // One that closed goes down over it.
                     crate::ui::leaving::go(ui, "editor", view_rect, false);
@@ -2985,7 +3075,6 @@ impl HoneydewApp {
                         // At once, so that no frame shows the editor's chrome (Undo, Preview) without it.
                         Some(None) => {
                             self.nav.view = View::Playlist;
-                            self.rack_waits = false;
                             navs.push(Nav::Collapse);
                         }
                         Some(Some(view)) => {
@@ -3006,6 +3095,11 @@ impl HoneydewApp {
                             app.regions.editor = if below { area } else { bottom };
                             self.main_screen.editor_below = below;
                             let from = crate::ui::leaving::mark(ui);
+                            let ends = if behind { f32::INFINITY } else { rack_top };
+                            let whole_clip = ui.clip_rect();
+                            if styled && ends < whole_clip.bottom() {
+                                ui.set_clip_rect(whole_clip.with_max_y(ends.max(whole_clip.top())));
+                            }
                             focus::container(ui, keys(focus::EDITOR, true), area, |ui| {
                                 let clip = ui.clip_rect();
                                 if styled {
@@ -3112,6 +3206,7 @@ impl HoneydewApp {
                                     }
                                 }
                             });
+                            ui.set_clip_rect(whole_clip);
                             if styled {
                                 let clear = egui::Color32::TRANSPARENT;
                                 crate::ui::leaving::drawn(ui, "editor", from, shown, clear);
@@ -3125,14 +3220,26 @@ impl HoneydewApp {
                     Overlay::Rack(c) => Some(*c),
                     _ => None,
                 });
-                match racked {
-                    Some(c) => self.slots.rack.mods.show(ui, &mut app, c),
-                    None => self.slots.rack.mods.closed(),
+                if !behind {
+                    self.slots.rack.mods.behind = false;
+                    match racked {
+                        Some(c) => self.slots.rack.mods.show(ui, &mut app, c),
+                        None => self.slots.rack.mods.closed(),
+                    }
                 }
                 // Escape belongs to the topmost popup or overlay: a popup the view shows over the overlays has taken
                 // it (`popup::show`); otherwise it is held back from the overlays below the topmost one.
                 let handed = matches!(self.back_escape, Some((_, true)));
-                let escape = !self.nav.overlays.is_empty() && (views::take_escape(ui) | handed);
+                let mut escape = !self.nav.overlays.is_empty() && (views::take_escape(ui) | handed);
+                // The editor before the rack is what goes first.
+                if escape
+                    && behind
+                    && split_open
+                    && matches!(self.nav.overlays.last(), Some(Overlay::Rack(_)))
+                {
+                    escape = false;
+                    navs.push(Nav::Collapse);
+                }
                 // After the view, which makes its editor's state: SOLO CLIP shows while the current track has a
                 // current clip, in every view.
                 let current = (self.main_screen.clips).current_clip(&app);
@@ -3192,8 +3299,10 @@ impl HoneydewApp {
                         screen.corner_buttons(ui, &cx, selected, &regions, &mut actions, place);
                     tab_place.set(at);
                 };
-                let overlay_navs =
+                let mut overlay_navs =
                     (self.slots).overlays(&mut self.nav.overlays, ui, &mut app, escape, corner);
+                overlay_navs.extend(under_navs);
+                overlay_navs.sort_by_key(|&(i, _)| i);
                 let whole = ui.max_rect();
                 crate::ui::leaving::go(ui, "menu", whole, true);
                 app.settings.rack_tab_place = tab_place.get();
@@ -3690,7 +3799,7 @@ impl HoneydewApp {
                     .peak_left
                     .max(m.value.peak_right)
                     .max(m.value.input_peak)
-                    > 0.0
+                    > METER_FLOOR
             })
         };
         // Issue #72: at rest, the audio can still move with no input to repaint for while a key sounds or for a while
@@ -3702,8 +3811,9 @@ impl HoneydewApp {
         let stirs = |s: &OutputSnapshot| {
             s.sounding.iter().any(|&keys| keys != 0) || self.now - self.sent_at.1 < 1.0
         };
+        let moved = crate::ui::anim::take_moved(ctx);
         match snapshot.filter(|s| !s.stream_failed) {
-            Some(s) if playing || lit(&s) => {
+            Some(s) if playing || moved || lit(&s) => {
                 let phone = cfg!(any(target_os = "android", target_os = "ios"));
                 repaint_playing(ctx, begun, phone)
             }

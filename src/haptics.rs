@@ -141,7 +141,8 @@ fn pressed_id() -> Id {
 /// A button went down (call it each frame with its `response`): it is felt at once as `kind`, and what its release does
 /// is not felt again ([`play`]).
 pub fn pressed(ctx: &Context, response: &eframe::egui::Response, kind: Kind) {
-    if response.is_pointer_button_down_on() && ctx.input(|i| i.pointer.primary_pressed()) {
+    let first = response.is_pointer_button_down_on() && ctx.input(|i| i.pointer.primary_pressed());
+    if first || crate::ui::hands::pressed(ctx, response.id) {
         ctx.data_mut(|d| d.remove::<f64>(pressed_id()));
         play(ctx, kind);
         let now = ctx.input(|i| i.time);

@@ -57,6 +57,8 @@ pub struct State {
     pub(crate) step: Option<(i32, i32, i32)>,
     /// The transport's steppers since the last frame (◀ −1, ▶ +1): the rack moves its active module that many.
     pub(crate) nav_step: i32,
+    /// It was drawn under the editor in this frame ([`super::Slots::rack_behind`]).
+    pub(crate) drawn_behind: bool,
     /// The MOD bar under it.
     pub(crate) mods: crate::ui::mod_bar::ModBar,
 }

@@ -313,6 +313,7 @@ pub const MOUSE: u64 = u64::MAX;
 /// frame's widget rects, as egui's own hit test), then moves and lifts wherever it goes. The caller keeps the fingers
 /// it holds, and lets go of them all on a [`focus_lost`]: the lift may never come.
 pub fn fingers(ui: &egui::Ui, id: egui::Id) -> Vec<Finger> {
+    hands::reads(ui.ctx(), id);
     fingers_on(ui, |w| w == id)
 }
 
@@ -453,5 +454,6 @@ pub mod tooltip;
 pub mod file_drag;
 // The insert menu (`New Clip`, `Paste`) and its cursor.
 pub mod insert;
+pub(crate) mod hands;
 // The playlist's song sections (#80).
 pub mod sections;
