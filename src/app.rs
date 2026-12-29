@@ -269,6 +269,8 @@ pub struct HoneydewApp {
     last_action: Option<f64>,
     /// The audio commands queued so far ([`AudioLink::sent`]) and the egui time that count last moved.
     sent_at: (u64, f64),
+    /// When something sounded last, or could have ([`Self::rest_audio`]).
+    sounded: f64,
     /// The audio editor's region op waiting to be saved (`app/audio_edit.rs`).
     audio_edit: Option<audio_edit::Pending>,
     /// The audio export rendering behind the busy screen (`app/export.rs`).
@@ -380,6 +382,7 @@ impl Default for HoneydewApp {
             reopen_at: 0.0,
             last_action: None,
             sent_at: (0, 0.0),
+            sounded: 0.0,
             audio_edit: None,
             export: None,
             bounce: None,
@@ -1678,6 +1681,50 @@ impl HoneydewApp {
         Some((channel, target, old, now?.2))
     }
 
+    /// Lets the audio output sleep while nothing sounds, as [`Settings::audio_sleep`] says (owner, 29.12.: the battery),
+    /// and wakes it with the first touch; whatever is sent to it wakes it too ([`AudioLink::sleep`]). `left`: the app
+    /// leaves the screen, and runs no more frames until it is back.
+    ///
+    /// [`Settings::audio_sleep`]: crate::settings::Settings::audio_sleep
+    /// [`AudioLink::sleep`]: crate::audio_link::AudioLink::sleep
+    fn rest_audio(&mut self, ctx: &egui::Context, playing: bool, sounds: bool, left: bool) {
+        use crate::settings::SLEEP_AFTER_S;
+        let mode = self.settings.audio_sleep;
+        let hears = self.audio.input.is_some() || self.audio.counting_in();
+        if left {
+            // A tail ends here: it would sound on over whatever is opened next.
+            if mode > 0 && !playing && !hears {
+                self.audio.sleep();
+            }
+            return;
+        }
+        let touched = ctx.input(|i| {
+            let comes = |e: &egui::Event| {
+                matches!(
+                    e,
+                    egui::Event::Touch { .. }
+                        | egui::Event::PointerButton { .. }
+                        | egui::Event::Key { .. }
+                        | egui::Event::WindowFocused(true)
+                )
+            };
+            i.pointer.any_down() || i.events.iter().any(comes)
+        });
+        if touched {
+            self.audio.wake();
+        }
+        if touched || sounds || hears || self.audio.previewing() {
+            self.sounded = self.now;
+        }
+        if mode < 2 || self.audio.asleep() || !self.audio.running() {
+            return;
+        }
+        match self.sounded + SLEEP_AFTER_S - self.now {
+            left if left > 0.0 => ctx.request_repaint_after_secs(left as f32),
+            _ => self.audio.sleep(),
+        }
+    }
+
     /// REC is armed and the transport plays: a take runs, from the end of any count-in.
     fn recording(&self) -> bool {
         self.main_screen.armed && self.main_screen.playing
@@ -2086,6 +2133,46 @@ impl HoneydewApp {
         if page && p.moving() {
             ctx.request_repaint();
         }
+    }
+
+    /// The performance page's numbers ([`crate::ui::usage`]): the frame just made took `work_s`, and `why` and `moved` ask
+    /// for the next. Each track's load is worked out only while the page shows.
+    fn weigh(
+        &mut self,
+        ctx: &egui::Context,
+        work_s: f64,
+        snapshot: Option<&OutputSnapshot>,
+        why: Option<&'static str>,
+        moved: &[&'static str],
+    ) {
+        let live = snapshot.filter(|s| !s.stream_failed);
+        let load = live.map_or(0.0, |s| s.cpu_load);
+        let tab = &mut self.slots.settings_tab;
+        (tab.usage).frame(ctx, (self.now, work_s, load), why, moved);
+        tab.usage.underruns = self.slots.performance.underruns;
+        if !tab.shows_performance() {
+            return;
+        }
+        let loads = live.map_or(&[][..], |s| &s.loads);
+        let of = |channel: usize, id: i32| {
+            (loads.iter())
+                .find(|(k, _)| (k.channel, k.instance_id) == (channel, id))
+                .map_or(0.0, |l| l.1)
+        };
+        tab.usage.tracks = (self.song.channels.iter().enumerate())
+            .map(|(i, c)| crate::ui::usage::TrackLoad {
+                id: c.id,
+                name: crate::ui::mini_mixer::display_name(&c.name, c.kind).to_owned(),
+                color: crate::theme::channel_color(c.hue, &self.theme).to_color32(),
+                load: of(i, 0),
+                modules: (c.rack.modules.iter())
+                    .map(|m| {
+                        let name = crate::ui::rack::module_name(m.type_id).to_owned();
+                        (name, of(i, m.instance_id))
+                    })
+                    .collect(),
+            })
+            .collect();
     }
 
     /// The takes of the recording under way, for the playlist's live bars: each clip being recorded, notes or hits,
@@ -3786,7 +3873,8 @@ impl HoneydewApp {
             let lost = |e: &egui::Event| matches!(e, egui::Event::WindowFocused(false));
             i.viewport().close_requested() || i.events.iter().any(lost)
         });
-        let leaving = crate::project_files::take_leaving(ctx) | leaving;
+        let left = crate::project_files::take_leaving(ctx);
+        let leaving = left | leaving;
         let now = ctx.input(|i| i.time);
         if let Some(secs) = self.files.keep_recent(&self.song, now, leaving) {
             ctx.request_repaint_after_secs(secs as f32);
@@ -3809,10 +3897,20 @@ impl HoneydewApp {
         if sent != self.sent_at.0 {
             self.sent_at = (sent, self.now);
         }
-        let stirs = |s: &OutputSnapshot| {
-            s.sounding.iter().any(|&keys| keys != 0) || self.now - self.sent_at.1 < 1.0
-        };
+        let since = self.now - self.sent_at.1;
+        let stirs = |s: &OutputSnapshot| s.sounding.iter().any(|&keys| keys != 0) || since < 1.0;
         let moved = crate::ui::anim::take_moved(ctx);
+        let rings = snapshot.as_ref().is_some_and(|s| lit(s) || stirs(s));
+        let sounds = playing || rings;
+        self.rest_audio(ctx, playing, sounds, left);
+        let why = match (playing, rings) {
+            (true, _) => Some(crate::ui::usage::PLAYS),
+            (_, true) => Some(crate::ui::usage::SOUNDS),
+            _ => None,
+        };
+        let work = begun.elapsed().as_secs_f64();
+        self.weigh(ctx, work, snapshot.as_ref(), why, &moved);
+        let moved = !moved.is_empty();
         let phone = cfg!(any(target_os = "android", target_os = "ios"));
         match snapshot.filter(|s| !s.stream_failed) {
             Some(s) if playing || moved || lit(&s) => repaint_playing(ctx, begun, phone),

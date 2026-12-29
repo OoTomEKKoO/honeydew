@@ -44,6 +44,9 @@ pub struct OutputSnapshot {
     /// The callbacks since the stream started that took longer than their buffer lasts: each one an underrun.
     pub underruns: u64,
     pub module_meters: Vec<ModuleMeter>,
+    /// The share of its time the audio thread spends on each module and, under id 0, each channel, by the meters' order
+    /// ([`AudioRenderer::load`]).
+    pub loads: Vec<(ModuleKey, f32)>,
     pub stream_failed: bool,
     /// A count-in holds the transport ([`AudioRenderer::counting_in`]).
     pub counting_in: bool,
@@ -145,6 +148,11 @@ pub trait AudioRenderer: Send + 'static {
     /// device sizes its slots from it once. Empty for a module without one.
     fn analysis(&self, _index: usize) -> &[f32] {
         &[]
+    }
+    /// Meter `index`'s module's share of the time there is for rendering ([`crate::cost`]), a channel's (id 0) with all in
+    /// its rack; NaN while not measured.
+    fn load(&self, _index: usize) -> f32 {
+        f32::NAN
     }
     /// Plays `sample` once from frame `from`, past the master, replacing any preview playing; `None` stops it (the
     /// pickers' sample preview). The default plays nothing.
@@ -416,6 +424,8 @@ struct MeterCell {
     frames: Box<[Visual]>,
     /// The analysis that reads before the first render: the renderer's own at rest.
     rest: Box<[f32]>,
+    /// [`AudioRenderer::load`]'s bits.
+    load: AtomicU32,
 }
 
 /// The meters, by channel (one past the meters' highest) the low and high halves of the keys sounding at its input
@@ -444,6 +454,7 @@ impl MeterBank {
                         key: renderer.meter_key(index),
                         frames: (0..SLOTS).map(|_| Visual::new(rest.len())).collect(),
                         rest,
+                        load: AtomicU32::new(0),
                     }
                 })
                 .collect(),
@@ -464,6 +475,8 @@ impl MeterBank {
             for (cell, seen) in self.0.iter().zip(to.iter_mut()) {
                 if let Some(at) = old.0.iter().position(|from| from.key == cell.key) {
                     *seen = from[at];
+                    let load = old.0[at].load.load(Ordering::Relaxed);
+                    cell.load.store(load, Ordering::Relaxed);
                 }
             }
         }
@@ -485,6 +498,10 @@ impl MeterBank {
     fn publish<R: AudioRenderer>(&self, renderer: &R, slot: usize, end: u64) {
         for (index, cell) in self.0.iter().enumerate() {
             cell.frames[slot].write(end, 0, renderer.meter(index), renderer.analysis(index));
+            let load = renderer.load(index);
+            if load.is_finite() {
+                cell.load.store(load.to_bits(), Ordering::Relaxed);
+            }
         }
     }
 
@@ -688,6 +705,8 @@ pub struct AudioOutput<R: AudioRenderer> {
     buffer_mode: BufferMode,
     /// The commands queued so far ([`OutputSnapshot::taken`]).
     sent: u64,
+    /// The stream is paused ([`Self::rest`]).
+    resting: bool,
     /// The stream frame the last snapshot showed on the output clock: a clock that moves later (a callback later than
     /// any before it) holds the visuals there, never back.
     heard: u64,
@@ -856,6 +875,7 @@ impl<R: AudioRenderer> AudioOutput<R> {
             transport_playing: false,
             buffer_mode: BufferMode::Native,
             sent: 0,
+            resting: false,
             heard: 0,
         };
         (output, state)
@@ -938,6 +958,33 @@ impl<R: AudioRenderer> AudioOutput<R> {
         self.sample_rate
     }
 
+    /// Pauses the stream, or lets it run on where it stopped: while it is paused the device sleeps, no callback runs and
+    /// what is sent waits in the queue. A stream that does not start again counts as failed, and is reopened as one.
+    pub fn rest(&mut self, on: bool) {
+        if self.resting == on {
+            return;
+        }
+        self.resting = on;
+        // The time slept is no audio's: the clock starts anew with the next callback.
+        self.shared.clocked.store(false, Ordering::Release);
+        self.shared.cpu.store(0, Ordering::Release);
+        let Some(stream) = &self.stream else { return };
+        // One that cannot pause plays on, silent as it is.
+        let done = if on {
+            stream.pause().or(Ok(()))
+        } else {
+            stream.play()
+        };
+        if done.is_err() {
+            self.shared.failed.store(true, Ordering::Release);
+        }
+    }
+
+    /// Whether the stream is paused.
+    pub fn resting(&self) -> bool {
+        self.resting
+    }
+
     /// The commands queued so far, ReplaceSong included: the audio thread has taken them all once the snapshot's
     /// [`OutputSnapshot::taken`] reaches this count.
     pub fn sent(&self) -> u64 {
@@ -1011,7 +1058,8 @@ impl<R: AudioRenderer> AudioOutput<R> {
     pub fn snapshot_at(&mut self, now: Option<i64>) -> OutputSnapshot {
         let rate = f64::from(self.sample_rate) / 1e9;
         let upto = match now {
-            Some(now) if self.shared.clocked.load(Ordering::Acquire) => {
+            // A callback still on its way as the stream was paused sets the clock once more.
+            Some(now) if !self.resting && self.shared.clocked.load(Ordering::Acquire) => {
                 let origin = self.shared.origin.load(Ordering::Acquire);
                 let upto = ((now - origin).max(0) as f64 * rate).round() as u64;
                 self.heard = self.heard.max(upto);
@@ -1041,6 +1089,9 @@ impl<R: AudioRenderer> AudioOutput<R> {
             underruns: self.shared.underruns.load(Ordering::Acquire),
             stream_failed: self.shared.failed.load(Ordering::Acquire),
             module_meters: self.meters.take(upto, self.sample_rate),
+            loads: (self.meters.0.iter())
+                .map(|c| (c.key, f32::from_bits(c.load.load(Ordering::Relaxed))))
+                .collect(),
             modulated: (self.meters.3.iter())
                 .map(|(m, cell)| Modulated {
                     value: f32::from_bits(cell.load(Ordering::Acquire)),

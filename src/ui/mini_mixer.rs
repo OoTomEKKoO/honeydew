@@ -502,7 +502,7 @@ pub fn show(
 }
 
 /// The row's name at c = 1: the channel's name, or its kind's default (`MASTER`, `AUX` for a send, else `CHANNEL`).
-fn display_name(name: &str, kind: ChannelKind) -> &str {
+pub(crate) fn display_name(name: &str, kind: ChannelKind) -> &str {
     match (name, kind) {
         ("", ChannelKind::Master) => "MASTER",
         ("", ChannelKind::EffectTrack) => "AUX",

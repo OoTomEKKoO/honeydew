@@ -44,6 +44,7 @@ pub mod targets;
 pub(crate) mod thumbs;
 pub mod timeline;
 pub mod track_menu;
+pub(crate) mod usage;
 pub mod views;
 pub mod widgets;
 // Transport extras.

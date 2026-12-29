@@ -36,6 +36,7 @@ use crate::song::{PPQ, Song, TEMPO_PARAM, automated_tempo, tempo_value};
 use honeydew_audio::analysis;
 use honeydew_audio::automation::AutomationTarget;
 use honeydew_audio::capture::{CaptureBank, MIX};
+use honeydew_audio::cost;
 use honeydew_audio::device::{AudioRenderer, ModuleKey, PingReport};
 use honeydew_audio::instrument::{Instrument, InstrumentModule};
 use honeydew_audio::metronome::{self, Metronome};
@@ -86,15 +87,19 @@ fn process_rack(
         if let Some((link, effects)) = pre {
             let start = effects.start.max(done);
             audio.process_effects(done..start, left, right, context)?;
+            let begun = cost::begin();
             link.render_pre(left, right, context, |l, r| {
                 audio.process_effects(start..effects.end, l, r, context)
             })?;
             module.process(left, right, context);
+            module.cost.add(begun);
             done = effects.end.max(start);
             continue;
         }
         audio.process_effects(done..module.effects_above, left, right, context)?;
+        let begun = cost::begin();
         module.process(left, right, context);
+        module.cost.add(begun);
         done = module.effects_above;
     }
     audio.process_effects(done..usize::MAX, left, right, context)
@@ -115,6 +120,19 @@ fn silent(left: &[f32], right: &[f32], floor: f32) -> bool {
 /// in; `rest`: from how many on it may rest, `None` while the song plays or a key is down. A playing song is computed as
 /// ever, to the bit.
 fn process_or_rest(
+    (audio, instruments): (&mut PlaybackChannel, &mut [(i32, InstrumentModule)]),
+    quiet: (&mut u64, Option<u64>),
+    left: &mut [f32],
+    right: &mut [f32],
+    context: ProcessContext,
+) -> Result<(), PlaybackError> {
+    let begun = cost::begin();
+    let done = rack_or_rest((audio, instruments), quiet, left, right, context);
+    audio.cost.add(begun);
+    done
+}
+
+fn rack_or_rest(
     (audio, instruments): (&mut PlaybackChannel, &mut [(i32, InstrumentModule)]),
     (quiet, rest): (&mut u64, Option<u64>),
     left: &mut [f32],
@@ -213,6 +231,10 @@ pub struct SongAudioEngine {
     spread: Spread,
     /// How long each rack has put out nothing, in frames ([`process_or_rest`]).
     quiet: Vec<u64>,
+    /// Each meter's share of the time there is, over the last [`cost::EVERY_S`] (NaN before the first), and the frames
+    /// counted since.
+    loads: Vec<f32>,
+    load_frames: usize,
     /// Per channel, its instruments in rack order, by instance id.
     instruments: Vec<Vec<(i32, InstrumentModule)>>,
     /// Per channel, its pad sampler; `None` without drum slots.
@@ -604,6 +626,8 @@ impl SongAudioEngine {
             #[cfg(multi_core)]
             spread: Spread::default(),
             quiet: vec![0; count],
+            loads: vec![f32::NAN; meter_keys.len()],
+            load_frames: 0,
             instruments,
             kits,
             clips,
@@ -986,13 +1010,24 @@ impl SongAudioEngine {
         };
         // Pads, clips and input first, into their channel's (or a pad's send target's) buffer; then each channel's rack
         // runs on it in order, in place, every instrument adding at its own position.
-        for kit in self.kits.iter_mut().flatten() {
-            kit.render(&mut self.buffers);
+        let racks = self.audio.channels_mut();
+        for (kit, rack) in self.kits.iter_mut().zip(racks.iter_mut()) {
+            if let Some(kit) = kit {
+                let begun = cost::begin();
+                kit.render(&mut self.buffers);
+                rack.cost.add(begun);
+            }
         }
         let speed = self.speed();
-        for (clips, buffer) in self.clips.iter_mut().zip(&mut self.buffers) {
+        let racks = self.audio.channels_mut();
+        for ((clips, buffer), rack) in (self.clips.iter_mut())
+            .zip(&mut self.buffers)
+            .zip(racks.iter_mut())
+        {
             if let Some(clips) = clips {
+                let begun = cost::begin();
                 clips.render(buffer, speed);
+                rack.cost.add(begun);
             }
         }
         if let Some(monitor) = &mut self.monitor {
@@ -1041,6 +1076,30 @@ impl SongAudioEngine {
                 output[frame * channels] = master.left[frame];
                 output[frame * channels + 1] = master.right[frame];
             }
+        }
+    }
+
+    /// `frames` more are rendered: every [`cost::EVERY_S`] of them, what each track and module took of their time.
+    fn weigh(&mut self, frames: usize) {
+        self.load_frames += frames;
+        let time = self.load_frames as f32 / self.sample_rate;
+        if time < cost::EVERY_S {
+            return;
+        }
+        self.load_frames = 0;
+        for (load, key) in self.loads.iter_mut().zip(&self.meter_keys) {
+            let (channel, id) = (key.channel, key.instance_id);
+            let took = match id {
+                ..=0 => (self.audio.channels_mut())
+                    .get_mut(channel)
+                    .map(|c| c.cost.take()),
+                _ => self.audio.take_cost(channel, id).or_else(|| {
+                    let modules = self.instruments.get_mut(channel)?;
+                    let (_, module) = modules.iter_mut().find(|(i, _)| *i == id)?;
+                    Some(module.cost.take())
+                }),
+            };
+            *load = took.unwrap_or(0.0) / time;
         }
     }
 
@@ -1223,6 +1282,7 @@ impl AudioRenderer for SongAudioEngine {
             }
         }
         self.rendered += total_frames as u64;
+        self.weigh(total_frames);
         // The note effects' live state where the transport stands: their notes were worked out ahead.
         let beat = self.beat();
         let rolls = self.rolling();
@@ -1499,6 +1559,10 @@ impl AudioRenderer for SongAudioEngine {
 
     fn meter_key(&self, index: usize) -> ModuleKey {
         self.meter_keys[index]
+    }
+
+    fn load(&self, index: usize) -> f32 {
+        self.loads[index]
     }
 
     /// The peaks over the last render call.

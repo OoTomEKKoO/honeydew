@@ -350,16 +350,68 @@ fn the_settings_are_written_as_pictures() {
     }
 }
 
+/// SETTINGS' performance page over a playing song, a track's modules out.
 #[test]
-fn draft_performance() {
+fn the_performance_page_is_written_as_a_picture() {
     use crate::ui::views::MenuTab;
-    crate::ui::settings_tab::draft::ON.set(true);
-    shot("draft_performance", |r| {
-        r.app.theme.options.roomy_menus = true;
-        r.app.slots.settings_tab.show_topic(Some(0));
-        r.app
-            .navigate(Nav::Open(Overlay::MainMenu(MenuTab::Settings)));
-    });
+    let mut rig = rig();
+    song(&mut rig);
+    rig.time += 100.0;
+    let play = egui::Id::new(("transport", "play"));
+    rig.click_id(play);
+    for k in 0..400_u64 {
+        rig.time += 0.05;
+        rig.rec.0.borrow_mut().tick = 1 + 20 * k;
+        let heavy = if (220..300).contains(&k) { 0.27 } else { 0.0 };
+        let wave = (k as f32 * 0.5).sin();
+        let channels: Vec<_> = (rig.app.song.channels.iter())
+            .map(|c| {
+                (
+                    c.id,
+                    c.rack
+                        .modules
+                        .iter()
+                        .map(|m| m.instance_id)
+                        .collect::<Vec<_>>(),
+                )
+            })
+            .collect();
+        let mut loads = Vec::new();
+        for (i, (_, ids)) in channels.iter().enumerate() {
+            let whole = [0.012, 0.024, 0.104, 0.062][i % 4];
+            let mut key = |instance_id, load| {
+                let key = honeydew_audio::device::ModuleKey {
+                    channel: i,
+                    instance_id,
+                };
+                loads.push((key, load));
+            };
+            key(0, whole);
+            for (n, id) in ids.iter().enumerate() {
+                key(*id, whole * [0.62, 0.21, 0.12, 0.05][n % 4]);
+            }
+        }
+        {
+            let mut rec = rig.rec.0.borrow_mut();
+            rec.loads = loads;
+            rec.cpu_load = 0.23 + 0.05 * wave + heavy;
+        }
+        rig.frame(vec![]);
+    }
+    rig.app.slots.settings_tab.show_topic(Some(6));
+    (rig.app).navigate(Nav::Open(Overlay::MainMenu(MenuTab::Settings)));
+    for _ in 0..25 {
+        rig.frame(vec![]);
+    }
+    let bass = rig.app.song.channels[2].id;
+    rig.click_id(egui::Id::new("performance track").with(bass));
+    for _ in 0..5 {
+        rig.frame(vec![]);
+    }
+    let text = |rig: &Rig, t: &str| rig.painted(t);
+    assert!(text(&rig, "Wavetable Osc"), "its modules show");
+    assert!(text(&rig, "10 %"), "the track's load shows");
+    picture(&mut rig, "menu_settings_performance");
 }
 
 /// The sample browser over a user folder with real files: its start page, a folder with its pick playing, and the same

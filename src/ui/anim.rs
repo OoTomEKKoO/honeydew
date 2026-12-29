@@ -51,6 +51,7 @@ pub fn elapsed(ctx: &Context, id: Id) -> f32 {
 /// Something seen shows `value`, which the audio moves. Only a change asks for another frame, and that one comes at the
 /// playing song's rate, not at the screen's ([`take_moved`]): what stands still costs nothing (owner, 29.12.: the
 /// battery).
+#[track_caller]
 pub fn follows(ctx: &Context, id: Id, value: f32) {
     let id = id.with("follows");
     let shown = (value * 512.0).round() as i64;
@@ -79,18 +80,26 @@ pub fn untouched(ctx: &Context) -> f64 {
 }
 
 /// Something seen goes on by itself at the playing song's rate.
+#[track_caller]
 pub fn moves(ctx: &Context) {
     if ctx.viewport_id() != eframe::egui::ViewportId::ROOT {
         // A window of its own (desktop only) is not the app's to draw in time.
         return ctx.request_repaint();
     }
-    ctx.data_mut(|d| d.insert_temp(Id::new("moves with the sound"), true));
+    let file = std::panic::Location::caller().file();
+    ctx.data_mut(|d| {
+        let files: &mut Vec<&'static str> =
+            d.get_temp_mut_or_default(Id::new("moves with the sound"));
+        if !files.contains(&file) {
+            files.push(file);
+        }
+    });
 }
 
-/// Whether anything of this frame moves with the sound: the app draws the next in time.
-pub fn take_moved(ctx: &Context) -> bool {
+/// What of this frame moves with the sound, by its source file: the app draws the next in time.
+pub fn take_moved(ctx: &Context) -> Vec<&'static str> {
     let id = Id::new("moves with the sound");
-    ctx.data_mut(|d| std::mem::take(d.get_temp_mut_or_default::<bool>(id)))
+    ctx.data_mut(|d| std::mem::take(d.get_temp_mut_or_default(id)))
 }
 
 /// The share of the way an ease that keeps `keep` of it each 1/60 s moves this frame, 1 − keep^(60·Δt); all of it with

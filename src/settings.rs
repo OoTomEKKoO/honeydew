@@ -67,6 +67,8 @@ pub const SOUND_MODES: [(u8, &str); 1] = [(3, "NATIVE")];
 /// Buffer-size slider positions. Zero keeps the audio device's native/default buffer;
 /// positive values are targets that the backend clamps to the device's supported range.
 pub const BUFFER_SIZES: [u32; 8] = [0, 64, 128, 256, 512, 1024, 2048, 4096];
+/// How long nothing sounds and nobody touches the screen before the output sleeps ([`Settings::audio_sleep`] 2), s.
+pub const SLEEP_AFTER_S: f64 = 30.0;
 pub const MCP_DEFAULT_PORT: u16 = 57831;
 
 #[cfg(desktop)]
@@ -142,6 +144,10 @@ pub struct Settings {
     /// Android. Our own key: the older `multithreaded` moves here once, off on Android ([`migrate_keys`]).
     #[serde(rename = "multiCore")]
     pub multi_core: bool,
+    /// When the audio output sleeps while nothing sounds (our own key): 0 never, 1 while the app is in the background, 2
+    /// also after [`SLEEP_AFTER_S`] on the screen. The first note wakes it.
+    #[serde(rename = "audioSleep")]
+    pub audio_sleep: u8,
     #[serde(rename = "mcpEnabled")]
     pub mcp_enabled: bool,
     #[serde(rename = "mcpPort")]
@@ -460,6 +466,7 @@ impl Default for Settings {
         Self {
             midi_device: ANY.to_owned(),
             multi_core: false,
+            audio_sleep: 1,
             mcp_enabled: false,
             mcp_port: MCP_DEFAULT_PORT,
             mcp_token: String::new(),
@@ -610,6 +617,7 @@ impl Settings {
         s.ui_scale = s
             .ui_scale
             .clamp(*UI_SCALE_RANGE.start(), *UI_SCALE_RANGE.end());
+        s.audio_sleep = s.audio_sleep.min(2);
         s.low_latency = s.low_latency.min((BUFFER_SIZES.len() - 1) as u8);
         if !SOUND_MODES.iter().any(|&(id, _)| id == s.sound_mode) {
             s.sound_mode = d.sound_mode;
@@ -957,6 +965,7 @@ mod tests {
         Settings {
             midi_device: "Keys 49".into(),
             multi_core: !d.multi_core,
+            audio_sleep: 2,
             mcp_enabled: !d.mcp_enabled,
             mcp_port: 57999,
             mcp_token: String::new(),

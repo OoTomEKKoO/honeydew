@@ -56,6 +56,8 @@ pub trait AudioSink {
     fn sent(&self) -> u64 {
         0
     }
+    /// Pauses the output, or lets it run on.
+    fn rest(&mut self, _on: bool) {}
     /// For building a replacement [`SongAudioEngine`].
     fn sample_rate(&self) -> u32;
     /// Replaces a failed stream with one on the current output device playing `song` with `samples` and monitoring
@@ -81,6 +83,10 @@ impl AudioSink for AudioOutput<SongAudioEngine> {
 
     fn sent(&self) -> u64 {
         AudioOutput::sent(self)
+    }
+
+    fn rest(&mut self, on: bool) {
+        AudioOutput::rest(self, on)
     }
 
     fn sample_rate(&self) -> u32 {
@@ -259,6 +265,8 @@ pub struct AudioLink {
     /// a snapshot shows the audio thread has taken it (up to a buffer later), the snapshot's tick is that tick: REV, Play's
     /// start point and an edit's engine count from where the transport is going, not from where it was.
     seeking: Option<(u64, u64)>,
+    /// The output sleeps ([`Self::sleep`]).
+    asleep: bool,
 }
 
 impl AudioLink {
@@ -310,6 +318,31 @@ impl AudioLink {
     /// There is an output and its stream works.
     pub fn running(&self) -> bool {
         self.sink.is_some() && !self.stream_failed
+    }
+
+    /// Lets the output sleep: the device rests and the engine with it, until [`Self::wake`] or the next command. For
+    /// when nothing sounds: a tail would stop, and go on as it wakes.
+    pub fn sleep(&mut self) {
+        if self.running() && !self.asleep {
+            self.asleep = true;
+            self.sink.iter_mut().for_each(|s| s.rest(true));
+        }
+    }
+
+    /// A sample plays by itself, or the engine still holds it.
+    pub fn previewing(&self) -> bool {
+        !self.previews.is_empty()
+    }
+
+    /// Ends [`Self::sleep`].
+    pub fn wake(&mut self) {
+        if std::mem::take(&mut self.asleep) {
+            self.sink.iter_mut().for_each(|s| s.rest(false));
+        }
+    }
+
+    pub fn asleep(&self) -> bool {
+        self.asleep
     }
 
     /// The running output's sample rate, Hz.
@@ -515,6 +548,9 @@ impl AudioLink {
 
     /// Retries the pending commands in order, stopping at the first one the queue hands back.
     pub fn flush(&mut self) {
+        if !self.pending.is_empty() {
+            self.wake();
+        }
         let Some(sink) = &mut self.sink else { return };
         while let Some(cmd) = self.pending.pop_front() {
             let seek = match cmd {
@@ -597,7 +633,7 @@ impl AudioLink {
             return;
         };
         // A new stream counts its commands afresh.
-        self.seeking = None;
+        (self.seeking, self.asleep) = (None, false);
         match sink.reopen(song, &self.samples, self.input.as_ref(), mode) {
             Ok(()) => {
                 self.stream_failed = false;
@@ -624,7 +660,7 @@ impl AudioLink {
         self.low_latency = low_latency;
         let mode = self.buffer_mode();
         let Some(sink) = &mut self.sink else { return };
-        self.seeking = None;
+        (self.seeking, self.asleep) = (None, false);
         if let Err(err) = sink.reopen(song, &self.samples, self.input.as_ref(), mode) {
             warn(&format!("could not change audio latency mode: {err}"));
             self.stream_failed = true;
@@ -640,7 +676,7 @@ impl AudioLink {
     pub fn reopen(&mut self, song: &Song) {
         let mode = self.buffer_mode();
         let Some(sink) = &mut self.sink else { return };
-        self.seeking = None;
+        (self.seeking, self.asleep) = (None, false);
         let reopened = sink.reopen(song, &self.samples, self.input.as_ref(), mode);
         if let Err(err) = &reopened {
             warn(&format!("could not reopen the audio stream: {err}"));
@@ -663,7 +699,7 @@ impl AudioLink {
         self.sound_mode = sound_mode;
         let mode = self.buffer_mode();
         let Some(sink) = &mut self.sink else { return };
-        self.seeking = None;
+        (self.seeking, self.asleep) = (None, false);
         if let Err(err) = sink.reopen(song, &self.samples, self.input.as_ref(), mode) {
             warn(&format!("could not change sound mode: {err}"));
             self.stream_failed = true;
@@ -678,7 +714,7 @@ impl AudioLink {
     fn set_sample_rate(&mut self, song: &Song) {
         let mode = self.buffer_mode();
         let Some(sink) = &mut self.sink else { return };
-        self.seeking = None;
+        (self.seeking, self.asleep) = (None, false);
         if let Err(err) = sink.reopen(song, &self.samples, self.input.as_ref(), mode) {
             warn(&format!("could not change the sample rate: {err}"));
             self.stream_failed = true;
@@ -753,6 +789,8 @@ impl AudioLink {
         self.previews.retain(|d| Arc::strong_count(d) > 1);
         let mut snapshot = self.sink.as_mut().map(|s| s.snapshot());
         let failed = snapshot.as_ref().is_some_and(|s| s.stream_failed);
+        // A failed stream is opened anew, and runs.
+        self.asleep &= !failed;
         if failed && !self.stream_failed {
             warn("the audio stream failed; it reopens");
             self.pending.clear();
@@ -1003,6 +1041,11 @@ pub(crate) mod testing {
         pub(crate) taken: Option<u64>,
         /// The callbacks that overran since the stream started.
         pub(crate) underruns: u64,
+        /// What the audio thread spends, as each snapshot carries it.
+        pub(crate) loads: Vec<(honeydew_audio::device::ModuleKey, f32)>,
+        pub(crate) cpu_load: f32,
+        /// The output is paused.
+        pub(crate) resting: bool,
     }
 
     impl Recorder {
@@ -1190,12 +1233,18 @@ pub(crate) mod testing {
                     .collect(),
                 taken: r.taken.unwrap_or(r.all.len() as u64),
                 underruns: r.underruns,
+                loads: r.loads.clone(),
+                cpu_load: r.cpu_load,
                 ..OutputSnapshot::default()
             }
         }
 
         fn sent(&self) -> u64 {
             self.0.borrow().all.len() as u64
+        }
+
+        fn rest(&mut self, on: bool) {
+            self.0.borrow_mut().resting = on;
         }
 
         fn sample_rate(&self) -> u32 {

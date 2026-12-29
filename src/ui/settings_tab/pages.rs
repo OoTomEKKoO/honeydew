@@ -1,5 +1,5 @@
 //! SETTINGS as the app shows it (owner's design): a start page with a search
-//! field, the four settings changed most as `QUICK` keys and a row for each of nine topics, and behind each row a short
+//! field, the four settings changed most as `QUICK` keys and a row for each of ten topics, and behind each row a short
 //! page of plates with switches, faders and pick fields. What a row edits is the parent's [`ROWS`]; this file only says
 //! where each one stands and what it is called here. A row the parent shows and no topic names stands at the end of
 //! `Advanced`, so that none can get lost.
@@ -47,7 +47,10 @@ struct Topic {
     groups: &'static [(&'static str, &'static [&'static str])],
 }
 
-const TOPICS: [Topic; 9] = [
+/// The topic with displays of its own ([`super::performance`]).
+const PERFORMANCE: &str = "Performance";
+
+const TOPICS: [Topic; 10] = [
     Topic {
         name: "Audio",
         word: "Buffer, sound mode, memory",
@@ -171,6 +174,13 @@ const TOPICS: [Topic; 9] = [
         )],
     },
     Topic {
+        name: PERFORMANCE,
+        word: "Load of every track, power",
+        icon: IconId::Tempo,
+        light: Tint::Green,
+        groups: &[("SAVE POWER", &["Audio sleep:"])],
+    },
+    Topic {
         name: "Sound library",
         word: "Your folders, content",
         icon: IconId::SampleBrowser,
@@ -241,7 +251,7 @@ const TOPICS: [Topic; 9] = [
 
 /// The start page's cabinets: what stands together, by the topics' places.
 const CABINETS: [(&str, std::ops::Range<usize>); 3] =
-    [("SOUND", 0..3), ("APP", 3..6), ("FILES", 6..TOPICS.len())];
+    [("SOUND", 0..3), ("APP", 3..7), ("FILES", 7..TOPICS.len())];
 
 /// Rows of the start page's end, on no topic's page.
 const FOOT: [&str; 1] = ["Sound credits"];
@@ -251,6 +261,7 @@ fn names(label: &'static str) -> (&'static str, &'static str) {
     match label {
         "Multi core processing" => ("Multi core", "Less load, but may crackle on some phones"),
         "Enable background audio (iOS Only)" => ("Background audio", "iOS only"),
+        "Audio sleep:" => ("Sound sleeps when nothing plays", "A touch wakes it"),
         "Audio buffer size" => ("Audio buffer", ""),
         "Sample memory limit:" => (
             "Sample memory",
@@ -306,6 +317,8 @@ pub(super) struct Pages {
     start: f32,
     /// `What's new` was tapped, until it is taken.
     pub whats_new: bool,
+    /// The performance page's.
+    usage: super::performance::Shown,
 }
 
 /// A part of a page: where it lies, from the page's top.
@@ -317,6 +330,8 @@ enum Part {
     Topics(std::ops::Range<usize>),
     /// A plate of rows, each an index into the parent's list, with its height.
     Plate(Vec<(usize, &'static Row, f32)>),
+    /// A display of the performance page.
+    Usage(super::performance::Plate),
     Foot,
 }
 
@@ -333,7 +348,11 @@ fn height(row: &Row) -> f32 {
 fn segments(choice: Choice) -> Option<Vec<(usize, String)>> {
     matches!(
         choice,
-        Choice::Animation | Choice::Haptics | Choice::Orientation | Choice::SoundMode
+        Choice::Animation
+            | Choice::Haptics
+            | Choice::Orientation
+            | Choice::SoundMode
+            | Choice::Sleep
     )
     .then(|| choice.items())
 }
@@ -356,6 +375,11 @@ impl SettingsTab {
             return true;
         }
         false
+    }
+
+    /// The performance page is open: the app then works out what each track takes ([`SettingsTab::usage`]).
+    pub fn shows_performance(&self) -> bool {
+        (self.pages.open).is_some_and(|t| TOPICS[t].name == PERFORMANCE)
     }
 
     /// Opens topic `n`'s page (the pictures).
@@ -409,7 +433,10 @@ impl SettingsTab {
             (plates.into_iter()).flat_map(|(name, rows)| [Part::Heading(name), Part::Plate(rows)])
         };
         if let Some(topic) = self.pages.open {
-            return laid(plates(topic, None)).collect();
+            let usage = super::performance::PLATES.iter();
+            let usage = (usage.filter(|_| self.shows_performance()))
+                .flat_map(|&(name, p)| [Part::Heading(name.to_owned()), Part::Usage(p)]);
+            return usage.chain(laid(plates(topic, None))).collect();
         }
         let query = self.pages.query.trim().to_lowercase();
         let mut parts = vec![Part::Search];
@@ -471,9 +498,8 @@ impl SettingsTab {
                 return;
             }
         }
-        #[cfg(test)]
-        if super::draft::ON.get() {
-            return super::draft::show(ui, cx, column.with_min_y(page.top()));
+        if self.shows_performance() {
+            self.pages.usage.begin(ui, &self.usage);
         }
         let parts = self.parts(m);
         let part_h = |p: &Part| match p {
@@ -482,9 +508,16 @@ impl SettingsTab {
             Part::Quick => m.u(QUICK + 0.45),
             Part::Topics(t) => m.u(TOPIC * t.len() as f32 + 0.3),
             Part::Plate(rows) => m.u(rows.iter().map(|r| r.2).sum::<f32>() + 0.3),
+            Part::Usage(p) => m.u(self.pages.usage.height(*p, &self.usage) + 0.3),
             Part::Foot => m.u(2.6),
         };
-        let content = parts.iter().map(part_h).sum::<f32>() + m.u(0.6);
+        let parts: Vec<(Part, f32)> = (parts.into_iter())
+            .map(|p| {
+                let h = part_h(&p);
+                (p, h)
+            })
+            .collect();
+        let content = parts.iter().map(|p| p.1).sum::<f32>() + m.u(0.6);
         let top = page.top()
             - crate::ui::main_menu::scroll(
                 ui,
@@ -498,8 +531,8 @@ impl SettingsTab {
         let clip = ui.clip_rect();
         ui.set_clip_rect(clip.intersect(page));
         let mut y = top;
-        for part in &parts {
-            let r = Rect::from_x_y_ranges(column.x_range(), y..=y + part_h(part));
+        for (part, h) in &parts {
+            let r = Rect::from_x_y_ranges(column.x_range(), y..=y + h);
             y = r.bottom();
             if !ui.is_rect_visible(r) {
                 continue;
@@ -554,6 +587,10 @@ impl SettingsTab {
                         }
                     }
                 }
+                Part::Usage(p) => {
+                    let plate = r.with_max_y(r.bottom() - m.u(0.3));
+                    (self.pages.usage).show(ui, cx, plate, *p, &self.usage);
+                }
                 Part::Foot => self.foot(ui, cx, r),
             }
         }
@@ -598,11 +635,7 @@ impl SettingsTab {
             cx,
             text,
             Align2::LEFT_CENTER,
-            if cfg!(test) && super::draft_on() {
-                "Performance"
-            } else {
-                topic.name
-            },
+            topic.name,
             13,
             ink,
         );

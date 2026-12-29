@@ -66,15 +66,8 @@
 //! All of that is the list the tests measure and a theme without the app's look shows. The app shows the same rows on
 //! pages by topic (`pages.rs`).
 
-#[cfg(test)]
-pub(crate) mod draft;
-fn draft_on() -> bool {
-    #[cfg(test)]
-    return draft::ON.get();
-    #[cfg(not(test))]
-    false
-}
 mod pages;
+mod performance;
 pub(crate) use pages::{fader, rail_of};
 pub(crate) use pages::{
     flat_key, key_row, pick_field, raised_key, switch, text_key, trough, words,
@@ -269,6 +262,8 @@ enum Choice {
     Orientation,
     /// `Project version size limit:` (#69), in MB ([`crate::settings::VERSION_SIZE_LIMITS`]).
     VersionSize,
+    /// `Audio sleep:` when the output rests ([`Settings::audio_sleep`]).
+    Sleep,
 }
 
 /// `Screen orientation:`, after `Animation:` where the app can lock the screen's orientation
@@ -285,7 +280,7 @@ const fn row(label: &'static str, kind: Kind) -> Row {
 }
 
 /// Every row of the SETTINGS tab, in order.
-const ROWS: [Row; if cfg!(target_os = "android") { 64 } else { 63 }] = {
+const ROWS: [Row; if cfg!(target_os = "android") { 65 } else { 64 }] = {
     use Kind::*;
     [
         row("MIDI:", Header),
@@ -301,6 +296,7 @@ const ROWS: [Row; if cfg!(target_os = "android") { 64 } else { 63 }] = {
         row("Scan Bluetooth MIDI Devices", Scan),
         row("Audio:", Header),
         row("Multi core processing", Toggle(|s| &mut s.multi_core)),
+        row("Audio sleep:", Dropdown(Choice::Sleep)),
         row("Audio buffer size", BufferSize),
         row(
             "Enable background audio (iOS Only)",
@@ -492,6 +488,8 @@ pub struct SettingsTab {
     /// The audio buffer slider position while it is held: shown, applied when let go so the stream is reopened once.
     buffer_size: Option<f32>,
     mcp_status: &'static str,
+    /// What the app costs, the performance page's: counted by the app every frame.
+    pub usage: crate::ui::usage::Usage,
     /// A new scale was applied: the next frame, at the new `U`, scrolls `Scaling:` back into view.
     reveal_scaling: bool,
     /// The user's themes, which `Theme:` lists after the built-ins. The caller keeps them current.
@@ -1457,6 +1455,11 @@ impl Choice {
                 .map(|&(label, _)| label.to_owned())
                 .enumerate()
                 .collect(),
+            Choice::Sleep => ["Never", "In background", "Also after 30 s"]
+                .into_iter()
+                .map(str::to_owned)
+                .enumerate()
+                .collect(),
             Choice::VersionSize => (crate::settings::VERSION_SIZE_LIMITS.iter())
                 .map(|&mb| (mb as usize, format!("{mb} MB")))
                 .collect(),
@@ -1476,6 +1479,7 @@ impl Choice {
             Choice::Haptics => usize::from(s.haptic_level.clamp(1, 4)),
             Choice::SampleMemory => usize::from(s.sample_memory_limit),
             Choice::Orientation => usize::from(s.screen_orientation),
+            Choice::Sleep => usize::from(s.audio_sleep),
             Choice::VersionSize => s.version_size_limit as usize,
         }
     }
@@ -1494,6 +1498,7 @@ impl Choice {
             }
             Choice::SampleMemory => s.sample_memory_limit = value as u8,
             Choice::Orientation => s.screen_orientation = value as u8,
+            Choice::Sleep => s.audio_sleep = value as u8,
             Choice::VersionSize => s.version_size_limit = value as u32,
         }
     }

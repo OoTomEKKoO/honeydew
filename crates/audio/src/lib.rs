@@ -7,6 +7,7 @@ pub mod builtin_shapes;
 pub mod capture;
 pub mod clip_edit;
 mod comb;
+pub mod cost;
 pub mod de_esser;
 pub mod denoise;
 pub mod device;

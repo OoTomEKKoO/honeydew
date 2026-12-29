@@ -148,6 +148,8 @@ pub struct InstrumentModule {
     /// What the host built it from besides its params (its type and the data it was built with), 0 by default: an
     /// engine built after an edit takes over a running module only when this matches.
     pub origin: u64,
+    /// What it takes: the engine's to add to.
+    pub cost: crate::cost::Cost,
 }
 
 impl InstrumentModule {
@@ -170,6 +172,7 @@ impl InstrumentModule {
             effects_above: 0,
             fm_pre: None,
             origin: 0,
+            cost: Default::default(),
         }
     }
 

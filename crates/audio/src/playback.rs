@@ -1,4 +1,5 @@
 use crate::automation::{AutomationError, AutomationPlayback, AutomationTarget};
+use crate::cost::{self, Cost};
 use crate::mixer::OwnedStereoBuffer;
 use crate::{AudioEffect, EffectError, ProcessContext};
 
@@ -30,6 +31,7 @@ struct EffectInstance {
     effect: AudioEffect,
     /// Its sidechain: the slot in its channel's `keys` ([`AudioPlayback::set_key`]).
     key: Option<usize>,
+    cost: Cost,
 }
 
 pub struct PlaybackChannel {
@@ -38,6 +40,8 @@ pub struct PlaybackChannel {
     /// The sidechain sources its effects read: each one's channel index and its rack output this block
     /// ([`Self::take_key`]).
     keys: Vec<(usize, OwnedStereoBuffer)>,
+    /// What the whole channel takes, its instruments too: the engine's to add to.
+    pub cost: Cost,
 }
 
 pub struct AudioPlayback {
@@ -58,6 +62,7 @@ impl AudioPlayback {
                     },
                     effects: Vec::new(),
                     keys: Vec::new(),
+                    cost: Cost::default(),
                 })
                 .collect(),
         }
@@ -83,6 +88,7 @@ impl AudioPlayback {
             id: instance_id,
             effect,
             key: None,
+            cost: Cost::default(),
         });
         Ok(())
     }
@@ -131,6 +137,13 @@ impl AudioPlayback {
                 entry.effect.filter_notes(sounding, hits);
             }
         }
+    }
+
+    /// What the effect took since the last call, s; `None` for no such effect.
+    pub fn take_cost(&mut self, channel: usize, instance_id: i32) -> Option<f32> {
+        let effects = &mut self.channels.get_mut(channel)?.effects;
+        let entry = effects.iter_mut().find(|e| e.id == instance_id)?;
+        Some(entry.cost.take())
     }
 
     pub fn effect_mut(&mut self, channel: usize, instance_id: i32) -> Option<&mut AudioEffect> {
@@ -445,10 +458,12 @@ impl PlaybackChannel {
             let frames = left.len();
             let key = (entry.key.and_then(|slot| self.keys.get(slot)))
                 .and_then(|(_, key)| Some((key.left.get(..frames)?, key.right.get(..frames)?)));
+            let begun = cost::begin();
             entry
                 .effect
                 .process_keyed(left, right, key, context)
                 .map_err(PlaybackError::Effect)?;
+            entry.cost.add(begun);
         }
         Ok(())
     }
