@@ -80,6 +80,7 @@ Kurz halten: nur, was jetzt gilt. Ist ein Auftrag erledigt und vom Besitzer best
     **Antwort des Besitzers zu Entwurf 3 (29.12. abends):** Das Lineal „liegt lose drin“; es soll **Teil des Displays** sein, als **Rinne wie die Loop-Rinnen**. Filter One: **Nadel wieder von oben wie bisher**, zeigt unten auf die Rinne. Balken im Filter sind gut, aber die **Filterform** ist schlecht zu erkennen:
     dezent andeuten, ohne dass es „kacke wirkt“. **Vorschau im Auswahlfeld breiter**, möglichst viel gefüllt, ohne den Namen zu überlappen. (Zu Distortion selbst, zum Filter aus einem Sample: noch keine Antwort.)
     **Entwurf 4 gezeigt (29.12. abends), Antwort steht aus:** Fenster und Lineal-Rinne sind in dieselbe schwarze Platte gefräst; Nadel von oben mit Spitze in der Rinne; Vorschau reicht vom längsten Namen bis zum Listenzeichen. Filterform: A leise getönte Fläche hinter den Balken (Empfehlung), B kleine Striche über jedem Balken.
+    **Antwort des Besitzers zu Entwurf 4 (29.12. abends): Distortion ist gut so, abgenommen.** Filter One mit Balken **verworfen** („sieht alles nicht gut aus“): **Lampen wie bisher**, aber mit den genannten Verbesserungen (Rinne im Display, Nadel von oben mit Spitze in der Rinne, breitere Vorschau). Dazu noch ein Bild, dann den **vollen Plan abstimmen**.
 
 ## 3. Danach: Fork aufräumen
 
