@@ -495,6 +495,21 @@ fn the_dual_filter_card_is_written_as_a_picture() {
     );
 }
 
+/// Filter One's two pages.
+#[test]
+fn the_filter_one_card_is_written_as_pictures() {
+    use honeydew_audio::filter as f;
+    let mut module = ModuleInstance::new(f::FILTER, 1);
+    module.params[f::RESO] = 0.45;
+    module.params[f::ENV_AMOUNT] = 0.8;
+    for (name, page) in [("filter_one", 0), ("filter_one_env", 1)] {
+        PREVIEW_FLAGS.with(|p| *p.borrow_mut() = vec![("filter page", page)]);
+        let height = panels::fx_dual_filter_height();
+        render_card(name, &mut module, "Filter One", height, None, None);
+    }
+    PREVIEW_FLAGS.with(|p| p.borrow_mut().clear());
+}
+
 /// A band pass in filter 1 with the balance fully on it: filter 2 is left out of the picture.
 #[test]
 fn the_dual_filter_band_pass_is_written_as_a_picture() {
