@@ -59,6 +59,8 @@ Gebaut (30.12.), wartet auf APK und Test:
   - Timing: Mirror verzögert links auch das Original; Ping-Pong spielt bei Mono-Signal beide Seiten gleichzeitig; lange Zeiten werden bei 4 s abgeschnitten; beim Ändern der Zeit bleibt Altes im Speicher stehen.
 - **Mixer:** `Song::rack_order()` sortiert nach Datei statt nach Playlist; `src/ui/mixer.rs` und `mixer/housed.rs` müssen `playlist()` folgen (das Schreiben der Datei behält seine Ordnung).
 
+**Reihenfolge (Besitzer, 30.12.):** 1. Tests schneller machen, „aber nur wirklich ohne Qualitätsverlust“; was sicher ist, darf Claude umsetzen und danach berichten, Kritisches vorher abklären. 2. Aufräumen (Abschnitt 3, jeweils absprechen). 3. EQ One komplett (1e). Der Besitzer testet derweil die Room-One-APK. Artefakte und Hörproben-Seite findet er „wirklich super“, bitte beibehalten.
+
 ## 1e. Nächster Auftrag: EQ One und der EQ im Mixer (Besitzer, 30.12.)
 
 **Stand:** erst PNG-Vorschläge zeigen und abstimmen, nicht bauen.
