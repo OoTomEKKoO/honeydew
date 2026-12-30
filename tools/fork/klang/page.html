@@ -1,0 +1,112 @@
+<!DOCTYPE html>
+<html lang="de"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Hörproben alt gegen neu</title>
+<meta name="claude:search" content="Hörseite für Klänge einer Musik-App: je Karte spielt ein Klang in zwei oder drei Fassungen, zwischen denen man ohne Pause umschaltet, mit einem Bild des Spektrums. Man tippt an, welche Fassung besser klingt, und kann eine Notiz schreiben. Dunkel violett und rot, für das Handy. Auch: A/B-Vergleich, Hörtest, Soundvergleich.">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Open+Sans:wdth,wght@80..100,500..700&display=swap">
+<style>
+:root{color-scheme:dark;--bg:#170e26;--bar:#22163a;--key:#33234f;--ink:#f6f0ea;--dim:#b9adc9;--hot:#ffec9e;--red:#ff6d8a}
+*{box-sizing:border-box;min-width:0}[hidden]{display:none!important}
+body{margin:0;background:var(--bg);color:var(--ink);font:500 16px/1.5 "Open Sans",system-ui,sans-serif;font-stretch:87%;overflow-x:clip}
+button{font:inherit;font-weight:600;color:var(--ink);background:var(--key);border:0;border-radius:10px;min-height:48px;padding:8px 14px;cursor:pointer}
+button:focus-visible,textarea:focus-visible{outline:3px solid #fff;outline-offset:2px}button:disabled{opacity:.4}
+header{position:sticky;top:0;z-index:2;background:var(--bar);padding:10px 16px}header div{max-width:760px;margin:auto;display:flex;align-items:center;gap:12px}
+#where{flex:1;font-size:15px;color:var(--dim)}#where b{color:var(--ink)}
+#dots{gap:2px;margin-top:8px}#dots i{flex:1;height:6px;border-radius:2px;background:#46346a}#dots i.done{background:var(--hot)}#dots i.at{outline:2px solid #fff}
+main{max-width:760px;margin:auto;padding:0 16px 120px}
+#view{position:relative;margin:0 -16px;height:clamp(170px,30vh,260px);overflow:hidden;background:#170e26;touch-action:pan-y;cursor:pointer}
+#view img{position:absolute;inset:0;width:100%;height:100%;object-fit:fill}#head{position:absolute;top:0;bottom:0;width:3px;margin-left:-1px;background:#fff;left:0}
+#view span{position:absolute;left:16px;bottom:8px;font-weight:700;font-size:15px;background:#170e26;padding:2px 10px;border-radius:6px}
+#play{display:grid;grid-template-columns:96px 1fr;gap:8px;margin-top:12px}#go{background:var(--ink);color:#170e26;font-size:18px}
+#ways{display:flex;gap:8px}#ways button{flex:1;line-height:1.2;padding:8px 6px;min-height:60px}#ways small{display:block;font-weight:500;font-size:13px;color:var(--dim)}
+#ways button[aria-pressed=true]{background:var(--red);color:#170e26}#ways button[aria-pressed=true] small{color:#170e26}
+h1{font-size:28px;line-height:1.12;margin:20px 0 6px;font-weight:700;text-wrap:balance}p{margin:0 0 14px;color:#dcd3e6;max-width:62ch}
+h2{font-size:17px;margin:20px 0 8px}#pick{display:flex;flex-wrap:wrap;gap:8px}#pick button{flex:1 1 40%}#pick button[aria-pressed=true]{background:var(--hot);color:#170e26}
+label{display:block;font-weight:600;margin:18px 0 8px}textarea{width:100%;min-height:76px;background:var(--bar);color:var(--ink);border:2px solid #46346a;border-radius:10px;padding:10px 12px;font:inherit;font-size:16px;resize:vertical}
+footer{position:fixed;inset:auto 0 0;background:var(--bar);padding:10px 16px}footer div{max-width:760px;margin:auto;display:grid;grid-template-columns:1fr 2fr;gap:8px}#next{background:var(--ink);color:#170e26}
+#saved{font-size:14px;color:var(--dim);margin:10px 0 0;min-height:21px}
+#rows button{display:flex;gap:12px;align-items:center;width:100%;text-align:left;margin-bottom:6px;background:var(--bar)}#rows span{flex:1}#rows small{display:block;font-weight:500;font-size:14px;color:var(--dim);overflow-wrap:anywhere}#rows em{font-style:normal;font-size:14px;flex:none;max-width:45%;color:var(--dim)}#rows em.done{color:var(--hot)}
+</style></head><body>
+<header><div><span id="where"></span><button id="all">Übersicht</button></div><div id="dots" aria-hidden="true"></div></header>
+<main>
+<section id="card"><div id="view"><img id="img" alt=""><div id="head"></div><span id="now"></span></div>
+<div id="play"><button id="go">Start</button><div id="ways"></div></div>
+<h1 id="title"></h1><p id="text"></p>
+<h2>Was klingt besser?</h2><div id="pick"></div>
+<label for="note">Notiz (wenn du magst)</label><textarea id="note" placeholder="Zu dünn, zu hart, genau so …"></textarea>
+<p id="help" style="margin-top:18px">Tippe auf Start und schalte dann oben zwischen den Fassungen um, der Klang läuft an derselben Stelle weiter. Alle Fassungen einer Karte sind gleich laut. Am besten mit Kopfhörern, denn ein Handylautsprecher gibt fast keinen Bass wieder. Das Bild zeigt unten tiefe und oben hohe Töne, hell ist laut. „App“ kommt aus der echten Audio-Engine der App, „Entwurf“ ist noch nicht eingebaut.</p></section>
+<section id="list" hidden><h1>Deine Antworten</h1><p id="sum"></p><div id="rows"></div><label for="free">Was fehlt noch? Was ist dir am wichtigsten?</label><textarea id="free"></textarea><p style="margin-top:18px">Schreib danach im Chat einfach „fertig“, dann lese ich deine Antworten.</p><button id="copy">Antworten kopieren</button></section>
+<div id="saved" role="status"></div>
+</main>
+<footer><div><button id="prev">Zurück</button><button id="next">Weiter</button></div></footer>
+<script>
+{
+const CARDS = /*CARDS*/[], KEY = 'klang-v1';
+const $ = id => document.getElementById(id), el = (t, s) => { const e = document.createElement(t); if (s) e.textContent = s; return e; };
+let st = { i: 0, a: {} }, db = null, tried = false; const busy = {}, again = {}, timers = {}, unsent = new Set();
+const keep = () => { try { localStorage.setItem(KEY, JSON.stringify(st)); } catch {} };
+const status = s => $('saved').textContent = s;
+
+// Sound: all ways of a card run at once and only one is heard, so that a change is at the same place.
+let ctx = null, run = null, way = 0, from = 0; const store = new Map();
+const load = c => { if (!store.has(c.id)) store.set(c.id, Promise.all(c.v.map(async v => ctx.decodeAudioData(await (await fetch('a/' + v.f + '.mp3')).arrayBuffer()))).catch(e => { store.delete(c.id); throw e; })); return store.get(c.id); };
+const spot = () => run ? (ctx.currentTime - run.t0 + run.at) % run.c.s : from;
+function stop() { if (run) { from = spot(); run.src.forEach(s => s.stop()); run = null; } $('go').textContent = 'Start'; }
+async function play() {
+  const c = CARDS[st.i];
+  try {
+    ctx = ctx || new (window.AudioContext || window.webkitAudioContext)(); ctx.resume(); $('go').textContent = 'Lädt …';
+    const b = await load(c); if (CARDS[st.i] !== c || run) return;
+    const t0 = ctx.currentTime + 0.05;
+    run = { c, t0, at: from, src: [], g: [] };
+    b.forEach((x, k) => { const s = ctx.createBufferSource(), g = ctx.createGain(); s.buffer = x; s.loop = true; s.loopEnd = c.s; g.gain.value = k == way ? 1 : 0; s.connect(g).connect(ctx.destination); s.start(t0, from); run.src.push(s); run.g.push(g); });
+    $('go').textContent = 'Stopp'; const n = CARDS[st.i + 1]; if (n) load(n).catch(() => {});
+  } catch { $('go').textContent = 'Start'; status('Der Klang ließ sich nicht laden. Bitte noch einmal auf Start tippen.'); }
+}
+function pickWay(k) { way = k; const c = CARDS[st.i]; if (run) run.g.forEach((g, j) => g.gain.setTargetAtTime(j == k ? 1 : 0, ctx.currentTime, 0.006)); $('img').src = 'a/' + c.v[k].f + '.jpg'; $('img').alt = 'Spektrum: ' + c.v[k].n; $('now').textContent = c.v[k].n; [...$('ways').children].forEach((b, j) => b.setAttribute('aria-pressed', j == k)); }
+const tick = () => { const c = CARDS[st.i]; if (c) $('head').style.left = Math.max(0, spot()) / c.s * 100 + '%'; requestAnimationFrame(tick); };
+$('go').onclick = () => run ? stop() : play();
+$('view').onclick = e => { const r = $('view').getBoundingClientRect(), on = !!run; stop(); from = (e.clientX - r.left) / r.width * CARDS[st.i].s; if (on) play(); };
+document.addEventListener('visibilitychange', () => { if (document.hidden) stop(); });
+
+async function send(id) {
+  if (!db) { unsent.add(id); if (tried) status('Nur auf diesem Gerät gespeichert. Am Ende „Antworten kopieren“ nutzen.'); return; }
+  if (busy[id]) { again[id] = 1; return; } busy[id] = 1; status('Speichert …');
+  try { await db.doc('answers/' + id).set({ ...st.a[id] }); unsent.delete(id); status('Gespeichert'); } catch { unsent.add(id); status('Nicht gespeichert, neuer Versuch bei der nächsten Antwort.'); }
+  busy[id] = 0; if (again[id]) { again[id] = 0; send(id); }
+}
+function change(id, patch, wait) { st.a[id] = { pick: '', note: '', ...st.a[id], ...patch, at: Date.now() }; keep(); clearTimeout(timers[id]); const go = () => { [...unsent].filter(u => u != id).forEach(send); send(id); }; if (wait) { unsent.add(id); timers[id] = setTimeout(go, 700); } else go(); marks(); }
+const done = c => { const a = st.a[c.id]; return !!(a && (a.pick || a.note)); };
+const marks = () => { [...$('dots').children].forEach((d, k) => d.className = (done(CARDS[k]) ? 'done ' : '') + (k == st.i ? 'at' : '')); const c = CARDS[st.i]; if (c) $('next').textContent = done(c) ? 'Weiter' : 'Überspringen'; };
+const answers = c => [...c.v.map(v => v.n), 'Kaum ein Unterschied', 'Keins davon ist gut'];
+function show() {
+  stop(); from = 0; way = 0; const end = st.i >= CARDS.length; $('card').hidden = end; $('list').hidden = !end; $('prev').disabled = !st.i; $('next').hidden = $('all').hidden = end; keep(); marks(); scrollTo(0, 0); $('where').replaceChildren();
+  if (end) { $('where').append('Übersicht'); return list(); }
+  const c = CARDS[st.i]; $('where').append(el('b', c.g), ' · ' + (st.i + 1) + ' von ' + CARDS.length); $('title').textContent = c.t; $('text').textContent = c.x;
+  $('ways').replaceChildren(...c.v.map((v, k) => { const b = el('button', v.n); b.append(el('small', v.k)); b.onclick = () => { pickWay(k); if (!run) play(); }; return b; })); pickWay(0); picks();
+  $('note').value = (st.a[c.id] || {}).note || '';
+}
+function picks() { const c = CARDS[st.i]; if (!c) return; $('pick').replaceChildren(...answers(c).map(n => { const b = el('button', n), on = (st.a[c.id] || {}).pick == n; b.setAttribute('aria-pressed', on); b.onclick = () => { change(c.id, { pick: on ? '' : n }); picks(); }; return b; })); }
+function list() {
+  $('sum').textContent = CARDS.filter(done).length + ' von ' + CARDS.length + ' beantwortet. Tippen führt zur Karte.'; $('rows').replaceChildren(); let g = '';
+  CARDS.forEach((c, k) => { if (c.g != g) $('rows').append(el('h2', g = c.g)); const a = st.a[c.id] || {}, b = el('button'), s = el('span', c.t), e = el('em', a.pick || (a.note ? 'Notiz' : 'Offen')); if (a.note) s.append(el('small', a.note)); if (done(c)) e.className = 'done'; b.append(s, e); b.onclick = () => { st.i = k; show(); }; $('rows').append(b); });
+  $('free').value = (st.a._free || {}).note || '';
+}
+$('dots').append(...CARDS.map(() => el('i')));
+$('note').oninput = () => change(CARDS[st.i].id, { note: $('note').value }, true); $('free').oninput = () => change('_free', { note: $('free').value }, true);
+const to = i => { document.activeElement && document.activeElement.blur(); st.i = Math.max(0, Math.min(CARDS.length, i)); show(); };
+$('next').onclick = () => to(st.i + 1); $('prev').onclick = () => to(st.i - 1); $('all').onclick = () => to(CARDS.length);
+$('copy').onclick = async () => { const t = CARDS.map(c => { const a = st.a[c.id] || {}; return c.t + ': ' + [a.pick || 'offen', a.note].filter(Boolean).join(' | '); }).concat((st.a._free || {}).note || []).join('\n'); try { await navigator.clipboard.writeText(t); status('Kopiert. Du kannst es im Chat einfügen.'); } catch { status('Kopieren ging hier nicht.'); } };
+const start = d => { let l = null; try { l = JSON.parse(localStorage.getItem(KEY)); } catch {} for (const s of [l, d]) if (s && s.a) { st.i = Math.min(CARDS.length, s.i | 0); for (const k in s.a) if (!st.a[k] || s.a[k].at > st.a[k].at) st.a[k] = s.a[k]; } show(); tick(); };
+const hot = window.claude && window.claude.hot; if (hot && hot.snapshot) hot.snapshot(() => st); hot && hot.ready ? hot.ready(start) : start(hot && hot.data);
+(async () => {
+  let got = null; try { got = window.claude && window.claude.use ? await window.claude.use('db') : null; } catch {} tried = true;
+  if (!got) { if (unsent.size) send([...unsent][0]); return; }
+  try {
+    const s = await got.collection('answers').limit(100).get(), seen = {};
+    s.docs.forEach(x => { const v = x.data(); seen[x.id] = v.at; if (!st.a[x.id] || v.at > st.a[x.id].at) st.a[x.id] = { ...v }; });
+    db = got; keep(); marks(); picks(); const c = CARDS[st.i]; if (!c) list(); else if (document.activeElement != $('note')) $('note').value = (st.a[c.id] || {}).note || '';
+    for (const id in st.a) if (!(seen[id] >= st.a[id].at)) send(id);
+  } catch { db = got; [...unsent].forEach(send); }
+})();
+}
+</script></body></html>

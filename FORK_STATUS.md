@@ -71,6 +71,13 @@ Als Vorbild für Technik, nicht 1:1. **Filter One und Wavetable Osc schauen auf 
 - **SPECTRAL startet absichtlich mit SCAN 0 %: so lassen.** Besser werden muss nur, wie der stehende Klang klingt (Leben, Lautstärke). Für CYCLES keinen anderen SCAN-Startwert annehmen, ohne zu fragen.
 - Fragt: „Ist das wirklich alles? Denke wirklich an alle wichtigen Punkte.“ Will ein **Klang-Artefakt mit vielen Beispielen**, um zu hören, was wirklich etwas bringt. (Entwürfe, App unverändert.)
 
+### Hörseite alt gegen neu (30.12.): 28 Karten, 60 Klänge
+- Rechnen: `cc -O2 -shared -fPIC -o <Ordner>/ladder.so tools/fork/klang/ladder.c -lm`, `neu.py prep <Ordner>`, `examples/klang6.rs <Ordner>`, `neu.py new`, `neu.py loop`, `seite.py <Ordner> cards.json <Ausgabe>`. `hits_new.st` ist `hits` mit der Probe `let on = false;` in `fm_tone.rs`.
+- „App“ kommt aus der echten Engine, „Entwurf“ aus `neu.py`/`ladder.c`. Alles gleich laut (K-Filter).
+- **Gelernt für den Build:** gleichmäßig verteilte Startphasen im Unisono löschen den Grundton aus (−9 dB, FM-Lead wurde hohl). Feste Phasen so wählen, dass die ersten Obertöne sich wie zufällig addieren (`PHASES` in `neu.py`, höchstens 2 dB daneben).
+- Säge als Modulator, umgedreht: bei kleinem AMOUNT kaum anders, bei großem bricht die heutige Richtung ein (−24 statt −10 dB). Kein Wundermittel.
+- Übersehen bisher und auf der Seite dabei: hartes Abschneiden lauter Akkorde (`clip`), Dichte an SIZE (`gran`). Noch offen, nicht auf der Seite: MONO und GLIDE mit FM, Bass im Unisono mono halten, Velocity auf FM, Rechenlast auf dem Handy, Start-Presets.
+
 ### Auftrag (Besitzer, 30.12., Chat): gründlich weitersuchen
 - **RAND steht bewusst auf 0**: FM-Leads müssen bei jedem Schlag gleich klingen. Unisono darf das nicht über Zufall lösen.
 - „Wir übersehen etwas.“ Wavetable Osc mit FM, das Filter und der Sampler (CYCLES, GRANULAR, SPECTRAL) brauchen den „richtigen Klang-Kick“: drücken, fett, sauber, vielseitig; **nicht blechern, hohl, enttäuschend, kratzig**.
