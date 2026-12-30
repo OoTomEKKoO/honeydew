@@ -171,12 +171,12 @@ impl HoneydewApp {
                 }
             }
             Global::Panel(panel) if !self.panel_shown(panel) => {
-                self.show_panel(panel, navs);
+                self.show_panel(ctx, panel, navs);
                 self.focus_panel(ctx, panel);
             }
             Global::Panel(panel) => {
                 if !self.focus_panel(ctx, panel) {
-                    self.hide_panel(panel, navs);
+                    self.hide_panel(ctx, panel, navs);
                     self.clear_focus(ctx);
                 }
             }
@@ -194,12 +194,7 @@ impl HoneydewApp {
                     self.clear_focus(ctx);
                 }
             }
-            Global::TogglePanel => {
-                let m = crate::metrics::Metrics::new(ctx, self.settings.ui_scale);
-                let (c, screen_h) = (self.main_screen.collapsed(&m), ctx.content_rect().height());
-                let sizes = super::toggle_snapped(&self.settings, c, screen_h, &m);
-                self.set_panel_sizes(sizes, &m);
-            }
+            Global::TogglePanel => self.toggle_keys(ctx),
             // The frame seeks once it has the transport's position.
             Global::Bar(next) => self.bar_jump = Some(next),
         }
@@ -234,25 +229,43 @@ impl HoneydewApp {
         match panel {
             Panel::Rack => (self.nav.overlays.iter()).any(|o| matches!(o, Overlay::Rack(_))),
             Panel::Mixer => self.nav.view == View::Mixer,
+            // In the housing the bar always stands: what goes away are the keys under it.
+            Panel::Transport if self.main_screen.housed => self.keys_open(),
             Panel::Transport => !self.main_screen.panel_hidden,
             Panel::Editor | Panel::Keyboard => true,
         }
     }
 
-    fn show_panel(&mut self, panel: Panel, navs: &mut Vec<Nav>) {
+    /// The keys show, or are on their way.
+    fn keys_open(&self) -> bool {
+        let bar = self.main_screen.bar_u;
+        self.settings.preferred_kbd_size > bar + 0.1
+    }
+
+    /// Opens the keys at their last height, or puts them away.
+    fn toggle_keys(&mut self, ctx: &egui::Context) {
+        let m = crate::metrics::Metrics::new(ctx, self.settings.ui_scale);
+        let (c, screen_h) = (self.main_screen.collapsed(&m), ctx.content_rect().height());
+        let sizes = super::toggle_snapped(&self.settings, c, screen_h, &m);
+        self.set_panel_sizes(sizes, &m);
+    }
+
+    fn show_panel(&mut self, ctx: &egui::Context, panel: Panel, navs: &mut Vec<Nav>) {
         match panel {
             Panel::Rack => navs.push(Nav::Open(Overlay::Rack(self.selected_channel))),
             Panel::Mixer => navs.push(Nav::Show(View::Mixer)),
+            Panel::Transport if self.main_screen.housed => self.toggle_keys(ctx),
             Panel::Transport => self.main_screen.panel_hidden = false,
             Panel::Editor | Panel::Keyboard => {}
         }
     }
 
-    fn hide_panel(&mut self, panel: Panel, navs: &mut Vec<Nav>) {
+    fn hide_panel(&mut self, ctx: &egui::Context, panel: Panel, navs: &mut Vec<Nav>) {
         match panel {
             Panel::Rack => (self.nav.overlays).retain(|o| !matches!(o, Overlay::Rack(_))),
             // Showing the mixer again goes back to the playlist.
             Panel::Mixer => navs.push(Nav::Show(View::Mixer)),
+            Panel::Transport if self.main_screen.housed => self.toggle_keys(ctx),
             Panel::Transport => self.main_screen.panel_hidden = true,
             Panel::Editor | Panel::Keyboard => {}
         }

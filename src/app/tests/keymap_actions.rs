@@ -119,20 +119,25 @@ fn f6_f9_and_ctrl_k_show_and_hide_the_rack_the_mixer_and_the_keyboard_panel() {
     assert_eq!(rig.app.nav.view, View::Mixer);
     rig.key(Key::F9, NONE);
     assert_eq!(rig.app.nav.view, View::Playlist);
-    // The keyboard panel shows already: the first press focuses it, the second hides it (three-way).
+    // The keys: the first press opens them under the bar and takes the focus there, the second puts them away.
+    let open = |rig: &mut Rig| {
+        rig.settle_panel();
+        rig.app.main_screen.panel.expect("the bar") > 3.0 * U
+    };
+    assert!(!open(&mut rig));
     rig.key(Key::K, CMD);
-    assert!(!rig.app.main_screen.panel_hidden);
+    assert!(open(&mut rig));
     let transport = egui::Id::new(crate::ui::focus::TRANSPORT);
     assert!(crate::ui::focus::within(&rig.ctx, transport));
     rig.key(Key::K, CMD);
-    assert!(rig.app.main_screen.panel_hidden);
+    assert!(!open(&mut rig));
     assert_eq!(
         crate::ui::focus::focused(&rig.ctx),
         None,
         "back to the root"
     );
     rig.key(Key::K, CMD);
-    assert!(!rig.app.main_screen.panel_hidden);
+    assert!(open(&mut rig));
 }
 
 #[test]
@@ -458,7 +463,7 @@ fn the_editing_keys_still_work_after_a_tap_puts_the_focus_in_the_editor() {
     // view's container; the grid keeps its keys there.
     let mut rig = Rig::with_synth();
     rig.edit(1);
-    rig.frame(vec![]);
+    rig.slide_split();
     let editor = egui::Id::new(crate::ui::focus::EDITOR);
     let at = pos2(600.0, 200.0);
     // A tap on empty grid adds a note; a tap on it selects it.
@@ -499,16 +504,19 @@ fn toggle_keyboard_panel_is_a_global_key_that_an_auto_repeat_never_toggles() {
     };
     assert_eq!(fired(false), [Global::TogglePanel]);
     assert_eq!(fired(true), [], "an auto-repeat is spent without acting");
-    // Applied: the 5 U panel collapses to the bar; again, it opens to the recent 5 U.
+    // Applied: the open keys go away; again, they open to their recent height.
     let mut rig = Rig::new();
+    let bar = rig.app.settings.preferred_kbd_size;
+    rig.keys_u(4.0);
+    rig.app.settings.recent_kbd_size = bar + 4.0;
     let ctx = rig.ctx.clone();
     let (mut rewind, mut navs) = (false, Vec::new());
     rig.app
         .global(&ctx, Global::TogglePanel, &mut rewind, &mut navs);
-    assert_eq!(rig.app.settings.preferred_kbd_size, 1.75);
+    assert_eq!(rig.app.settings.preferred_kbd_size, bar);
     rig.app
         .global(&ctx, Global::TogglePanel, &mut rewind, &mut navs);
-    assert_eq!(rig.app.settings.preferred_kbd_size, 5.0);
+    assert_eq!(rig.app.settings.preferred_kbd_size, bar + 4.0);
 }
 
 #[test]
@@ -521,7 +529,8 @@ fn shift_ctrl_t_mid_drag_closes_the_tempo_dialog_and_ends_the_drag_as_one_edit()
     rig.frame(vec![]);
     rig.press(dial(0));
     rig.drag_to(dial(1));
-    assert_eq!(rig.app.song.tempo_bpm, 120.25);
+    let turned = rig.app.song.tempo_bpm;
+    assert!(turned != 120.0, "{turned}");
     assert!(rig.app.files.modified(), "the ongoing drag");
     rig.take();
     rig.key(Key::T, CMD | Modifiers::SHIFT);
@@ -533,7 +542,7 @@ fn shift_ctrl_t_mid_drag_closes_the_tempo_dialog_and_ends_the_drag_as_one_edit()
     rig.frame(z(NONE));
     assert_eq!(rig.app.song.tempo_bpm, 120.0);
     rig.frame(z(Modifiers::SHIFT));
-    assert_eq!(rig.app.song.tempo_bpm, 120.25);
+    assert_eq!(rig.app.song.tempo_bpm, turned);
 }
 
 /// Back closes whatever is open before it ever asks to exit (#147): the Drumsets picker a new Drums channel opens, a

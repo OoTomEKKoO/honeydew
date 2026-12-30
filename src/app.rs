@@ -7439,10 +7439,6 @@ mod tests {
         key_tap(egui::Key::Z, egui::Modifiers::COMMAND | extra)
     }
 
-    fn ink() -> egui::Color32 {
-        crate::theme::theme_by_id(0).colors.text.to_color32()
-    }
-
     impl Rig {
         /// The colour the last frame painted `text` in, if it painted it.
         fn color_of(&self, text: &str) -> Option<egui::Color32> {

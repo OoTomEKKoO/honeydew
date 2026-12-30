@@ -903,11 +903,8 @@ fn key_lock_snaps_a_midi_note_as_it_sounds_and_records_and_its_off_ends_the_snap
 fn a_midi_note_lights_its_key_in_both_rows_until_its_note_off() {
     let (mut rig, keys) = midi_rig();
     rig.app.settings.show_two_rows = true;
-    rig.app.settings.preferred_kbd_size = 6.0;
-    for _ in 0..10 {
-        rig.frame(vec![]);
-    }
-    let [top, bottom] = Rig::rows_at(6.0, true)[..] else {
+    rig.keys_u(4.25);
+    let [top, bottom] = Rig::rows_at(4.25, true)[..] else {
         panic!()
     };
     // C5 (60): the top row's first key, and the bottom row's eighth.

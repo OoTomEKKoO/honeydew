@@ -836,8 +836,8 @@ pub fn after_chrome(state: &mut State, ui: &mut egui::Ui, app: &mut AppCtx, edit
     restretched(state, ui, app);
     // On a phone on its side the pads are in the editor's block.
     let at = state.pads_at.take().filter(|_| state.side);
-    // A keys area exactly 0 tall hides them, and so does the clip editor drawn in it (`clipEditorBelow`).
-    let shown = app.regions.keyboard.height() != 0.0 && !editor_below;
+    // A keys area with no height hides them, and so does the clip editor drawn in it (`clipEditorBelow`).
+    let shown = app.regions.keyboard.height() > 0.0 && !editor_below;
     let area = match at {
         Some(at) => Some(at),
         None => shown.then(|| {

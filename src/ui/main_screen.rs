@@ -2403,10 +2403,13 @@ impl MainScreen {
         let underline = (input.tracks.iter().find(|t| t.channel == input.selected))
             .map_or(cx.theme.colors.text, |t| channel_color(t.hue, cx.theme));
         let ink = underline.to_color32();
-        // The chord keyboard, while it shows instead of the piano (a keys area exactly 0 tall hides it).
-        let chords = input.chords.filter(|_| {
-            !input.pads && input.sample_row.is_none() && regions.keyboard.height() != 0.0
-        });
+        // Shut, the keys' area has no height, a hair less than none in whole pixels: nothing in it is drawn, and what is held
+        // ends.
+        let open = regions.keyboard.height() > 0.0;
+        // The chord keyboard, while it shows instead of the piano.
+        let chords = input
+            .chords
+            .filter(|_| !input.pads && input.sample_row.is_none() && open);
         match chords {
             Some(chords) => {
                 let rect = chord_keyboard::chord_rect(keys, input.settings.show_wheels, cx.m);
@@ -2433,7 +2436,7 @@ impl MainScreen {
             None => actions.chord_notes = self.chords.release_all(),
         }
         match input.sample_row {
-            _ if input.pads => {}
+            _ if input.pads || !open => {}
             _ if chords.is_some() => {}
             Some(row) => {
                 actions.sample_row = sample_row::show(ui, cx, keys, ink, row);
