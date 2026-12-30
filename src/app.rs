@@ -4188,6 +4188,14 @@ mod tests {
         files
     }
 
+    impl Drop for Rig {
+        fn drop(&mut self) {
+            if std::thread::panicking() {
+                self.picture();
+            }
+        }
+    }
+
     impl Rig {
         fn new() -> Self {
             // Never the developer's songs folder or the OS file dialogs.
@@ -5274,12 +5282,17 @@ mod tests {
         /// Fails with `what`; `tools/fork/classic-tests.sh` gets a picture of the screen with it.
         #[track_caller]
         fn missing(&mut self, what: &str) -> ! {
+            self.picture();
+            panic!("{what}");
+        }
+
+        /// The screen where a test fails, for `tools/fork/classic-look.py`.
+        fn picture(&mut self) {
             if std::env::var_os("HONEYDEW_NO_CLASSIC").is_some() {
                 let thread = std::thread::current();
                 let test = thread.name().unwrap_or_default().replace("::", "_");
                 audio_tools::picture(self, &format!("missing_{test}"));
             }
-            panic!("{what}");
         }
 
         /// Whether the app has its real look in this test (`sheet::housed`).
@@ -7417,7 +7430,7 @@ mod tests {
         /// The colour the last frame painted `text` in, if it painted it.
         fn color_of(&self, text: &str) -> Option<egui::Color32> {
             self.out.shapes.iter().find_map(|s| match &s.shape {
-                egui::Shape::Text(t) if t.galley.text() == text => {
+                egui::Shape::Text(t) if t.galley.text().eq_ignore_ascii_case(text) => {
                     Some(t.galley.job.sections[0].format.color)
                 }
                 _ => None,

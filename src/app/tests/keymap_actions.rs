@@ -350,7 +350,8 @@ fn a_user_keymap_moves_close_for_the_dialogs_too() {
 #[test]
 fn a_focused_text_field_keeps_space_from_play() {
     // The text-field gate on its own (a modal holds the global actions too): a field focused on the screen.
-    let mut app = Rig::new().app;
+    let mut rig = Rig::new();
+    let app = &mut rig.app;
     let ctx = egui::Context::default();
     let mut text = String::new();
     let mut frame = |app: &mut HoneydewApp, focus: bool, events: Vec<egui::Event>| {
@@ -371,11 +372,11 @@ fn a_focused_text_field_keeps_space_from_play() {
             app.global_keys(ctx, &mut rewind, &mut navs);
         });
     };
-    frame(&mut app, true, vec![]);
-    frame(&mut app, true, key_tap(Key::Space, NONE));
+    frame(app, true, vec![]);
+    frame(app, true, key_tap(Key::Space, NONE));
     assert!(!app.main_screen.playing);
-    frame(&mut app, false, vec![]);
-    frame(&mut app, false, key_tap(Key::Space, NONE));
+    frame(app, false, vec![]);
+    frame(app, false, key_tap(Key::Space, NONE));
     assert!(app.main_screen.playing);
 }
 

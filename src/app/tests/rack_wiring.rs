@@ -1719,18 +1719,6 @@ pub(super) fn click_row(rig: &mut Rig, i: usize) {
     let row = Id::new(PICKER).with(("row", i));
     if rig.housed() {
         // The sound browser starts with its places: the user's own, and the factory's.
-        eprintln!(
-            "DBG {i} {:?}",
-            rig.out
-                .shapes
-                .iter()
-                .filter_map(|s| match &s.shape {
-                    egui::Shape::Text(t) => Some(t.galley.text().to_owned()),
-                    _ => None,
-                })
-                .filter(|t| t.to_uppercase().contains("SAMPLES") || t.contains("REC"))
-                .collect::<Vec<_>>()
-        );
         if rig.painted("MY SAMPLES") && rig.painted("RECORDINGS") {
             return rig.tap_named(["MY SAMPLES", "FACTORY"][i.min(1)]);
         }

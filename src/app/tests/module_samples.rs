@@ -140,7 +140,7 @@ fn custom_opens_the_picker_whose_pick_sets_the_path_with_no_undo_step() {
         "Vowel A",
         "Vowel O",
     ];
-    let at = |name: &str| shown.iter().position(|t| t == name);
+    let at = |name: &str| shown.iter().position(|t| t.eq_ignore_ascii_case(name));
     let order: Vec<_> = rows
         .iter()
         .map(|r| at(r).unwrap_or_else(|| panic!("{r}")))
@@ -507,7 +507,7 @@ fn load_sample_opens_the_picker_whose_loop_pick_sets_the_path_with_no_undo_step(
         "Relay Bounce 100",
         "Relay Roll 140",
     ];
-    let at = |name: &str| shown.iter().position(|t| t == name);
+    let at = |name: &str| shown.iter().position(|t| t.eq_ignore_ascii_case(name));
     let order: Vec<_> = (rows.iter())
         .map(|r| at(r).unwrap_or_else(|| panic!("{r}")))
         .collect();

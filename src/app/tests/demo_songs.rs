@@ -36,11 +36,12 @@ fn start(spy: &Spy, library: Box<dyn SongLibrary>) -> Rig {
 fn the_first_run_writes_the_demo_and_the_next_run_does_not() {
     let (file, bytes) = demo_file();
     let spy = Spy::default();
-    let rig = start(&spy, Box::<MemoryLibrary>::default());
+    let mut rig = start(&spy, Box::<MemoryLibrary>::default());
     assert_eq!(rig.app.files.library.read(&file).unwrap(), bytes);
     assert_eq!(Settings::load(&spy).demo_songs_version, 2, "kept");
     // The user deletes it; the next start leaves it deleted.
-    let mut library = rig.app.files.library;
+    let empty = Box::<MemoryLibrary>::default();
+    let mut library = std::mem::replace(&mut rig.app.files.library, empty);
     library.remove(&file).unwrap();
     let mut rig = start(&spy, library);
     assert!(!rig.app.files.library.exists(&file));

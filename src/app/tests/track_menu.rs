@@ -1351,7 +1351,7 @@ fn channel_settings_is_a_dialog_box_over_the_screen_dimmed_at_once() {
     let mut rig = Rig::with_drums_and_synth();
     crate::ui::anim::enable(&rig.ctx);
     rig.track_menu(2, SETTINGS);
-    let colors = rig.app.theme.colors;
+    let colors = rig.app.theme.colors.clone();
     let screen = egui::Rect::from_min_size(egui::Pos2::ZERO, vec2(1170.0, 540.0));
     let fills: Vec<(egui::Rect, egui::Color32)> = (rig.out.shapes.iter())
         .filter_map(|c| match &c.shape {
