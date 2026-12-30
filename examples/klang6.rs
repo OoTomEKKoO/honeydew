@@ -155,12 +155,80 @@ fn sampler(
     run(&mut e, keys, step, 0.95, 128)
 }
 
+/// The third page: what the first left open. Runs alone with `three` after the folder.
+fn three(put: &dyn Fn(&str, Vec<f32>), read: &dyn Fn(&str) -> Vec<u8>) {
+    // An envelope of the MOD bar on CUTOFF, on a lead whose filter does all the work.
+    let keys = [53, 0, 53, 65, 0, 56, 0, 53, 60, 0, 58, 0, 56, 53, 0, 51].repeat(2);
+    let q = Patch {
+        osc: vec![
+            (w::POSITION, 0.5),
+            (w::SUSTAIN, 1.0),
+            (w::RELEASE, 0.2),
+            (w::ATTACK, 0.0),
+        ],
+        filter: Some(vec![(f::CHARACTER, 0.5), (f::CUTOFF, 0.36), (f::RESO, 0.4)]),
+        moves: Some((true, f::CUTOFF, 0.36, 0.62)),
+        ..Patch::default()
+    };
+    // `first`: how long the first step of a note is, so that the envelope stands at its top for so long.
+    let play = |block: usize, first: usize| {
+        let mut e = SongAudioEngine::new(&q.song(), 48_000.0).unwrap();
+        let mut all = Vec::new();
+        let mut render = |e: &mut SongAudioEngine, n: usize| {
+            let mut out = vec![0.0; n * 2];
+            e.render(&mut out, 2);
+            all.extend(out);
+        };
+        for &key in &keys {
+            if key > 0 {
+                e.note_on(1, key, 1.0);
+            }
+            let (mut n, mut down) = (0, key > 0);
+            while n < STEP {
+                if down && n as f32 >= 0.85 * STEP as f32 {
+                    e.note_off(1, key);
+                    down = false;
+                }
+                let many = if n == 0 { first } else { block }.min(STEP - n);
+                render(&mut e, many);
+                n += many;
+            }
+        }
+        all
+    };
+    put("steps3_old", play(512, 512));
+    put("steps3_new", play(16, 16));
+    put("steps3_punch", play(16, 480));
+    // CYCLES with one turn for both sides, as today, and with one for each; nothing moves by itself.
+    let mode = (s::MODE, 1.0 / 4.0);
+    let keys = [41, 41, 53, 41, 44, 41, 48, 46].repeat(2);
+    let side = |name: &str, place: f32, more: &[(usize, f32)]| {
+        let set = [&[mode, (s::C_POSITION, place)][..], more].concat();
+        sampler(&read(name), &set, &keys, 2 * STEP, None)
+    };
+    for (name, place) in [("turns3", 0.3), ("turns3b", 0.62)] {
+        put(&format!("{name}_old"), side("tex", place, &[]));
+        let alone = [(s::C_WIDTH, 0.0)];
+        let (a, b) = (side("texl", place, &alone), side("texr", place, &alone));
+        let both = a.chunks(2).zip(b.chunks(2));
+        put(
+            &format!("{name}_new"),
+            both.flat_map(|(a, b)| [a[0], b[0]]).collect(),
+        );
+    }
+}
+
 fn main() {
     let folder = std::env::args().nth(1).expect("a folder");
     let put = |name: &str, x: Vec<f32>| {
         let b: Vec<u8> = x.iter().flat_map(|v| v.to_le_bytes()).collect();
         std::fs::write(format!("{folder}/{name}.st"), b).unwrap();
     };
+    if std::env::args().nth(2).as_deref() == Some("three") {
+        return three(&put, &|name| {
+            std::fs::read(format!("{folder}/{name}.wav")).unwrap()
+        });
+    }
     let twice = [LEAD, LEAD].concat();
     let short = |more: &[(usize, f32)]| -> Set {
         [
