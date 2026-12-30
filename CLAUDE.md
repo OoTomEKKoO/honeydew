@@ -18,6 +18,7 @@ Computer). Einfaches Deutsch, Schritt für Schritt. Code und Kommentare sind eng
 **Ablauf eines Builds**
 1. Rückmeldung sofort in `FORK_STATUS.md` sichern, dann den Plan mit dem Besitzer abstimmen (Fragen-Panel). Nie sofort losbauen.
 2. Größere UI-Änderungen erst als **PNG-Vorschau** zeigen und iterieren. Kleine Wünsche direkt umsetzen.
+   **Klang, Aussehen und Bedienung getrennt beurteilen lassen** (Besitzer, 30.12.): Klang-Änderungen erst als Hörproben „heute gegen neu“ (`tools/fork/klang/`), Aussehen als PNG. Bei den Modulen bleiben, um die es geht.
 3. **Gebaut wird erst, wenn er „so bauen“ sagt.** Danach ohne Rückfragen durchziehen: Code, Tests, Prüfungen, Push, APK. Offene Fragen sammeln und ans Ende
    stellen. Alles Abgesprochene kommt in **eine** APK.
 4. APK fertig: Push-Nachricht, **Link zum Actions-Lauf** (`https://github.com/ootomekkoo/honeydew/actions/runs/<ID>`, Artifact `honeydew-android-debug`), was neu ist,

@@ -90,8 +90,19 @@ Als Vorbild für Technik, nicht 1:1. **Filter One und Wavetable Osc schauen auf 
 - „Diese Art der Testung hilft mir sehr.“ Will weitere Vergleiche und den Sound „in vielen Bereichen auf ein neues Level heben“.
 
 - **Runde 2 (Besitzer, 30.12.):** „nicht nochmal die gleichen Bereiche … komplett andere Bereiche der App“: Distortion, Filter, Room, Granular und eigene sinnvolle Ideen, „die deutlich was bringen könnten“. **50 Karten, nicht redundant.**
-  Seite: https://claude.ai/artifact/8pmuxca9LSUQFKUtmPTWP3 (slug `3f5b9b42-5910-44a6-a0ed-296954e27d42`, Antworten in `answers`). **Wartet auf sein „fertig“.**
+  Seite: https://claude.ai/artifact/8pmuxca9LSUQFKUtmPTWP3 (slug `3f5b9b42-5910-44a6-a0ed-296954e27d42`, Antworten in `answers`). **Beantwortet.**
   Rechnen: `cc -O2 -shared -fPIC -o <F>/kerne.so tools/fork/klang/kerne.c -lm`, dazu `ladder.so`, `loop_new.st` und `psy_new.st` aus Runde 1; `klang7 kits <F>`; `neu2.py src <F>`; `klang7 <F> tools/fork/klang/liste2.txt`; `neu2.py new <F>`; `seite.py <F> tools/fork/klang/cards2.json <out>`. `klang7 dump` zeigt alle Module mit Knöpfen. Alle Entwürfe sind nur in Python/C, die CPU-Last am Handy ist ungemessen.
+
+### Antworten zur Hörseite, Runde 2 (Besitzer, 30.12.): 35 von 50 für das Neue
+- **Neu gewählt.** Distortion: Tube, Clip mit Punch, Fold, Rate folgt der Taste, Tape, Feedback. Filter One: Comb, Vowel, Phaser, Resonator, High Pass, CUTOFF im Tonbereich (Knurren), Morph Low/Band/High („Beide gut“: Band Pass behalten), Tropfen. Room One: Plate, Hall, Cloud, Gated, Spring, Hall, der ansaugt, Band-Echo. GRANULAR: Filter je Korn, gleich laute Körner, Körner im Kreis (Feedback), gleitende Tonhöhe, Start am Anschlag, Schwarm. Drums: Kick, Snare, Hi-Hats, PUNCH. Sonst: gezupfte Saite, Sub mit Obertönen, Flanger, AIR.
+- **Comb:** „Neu klingt zwar besser, aber immer diese Melodie ist auch nicht gut“: Klang ja, Ton bestimmt der Nutzer, keine eingebaute Melodie.
+- **Heute besser, so lassen:** Fuzz, Transistor (keine Box), Echo Clean, ein Sample in GRANULAR (nicht zwei verweben), Texture, Compressor, Trance Gate.
+- **Beides nicht gut:** Room (kleiner Raum), Shimmer, altes Tonband (Wow & Flutter). Brauchen einen neuen Entwurf.
+- **Kein Gewinner:** Chorus (kaum ein Unterschied), Breite (beides gut), Reese („klingt gut“, aber SuperSaw ist ihm nicht wichtig: zu wenig Klangvariation).
+- **Nicht gewollt:** Vocoder („Brauchen wir nicht“), Lemon Limiter „nicht relevant“.
+- Er findet: gute Sachen dabei, „aber zum Schluss hast du den Fokus verloren“. Künftig bei den Modulen bleiben, um die es geht.
+- **Neue Arbeitsweise (steht in `CLAUDE.md`):** vor Klang-Änderungen erst Hörproben; Klang, Aussehen und Bedienung getrennt beurteilen.
+- **Nächster Build:** alles aus Runde 1 und unsere Absprachen **auf jeden Fall**. Was aus Runde 2 dazukommt, sagt er nach der Zusammenfassung (Pakete A bis F im Chat: A Filter One, B GRANULAR, C Distortion One, D Room One, E Drums, F Einzelstücke). **Wartet auf seine Auswahl.**
 
 ### Auftrag (Besitzer, 30.12., Chat): gründlich weitersuchen
 - **RAND steht bewusst auf 0**: FM-Leads müssen bei jedem Schlag gleich klingen. Unisono darf das nicht über Zufall lösen.
