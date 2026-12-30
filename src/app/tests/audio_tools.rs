@@ -233,8 +233,25 @@ impl Rig {
         self.screen.x.min(self.screen.y) / 20.0
     }
 
+    /// Taps the key of `ctl` on the page's foot, or its row in the list of MORE.
     fn tap_ctl(&mut self, ctl: Ctl) {
-        self.click_id(id(ctl));
+        let (list, name) = match ctl {
+            Ctl::ToClips => (true, "To clips"),
+            Ctl::Reset => (true, "Reset"),
+            Ctl::SliceRev => (false, "REV"),
+            Ctl::CutGrid => (false, "CUT AT"),
+            Ctl::ToPads => (false, "TO PADS"),
+            Ctl::Unpin => (false, "UNPIN"),
+            Ctl::ClearWarp => (false, "CLEAR"),
+            Ctl::Mode => (false, "MODE"),
+            Ctl::FitBars => (false, "FIT"),
+            Ctl::Normalize => (false, "NORM"),
+            _ => panic!("{ctl:?} has no key"),
+        };
+        if list {
+            self.tap_named("MORE");
+        }
+        self.tap_named(name);
         self.frame(vec![]);
         self.frame(vec![]);
     }
@@ -245,11 +262,24 @@ impl Rig {
         self.frame(vec![]);
     }
 
-    /// Drags field `ctl` by the share `d` of its range.
+    /// Turns the knob of `ctl` by the share `d` of its range.
     fn slide(&mut self, ctl: Ctl, d: f32) {
-        let r = self.ctx.read_response(id(ctl)).expect("the field").rect;
-        let way = vec2(r.width().max(9.0 * self.u()) * d, 0.0);
-        self.haul(r.center(), r.center() + way);
+        let (lane, name) = match ctl {
+            Ctl::SliceRepeat => (4_usize, "REPEAT"),
+            Ctl::SlicePitch => (4, "PITCH"),
+            Ctl::Tighten => (3, "TIGHTEN"),
+            Ctl::Bpm => (3, "CLIP BPM"),
+            _ => panic!("{ctl:?} has no knob here"),
+        };
+        let id = egui::Id::new("audio_editor")
+            .with(("knobs", lane))
+            .with(name);
+        let Some(knob) = self.ctx.read_response(id) else {
+            self.missing(&format!("the knob {name}"))
+        };
+        let from = knob.rect.center();
+        // The whole range in 1 / 0.24 inches.
+        self.haul(from, from - vec2(0.0, d * 160.0 / 0.24));
     }
 
     fn haul(&mut self, from: Pos2, to: Pos2) {
@@ -308,8 +338,10 @@ fn slicing_shows_at_once_and_reaches_the_song_with_the_first_thing_done() {
     assert_eq!(rig.edit_of().unwrap().slices[picked].repeat, 1);
     rig.undo_once();
     assert_eq!(rig.edit_of(), None);
-    // `ALL` leaves the slice; `RESET` has nothing to do now.
-    rig.tap_ctl(Ctl::All);
+    // A tap beside the clip leaves the slice.
+    let beside = rig.at_beat(4.2, 8.0);
+    rig.click(beside);
+    rig.frame(vec![]);
     assert_eq!(rig.app.slots.audio_editor.editor.tools.picked, None);
     // At the grid: eighths.
     rig.tap_ctl(Ctl::CutGrid);
@@ -378,15 +410,9 @@ fn a_held_slice_moves_and_a_flag_moves_the_cut() {
     let from = rig.at_beat(3.0, 9.0);
     rig.haul(from, from - vec2(3.0 * rig.u(), 0.0));
     assert_eq!(rig.edit_of().cloned(), before);
-    // `RESET`, and `DICE`: a new order each time.
-    rig.tap_ctl(Ctl::All);
+    // `Reset` puts everything back.
     rig.tap_ctl(Ctl::Reset);
     assert_eq!(rig.edit_of(), None);
-    rig.tap_ctl(Ctl::Dice);
-    let first = rig.edit_of().cloned();
-    rig.time += 0.31;
-    rig.tap_ctl(Ctl::Dice);
-    assert!(first.is_some() && rig.edit_of().cloned() != first);
 }
 
 #[test]
@@ -498,7 +524,6 @@ fn to_clips_cuts_the_clip_and_keeps_the_edit() {
     rig.frame(vec![]);
     rig.frame(vec![]);
     rig.tap_ctl(Ctl::SliceRev);
-    rig.tap_ctl(Ctl::All);
     rig.tap_ctl(Ctl::ToClips);
     let clips = &rig.app.song.channels[1].lanes[0].clips;
     let mut starts: Vec<u32> = clips.iter().map(|c| c.start_tick).collect();

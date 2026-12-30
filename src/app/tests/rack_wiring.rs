@@ -66,7 +66,7 @@ pub(super) fn rack_id(channel: usize) -> Id {
 }
 
 /// The ≡ button of module `instance_id`'s card in `channel`'s rack.
-fn menu_button(channel: usize, instance_id: i32) -> Id {
+pub(super) fn menu_button(channel: usize, instance_id: i32) -> Id {
     rack_id(channel)
         .with(("rack card", instance_id))
         .with("menu")
@@ -2451,6 +2451,7 @@ pub(super) fn open_dw_presets(rig: &mut Rig) {
 pub(super) fn picker_root(rig: &mut Rig) {
     let back = Id::new(PICKER).with("back");
     for _ in 0..8 {
+        rig.frame(vec![]);
         rig.frame(vec![]);
         if rig.ctx.read_response(back).is_none() {
             return;

@@ -565,12 +565,19 @@ fn automated_rig() -> Rig {
 
 /// Picks `item` from the ≡ menu of the card titled `title`.
 fn card_item(rig: &mut Rig, title: &str, item: &str) {
-    let name = rig.text_rect(title);
-    // The ≡ is the header row's last cell, 0.75 U in from the card's right edge: the rack's (1170) less its 1.5 U gutter.
-    rig.click(pos2(1170.0 - 2.25 * U, name.center().y));
-    rig.frame(vec![]);
-    let at = rig.text_rect(item).center();
-    rig.click(at);
+    // The ≡ is near the card's right edge, in the line of its name.
+    let name = rig.text_rect(title).center().y;
+    let channel = 2;
+    let menus = rig.app.song.channels.iter().flat_map(|c| &c.rack.modules);
+    let menus: Vec<_> = menus
+        .map(|m| super::rack_wiring::menu_button(channel, m.instance_id))
+        .collect();
+    let menu = (menus.into_iter()).find(|&id| {
+        let menu = rig.ctx.read_response(id);
+        menu.is_some_and(|r| (r.rect.center().y - name).abs() < U)
+    });
+    rig.click_id(menu.expect("the card's menu"));
+    rig.tap_named(item);
 }
 
 /// Picks `Delete` from the ≡ menu of the card titled `title`.
