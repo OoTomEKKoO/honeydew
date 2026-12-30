@@ -68,6 +68,10 @@ os-engine = { path = "vendor/lemon-studio/os-engine", features = ["plugins"] }
 os-host = { path = "vendor/lemon-studio/os-host" }
 os-clap = { path = "vendor/lemon-studio/os-clap" }
 
+[dev-dependencies]
+# Draws the pictures the tests write (`src/ui/snapshot.rs`).
+honeydew-preview = { path = "crates/preview" }
+
 [target.'cfg(target_arch = "wasm32")'.dependencies]
 wasm-bindgen = "0.2.129"
 wasm-bindgen-futures = "0.4.79"
@@ -182,3 +186,14 @@ opt-level = 3
 # The Vorbis encoder at opt-level 0 runs at about 3x real time; dev builds and tests optimise it too.
 [profile.dev.package.zvidlib-vorbis-encoder]
 opt-level = 3
+
+# Everything below speeds up the tests only by optimising the code; overflow checks and debug assertions stay as they are
+# in a dev build, except in the packages named above. The app's own crate stays unoptimised: it is rebuilt at every change.
+[profile.dev.package.honeydew-preview]
+opt-level = 3
+
+[profile.dev.package.honeydew-audio]
+opt-level = 2
+
+[profile.dev.package."*"]
+opt-level = 2

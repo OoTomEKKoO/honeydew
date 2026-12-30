@@ -1972,6 +1972,7 @@ dependencies = [
  "eframe",
  "getrandom 0.3.4",
  "honeydew-audio",
+ "honeydew-preview",
  "jni 0.21.1",
  "lemon-3x-osc",
  "lemon-balance",
@@ -2039,6 +2040,13 @@ dependencies = [
  "rusty_mp3",
  "symphonia 0.5.5",
  "zvidlib-vorbis-encoder",
+]
+
+[[package]]
+name = "honeydew-preview"
+version = "0.1.0"
+dependencies = [
+ "egui",
 ]
 
 [[package]]
