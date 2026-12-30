@@ -167,7 +167,7 @@ fn the_recent_control_follows_presses_on_rack_mixer_and_drum_strip_controls() {
 fn the_ctrl_menu_enables_add_automation_track_with_a_recent_control_and_the_link_on_another_param()
 {
     let mut rig = effects_rig();
-    let dim = crate::ui::popup::label_ink(&crate::theme::theme_by_id(0).colors).gamma_multiply(0.3);
+    rig.ctx.enable_accesskit();
     let enabled = |rig: &mut Rig| -> Vec<&'static str> {
         rig.click(CTRL);
         rig.frame(vec![]);
@@ -180,9 +180,18 @@ fn the_ctrl_menu_enables_add_automation_track_with_a_recent_control_and_the_link
             "Link to recent control",
             "Fine tune control",
         ];
+        for _ in 0..12 {
+            rig.frame(vec![]);
+        }
+        let tree = rig.out.platform_output.accesskit_update.as_ref();
+        let shown = crate::ui::spoken::controls(tree.expect("the spoken tree"));
         let on = items
             .into_iter()
-            .filter(|i| rig.color_of(i) != Some(dim))
+            .filter(|i| {
+                shown
+                    .iter()
+                    .any(|s| s.enabled && s.name.eq_ignore_ascii_case(i))
+            })
             .collect();
         rig.frame(escape());
         rig.frame(vec![]);
@@ -322,7 +331,11 @@ fn a_knobs_add_automation_track_opens_the_automation_editor_on_a_new_lane_named_
     assert_eq!(lane.target, Some(GAIN));
     assert!(key.clip(&rig.app.song).unwrap().events.is_empty());
     assert_eq!(rig.undos(), undos + 1);
-    assert_eq!(rig.app.nav.overlays, [], "the rack closed");
+    assert_eq!(
+        rig.overlays(),
+        [Overlay::Rack(2)],
+        "the rack stays beside the editor"
+    );
 }
 
 #[test]
@@ -1410,7 +1423,7 @@ fn the_transport_pen_sets_the_automation_editors_draw_mode_and_its_popup_the_sty
     assert!(at(&rig, "stairs").is_none());
     // With the rack open its steppers take the pen's room: the pen is not shown until the rack closes.
     assert!(at(&rig, "pen").is_none(), "the pen gives way to the rack");
-    rig.click(super::rack_wiring::collapse_tab());
+    rig.click_id(egui::Id::new(("transport", "rack")));
     rig.slide_rack();
     let pen = at(&rig, "pen").expect("the pen shows beside the sample browser");
     rig.click(pen);

@@ -212,7 +212,7 @@ fn a_kit_pick_keeps_the_picker_open_and_a_touch_on_its_row_plays_its_pads_left_t
         .read_response(Id::new(super::rack_wiring::PICKER).with(("row", 2_usize)))
         .expect("the row is drawn")
         .rect;
-    for (x, note) in [(dust.left(), 48), (dust.right() - 1.0, 55)] {
+    for (x, note) in [(dust.left() + 8.0, 48), (dust.right() - 8.0, 55)] {
         let at = pos2(x, dust.center().y);
         rig.press(at);
         rig.frame(vec![]);

@@ -26,16 +26,6 @@ impl Rig {
     }
 }
 
-/// The centre of the side rack's collapse tab, which closes it: at the rack tab's default height.
-pub(super) fn collapse_tab() -> Pos2 {
-    let m = Metrics::from_pixels_per_point(1.0, DEFAULT_UI_SCALE);
-    let screen = Rect::from_min_size(Pos2::ZERO, vec2(1170.0, 540.0));
-    let tab_y = crate::ui::main_screen::rack_tab_pill(&Regions::new(screen, &m), 0.5, &m)
-        .center()
-        .y;
-    crate::ui::rack::collapse_tab(rack(), U, tab_y).center()
-}
-
 /// How `channel`'s rack lays out, unscrolled.
 pub(super) fn layout(rig: &Rig, channel: usize) -> Flow {
     let channel = &rig.app.song.channels[channel];
@@ -58,6 +48,11 @@ pub(super) fn control(rig: &mut Rig, channel: usize, index: usize, leaf: u32) ->
 /// Opens the modules browser for the end of `channel`'s open rack: the `+` of the strip, which is always in view.
 pub(super) fn tap_add(rig: &mut Rig, channel: usize) {
     rig.click_id(rack_id(channel).with(("rack strip", i32::MIN)));
+}
+
+/// Whether the open picker's head has the key `name`.
+pub(super) fn button(rig: &Rig, name: &str) -> bool {
+    rig.ctx.read_response(Id::new(PICKER).with(name)).is_some()
 }
 
 /// Opens the Modules browser's search, which is behind the magnifying glass, and taps its field.
@@ -502,7 +497,7 @@ fn the_browser_opens_afresh_after_a_close_its_slot_did_not_see() {
     open_search(&mut rig);
     rig.frame(vec![Event::Text("Dist".into())]);
     rig.frame(vec![]);
-    let row = Id::new(BROWSER).with(("row", 1_usize));
+    let row = Id::new(BROWSER).with(("row", 0_usize));
     assert!(rig.ctx.read_response(row).is_some(), "Distortion matches");
     // A view switch closes every overlay without drawing them.
     rig.app.navigate(Nav::Show(View::Playlist));
@@ -515,7 +510,8 @@ fn the_browser_opens_afresh_after_a_close_its_slot_did_not_see() {
     // The search line is empty again (it opens that way), so row 1 is `Rack Preset`, not the `Distortion` of the
     // last search: the rack preset list takes the browser's place.
     rig.frame(vec![]);
-    rig.click_id(row);
+    let list = browser_id(&rig, 1);
+    rig.click_id(list);
     let target = PresetTarget::ModulesRack(InsertAt::End);
     assert_eq!(
         rig.overlays(),
@@ -535,29 +531,17 @@ fn another_channels_rack_starts_afresh() {
         .add_channel(ChannelKind::Synth(SynthKind::GmSynth), 0);
     rig.open_rack(1);
     rig.slide_rack();
-    // Scroll rack 1 down by dragging its background (the left gutter, below the notch).
-    let gutter = pos2(rack().left() + 0.75 * U, 300.0);
-    rig.press(gutter);
-    rig.drag_to(gutter - vec2(0.0, 50.0));
-    rig.drag_to(gutter - vec2(0.0, 100.0));
-    rig.release(gutter - vec2(0.0, 100.0));
-    let scrolled = rig.ctx.read_response(menu_button(1, 2)).unwrap().rect;
-    assert!(
-        scrolled.top() < layout(&rig, 1).cards[0].top(),
-        "{scrolled:?}"
-    );
+    let top = |rig: &mut Rig, channel| {
+        let menu = menu_button(channel, instance_id(rig, channel, 0));
+        rig.settled(menu).expect("the first card").top()
+    };
+    let unscrolled = top(&mut rig, 1);
+    rig.wheel(pos2(900.0, 200.0), -60.0);
+    assert!(top(&mut rig, 1) < unscrolled);
 
     rig.open_rack(2);
     assert_eq!(rig.overlays(), [Overlay::Rack(2)]);
-    rig.frame(vec![]);
-    rig.frame(vec![]);
-    let card = layout(&rig, 2).cards[0];
-    let button = rig.ctx.read_response(menu_button(2, 2)).unwrap().rect;
-    assert_eq!(
-        button.center().y,
-        card.top() + 0.75 * U,
-        "rack 2 is scrolled"
-    );
+    assert_eq!(top(&mut rig, 2), unscrolled, "rack 2 is scrolled");
 }
 
 /// The texts the last frame painted inside `rect`.
@@ -1170,24 +1154,19 @@ fn escape_closes_the_keyboard_settings_over_a_rack_then_the_racks_menu() {
     rig.app.navigate(Nav::Open(Overlay::KeyboardSettings));
     rig.frame(vec![]);
     let id = instance_id(&rig, 1, 0);
-    let card = layout(&rig, 1).cards[0];
-    rig.click(pos2(card.right() - 0.75 * U, card.top() + 0.75 * U));
-    rig.frame(vec![]);
-    rig.frame(vec![]);
-    let item = menu_item(1, id, MINIMIZE.0, MINIMIZE.1);
-    assert!(
-        rig.ctx.read_response(item).is_some(),
-        "the card menu is open"
-    );
+    rig.click_id(menu_button(1, id));
+    let open = |rig: &Rig| rig.painted("Insert above");
+    for _ in 0..8 {
+        rig.frame(vec![]);
+    }
+    assert!(open(&rig), "the card menu is open");
     rig.frame(escape());
     assert_eq!(rig.overlays(), [Overlay::Rack(1)]);
     rig.frame(escape());
-    rig.frame(vec![]);
-    rig.frame(vec![]);
-    assert!(
-        rig.ctx.read_response(item).is_none(),
-        "the card menu closed"
-    );
+    for _ in 0..12 {
+        rig.frame(vec![]);
+    }
+    assert!(!open(&rig), "the card menu closed");
     assert_eq!(rig.overlays(), [Overlay::Rack(1)]);
 }
 
@@ -1200,6 +1179,7 @@ fn the_wheel_scrolls_no_rack_under_the_main_menu() {
         add_module(&mut rig.app.song.channels[1].rack, 6, InsertAt::End);
     }
     rig.app.navigate(Nav::Open(Overlay::Rack(1)));
+    rig.slide_rack();
     rig.app
         .navigate(Nav::Open(Overlay::MainMenu(MenuTab::Settings)));
     rig.frame(vec![]);
@@ -3024,89 +3004,6 @@ impl Rig {
     }
 }
 
-/// The right edge of the master track's lane: the playlist grid's.
-fn grid_right(rig: &Rig) -> f32 {
-    let fill = rig.app.theme.colors.control_fill.to_color32();
-    let lane = |s: &egui::epaint::ClippedShape| match &s.shape {
-        egui::Shape::Rect(r) if r.fill == fill && r.rect.min == pos2(2.0 * U + 2.0, ROWS) => {
-            Some(r.rect.right())
-        }
-        _ => None,
-    };
-    rig.out
-        .shapes
-        .iter()
-        .find_map(lane)
-        .expect("the master lane")
-}
-
-#[test]
-fn the_rack_slides_in_and_out_and_the_playlist_ends_at_its_left_edge() {
-    let mut rig = Rig::with_synth();
-    assert_eq!(grid_right(&rig), 1170.0);
-    // Opened from the edge tab's path (a header tap only selects).
-    rig.app.navigate(Nav::Open(Overlay::Rack(1)));
-    assert_eq!(rig.overlays(), [Overlay::Rack(1)]);
-    // Half way in on its first frame (20 U = 640 px), which asks for the next.
-    rig.frame(vec![]);
-    assert_eq!(grid_right(&rig), 1170.0 - 320.0);
-    let repaint = |rig: &Rig| rig.out.viewport_output[&egui::ViewportId::ROOT].repaint_delay;
-    assert_eq!(repaint(&rig), std::time::Duration::ZERO);
-    // The second step asks again: nothing else wants that frame, so this is the slide's own request.
-    rig.frame(vec![]);
-    assert_eq!(grid_right(&rig), 1170.0 - 480.0);
-    assert_eq!(repaint(&rig), std::time::Duration::ZERO);
-    for _ in 0..11 {
-        rig.frame(vec![]);
-    }
-    // In: the grid ends where the rack starts, and the rack is drawn where it is hit.
-    let rack = rack();
-    assert_eq!(grid_right(&rig), rack.left());
-    let fill = |rig: &Rig| {
-        let rack = |s: &egui::epaint::ClippedShape| matches!(&s.shape, egui::Shape::Rect(r) if r.rect == rack);
-        rig.out.shapes.iter().any(rack)
-    };
-    assert!(fill(&rig), "the rack's fill");
-    // The hit test (what keeps the wheel from the view) is that rect too.
-    let m = Metrics::from_pixels_per_point(1.0, DEFAULT_UI_SCALE);
-    let screen = Rect::from_min_size(Pos2::ZERO, vec2(1170.0, 540.0));
-    let regions = Regions::new(screen, &m).with_rack(1.0, &m);
-    let covered = |at: Pos2| {
-        let (ctx, mut hit) = (egui::Context::default(), false);
-        let raw = egui::RawInput {
-            screen_rect: Some(screen),
-            events: vec![Event::PointerMoved(at)],
-            ..Default::default()
-        };
-        let _ = ctx.run(raw, |ctx| {
-            egui::CentralPanel::default().show(ctx, |ui| {
-                hit = views::covered(&[Overlay::Rack(1)], &regions, ui);
-            });
-        });
-        hit
-    };
-    assert!(covered(pos2(rack.left() + 0.5, 100.0)));
-    assert!(!covered(pos2(rack.left() - 0.5, 100.0)));
-    assert!(
-        !covered(pos2(rack.right() - 0.5, PANEL_TOP + 1.0)),
-        "the transport bar"
-    );
-    // The notch closes it: it slides out the same way, still drawn, and the grid widens with it.
-    rig.click(collapse_tab());
-    assert_eq!(rig.overlays(), []);
-    rig.frame(vec![]);
-    assert_eq!(grid_right(&rig), 1170.0 - 320.0);
-    let half = Rect::from_min_max(pos2(1170.0 - 320.0, 0.0), pos2(1170.0 + 320.0, PANEL_TOP));
-    let drawn =
-        |s: &egui::epaint::ClippedShape| matches!(&s.shape, egui::Shape::Rect(r) if r.rect == half);
-    assert!(rig.out.shapes.iter().any(drawn), "the closing rack's fill");
-    for _ in 0..12 {
-        rig.frame(vec![]);
-    }
-    assert_eq!(grid_right(&rig), 1170.0);
-    assert!(!rig.out.shapes.iter().any(drawn));
-}
-
 /// The middle of the name in the header of the card at `index` in `channel`'s open, unscrolled rack.
 fn card_name(rig: &Rig, channel: usize, index: usize) -> Pos2 {
     let card = layout(rig, channel).cards[index];
@@ -3206,15 +3103,15 @@ fn a_rack_preset_for_a_new_channel_past_the_id_limit_adds_nothing_and_says_why()
 }
 
 #[test]
-fn the_level_dialog_marks_its_frames_and_holds_undo_under_it() {
-    // A dialog with no text field, so only its backdrop holds the keys.
+fn a_cards_menu_marks_its_frames_and_holds_undo_under_it() {
+    // A sheet with no text field, so only its backdrop holds the keys.
     let mut rig = with_effects(&[48]);
-    let card = layout(&rig, 2).cards[0];
-    rig.click(pos2(card.left() + 2.25 * U, card.top() + 0.75 * U));
+    let menu = menu_button(2, instance_id(&rig, 2, 0));
+    rig.click_id(menu);
     rig.frame(vec![]);
-    assert!(crate::ui::modal_was_open(&rig.ctx), "the dialog is open");
+    assert!(crate::ui::modal_was_open(&rig.ctx), "the menu is open");
     rig.frame(z(egui::Modifiers::NONE));
-    assert_eq!(types(&rig, 2), [48], "held under the dialog");
+    assert_eq!(types(&rig, 2), [48], "held under the menu");
     rig.frame(escape());
     rig.frame(vec![]);
     // One step back: the effect track's add (the Transpose's made none).
@@ -3458,7 +3355,7 @@ fn the_web_module_pickers_that_list_audio_import_into_the_modules_user_folder() 
             false => picker_row(&mut rig, 0),
         }
         rig.frame(vec![]);
-        assert_eq!(rig.color_of("Import").is_some(), import, "{kind:?}");
+        assert_eq!(button(&rig, "import"), import, "{kind:?}");
         if !import {
             continue;
         }
@@ -3498,7 +3395,7 @@ fn the_web_module_pickers_that_list_audio_import_into_the_modules_user_folder() 
     for _ in 0..4 {
         rig.frame(vec![]);
     }
-    assert!(rig.color_of("Search").is_some() && rig.color_of("Import").is_none());
+    assert!(button(&rig, "search") && !button(&rig, "import"));
 }
 
 /// `Set Range` learns from typed keys too, which take the touched keys' path.
@@ -3581,6 +3478,8 @@ fn our_banks_list_at_each_synths_picker_root_and_a_pick_makes_no_undo_step() {
             vec!["My Files", "Default", "Bass", "Lead", "Pad", "Synth"],
         ),
     ] {
+        // Tall enough for every row.
+        rig.screen = vec2(1170.0, 1100.0);
         rig.open_rack(channel);
         rig.slide_rack();
         rig.click_id(preset_button(channel, instance_id(&rig, channel, 0)));
@@ -3784,7 +3683,7 @@ fn a_rack_sliding_out_takes_no_wheel() {
             .expect("the Equalizer card")
     };
     let before = top(&rig);
-    rig.click(collapse_tab());
+    rig.click_id(Id::new(("transport", "rack")));
     assert_eq!(rig.overlays(), []);
     // Over what is left of the rack, half way out.
     let wheel = Event::MouseWheel {

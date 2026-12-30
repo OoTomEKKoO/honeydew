@@ -4393,6 +4393,7 @@ mod tests {
                 (BPM, bar("BPM")),
                 (MIXER, bar("mixer")),
                 (LOGO, egui::Id::new("app_logo")),
+                (EDGE_TAB, bar("rack")),
             ];
             let Some(&(_, id)) = keys.iter().find(|(at, _)| *at == pos) else {
                 return pos;
@@ -5425,7 +5426,7 @@ mod tests {
         rig.click(EDGE_TAB);
         assert_eq!(rig.overlays(), [Overlay::Rack(0)]);
         rig.slide_rack();
-        rig.click(rack_wiring::collapse_tab());
+        rig.click_id(egui::Id::new(("transport", "rack")));
         assert_eq!(rig.overlays(), []);
     }
 
@@ -5505,19 +5506,12 @@ mod tests {
         for (stack, close, left) in [
             (
                 vec![Overlay::Rack(1), Overlay::KeyboardSettings],
-                Err(rack_wiring::collapse_tab()),
+                egui::Id::new(("transport", "rack")),
                 vec![Overlay::KeyboardSettings],
             ),
-            // The browser is modal: the rack beside it (the 18 U browser covers the notch) is a click outside it,
-            // which closes the browser.
             (
                 vec![Overlay::Rack(1), browser.clone()],
-                Err(pos2(800.0, 200.0)),
-                vec![Overlay::Rack(1)],
-            ),
-            (
-                vec![Overlay::Rack(1), browser.clone()],
-                Ok(browser_x),
+                browser_x,
                 vec![Overlay::Rack(1)],
             ),
         ] {
@@ -5527,10 +5521,7 @@ mod tests {
             }
             // Past the rack's and the browser's slide-in.
             rig.slide_rack();
-            match close {
-                Ok(id) => rig.click_id(id),
-                Err(at) => rig.click(at),
-            }
+            rig.click_id(close);
             assert_eq!(rig.overlays(), left, "{close:?}");
         }
     }

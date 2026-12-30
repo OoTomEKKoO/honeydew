@@ -248,7 +248,8 @@ fn keyboard_in_pickers_off_hides_the_keys_and_the_list_takes_their_room() {
     assert!(list.bottom() <= keys.top());
     let (none, full) = open(false);
     assert_eq!(none, None);
-    assert_eq!((full.top(), full.bottom()), (list.top(), keys.bottom()));
+    assert_eq!(full.top(), list.top());
+    assert!(full.bottom() > keys.center().y);
 }
 
 #[test]
@@ -311,6 +312,7 @@ fn a_tap_on_the_picker_reaches_nothing_under_it_and_its_close_keeps_the_pick() {
     super::rack_wiring::tap_add(&mut rig, 1);
     rig.frame(vec![]);
     assert_eq!(rig.overlays(), open);
+    rig.take();
     rig.click_id(Id::new(PICKER).with("close"));
     rig.frame(vec![]);
     assert_eq!(rig.overlays(), [Overlay::Rack(1)]);

@@ -3737,7 +3737,10 @@ mod samples {
         row_item(&mut rig, STEPS, 1, (0, 0));
         rig.frame(vec![]);
         rig.frame(vec![]);
-        assert!(rig.color_of("Search").is_some() && rig.color_of("Import").is_none());
+        assert!(
+            super::super::rack_wiring::button(&rig, "search")
+                && !super::super::rack_wiring::button(&rig, "import")
+        );
     }
 }
 
