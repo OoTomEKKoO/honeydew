@@ -719,14 +719,17 @@ fn cancel_escape_or_a_tap_outside_stops_waiting_and_the_cc_plays_as_before() {
 #[test]
 fn a_mixer_strips_link_names_the_channel_and_a_drum_pads_its_slot() {
     let (mut rig, keys) = link_rig();
-    // Channel 1's fader on the mixer: instance 0, Level (param 0). Strips are 128 px wide in rack order (TRK).
+    // Channel 1's fader on the mixer: instance 0, Level (param 0). Strips are 128 px wide, the
+    // master's and then in the song's order.
     let strip = rig
         .app
         .song
-        .rack_order()
-        .iter()
-        .position(|&c| c == 1)
-        .unwrap() as f32;
+        .playlist()
+        .into_iter()
+        .filter(|&c| c != 0)
+        .position(|c| c == 1)
+        .unwrap() as f32
+        + 1.0;
     rig.app.navigate(Nav::Show(View::Mixer));
     rig.frame(vec![]);
     rig.secondary_click(pos2(strip * 128.0 + 64.0, 100.0));
