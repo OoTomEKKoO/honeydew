@@ -50,6 +50,12 @@ Kurz halten: nur, was jetzt gilt. Ist ein Auftrag erledigt und vom Besitzer best
 - **Vital:** zwei Stufen je Oszillator, erst das Spektrum verbiegen (Obertöne strecken, verschieben, verschmieren), dann die Phase; FM und Ringmodulation aus dem anderen Oszillator. Handbuch nicht erreichbar.
 - **Filter** (Fachaufsätze): Sättigung am Eingang **und in jeder Stufe** („1+4“) statt nur am Eingang; mindestens 2x Oversampling. Unser Ladder sättigt nur am Eingang (`run`, `Shape::Ladder`).
 
+### FM-Phase in allen Spielweisen (30.12., `examples/klang5.rs`, Ratio 1:1)
+- **Die eine Zeile aus dem Hauptfund reicht nicht**, sie heilt nur POLY. Schläge weichen heute ab: POLY überlappend 8,7 dB, MONO überlappend 19,2, MONO mit GLIDE 18,3, DRIFT 8,8 (ohne FM 1,9). Mit der Zeile: POLY 0, die anderen unverändert.
+- **Phasing im gehaltenen Ton:** Der Modulator kennt nur die Taste, nicht die Tonhöhe des Osc. Mit FINE +10 Cent wandert die Farbe um 21,5 dB, mit DRIFT 24,0 (ohne FM 2,1), Unisono 18,9 (ohne FM 15,0). SEMI, OCTAVE und GLIDE gehen denselben Weg (nur gelesen).
+- **Lösung:** Der Modulator gehört in die Stimme des Osc: Phase und Tonhöhe kommen je Unisono-Stimme aus der des Trägers mal RATIO. Bewegung gibt es dann nur, wo man sie einstellt (FINE von FM). Jeder neue Anschlag beginnt neu, auch in MONO; nur LEGATO läuft weiter. Beim Neustart in MONO kurz überblenden. `klang5` wird danach zum Test.
+- Besitzer (30.12.): „Die Richtung stimmt.“ Er bietet die Handbücher der Plugins an.
+
 ### Auftrag (Besitzer, 30.12., Chat): gründlich weitersuchen
 - **RAND steht bewusst auf 0**: FM-Leads müssen bei jedem Schlag gleich klingen. Unisono darf das nicht über Zufall lösen.
 - „Wir übersehen etwas.“ Wavetable Osc mit FM, das Filter und der Sampler (CYCLES, GRANULAR, SPECTRAL) brauchen den „richtigen Klang-Kick“: drücken, fett, sauber, vielseitig; **nicht blechern, hohl, enttäuschend, kratzig**.
