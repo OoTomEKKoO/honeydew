@@ -36,7 +36,13 @@ Ohne Rückfragen durchziehen, **alles in eine APK**, offene Fragen ans Ende. Num
 - **Mixer:** Die Reihenfolge muss immer der Track-Reihenfolge im Song entsprechen.
 - **Delay komplett neu**, passend zum Gehäuse, alles unter einem einzigen Modul (kein Trance Delay und Tape Delay mehr). **Reverb danach genauso.** Vorbild für die Verbindung beider: Ableton Echo („da man eh meistens beide zusammen benutzt“), mit genügend Einstellungen für beides, aber eigene, sinnvolle Optik. Auch gut: BLEASS Tides, kreative Effekte im Feedbackpfad. „Es wird das ultimate room plugin für Räumlichkeit im Klang.“
 - **Fehler am jetzigen Trance Delay:** klingt nie richtig gut, kommt nicht deutlich raus, wird sofort verwaschen; Ducking drückt das Delay komplett weg, solange die Spur Ton sendet; DRIVE verstärkt sich schon bei wenig immer weiter bis zum Übersteuern; das Timing klang nie richtig.
-- PNG-Entwurf mit sinnvollen Funktionen verlangt.
+- **Entwurf 1 gezeigt (30.12.), wartet auf Rückmeldung:** „Room One“ (`prototypes/room/`, Bilder und `entwurf.patch`). Eine Karte, vier Seiten: ECHO, LOOP FX (zwei Plätze, 12 Effekte im Feedbackpfad), ROOM (AFTER ECHO / BESIDE / IN THE LOOP), DUCK + OUT. Fenster: was ein Schlag hinterlässt, über die Takte, links oben, rechts unten; Echos in Spurfarbe, Raum blaugrau, Griffe für Zeit und Länge.
+- **Ursachen im alten Trance Delay** (`crates/audio/src/lib.rs`, `TranceDelayState`), im Code gefunden:
+  - Verwaschen/leise: das Signal geht schon vor dem ersten Echo durch FEEDBACK (Standard 40 % → erstes Echo −8 dB, zweites −16 dB).
+  - DRIVE: der Verstärker (`push` bis 8-fach) wird bei leisem Signal nicht ausgeglichen; bei FEEDBACK 50 % ist die Schleife ab etwa 15 % DRIVE über 1 und schaukelt sich auf.
+  - Ducking: misst den festen Pegel; schon ein Signal um −16 dB duckt voll.
+  - Timing: Mirror verzögert links auch das Original; Ping-Pong spielt bei Mono-Signal beide Seiten gleichzeitig; lange Zeiten werden bei 4 s abgeschnitten; beim Ändern der Zeit bleibt Altes im Speicher stehen.
+- **Mixer:** `Song::rack_order()` sortiert nach Datei statt nach Playlist; `src/ui/mixer.rs` und `mixer/housed.rs` müssen `playlist()` folgen (das Schreiben der Datei behält seine Ordnung).
 
 ## 2. Rückmeldung zum Aufräum-Build (Umfrage vom 29.12., alle 35 Karten)
 
