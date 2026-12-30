@@ -40,26 +40,62 @@ impl Rig {
         KEY.clip(&self.app.song)?.file.sample.as_deref()
     }
 
+    /// Taps the editor's page `name` and lets it slide in.
+    fn page(&mut self, name: &str) {
+        self.tap_named(name);
+        for _ in 0..16 {
+            self.frame(vec![]);
+        }
+    }
+
     fn undo(&mut self) {
         self.frame(key_tap(egui::Key::Z, egui::Modifiers::COMMAND));
         self.frame(vec![]);
     }
 }
 
+/// Gives the clip a sample of two seconds, decoded, whose SYNC stretch is stored as `ratio`, and fits it to that.
+fn two_seconds(rig: &mut Rig, ratio: f64) {
+    let wav = crate::sample_cache::tests::wav(&[0; 88_200]);
+    (rig.app.files).keep_user_file(Path::new("My Samples/Two.wav"), wav);
+    let mut slot = SamplerSlot::default();
+    slot.file.path = Some(ContentPath::Shorthand {
+        root: ContentRoot::User,
+        relative: "My Samples/Two.wav".into(),
+    });
+    slot.file.stretch_ratio = ratio;
+    rig.app.song.channels[1].lanes[0].clips[0].file.sample = Some(Box::new(slot));
+    let app = &mut rig.app;
+    let read = crate::sample_cache::reader(&app.files);
+    (app.audio.samples).load_live(&app.song, &app.song, &read);
+    let clip = &mut app.song.channels[1].lanes[0].clips[0];
+    crate::audio_engine::fit_audio_clip(clip, &app.audio.samples, 120.0, 4);
+    drop(read);
+}
+
 #[test]
 fn a_toggle_is_one_undo_step_and_one_rebuild() {
+    // The WARP page is there for a clip with a sample.
     let mut rig = audio_rig();
-    assert_eq!(rig.clip_slot(), None);
+    two_seconds(&mut rig, 1.0);
+    rig.app.song_edited(SongEdit::Final, 0);
+    rig.frame(vec![]);
+    rig.take();
+    let state = |rig: &Rig| {
+        rig.clip_slot()
+            .map(|s| (s.file.reverse, s.file.stretch_mode))
+    };
+    assert_eq!(state(&rig), Some((false, 0)));
     rig.tap_ctl(Ctl::Rev);
-    assert_eq!(rig.clip_slot().map(|s| s.file.reverse), Some(true));
+    assert_eq!(state(&rig), Some((true, 0)));
     assert_eq!(rig.take(), ["ReplaceSong adopting"]);
-    rig.tap_named("WARP");
+    rig.page("WARP");
     rig.tap_ctl(Ctl::Sync);
-    assert_eq!(rig.clip_slot().map(|s| s.file.stretch_mode), Some(1));
+    assert_eq!(state(&rig), Some((true, 1)));
     rig.undo();
-    assert_eq!(rig.clip_slot().map(|s| s.file.stretch_mode), Some(0));
+    assert_eq!(state(&rig), Some((true, 0)));
     rig.undo();
-    assert_eq!(rig.clip_slot(), None);
+    assert_eq!(state(&rig), Some((false, 0)));
 }
 
 #[test]
@@ -70,7 +106,7 @@ fn a_knob_drag_writes_as_it_goes_and_its_release_is_one_undo_step_and_one_rebuil
         .with("PAN");
     let at = rig.settled(pan).expect("the knob").center();
     // A quarter of its range down.
-    let d = vec2(0.0, 6.0 * rig.u() / 0.24 / 4.0);
+    let d = vec2(0.0, 192.0 / 0.24 / 4.0);
     rig.press(at);
     rig.drag_to(at + d / 2.0);
     rig.drag_to(at + d);
@@ -334,11 +370,17 @@ fn replace_sample_swaps_it_in_every_clip_playing_it_keeping_their_params_in_one_
             .collect::<Vec<_>>()
     };
     let before = played(&rig);
-    // A tap selects clip 1: its `More...` `Replace sample...` opens the picker, whose pick (C, after A and B) the
+    // A tap selects clip 1, another shows its keys: their `More...` `Replace sample...` opens the picker, whose pick (C, after A and B) the
     // close takes.
     rig.click(lane(1));
-    rig.frame(vec![]);
-    rig.tap_named("MORE");
+    for _ in 0..30 {
+        rig.frame(vec![]);
+    }
+    rig.click(lane(1));
+    for _ in 0..12 {
+        rig.frame(vec![]);
+    }
+    rig.tap_named("More...");
     rig.tap_named("Replace sample...");
     picker_row(&mut rig, 0);
     picker_row(&mut rig, 1);
@@ -388,31 +430,17 @@ fn speed_and_sync_refit_the_clip_to_the_sample_it_plays() {
     // PR #173: the page's Speed and SYNC refit @28 and the loop (`fit_audio_clip`). Two seconds of sample at 120 BPM
     // are 4 beats; the stored SYNC ratio 2 doubles them once the toggle's load has its stretch in the cache.
     let mut rig = audio_rig();
-    let wav = crate::sample_cache::tests::wav(&[0; 88_200]);
-    (rig.app.files).keep_user_file(Path::new("My Samples/Two.wav"), wav);
-    let mut slot = SamplerSlot::default();
-    slot.file.path = Some(ContentPath::Shorthand {
-        root: ContentRoot::User,
-        relative: "My Samples/Two.wav".into(),
-    });
-    slot.file.stretch_ratio = 2.0;
-    rig.app.song.channels[1].lanes[0].clips[0].file.sample = Some(Box::new(slot));
-    let app = &mut rig.app;
-    let read = crate::sample_cache::reader(&app.files);
-    (app.audio.samples).load_live(&app.song, &app.song, &read);
-    let clip = &mut app.song.channels[1].lanes[0].clips[0];
-    crate::audio_engine::fit_audio_clip(clip, &app.audio.samples, 120.0, 4);
-    drop(read);
+    two_seconds(&mut rig, 2.0);
     let fitted = |rig: &Rig| {
         let clip = KEY.clip(&rig.app.song).expect("the clip");
         (clip.file.source_len_beats, clip.loop_len_beats)
     };
     assert_eq!(fitted(&rig), (4.0, 4.0));
-    rig.tap_named("WARP");
+    rig.page("WARP");
     rig.tap_ctl(Ctl::Sync);
     assert_eq!(fitted(&rig), (8.0, 8.0), "SYNC on");
     // Speed +12 (a quarter of the knob's way up) plays it twice as fast.
-    rig.tap_named("CLIP");
+    rig.page("CLIP");
     rig.slide(Ctl::Speed, 0.25);
     assert_eq!(rig.clip_slot().map(|s| s.params[2]), Some(0.75));
     assert_eq!(fitted(&rig), (4.0, 4.0), "Speed +12");

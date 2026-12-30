@@ -17,24 +17,34 @@ fn synth_and_drums() -> Rig {
     rig
 }
 
+/// Lifts the finger where the keys were.
+fn let_go(rig: &mut Rig) {
+    rig.frame(vec![egui::Event::PointerButton {
+        pos: pos2(585.0, 535.0),
+        button: egui::PointerButton::Primary,
+        pressed: false,
+        modifiers: Modifiers::NONE,
+    }]);
+}
+
 #[test]
 fn a_note_held_while_the_view_changes_or_an_overlay_opens_gets_its_note_off() {
     let held = ["NoteOn 1 52 108", "NoteOff 1 52"];
-    // The current MiniSynth's own editor keeps its keyboard (an editor follows the current track): the note
-    // sounds until its release.
+    // An editor takes the keys' place: they shut, and the note stops with them.
     let mut rig = synth_and_drums();
     rig.press(E4);
     rig.edit(1);
     rig.slide_split();
-    assert_eq!(rig.take(), held[..1], "piano roll");
-    rig.release(E4);
-    assert_eq!(rig.take(), held[1..], "piano roll");
+    assert_eq!(rig.take(), held, "piano roll");
+    let_go(&mut rig);
+    assert_eq!(rig.take(), Vec::<String>::new());
     // The Drums channel made current puts its pads in the keyboard's place: the note stops with the switch.
+    let mut rig = synth_and_drums();
     rig.press(E4);
     rig.app.selected_channel = 2;
     rig.frame(vec![]);
     assert_eq!(rig.take(), held, "pads");
-    rig.release(E4);
+    let_go(&mut rig);
     assert_eq!(rig.take(), Vec::<String>::new());
     // Elsewhere the keyboard stays, and the release stops the note.
     let message = Overlay::Message {
@@ -193,7 +203,7 @@ fn the_wheel_scrolls_no_playlist_under_the_main_menu_or_the_rack() {
 fn a_pinch_or_ctrl_wheel_zooms_no_playlist_under_the_main_menu() {
     let mut rig = Rig::with_synth();
     let zoom = |rig: &mut Rig| {
-        let at = pos2(300.0, 100.0);
+        let at = pos2(300.0, 200.0);
         rig.frame(vec![egui::Event::PointerMoved(at), egui::Event::Zoom(1.5)]);
         rig.frame(vec![]);
         rig.app.main_screen.zoom
@@ -217,7 +227,7 @@ fn the_keyboard_settings_cover_nothing_that_scrolls_and_the_tempo_dialog_covers_
     // The keyboard settings sit in the transport bar: the rows above still scroll.
     rig.app.navigate(Nav::Open(Overlay::KeyboardSettings));
     rig.frame(vec![]);
-    rig.wheel(pos2(300.0, 200.0), -100.0);
+    rig.wheel(pos2(300.0, 140.0), -100.0);
     let scrolled = rig.app.main_screen.scroll_y;
     assert!(scrolled > 0.0);
     // The tempo dialog is modal over the whole screen: the wheel scrolls nothing under it, on its disc or off it.
@@ -229,63 +239,56 @@ fn the_keyboard_settings_cover_nothing_that_scrolls_and_the_tempo_dialog_covers_
     // Closed, the rows scroll again.
     rig.app.nav.overlays.clear();
     rig.frame(vec![]);
-    rig.wheel(pos2(300.0, 100.0), -100.0);
+    rig.wheel(pos2(300.0, 140.0), -100.0);
     assert!(rig.app.main_screen.scroll_y > scrolled);
 }
 
 #[test]
-fn the_save_and_tempo_dialogs_dim_the_whole_app_screen_and_paint_only_their_box_over_it() {
-    // Dialogs, through the app: the screen dimmed over everything the app drew, then the dialog: the Save dialog's
-    // 20 U × 7 U band (y 158..382) as the floating panel over a dim of α 0.6, the tempo dialog over a dim of α 0.8.
-    let colors = crate::theme::theme_by_id(0).colors;
+fn the_save_dialog_dims_the_whole_app_screen_and_the_tempo_plate_stands_on_the_transport() {
+    // The Save dialog: the screen dimmed over everything the app drew, then its 20 U × 7 U band (y 158..382) as the
+    // floating panel over a dim of α 0.6.
     let screen = egui::Rect::from_min_size(pos2(0.0, 0.0), egui::vec2(1170.0, 540.0));
-    let dialogs = [
-        (
-            Overlay::SaveDialog {
-                name: "Song".into(),
-            },
-            egui::Rect::from_x_y_ranges(265.0..=905.0, 158.0..=382.0),
-            0.6,
-        ),
-        (Overlay::TempoEditor, screen, 0.8),
-    ];
-    let m = crate::metrics::Metrics::from_pixels_per_point(1.0, crate::metrics::DEFAULT_UI_SCALE);
-    let panel_top = crate::ui::main_screen::Regions::new(screen, &m)
-        .transport
-        .top();
-    for (overlay, band, alpha) in dialogs {
-        let mut rig = Rig::with_synth();
-        rig.app.navigate(Nav::Open(overlay.clone()));
-        rig.frame(vec![]);
-        let clipped = crate::ui::dialog::painted_clipped(&rig.out.shapes);
-        let painted: Vec<_> = clipped.iter().map(|&(r, f, _)| (r, f)).collect();
-        if band != screen {
-            crate::ui::dialog::assert_base(&painted, &colors, screen, band);
-        }
-        let dim = (colors.background.to_color32().gamma_multiply(alpha), screen);
-        let dim_at = painted
-            .iter()
-            .position(|&(r, f)| (f, r) == dim)
-            .expect("the dim");
-        // The dim is not clipped short of the screen (the app's panel clips its own children, not the dim).
+    let band = egui::Rect::from_x_y_ranges(265.0..=905.0, 158.0..=382.0);
+    let mut rig = Rig::with_synth();
+    let play = rig.settled(egui::Id::new(("transport", "play")));
+    let panel_top = play.expect("the transport").top();
+    rig.app.navigate(Nav::Open(Overlay::SaveDialog {
+        name: "Song".into(),
+    }));
+    rig.frame(vec![]);
+    let colors = &rig.app.theme.colors;
+    let clipped = crate::ui::dialog::painted_clipped(&rig.out.shapes);
+    let painted: Vec<_> = clipped.iter().map(|&(r, f, _)| (r, f)).collect();
+    crate::ui::dialog::assert_base(&painted, colors, screen, band);
+    let dim = (screen, colors.background.to_color32().gamma_multiply(0.6));
+    let dim_at = painted.iter().position(|&p| p == dim).expect("the dim");
+    // The dim is not clipped short of the screen (the app's panel clips its own children, not the dim).
+    assert!(clipped[dim_at].2.contains_rect(screen));
+    // Everything drawn before it is under it, the transport bar included; after it only the dialog paints, inside its band.
+    let under = &painted[..dim_at];
+    assert!(under.iter().any(|&(r, _)| r.top() >= panel_top));
+    for &(r, _) in &painted[dim_at + 1..] {
         assert!(
-            clipped[dim_at].2.contains_rect(screen),
-            "{overlay:?}: clip {:?}",
-            clipped[dim_at].2
+            band.contains_rect(r),
+            "{r:?} drawn over the dim, outside the band"
         );
-        // Everything drawn before it is under it, the transport bar and keyboard (from `panel_top` down) included; after it only the
-        // dialog paints, inside its band.
-        assert!(
-            painted[..dim_at].iter().any(|&(r, _)| r.top() >= panel_top),
-            "{overlay:?}: the panel is drawn under the dim"
-        );
-        for &(r, _) in &painted[dim_at + 1..] {
-            assert!(
-                band.contains_rect(r),
-                "{overlay:?}: {r:?} drawn over the dim, outside the band"
-            );
-        }
     }
+
+    // The tempo is a plate on the transport bar, which stays in sight and undimmed under it.
+    let mut rig = Rig::with_synth();
+    rig.app.navigate(Nav::Open(Overlay::TempoEditor));
+    for _ in 0..14 {
+        rig.frame(vec![]);
+    }
+    let bottom = rig.text_rect("TAP").bottom();
+    assert!(rig.painted("TEMPO") && rig.painted("120.0"));
+    assert!(bottom < panel_top, "{bottom} {panel_top}");
+    let painted = crate::ui::dialog::painted_rects(rig.out.shapes.iter().map(|s| &s.shape));
+    assert!(
+        !painted
+            .iter()
+            .any(|&(r, f)| r == screen && !f.is_opaque() && f.a() > 0)
+    );
 }
 
 #[test]
@@ -293,7 +296,7 @@ fn a_pinch_or_ctrl_wheel_zooms_no_playlist_under_the_tempo_dialog() {
     let mut rig = Rig::with_synth();
     let zoom = |rig: &mut Rig| {
         // Over the playlist, under the dialog.
-        let at = pos2(300.0, 100.0);
+        let at = pos2(300.0, 200.0);
         rig.frame(vec![egui::Event::PointerMoved(at), egui::Event::Zoom(1.5)]);
         rig.frame(vec![]);
         rig.app.main_screen.zoom

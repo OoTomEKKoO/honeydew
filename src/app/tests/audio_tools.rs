@@ -292,8 +292,8 @@ impl Rig {
             self.missing(&format!("the knob {name}"))
         };
         let from = knob.rect.center();
-        // The whole range in 1 / 0.24 inches of 6 U.
-        self.haul(from, from - vec2(0.0, d * 6.0 * self.u() / 0.24));
+        // The whole range in 1 / 0.24 inches of 192 points.
+        self.haul(from, from - vec2(0.0, d * 192.0 / 0.24));
     }
 
     fn haul(&mut self, from: Pos2, to: Pos2) {
@@ -339,10 +339,10 @@ fn slicing_shows_at_once_and_reaches_the_song_with_the_first_thing_done() {
     rig.tap_ctl(Ctl::SliceRev);
     let s = rig.edit_of().expect("sliced").slices[picked];
     assert!(s.reverse);
-    rig.slide(Ctl::SliceRepeat, 0.45);
+    rig.slide(Ctl::SliceRepeat, 0.6);
     let s = rig.edit_of().unwrap().slices[picked];
     assert!(s.repeat > 1 && s.reverse, "{s:?}");
-    rig.slide(Ctl::SlicePitch, 0.1);
+    rig.slide(Ctl::SlicePitch, 0.13);
     picture(&mut rig, "tools_slice_picked");
     let s = rig.edit_of().unwrap().slices[picked];
     assert!(s.pitch > 0.0);

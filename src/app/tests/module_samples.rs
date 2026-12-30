@@ -533,10 +533,6 @@ fn load_sample_opens_the_picker_whose_loop_pick_sets_the_path_with_no_undo_step(
         .map(|r| at(r).unwrap_or_else(|| panic!("{r}")))
         .collect();
     assert!(order.is_sorted(), "{shown:?}");
-    // The last is under the player, a scroll away.
-    let list = Id::new("preset_picker");
-    rig.reach(list.with("list"), list.with(("row", 5_usize)));
-    assert!(rig.painted("Relay Roll 140"));
     picker_row(&mut rig, 0);
     // Issue #93: the pick plays, the picker stays, and its close loads it.
     assert_eq!(rig.overlays(), [Overlay::Rack(CHANNEL), loop_picker()]);
@@ -545,6 +541,10 @@ fn load_sample_opens_the_picker_whose_loop_pick_sets_the_path_with_no_undo_step(
     let heard = rig.take();
     assert!(heard.iter().any(|s| s.starts_with("Preview ")), "{heard:?}");
     assert!(rig.painted("Dust Break 84"));
+    // The last is under the player, a scroll away.
+    let list = Id::new("preset_picker");
+    rig.reach(list.with("list"), list.with(("row", 5_usize)));
+    assert!(rig.painted("Relay Roll 140"));
     close_picker(&mut rig);
     assert_eq!(rig.overlays(), [Overlay::Rack(CHANNEL)]);
     let dust = app_path("Built-in/Loops/Dust Break 84.wav");
