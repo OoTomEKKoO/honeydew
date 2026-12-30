@@ -275,6 +275,7 @@ fn a_typed_note_plays_the_drum_pad_whose_note_matches() {
 #[test]
 fn the_piano_lights_a_typed_note_and_fades_it_after_its_release() {
     let mut rig = Rig::with_synth();
+    rig.keys_u(3.25);
     rig.type_key(Key::Z, true);
     // The note went on after the screens: the next frame, which the app asks for, lights it.
     let asked = rig.out.viewport_output[&egui::ViewportId::ROOT].repaint_delay;

@@ -5767,7 +5767,9 @@ mod tests {
         let sbox = Rect::from_min_max(pos2(GRID_X, TOP + 64.0), pos2(373.2, TOP + 192.0));
         let fills: Vec<Rect> = selection_fills(&f).into_iter().map(|f| f.0).collect();
         assert_eq!(fills, [sbox]);
-        assert_eq!(strokes(&f), []);
+        // (The keys of the group's row have edges, over it.)
+        let on: Vec<Rect> = strokes(&f);
+        assert!(on.iter().all(|r| !sbox.contains_rect(*r)), "{on:?}");
     }
 
     #[test]
