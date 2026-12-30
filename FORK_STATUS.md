@@ -59,7 +59,7 @@ Gebaut (30.12.), wartet auf APK und Test:
   - Timing: Mirror verzögert links auch das Original; Ping-Pong spielt bei Mono-Signal beide Seiten gleichzeitig; lange Zeiten werden bei 4 s abgeschnitten; beim Ändern der Zeit bleibt Altes im Speicher stehen.
 - **Mixer:** `Song::rack_order()` sortiert nach Datei statt nach Playlist; `src/ui/mixer.rs` und `mixer/housed.rs` müssen `playlist()` folgen (das Schreiben der Datei behält seine Ordnung).
 
-**Reihenfolge (Besitzer, 30.12.):** 1. Tests schneller machen, „aber nur wirklich ohne Qualitätsverlust“; was sicher ist, darf Claude umsetzen und danach berichten, Kritisches vorher abklären. 2. Aufräumen (Abschnitt 3, jeweils absprechen). 3. EQ One komplett (1e). Der Besitzer testet derweil die Room-One-APK. Artefakte und Hörproben-Seite findet er „wirklich super“, bitte beibehalten.
+**Reihenfolge (Besitzer, 30.12.):** 1. Tests schneller machen (**erledigt 30.12.: 45 → 4 min**, alle Tests bleiben; Näheres in `CLAUDE.md` unter „Prüfen“), „aber nur wirklich ohne Qualitätsverlust“; was sicher ist, darf Claude umsetzen und danach berichten, Kritisches vorher abklären. 2. Aufräumen (Abschnitt 3, jeweils absprechen). 3. EQ One komplett (1e). Der Besitzer testet derweil die Room-One-APK. Artefakte und Hörproben-Seite findet er „wirklich super“, bitte beibehalten.
 
 ## 1e. Nächster Auftrag: EQ One und der EQ im Mixer (Besitzer, 30.12.)
 
@@ -85,8 +85,8 @@ Gebaut (30.12.), wartet auf APK und Test:
 Erledigt am 29.12.: alte Doku ins Archiv, überholte Entwurfsbilder (230 MB) gelöscht, tote Verweise in Kommentaren entfernt.
 
 Noch zu tun, **jeweils erst mit dem Besitzer absprechen**, was weg kann:
-- **Alte Ansichten**, die nur noch Tests benutzen (Layout ohne `sheet::styled`, z. B. der alte Mixer). Vorher prüfen, ob wirklich kein Weg in der App dorthin führt.
-- **Java-Teil der alten App-Updates** (`installApk`, `HoneydewUpdate`, Installationsrecht).
+- **Alte Ansichten**, die nur noch Tests benutzen (Layout ohne `sheet::styled`, z. B. der alte Mixer). Geprüft am 30.12.: `sheet::housed` ist in der App immer wahr, kein Weg führt dorthin. Aber die meisten Tests laufen im alten Aussehen: Mit dem echten Aussehen (`housed` fest auf `true`) scheitern 883 von 5084, weil sie Plätze und Maße der alten Ansicht erwarten; ein Teil prüft Verhalten, das in der echten Ansicht so ungeprüft ist. Deshalb nicht einfach löschen: Gruppe für Gruppe auf das echte Aussehen umstellen, dann den alten Code entfernen.
+- **Java-Teil der alten App-Updates** (kein Aufruf mehr aus Rust, geprüft 30.12.; `installApk`, `HoneydewUpdate`, Installationsrecht).
 - **Workflows** `ios.yml`, `release.yml`, `lemon-effects.yml`: gebraucht oder nicht?
 - **GitHub:** Der offene Pull Request Nr. 1 (22.12., „Park the Flux synth draft…“) lässt jede CI doppelt laufen; schließen nur mit Zustimmung. Die Zweige `claude/rack-architektur-1796416907` und
   `claude/elegant-hopper-7ava93` sind vollständig in unserem enthalten; löschen kann sie nur der Besitzer am Handy.

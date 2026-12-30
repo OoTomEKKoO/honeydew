@@ -10,9 +10,7 @@
 use std::collections::HashMap;
 use std::path::PathBuf;
 
-use eframe::egui::{
-    self, Color32, FullOutput, Rect, TextureId, epaint::Primitive, pos2, vec2,
-};
+use eframe::egui::{self, Color32, FullOutput, Rect, TextureId, epaint::Primitive, pos2, vec2};
 
 use crate::metrics::Metrics;
 use crate::panels::{self, PanelState};
