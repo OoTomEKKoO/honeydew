@@ -1381,27 +1381,78 @@ mod tests {
             .into_iter()
             .map(|(played, out)| {
                 let shapes: Vec<egui::Shape> = out.shapes.into_iter().map(|s| s.shape).collect();
-                (keys(&[played])[0].0.clone(), top_fill(&shapes, e4))
+                (keys(&[played])[0].0.clone(), key_fill(&shapes, e4))
             })
             .collect();
         // Once the focus goes, E4 is let go of: its press amount falls until the new press.
-        let white = theme_by_id(0).colors.white_key.to_color32();
         let mut p = 0.0;
         let want: Vec<(Vec<u8>, Option<Color32>)> = [false, true, false, false, false, true]
             .map(|held| {
                 p = press_tick(p, if held { 1.0 } else { 0.0 });
                 let keys = if held { vec![52] } else { vec![] };
-                (keys, Some(white.lerp_to_gamma(Color32::WHITE, p)))
+                (keys, Some(long_key(true, p)))
             })
             .into();
         assert_eq!(seen, want);
     }
 
-    /// Whether the frame drew a key pressed: `whiteKey` 0.9 of the way to the channel colour, a fresh press.
+    /// Whether the frame drew a long key freshly pressed.
     fn lit(out: &egui::FullOutput) -> bool {
-        let white = theme_by_id(0).colors.white_key.to_color32();
-        let pressed = white.lerp_to_gamma(Color32::WHITE, 0.9);
-        (out.shapes.iter()).any(|s| matches!(&s.shape, egui::Shape::Rect(r) if r.fill == pressed))
+        let pressed = long_key(true, 0.9);
+        (out.shapes.iter())
+            .filter_map(|s| gear::slab_in(&s.shape, 1.0))
+            .any(|(_, c)| c == pressed)
+    }
+
+    /// The middle of a key's face: from `top` down to `bottom` of `base` (tones of it), the channel's white in it by the
+    /// press amount `p`. Out of the range it is half sunk in the bed, by `dim`.
+    fn key_face(base: Color32, (top, bottom): (f32, f32), dim: Option<f32>, p: f32) -> Color32 {
+        let theme = theme_by_id(0);
+        let m = Metrics::from_pixels_per_point(1.0, DEFAULT_UI_SCALE);
+        let cx = UiCtx {
+            theme: &theme,
+            m: &m,
+        };
+        let base = dim.map_or(base, |k| gear::mix(base, gear::shade(&cx, -0.6), k));
+        let lit = |c: Color32, k: f32| gear::mix(c, Color32::WHITE, k * p);
+        gear::mix(
+            lit(gear::tone(base, top), 0.4),
+            lit(gear::tone(base, bottom), 0.72),
+            0.5,
+        )
+    }
+
+    fn long_key(on: bool, p: f32) -> Color32 {
+        let base = theme_by_id(0).colors.white_key.to_color32();
+        key_face(base, (-0.16, 0.04), (!on).then_some(0.5), p)
+    }
+
+    fn short_key(on: bool, p: f32) -> Color32 {
+        let base = theme_by_id(0).colors.black_key.to_color32();
+        key_face(base, (-0.2, 0.06), (!on).then_some(0.55), p)
+    }
+
+    /// What a key of colour `base` in the range has its name in.
+    fn name_ink(base: crate::theme::Rgba) -> Color32 {
+        let to = match crate::theme::look::luma(base) > 0.5 {
+            true => Color32::BLACK,
+            false => Color32::WHITE,
+        };
+        gear::mix(base.to_color32(), to, 0.72)
+    }
+
+    /// The roots' lamps: bars 0.1 U tall in the channel's colour.
+    fn lamps(shapes: &[egui::Shape]) -> Vec<Pos2> {
+        (shapes.iter())
+            .filter_map(|s| match s {
+                egui::Shape::Rect(r)
+                    if r.fill == Color32::WHITE && (r.rect.height() - 0.1 * U).abs() < 0.01 =>
+                {
+                    Some(r.rect.center())
+                }
+                _ => None,
+            })
+            .collect()
     }
 
     #[test]
@@ -1692,22 +1743,24 @@ mod tests {
             .map(|s| s.clip_rect)
             .collect();
         assert!(!clips.is_empty());
+        // The keys lie inside the trough's rim.
+        let field = rect.x_range().shrink(BED_RIM * U);
+        assert!(clips.iter().any(|c| c.x_range() == field), "{clips:?}");
         for clip in clips {
-            assert_eq!(clip.x_range(), rect.x_range());
             assert!(
-                clip.bottom() >= 540.0,
-                "not clipped at R's bottom: {clip:?}"
+                clip.left() >= rect.left() && clip.right() <= rect.right(),
+                "{clip:?}"
             );
         }
     }
 
     #[test]
     fn the_scale_kind_plays_and_draws_the_scale_layout_only_with_key_lock() {
-        let black = theme_by_id(0).colors.black_key.to_color32();
-        // Black keys: 0.6 of the row tall (the row's background may share their colour).
+        // Black keys: narrower than the long ones.
         let blacks = |out: &egui::FullOutput| {
             (out.shapes.iter())
-                .filter(|s| matches!(&s.shape, egui::Shape::Rect(r) if r.fill == black && r.rect.height() < 100.0))
+                .filter_map(|s| gear::slab_in(&s.shape, 1.0))
+                .filter(|(_, c)| [true, false].map(|on| short_key(on, 0.0)).contains(c))
                 .count()
         };
         let tap = |x: f32| vec![touch(1, TouchPhase::Start, pos2(x * U, 500.0))];
@@ -1927,25 +1980,17 @@ mod tests {
         ];
         let out = run_on(two_rows(), PLAY, frames);
         // E5 in the top row, and E5 again in the bottom row (its top on the whole pixel), 7 white keys to the right.
-        assert_eq!(
-            fresh_presses(&out[1].1),
-            [(4.0 * U, 405.0), (18.0 * U, 474.0)]
-        );
+        assert_eq!(fresh_presses(&out[1].1), [(4.0, 0), (18.0, 1)]);
     }
 
-    /// The (left, top) of the white keys the frame drew freshly pressed: `whiteKey` 0.9 of the way to the channel
-    /// colour, each key's fill and overpaint once.
-    fn fresh_presses(out: &egui::FullOutput) -> Vec<(f32, f32)> {
-        let white = theme_by_id(0).colors.white_key.to_color32();
-        let pressed = white.lerp_to_gamma(Color32::WHITE, 0.9);
-        let mut lit: Vec<(f32, f32)> = (out.shapes.iter())
-            .filter_map(|s| match &s.shape {
-                egui::Shape::Rect(r) if r.fill == pressed => Some((r.rect.left(), r.rect.top())),
-                _ => None,
-            })
-            .collect();
-        lit.dedup();
-        lit
+    /// The long keys the frame drew freshly pressed: where each starts, in U, and its row of [`two_rows`].
+    fn fresh_presses(out: &egui::FullOutput) -> Vec<(f32, usize)> {
+        let pressed = long_key(true, 0.9);
+        (out.shapes.iter())
+            .filter_map(|s| gear::slab_in(&s.shape, 1.0))
+            .filter(|(_, c)| *c == pressed)
+            .map(|(r, _)| ((r.left() / U).floor(), usize::from(r.bottom() > 472.5)))
+            .collect()
     }
 
     /// A key's press amount moves only on drawn frames: the keyboard asks for the next one while any key is still on
@@ -1959,40 +2004,35 @@ mod tests {
         let mut frames = vec![frame(0), frame(1 << 52)];
         frames.extend((0..40).map(|_| frame(0)));
         let seen = run_with(PLAY, frames);
-        let white = theme_by_id(0).colors.white_key.to_color32();
         let e4 = pos2(5.0 * U, 450.0);
         let fill = |i: usize| {
             let shapes: Vec<egui::Shape> =
                 (seen[i].1.shapes.iter()).map(|s| s.shape.clone()).collect();
-            top_fill(&shapes, e4)
+            key_fill(&shapes, e4)
         };
         let delay = |i: usize| seen[i].1.viewport_output[&egui::ViewportId::ROOT].repaint_delay;
         // On (0.9), then fading (× 0.825 a draw): the next frame is asked for at once.
-        assert_eq!(fill(1), Some(white.lerp_to_gamma(Color32::WHITE, 0.9)));
-        assert_eq!(
-            fill(2),
-            Some(white.lerp_to_gamma(Color32::WHITE, 0.9 * 0.825))
-        );
+        assert_eq!(fill(1), Some(long_key(true, 0.9)));
+        assert_eq!(fill(2), Some(long_key(true, 0.9 * 0.825)));
         for i in 1..=3 {
             assert_eq!(delay(i), Duration::ZERO, "frame {i}");
         }
-        // Out (0.9 · 0.825^n under 0.001 after 35 draws): `whiteKey` again, and no frame asked for.
+        // Out (0.9 · 0.825^n under 0.001 after 35 draws): at rest again, and no frame asked for.
         let last = seen.len() - 1;
-        assert_eq!(fill(last), Some(white));
+        assert_eq!(fill(last), Some(long_key(true, 0.0)));
         assert_eq!(delay(last), Duration::MAX);
     }
 
     #[test]
     fn a_tapped_key_lights_on_its_frame() {
         // Pressed and lifted within one frame: never held, yet live input (T = 1) for that draw.
-        let white = theme_by_id(0).colors.white_key.to_color32();
         let tap = vec![
             touch(1, TouchPhase::Start, E4),
             touch(1, TouchPhase::End, E4),
         ];
         let shapes = drawn(PLAY, &flat(), vec![tap]);
-        let pressed = white.lerp_to_gamma(Color32::WHITE, 0.9);
-        assert_eq!(top_fill(&shapes, pos2(5.0 * U, 450.0)), Some(pressed));
+        let pressed = Some(long_key(true, 0.9));
+        assert_eq!(key_fill(&shapes, pos2(5.0 * U, 450.0)), pressed);
     }
 
     /// Typed (or MIDI) notes are live input as a finger's key is (T = 1): they light both rows of two-keyboard mode.
@@ -2003,36 +2043,28 @@ mod tests {
             ..Frame::from(vec![])
         }];
         let out = run_on(two_rows(), PLAY, frames);
-        assert_eq!(
-            fresh_presses(&out[0].1),
-            [(4.0 * U, 405.0), (18.0 * U, 474.0)]
-        );
+        assert_eq!(fresh_presses(&out[0].1), [(4.0, 0), (18.0, 1)]);
     }
 
     #[test]
-    fn keys_outside_the_channels_range_take_the_disabled_colours() {
+    fn keys_outside_the_channels_range_are_dimmed() {
         // In range = the scale test and the channel's key range, 50 … 60 here.
-        let colors = theme_by_id(0).colors;
         let input = KeyInput {
             range: Some((50, 60)),
             ..PLAY
         };
         let (_, out) = run_with(input, vec![vec![].into()]).remove(0);
         let shapes: Vec<egui::Shape> = out.shapes.into_iter().map(|s| s.shape).collect();
-        let at = |x: f32, y: f32| top_fill(&shapes, pos2(x * U, y));
-        let (white, off) = (
-            colors.white_key.to_color32(),
-            colors.white_key_disabled.to_color32(),
-        );
+        let at = |x: f32, y: f32| key_fill(&shapes, pos2(x * U, y));
+        let (white, off) = (long_key(true, 0.0), long_key(false, 0.0));
         // C (48) and C# (49) are below the range; E (52) and C (60) are in it; D (62) is above it.
-        assert_eq!(at(0.5, 520.0), Some(off));
-        let black_off = colors.black_key_disabled.to_color32();
-        assert_eq!(at(2.0, 420.0), Some(black_off));
-        assert_eq!(at(5.0, 520.0), Some(white));
-        assert_eq!(at(15.0, 520.0), Some(white));
-        assert_eq!(at(17.0, 520.0), Some(off));
-        // A root key out of range keeps its marker: A is the channel colour.
-        assert_eq!(at(0.5, 538.0), Some(Color32::WHITE));
+        assert_eq!(at(0.5, 500.0), Some(off));
+        assert_eq!(at(2.0, 420.0), Some(short_key(false, 0.0)));
+        assert_eq!(at(5.0, 500.0), Some(white));
+        assert_eq!(at(15.0, 500.0), Some(white));
+        assert_eq!(at(17.0, 500.0), Some(off));
+        // A root key out of range keeps its lamp.
+        assert!(lamps(&shapes).iter().any(|p| (p.x - U).abs() < 0.5));
     }
 
     #[test]
@@ -2290,12 +2322,12 @@ mod tests {
         assert_eq!(lights, texts(&piano).len());
     }
 
-    /// The colour on top at `pos`: the last rect drawn over it (text aside).
-    fn top_fill(shapes: &[egui::Shape], pos: Pos2) -> Option<Color32> {
-        (shapes.iter().rev()).find_map(|s| match s {
-            egui::Shape::Rect(r) if r.rect.contains(pos) => Some(r.fill),
-            _ => None,
-        })
+    /// The colour of the key at `pos`: the middle of the last solid face drawn over it.
+    fn key_fill(shapes: &[egui::Shape], pos: Pos2) -> Option<Color32> {
+        (shapes.iter().rev())
+            .filter_map(|s| gear::slab_in(s, 1.0))
+            .find(|(r, _)| r.contains(pos))
+            .map(|(_, c)| c)
     }
 
     /// Every text drawn: its string, colour and the rect its galley covers.
@@ -2313,148 +2345,110 @@ mod tests {
     }
 
     #[test]
-    fn a_root_c_has_a_channel_marker_strip_across_its_bottom_and_a_grey_octave_label_on_it() {
-        let colors = theme_by_id(0).colors;
-        let white = colors.white_key.to_color32();
-        // The label wears the channel colour (white here), darkened until it reads on the key.
-        let label = channel_ink(Color32::WHITE, white);
+    fn a_root_c_has_a_lamp_at_its_foot_and_its_octave_over_it() {
         let shapes = drawn(PLAY, &flat(), vec![]);
-        // U = 32: the strip is ceil(3.2) = 4 px, 536 … 540, across C4 (0 … 64) less the separators.
-        for (x, root) in [(2.0, true), (32.0, true), (62.0, true), (96.0, false)] {
-            let marker = if root { Color32::WHITE } else { white };
-            assert_eq!(top_fill(&shapes, pos2(x, 537.0)), Some(marker), "{x}");
-            assert_eq!(top_fill(&shapes, pos2(x, 535.0)), Some(white), "{x}");
-        }
-        // Every C in view: C4, C5 and C6, each labelled with its octave in `blackKeyDisabled`, centred on the key and
-        // sitting on its strip at 12 pt (24 px).
+        // Every C in view: C4, C5 and C6, each with a lamp in the middle of its foot and its octave over that.
+        let lights = lamps(&shapes);
         let labels = texts(&shapes);
         let names: Vec<&str> = labels.iter().map(|l| l.0.as_str()).collect();
-        assert_eq!(names, ["C4", "C5", "C6"]);
-        for ((_, color, rect), left) in labels.iter().zip([0.0, 7.0 * 64.0, 14.0 * 64.0]) {
-            assert_eq!(*color, label);
+        assert_eq!((names, lights.len()), (vec!["C4", "C5", "C6"], 3));
+        let ink = name_ink(theme_by_id(0).colors.white_key);
+        for (i, left) in [0.0, 7.0 * 64.0, 14.0 * 64.0].into_iter().enumerate() {
+            let ((_, color, rect), lamp) = (&labels[i], lights[i]);
+            assert_eq!(*color, ink);
+            assert!((lamp.x - (left + 32.0)).abs() < 1.0, "{lamp:?}");
+            assert!(lamp.y > 510.0 && lamp.y < 540.0, "{lamp:?}");
             assert!((rect.center().x - (left + 32.0)).abs() < 1.0, "{rect:?}");
-            assert!((rect.bottom() - (540.0 - 3.2)).abs() < 0.5, "{rect:?}");
-            assert!(rect.height() > 24.0, "{rect:?}");
+            assert!(rect.bottom() <= lamp.y && rect.top() > 480.0, "{rect:?}");
+            assert_eq!(
+                key_fill(&shapes, pos2(left + 32.0, 500.0)),
+                Some(long_key(true, 0.0))
+            );
         }
-        // A 2 px `background` separator on each white key's edge, through the strip.
-        let bg = colors.background.to_color32();
-        for x in [63.5, 64.5, 127.5] {
-            assert_eq!(top_fill(&shapes, pos2(x, 538.0)), Some(bg), "{x}");
-        }
-        // Without a channel that supports key-lock there are no roots: no marker and no label.
+        // Without a channel that supports key-lock there are no roots: no lamp and no label.
         let input = KeyInput {
             enabled: false,
             ..PLAY
         };
         let shapes = drawn(input, &flat(), vec![]);
-        assert_eq!(top_fill(&shapes, pos2(32.0, 537.0)), Some(white));
-        assert!(texts(&shapes).is_empty());
+        assert!(lamps(&shapes).is_empty() && texts(&shapes).is_empty());
     }
 
     #[test]
-    fn out_of_scale_keys_are_disabled_the_project_key_is_the_root_and_black_keys_have_a_lip() {
-        let colors = theme_by_id(0).colors;
-        let c = |r: crate::theme::Rgba| r.to_color32();
+    fn out_of_scale_keys_are_dimmed_and_the_project_key_is_the_root() {
         let d_major = KeyInput {
             lock: Some((2, MAJOR)),
             ..PLAY
         };
         let shapes = drawn(d_major, &flat(), vec![]);
-        let at = |x: f32, y: f32| top_fill(&shapes, pos2(x, y));
-        // C (out of D major): `whiteKeyDisabled` over its strip and above it.
-        assert_eq!(at(16.0, 420.0), Some(c(colors.white_key_disabled)));
-        assert_eq!(at(16.0, 538.0), Some(c(colors.white_key_disabled)));
-        // D, the root: the channel strip under `whiteKey`.
-        assert_eq!(at(96.0, 538.0), Some(Color32::WHITE));
-        assert_eq!(at(96.0, 500.0), Some(c(colors.white_key)));
-        // C# (in the scale), 41 … 86 × 405 … 486: 1 px `background` borders, `blackKey` inside, and a lip below
-        // t = trunc(405 + 81 − 1 − 3.2) − 405 = 76 in colour A (`blackKey`).
-        assert_eq!(at(41.5, 420.0), Some(c(colors.background)));
-        assert_eq!(at(64.0, 420.0), Some(c(colors.black_key)));
-        assert_eq!(at(41.5, 483.0), Some(c(colors.black_key)));
-        // D# (out of the scale) is `blackKeyDisabled` all over, with no step 2.
-        assert_eq!(at(105.5, 420.0), Some(c(colors.black_key_disabled)));
-        assert_eq!(at(128.0, 420.0), Some(c(colors.black_key_disabled)));
+        let at = |x: f32, y: f32| key_fill(&shapes, pos2(x, y));
+        // C (out of D major) is dimmed; D, the root, is not, and has a lamp.
+        assert_eq!(at(16.0, 500.0), Some(long_key(false, 0.0)));
+        assert_eq!(at(96.0, 500.0), Some(long_key(true, 0.0)));
+        let lights = lamps(&shapes);
+        assert_eq!(lights.len(), 3);
+        assert!((lights[0].x - 96.0).abs() < 1.0, "{lights:?}");
+        // C# (in the scale), and D# (out of it).
+        assert_eq!(at(64.0, 420.0), Some(short_key(true, 0.0)));
+        assert_eq!(at(128.0, 420.0), Some(short_key(false, 0.0)));
         // The root's label: `D4`, not `C4`.
         let names: Vec<String> = texts(&shapes).into_iter().map(|t| t.0).collect();
-        // (The plain Cs, out of the scale, carry their octave in the channel colour as well.)
+        // (The plain Cs, out of the scale, carry their octave as well.)
         assert_eq!(names, ["C4", "D4", "C5", "D5", "C6", "D6"]);
     }
 
     #[test]
     fn key_names_show_on_in_range_keys_but_not_on_black_keys_under_chromatic() {
         let colors = theme_by_id(0).colors;
-        let names = Settings {
+        let settings = Settings {
             key_names: true,
             ..Settings::default()
         };
-        let first = |shapes: &[egui::Shape]| -> Vec<(String, Color32)> {
-            // The labels of the roots and names; the plain C's octave label (channel colour) is another matter.
-            let t =
-                (texts(shapes).into_iter()).filter(|t| t.1 != Color32::from_rgb(0x30, 0x30, 0x30));
-            t.take(4).map(|(s, c, _)| (s, c)).collect()
-        };
-        // Chromatic: every white key is named, in `whiteKeyDisabled`; the black keys are not.
-        let shapes = drawn(PLAY, &names, vec![]);
-        let wkd = colors.white_key_disabled.to_color32();
-        let bkd = colors.black_key_disabled.to_color32();
-        let root_ink = channel_ink(Color32::WHITE, colors.white_key.to_color32());
-        assert_eq!(
-            first(&shapes),
-            [
-                ("C4".into(), root_ink),
-                ("D".into(), wkd),
-                ("E".into(), wkd),
-                ("F".into(), wkd)
-            ]
-        );
-        // D major: C is out of range (unnamed), C# in range and black (named, `blackKeyDisabled`), D the root.
+        let (long, short) = (name_ink(colors.white_key), name_ink(colors.black_key));
+        // Chromatic: every white key is named; the black keys are not.
+        let named = texts(&drawn(PLAY, &settings, vec![]));
+        let first: Vec<_> = named[..4].iter().map(|t| (t.0.as_str(), t.1)).collect();
+        assert_eq!(first, [("C4", long), ("D", long), ("E", long), ("F", long)]);
+        assert!(named.iter().all(|t| !t.0.contains('#')));
+        // D major: C# in range and black, D the root, F out of range (unnamed).
         let d_major = KeyInput {
             lock: Some((2, MAJOR)),
             ..PLAY
         };
-        let shapes = drawn(d_major, &names, vec![]);
+        let named = texts(&drawn(d_major, &settings, vec![]));
+        let ink = |name: &str| named.iter().find(|t| t.0 == name).map(|t| t.1);
         assert_eq!(
-            first(&shapes),
-            [
-                ("C#".into(), bkd),
-                ("D4".into(), root_ink),
-                ("E".into(), wkd),
-                ("F#".into(), bkd)
-            ]
+            (ink("D4"), ink("E"), ink("F")),
+            (Some(long), Some(long), None)
         );
-        // C#'s label sits in its inner upper part, 0.1 U above the lip: (42, 405, 43, 76 − 3.2).
-        let (_, _, rect) = (texts(&shapes).into_iter()).find(|t| t.0 == "C#").unwrap();
+        assert_eq!((ink("C#"), ink("F#")), (Some(short), Some(short)));
+        // C#'s label sits on its own face (41 … 86 × 405 … 486).
+        let rect = named.iter().find(|t| t.0 == "C#").unwrap().2;
         assert!((rect.center().x - 64.0).abs() < 1.0, "{rect:?}");
-        assert!(
-            (rect.bottom() - (405.0 + 76.0 - 3.2)).abs() < 0.5,
-            "{rect:?}"
-        );
+        assert!(rect.top() > 405.0 && rect.bottom() < 486.0, "{rect:?}");
     }
 
     #[test]
     fn a_held_key_turns_the_channel_colour_by_the_press_law() {
-        let white = theme_by_id(0).colors.white_key.to_color32();
-        let mix = |p: f32| white.lerp_to_gamma(Color32::WHITE, p);
+        let mix = |p: f32| long_key(true, p);
         let e4 = pos2(5.0 * U, 450.0);
         let press = vec![touch(1, TouchPhase::Start, E4)];
         // Its first frame: p = 0.9; the next, 0.99.
         let shapes = drawn(PLAY, &flat(), vec![press.clone()]);
-        assert_eq!(top_fill(&shapes, e4), Some(mix(0.9)));
+        assert_eq!(key_fill(&shapes, e4), Some(mix(0.9)));
         let shapes = drawn(PLAY, &flat(), vec![press.clone(), vec![]]);
-        assert_eq!(top_fill(&shapes, e4), Some(mix(0.99)));
+        assert_eq!(key_fill(&shapes, e4), Some(mix(0.99)));
         // Released: p falls by 0.175 of the way per draw.
         let lift = vec![touch(1, TouchPhase::End, E4)];
         let shapes = drawn(PLAY, &flat(), vec![press, lift]);
-        assert_eq!(top_fill(&shapes, e4), Some(mix(0.9 * 0.825)));
+        assert_eq!(key_fill(&shapes, e4), Some(mix(0.9 * 0.825)));
     }
 
     /// A note that only sounds ([`KeyInput::sounding`]: song playback, a preview) aims at T = 0.7; one held live aims
     /// at 1, which wins.
     #[test]
     fn a_sounding_note_lights_at_0_7_and_a_live_note_at_1_wins() {
-        let white = theme_by_id(0).colors.white_key.to_color32();
-        let mix = |p: f32| white.lerp_to_gamma(Color32::WHITE, p);
+        let mix = |p: f32| long_key(true, p);
         let e4 = pos2(5.0 * U, 450.0);
         let sounding = KeyInput {
             sounding: 1 << 52,
@@ -2462,15 +2456,15 @@ mod tests {
         };
         // Its first draw: p = 0.9 · 0.7; the next, 0.63 + 0.9 · 0.07.
         let shapes = drawn(sounding, &flat(), vec![]);
-        assert_eq!(top_fill(&shapes, e4), Some(mix(0.63)));
+        assert_eq!(key_fill(&shapes, e4), Some(mix(0.63)));
         let shapes = drawn(sounding, &flat(), vec![vec![]]);
-        assert_eq!(top_fill(&shapes, e4), Some(mix(0.693)));
+        assert_eq!(key_fill(&shapes, e4), Some(mix(0.693)));
         let held = KeyInput {
             notes: 1 << 52,
             ..sounding
         };
         let shapes = drawn(held, &flat(), vec![]);
-        assert_eq!(top_fill(&shapes, e4), Some(mix(0.9)));
+        assert_eq!(key_fill(&shapes, e4), Some(mix(0.9)));
     }
 
     /// The engine's keys reach the keyboard only on drawn frames: it asks for them while any note sounds, though the
@@ -2495,34 +2489,25 @@ mod tests {
     }
 
     #[test]
-    fn a_root_black_key_has_a_channel_lip_and_a_white_key_disabled_label() {
-        // C# major: the roots are the C#s, labelled `C#4` … in `whiteKeyDisabled`, their lips in the channel colour.
-        let colors = theme_by_id(0).colors;
+    fn a_root_black_key_has_a_lamp_and_its_name() {
+        // C# major: the roots are the C#s, labelled `C#4` … over their lamps.
         let input = KeyInput {
             lock: Some((1, MAJOR)),
             ..PLAY
         };
         let shapes = drawn(input, &flat(), vec![]);
-        // (The plain C's label, in the channel colour, comes first.)
-        let first = (texts(&shapes).into_iter())
-            .find(|t| t.0 == "C#4")
-            .map(|t| (t.0, t.1));
-        let wkd = colors.white_key_disabled.to_color32();
-        assert_eq!(first, Some(("C#4".into(), wkd)));
-        // C# (41 … 86 × 405 … 486): the lip below t = 76 in the channel colour, `blackKey` inside the borders above.
-        assert_eq!(top_fill(&shapes, pos2(64.0, 483.0)), Some(Color32::WHITE));
-        let black = colors.black_key.to_color32();
-        assert_eq!(top_fill(&shapes, pos2(64.0, 420.0)), Some(black));
+        let label = texts(&shapes).into_iter().find(|t| t.0 == "C#4").unwrap();
+        assert_eq!(label.1, name_ink(theme_by_id(0).colors.black_key));
+        let lamp = lamps(&shapes)[0];
+        assert!((lamp.x - 64.0).abs() < 1.0 && lamp.y < 486.0, "{lamp:?}");
+        assert!(label.2.bottom() <= lamp.y, "{label:?}");
+        let black = Some(short_key(true, 0.0));
+        assert_eq!(key_fill(&shapes, pos2(64.0, 420.0)), black);
     }
 
     #[test]
-    fn under_scale_key_lock_every_key_is_white_above_its_strip_whatever_its_range() {
-        // White key step 2: B is always `whiteKey` while key-lock is on in `Scale` mode; A (the strip) keeps the range.
-        let colors = theme_by_id(0).colors;
-        let (white, off) = (
-            colors.white_key.to_color32(),
-            colors.white_key_disabled.to_color32(),
-        );
+    fn under_scale_key_lock_every_key_is_white_whatever_its_range() {
+        let (white, off) = (Some(long_key(true, 0.0)), Some(long_key(false, 0.0)));
         let input = KeyInput {
             lock: Some((2, MAJOR)),
             all_white: true,
@@ -2531,11 +2516,12 @@ mod tests {
         };
         let shapes = drawn(input, &flat(), vec![]);
         // C# (49), the first slot (0 … 64), is out of the range; D (50), the second, in it.
-        for (x, strip) in [(32.0, off), (96.0, Color32::WHITE)] {
-            assert_eq!(top_fill(&shapes, pos2(x, 500.0)), Some(white), "{x}");
-            assert_eq!(top_fill(&shapes, pos2(x, 538.0)), Some(strip), "{x}");
+        for x in [32.0, 96.0] {
+            assert_eq!(key_fill(&shapes, pos2(x, 500.0)), white, "{x}");
         }
-        // The piano layout under the same key-lock: G (55, 256 … 320), out of the range, is disabled all over.
+        // The lamp is the root's, D's.
+        assert!((lamps(&shapes)[0].x - 96.0).abs() < 1.0);
+        // The piano layout under the same key-lock: G (55, 256 … 320), out of the range, is dimmed.
         let shapes = drawn(
             KeyInput {
                 all_white: false,
@@ -2544,8 +2530,7 @@ mod tests {
             &flat(),
             vec![],
         );
-        assert_eq!(top_fill(&shapes, pos2(288.0, 500.0)), Some(off));
-        assert_eq!(top_fill(&shapes, pos2(288.0, 538.0)), Some(off));
+        assert_eq!(key_fill(&shapes, pos2(288.0, 500.0)), off);
     }
 
     /// [`paint`] alone over [`KEYBOARD`] in the channel colour [`Color32::WHITE`]: every key at press amount `p`, the
@@ -2581,74 +2566,70 @@ mod tests {
     }
 
     #[test]
-    fn an_out_of_range_black_key_draws_its_upper_part_only_while_its_note_sounds() {
-        // D major: D# (51; 105 … 150 × 405 … 486) is out of the scale. Fading at p = 0.5 after its note ended (T = 0)
-        // it is one fill; while its note sounds (T > 0) it has its `background` borders and its lip too.
-        let colors = theme_by_id(0).colors;
-        let bg = colors.background.to_color32();
+    fn an_out_of_range_black_key_is_dimmed_and_lights_as_it_sounds() {
+        // D major: D# (51; 105 … 150 × 405 … 486) is out of the scale: dimmed, and lit as far as it is pressed.
         let d_major = KeyInput {
             lock: Some((2, MAJOR)),
             ..PLAY
         };
-        let fading = colors.black_key_disabled.to_color32();
-        let fading = fading.lerp_to_gamma(Color32::WHITE, 0.5);
-        let border = pos2(105.5, 420.0);
-        assert_eq!(top_fill(&painted(d_major, 0.5, 0), border), Some(fading));
-        assert_eq!(top_fill(&painted(d_major, 0.5, 1 << 51), border), Some(bg));
-        // In range, it is always drawn: C# (49) at rest.
+        let at = pos2(128.0, 420.0);
+        for (p, sounding) in [(0.0, 0), (0.5, 0), (0.5, 1 << 51)] {
+            let shapes = painted(d_major, p, sounding);
+            assert_eq!(key_fill(&shapes, at), Some(short_key(false, p)), "{p}");
+        }
         assert_eq!(
-            top_fill(&painted(d_major, 0.0, 0), pos2(41.5, 420.0)),
-            Some(bg)
+            key_fill(&painted(d_major, 0.0, 0), pos2(64.0, 420.0)),
+            Some(short_key(true, 0.0))
         );
     }
 
     #[test]
-    fn the_panel_is_control_fill_under_a_1_px_background_line_with_module_fill_behind_the_wheels() {
-        let colors = theme_by_id(0).colors;
+    fn the_panel_is_one_plate_of_metal_with_and_without_the_wheels() {
         let panel = Rect::from_min_max(pos2(0.0, 380.0), pos2(1170.0, 540.0));
-        for (ppp, wheels) in [(1.0, false), (2.0, true)] {
+        for ppp in [1.0, 2.0] {
             let m = Metrics::from_pixels_per_point(ppp, DEFAULT_UI_SCALE);
             let theme = theme_by_id(0);
             let cx = UiCtx {
                 theme: &theme,
                 m: &m,
             };
-            let ctx = egui::Context::default();
-            let out = ctx.run(RawInput::default(), |ctx| {
-                egui::CentralPanel::default()
-                    .frame(egui::Frame::NONE)
-                    .show(ctx, |ui| {
-                        let keys = panel.with_min_y(380.0 + m.u(1.75));
-                        panel_backdrop(ui.painter(), panel, wheels.then_some(keys), &cx)
-                    });
-            });
-            // (The egui panel paints a transparent rect of its own.)
-            let shapes: Vec<egui::Shape> = (out.shapes.into_iter().map(|s| s.shape))
-                .filter(|s| !matches!(s, egui::Shape::Rect(r) if r.fill == Color32::TRANSPARENT))
-                .collect();
-            let px = 1.0 / ppp;
-            let column = Rect::from_min_max(pos2(0.0, 380.0 + m.u(1.75)), pos2(m.u(4.0), 540.0));
-            let mut want = vec![(panel, colors.control_fill)];
-            if wheels {
-                want.push((column, colors.module_fill));
-            }
-            want.push((panel.with_max_y(380.0 + px), colors.background));
-            let got: Vec<(Rect, Color32)> = (shapes.iter())
-                .filter_map(|s| match s {
-                    egui::Shape::Rect(r) => Some((r.rect, r.fill)),
-                    _ => None,
-                })
-                .collect();
-            let want: Vec<(Rect, Color32)> =
-                want.into_iter().map(|(r, c)| (r, c.to_color32())).collect();
-            assert_eq!(got, want, "ppp {ppp}");
+            let shapes = |wheels: bool| {
+                let ctx = egui::Context::default();
+                let out = ctx.run(RawInput::default(), |ctx| {
+                    egui::CentralPanel::default()
+                        .frame(egui::Frame::NONE)
+                        .show(ctx, |ui| {
+                            let keys = panel.with_min_y(380.0 + m.u(1.75));
+                            panel_backdrop(ui.painter(), panel, wheels.then_some(keys), &cx)
+                        });
+                });
+                // (The egui panel paints a transparent rect of its own.)
+                (out.shapes.into_iter().map(|s| s.shape))
+                    .filter(
+                        |s| !matches!(s, egui::Shape::Rect(r) if r.fill == Color32::TRANSPARENT),
+                    )
+                    .collect::<Vec<_>>()
+            };
+            // One plate of the housing's metal, whether the wheels stand on it or not.
+            let plate = shapes(false);
+            let bounds = |s: &egui::Shape| s.visual_bounding_rect();
+            assert!(
+                plate.iter().any(|s| bounds(s).contains_rect(panel)),
+                "ppp {ppp}"
+            );
+            assert!(
+                plate
+                    .iter()
+                    .all(|s| panel.expand(1.0).contains_rect(bounds(s)))
+            );
+            let with: Vec<Rect> = shapes(true).iter().map(bounds).collect();
+            assert_eq!(with, plate.iter().map(bounds).collect::<Vec<_>>());
         }
     }
 
-    /// A theme's `keyShadow` draws the keys with shades (meshes: a gradient on each white key, a shadow and a lit face on
-    /// each black one); the flat theme draws none, and either way every key keeps its fill.
+    /// Every key is a body with shades and a rounded foot, whatever a theme's `keyShadow` says.
     #[test]
-    fn the_key_shadow_option_adds_shades_and_the_flat_keyboard_has_none() {
+    fn the_keys_are_shaded_bodies_whatever_the_key_shadow_option() {
         let meshes = |shadow: bool| {
             let ctx = egui::Context::default();
             let screen = Rect::from_min_size(Pos2::ZERO, vec2(1170.0, 540.0));
@@ -2690,18 +2671,9 @@ mod tests {
                 .count();
             (rects, meshes, rounded)
         };
-        let (flat_rects, flat_meshes, flat_rounded) = meshes(false);
-        let (shaded_rects, shaded_meshes, shaded_rounded) = meshes(true);
-        assert_eq!(flat_meshes, 0);
-        assert!(shaded_meshes > 20, "{shaded_meshes}");
-        // The shaded keys have no hard separators and no bevel of another colour: fewer plain rectangles, some of them rounded
-        // at the foot; the flat keyboard has none rounded.
-        assert!(
-            shaded_rects < flat_rects,
-            "{shaded_rects} against {flat_rects}"
-        );
-        assert_eq!(flat_rounded, 0);
-        assert!(shaded_rounded > 20, "{shaded_rounded}");
+        let [plain, shaded] = [false, true].map(meshes);
+        assert_eq!(plain, shaded);
+        assert!(plain.1 > 20 && plain.2 > 20, "{plain:?}");
     }
 
     /// A label that reads on its key stays; one that does not takes the better of the theme's text and background colour.
