@@ -69,6 +69,7 @@ Theme-Editor, MOD-Leiste, Sampler, Wavetable Osc, Sting, Snake, MSEG, CAPTURE, R
 | `src/plugins/`, `src/midi/`, `src/recording/` | Plugins (nur Desktop), MIDI-Geräte, Aufnahme |
 | `src/android*.rs`, `android/` | Android |
 | `crates/audio/` | Audio-Engine |
+| `crates/preview/` | Zeichnet die Testbilder; eigenes Paket, damit nur es optimiert gebaut wird |
 | `tests/` | Integrationstests |
 | `tools/fork/` | Unsere Hilfsskripte (Tests in Teilen, Umfrage) |
 | `prototypes/` | Entwürfe von FLUX und SHARD, noch nicht gebaut |
@@ -89,7 +90,7 @@ Plattform-Schalter kommen aus `build.rs` (`desktop`, `mobile`, `plugin_host`, �
 ```sh
 tools/fork/build-tests.sh                     # cargo fmt + Unit-Tests bauen (1–3 min)
 tools/fork/run-tests.sh 100 mod_sources       # einzelne Gruppen, mehrere parallel möglich
-tools/fork/all-lib-tests.sh                   # alle Unit-Tests in drei Teilen (~45 min, im Hintergrund)
+tools/fork/all-lib-tests.sh                   # alle Unit-Tests in drei Teilen (~5 min, im Hintergrund)
 cargo test --workspace --exclude honeydew     # Audio-Engine
 CARGO_INCREMENTAL=0 CARGO_PROFILE_DEV_DEBUG=0 CARGO_PROFILE_TEST_DEBUG=0 cargo test -p honeydew --bins --test '*'
 CARGO_TARGET_DIR=target/c91 cargo +1.91.0 clippy --workspace --all-targets -- -D warnings
@@ -98,6 +99,7 @@ CARGO_TARGET_DIR=target/c91 cargo check --workspace --target wasm32-unknown-unkn
 
 - Vor dem Push für eine APK: fmt, clippy (Version der CI: 1.91.0), wasm, Audio, Integration und alle Unit-Tests. Nie Tests abschalten, um grün zu werden.
 - Die CI braucht etwa eine Stunde, die APK etwa 10 Minuten. Befehle im Vordergrund brechen nach knapp 2 Minuten ab: Langes in den Hintergrund.
+- **Tempo:** `Cargo.toml` baut im Testprofil Bibliotheken, `crates/audio` und `crates/preview` optimiert (alle Tests 45 → 4 min, 30.12.). Der erste Bau in einer neuen Cloud dauert dafür knapp 10 min: gleich zu Beginn im Hintergrund starten. Aufwendiges Rechnen nur für Tests gehört in `crates/preview`, nicht in die App.
 - Platte voll („linking with cc failed“): `target/debug/incremental` und alte Testprogramme in `target/debug/deps` löschen.
 - **Bilder statt Handy:** Die Tests in `src/ui/snapshot.rs` und `src/app/tests/pictures.rs`, `blocks.rs`, `mod_bar.rs` schreiben echte Bildschirme nach `target/preview/*.png`; mit Read
   ansehen, bevor etwas als fertig gilt. Tests im Gehäuse-Theme brauchen `theme.options.roomy_menus = true` (abgefragt über `sheet::styled`).

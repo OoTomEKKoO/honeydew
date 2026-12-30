@@ -1,5 +1,5 @@
 #!/bin/bash
-# Runs every unit test of the library in three processes at once (about 45 minutes on four cores), from a copy of the
+# Runs every unit test of the library in three processes at once (about five minutes on four cores), from a copy of the
 # program, so that the code can be built on meanwhile. Run it in the background; target/fork/all-{0,1,2}.txt end with `EXIT`.
 # A test that failed here and was mended since: run it again alone with run-tests.sh.
 cd "$(dirname "$0")/../.." || exit 1
