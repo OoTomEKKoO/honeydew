@@ -38,6 +38,18 @@ Kurz halten: nur, was jetzt gilt. Ist ein Auftrag erledigt und vom Besitzer best
 - Richtige Lösung braucht je Anschlag eine eigene Modulatorstimme (der alte Ton klingt mit seiner weiter), sonst knackst der ausklingende Ton, der sich heute die Stimme mit dem neuen teilt.
 - **Unisono ohne Zufall:** feste, aber verschiedene Startphasen je Unisono-Stimme (jeder Schlag gleich, kein Knall am Anfang).
 
+### Sampler gemessen (30.12., `examples/klang4.rs`; Säge und eine rauschige Stereo-Textur, gespielt auf ihrer eigenen Taste)
+- **Die Rechnung ist sauber:** REPITCH und laufendes SPECTRAL klingen wie das Original (Farbe auf 0,0 dB). Das Problem sind Stillstand, Startwerte und fehlende Werkzeuge.
+- **SPECTRAL steht beim Start still** (X_SCAN Mitte): Textur eingefroren, Bewegung in den Bändern 0,4 statt 5,8 dB, 7,6 dB leiser: blechern.
+- **CYCLES:** macht jeden Umlauf mono und wiederholt einen einzigen; bei der Textur Stereo −11 bis −14 statt 0 dB, stehend Bewegung 1,4 statt 5,8 dB, Tiefen −16 dB. Der Umlauf wird über die ganze Länge mit dem davor überblendet (`turn` in `cycles.rs`).
+- **GRANULAR:** Startwerte (20 Körner/s zu 71 ms, also 1,4 übereinander) zerhacken den Klang: Schwankung bei der Säge 48 statt 11 %, Textur 6 dB leiser. Körner beginnen auf ganzen Samples (`waits`), für Körner als Oszillator zu grob (nur gelesen).
+
+### Vorbilder nachgelesen (nur Technik und Funktionen)
+- **Grainferno** (Handbuch gelesen): Kornrate bis in den Tonbereich und an die Taste gebunden; Größe als Vielfaches des Abstands (bis 32-fach); Filter, Kompressor (hebt leise Körner an) und Feedback („Blur“) **je Korn**; SCAN, SCATTER; Tonhöhe rastet auf Skala, Oktaven, Quinten; Startvorlagen: Grain, Tonal, Stretch, Rhythmic.
+- **Graindad:** bis 64 Körner, Zufall je Regler, Transienten-Erkennung, ein Regler bewegt alle zwölf. **Transfigure:** Bänder einzeln einfrieren und verzögern, Neuaufbau aus erkannten Tonhöhen, Skalen, XY-Feld. Beides nur aus Produkttexten: `sugar-bytes.de` ist von der Cloud aus gesperrt.
+- **Vital:** zwei Stufen je Oszillator, erst das Spektrum verbiegen (Obertöne strecken, verschieben, verschmieren), dann die Phase; FM und Ringmodulation aus dem anderen Oszillator. Handbuch nicht erreichbar.
+- **Filter** (Fachaufsätze): Sättigung am Eingang **und in jeder Stufe** („1+4“) statt nur am Eingang; mindestens 2x Oversampling. Unser Ladder sättigt nur am Eingang (`run`, `Shape::Ladder`).
+
 ### Auftrag (Besitzer, 30.12., Chat): gründlich weitersuchen
 - **RAND steht bewusst auf 0**: FM-Leads müssen bei jedem Schlag gleich klingen. Unisono darf das nicht über Zufall lösen.
 - „Wir übersehen etwas.“ Wavetable Osc mit FM, das Filter und der Sampler (CYCLES, GRANULAR, SPECTRAL) brauchen den „richtigen Klang-Kick“: drücken, fett, sauber, vielseitig; **nicht blechern, hohl, enttäuschend, kratzig**.
