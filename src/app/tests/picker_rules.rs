@@ -381,8 +381,8 @@ fn the_modules_picker_stays_open_and_each_later_pick_replaces_the_first_in_its_s
         // Search again from an empty field: `Clear` keeps the bar open.
         rig.click_id(Id::new(BROWSER).with("query").with("clear"));
     };
-    browse(&mut rig, "Tape D");
-    assert_eq!(types(&rig, 2), [6, 18, 11]);
+    browse(&mut rig, "Tape S");
+    assert_eq!(types(&rig, 2), [6, 42, 11]);
     browse(&mut rig, "Phaser");
     assert_eq!(types(&rig, 2), [6, 14, 11], "the same slot");
     browse(&mut rig, "Flanger");
@@ -402,8 +402,8 @@ fn the_modules_picker_stays_open_and_each_later_pick_replaces_the_first_in_its_s
         .navigate(Nav::Open(Overlay::ModulesBrowser { channel: 2, at }));
     browser_row(&mut rig, 0);
     rig.click_id(Id::new(BROWSER).with("query"));
-    browse(&mut rig, "Tape D");
-    assert_eq!(types(&rig, 2), [6, 18, 13, 11]);
+    browse(&mut rig, "Tape S");
+    assert_eq!(types(&rig, 2), [6, 42, 13, 11]);
 }
 
 #[test]
