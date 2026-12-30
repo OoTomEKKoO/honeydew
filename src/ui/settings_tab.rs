@@ -1855,6 +1855,8 @@ mod tests {
         /// What the last frame painted.
         shapes: Vec<egui::epaint::ClippedShape>,
         /// Frames run without showing the tab (another menu tab is up).
+        /// The row whose page was opened last ([`Self::row`]).
+        page: String,
         hidden: bool,
         /// The last frame's accessibility tree, once `ctx.enable_accesskit()` is on.
         access: Option<egui::accesskit::TreeUpdate>,
@@ -1880,6 +1882,7 @@ mod tests {
                 left: 585.0,
                 shapes: Vec::new(),
                 hidden: false,
+                page: String::new(),
                 access: None,
             };
             rig.frame(vec![]);
@@ -1974,8 +1977,63 @@ mod tests {
                 .rect
         }
 
+        /// Where the row `label` has its control, its page opened if another one shows.
+        fn row(&mut self, label: &str) -> Rect {
+            let id = row_id(self.place(label));
+            // A rail has a key a choice in place of one control.
+            let rail = |rig: &Self| {
+                let keys = (0..8_usize).filter_map(|i| rig.ctx.read_response(id.with(i)));
+                keys.map(|r| r.rect).reduce(|a, b| a.union(b))
+            };
+            let find = |rig: &Self| {
+                let one = rig.ctx.read_response(id).map(|r| r.rect);
+                one.or_else(|| rail(rig)).filter(Rect::is_positive)
+            };
+            let shown = find(self).is_some();
+            if !shown || self.page != label {
+                self.tab.show_page_of(label);
+                label.clone_into(&mut self.page);
+                for _ in 0..3 {
+                    self.frame(vec![]);
+                }
+            }
+            find(self).unwrap_or_else(|| panic!("`{label}` not drawn"))
+        }
+
+        /// The row `label`'s index in the list as it is now.
+        fn place(&self, label: &str) -> usize {
+            let is = |r: &&Row| r.label == label && !matches!(r.kind, Kind::Header);
+            let rows = self.tab.rows();
+            rows.iter().position(is).expect("a row")
+        }
+
+        /// Taps the item `row` of the open menu, once it lies still.
+        fn click_item(&mut self, row: usize) {
+            let id = popup_id().with((0_usize, row));
+            let mut at = None;
+            for _ in 0..30 {
+                self.frame(vec![]);
+                let now = self.ctx.read_response(id).map(|r| r.rect);
+                if now.is_some() && now == at {
+                    break;
+                }
+                at = now;
+            }
+            self.click(at.expect("the item").center());
+            self.frame(vec![]);
+        }
+
+        /// Taps the key `value` of the rail that the row `label` has.
+        fn click_key(&mut self, label: &str, value: usize) {
+            self.tab.show_page_of(label);
+            self.frame(vec![]);
+            self.frame(vec![]);
+            let at = self.rect_of(row_id(self.place(label)).with(value)).center();
+            self.click(at);
+        }
+
         fn click_row(&mut self, label: &str) {
-            let at = self.rect_of(row_id(index(label))).center();
+            let at = self.row(label).center();
             self.click(at);
         }
 
@@ -2040,7 +2098,7 @@ mod tests {
     #[test]
     fn a_label_never_runs_under_its_control_at_200_percent_on_a_narrow_screen() {
         for ppp in [1.0, 2.0] {
-            let rig = Rig::at(ppp, SCALE_200, NARROW_U);
+            let mut rig = Rig::at(ppp, SCALE_200, NARROW_U);
             for r in ROWS.iter().filter(|r| {
                 matches!(
                     r.kind,
@@ -2051,7 +2109,11 @@ mod tests {
                         | Kind::SignIn
                 )
             }) {
-                let control = rig.rect_of(row_id(index(r.label)));
+                let control = rig.row(r.label);
+                // A rail lies under its name.
+                if rig.ctx.read_response(row_id(index(r.label))).is_none() {
+                    continue;
+                }
                 let (label, shown) = rig.label_rect(control.y_range().into());
                 assert!(
                     !label.intersects(control),
@@ -2066,8 +2128,8 @@ mod tests {
     #[test]
     fn the_metronome_label_stops_short_of_its_percent() {
         for (ppp, tab_u) in [(1.0, NARROW_U), (2.0, NARROW_U), (1.0, 7.0), (2.0, 7.0)] {
-            let rig = Rig::at(ppp, SCALE_200, tab_u);
-            let body = rig.rect_of(row_id(index("Metronome level")));
+            let mut rig = Rig::at(ppp, SCALE_200, tab_u);
+            let body = rig.row("Metronome level");
             let line = (body.top() - rig.ctx_u() * LEVEL_LABEL_H)..=body.top();
             let texts: Vec<_> = rig
                 .text_rects()
@@ -2091,84 +2153,36 @@ mod tests {
         // font's, and the test pins only the shape of the result (head, `...`, 5-character tail, the 6 pt floor),
         // never the exact characters kept in the middle.
         // A 6 U page: a 5 U column.
-        let rig = Rig::at(1.0, SCALE_200, 6.0);
-        let long = "Scan Bluetooth MIDI Devices";
-        let control = rig.rect_of(row_id(index(long)));
+        let mut rig = Rig::at(1.0, SCALE_200, 6.0);
+        let control = rig.row("Continuous scrolling during playback");
         let (label, shown) = rig.label_rect(control.y_range().into());
         assert!(
-            shown.starts_with("Scan") && shown.contains("...") && shown.ends_with("vices"),
+            shown.starts_with("Sc") && shown.contains("...") && shown.ends_with("head"),
             "{shown}"
         );
-        // 6 pt: smaller than the 10 pt line of a label that fits.
-        let fits = rig.rect_of(row_id(index("Set middle C to C4")));
+        // Smaller than a name that fits.
+        let fits = rig.row("Theme:");
         let (whole, text) = rig.label_rect(fits.y_range().into());
-        assert_eq!(text, "Set middle C to C4");
+        assert_eq!(text, "Theme");
         assert!(label.height() < whole.height(), "{label:?} {whole:?}");
     }
 
     #[test]
-    fn labels_are_drawn_whole_at_full_size_when_the_tab_is_wide() {
-        // The menu panel is 20 U at most; every label fits its room there at 100 % and 200 % alike.
+    fn names_are_drawn_whole_in_one_size_when_the_tab_is_wide() {
         for (ppp, scale) in [(1.0, DEFAULT_UI_SCALE), (2.0, SCALE_200)] {
-            let rig = Rig::at(ppp, scale, WIDE_U);
-            let sizes: Vec<_> = rig
-                .shapes
-                .iter()
-                .filter_map(|s| match &s.shape {
-                    egui::Shape::Text(t) => Some((t.galley.text().to_owned(), t.galley.size().y)),
+            let mut rig = Rig::at(ppp, scale, WIDE_U);
+            let mut sizes = Vec::new();
+            for r in rows_with_a_control() {
+                rig.row(r.label);
+                let name = SettingsTab::shown_name(r.label);
+                let painted = rig.shapes.iter().find_map(|s| match &s.shape {
+                    egui::Shape::Text(t) if t.galley.text() == name => Some(t.galley.size().y),
                     _ => None,
-                })
-                .collect();
-            let height = |label: &str| {
-                sizes
-                    .iter()
-                    .find(|(t, _)| t == label)
-                    .unwrap_or_else(|| {
-                        panic!("ppp {ppp}: `{label}` shortened or missing in {sizes:?}")
-                    })
-                    .1
-            };
-            let ten = height("Multi core processing");
-            for r in ROWS.iter().filter(|r| {
-                !matches!(
-                    r.kind,
-                    Kind::Header
-                        | Kind::DisabledButton
-                        | Kind::Restore
-                        | Kind::ContentFolder
-                        | Kind::UserFolder
-                        | Kind::ScaleLimit
-                )
-            }) {
-                assert_eq!(
-                    height(r.label),
-                    ten,
-                    "ppp {ppp}: `{}` not at 10 pt",
-                    r.label
-                );
+                });
+                let size = painted.unwrap_or_else(|| panic!("ppp {ppp}: `{name}` is not whole"));
+                sizes.push((name, size));
             }
-            // The headers are 18 pt (FontSize 4): the height an 18 pt galley has in this context.
-            let m = Metrics::from_pixels_per_point(ppp, scale);
-            let eighteen = rig.ctx.fonts_mut(|f| {
-                f.layout_no_wrap("Hg".into(), m.font_id(FontSize::Pt18), Color32::WHITE)
-                    .size()
-                    .y
-            });
-            assert!(eighteen > ten, "ppp {ppp}: 18 pt {eighteen} vs 10 pt {ten}");
-            // `User folder:` and `Original content:` (BYO) are the last sections, which show only with a content
-            // folder; their rows have their own test (`texts.contains("Original content:")`).
-            let last = ["User folder:", "Original content:"];
-            for r in ROWS
-                .iter()
-                .filter(|r| matches!(r.kind, Kind::Header) && !last.contains(&r.label))
-            {
-                assert_eq!(
-                    height(r.label),
-                    eighteen,
-                    "ppp {ppp}: `{}` not at 18 pt",
-                    r.label
-                );
-            }
+            assert!(sizes.windows(2).all(|w| w[0].1 == w[1].1), "{sizes:?}");
         }
     }
 
@@ -2182,33 +2196,6 @@ mod tests {
         })
     }
 
-    /// The height of the galley painted for `text` in the last frame, and that of "Hg" at 10 pt in this context.
-    fn heights(rig: &Rig, m: &Metrics, text: &str) -> (f32, f32) {
-        let painted = rig.shapes.iter().find_map(|s| match &s.shape {
-            egui::Shape::Text(t) if t.galley.text() == text => Some(t.galley.size().y),
-            _ => None,
-        });
-        let ten = rig.ctx.fonts_mut(|f| {
-            f.layout_no_wrap("Hg".into(), m.font_id(FontSize::Pt10), Color32::WHITE)
-                .size()
-                .y
-        });
-        (
-            painted.unwrap_or_else(|| panic!("`{text}` not painted")),
-            ten,
-        )
-    }
-
-    /// The filled rects the last frame painted, with their fills.
-    fn fills(rig: &Rig) -> Vec<(Rect, Color32)> {
-        (rig.shapes.iter())
-            .filter_map(|s| match &s.shape {
-                egui::Shape::Rect(r) => Some((r.rect, r.fill)),
-                _ => None,
-            })
-            .collect()
-    }
-
     /// The `(config)` rigs the settings geometry is checked at: ppp 1 and 2, and 200 % at ppp 2.
     const CONFIGS: [(f32, u32); 3] = [
         (1.0, DEFAULT_UI_SCALE),
@@ -2216,209 +2203,103 @@ mod tests {
         (2.0, SCALE_200),
     ];
 
-    #[test]
-    fn rows_are_2_u_apart_in_a_column_2_u_in_from_the_page_and_control_rows_are_1_5_u() {
-        // The row pitch is 2 U and every control row 1.5 U tall; the content column is the page's left + 2 U, W - 4 U
-        // wide.
-        for (ppp, scale) in CONFIGS {
-            let rig = Rig::at(ppp, scale, WIDE_U);
-            let u = Metrics::from_pixels_per_point(ppp, scale).u(1.0);
-            let at = format!("ppp {ppp} scale {scale}");
-            let column = (rig.left + 2.0 * u, rig.width - 2.0 * u);
-            let centre = |label: &str| rig.rect_of(row_id(index(label))).center().y;
-            // Three rows in a section, then a dropdown and the next header's toggle: one pitch each.
-            let first = centre("Multi core processing");
-            assert!(
-                (centre("Audio buffer size") - first - 2.5 * u).abs() < 0.01,
-                "{at}"
-            );
-            assert!(
-                (centre("Enable background audio (iOS Only)") - first - 4.0 * u).abs() < 0.01,
-                "{at}"
-            );
-            assert!(
-                (centre("Sound mode:") - first - 6.0 * u).abs() < 0.01,
-                "{at}"
-            );
-            for label in ["Multi core processing", "Sound mode:", "Input device:"] {
-                let control = rig.rect_of(row_id(index(label)));
-                let want = if label.ends_with(':') { u } else { 1.5 * u };
-                assert!(
-                    (control.height() - want).abs() < 0.01,
-                    "{at}: `{label}` {control:?}"
-                );
-            }
-            // The wide buttons end at the column's right edge; the section headers start at its left.
-            let button = rig.rect_of(row_id(index("Input device:")));
-            assert!((button.right() - column.1).abs() < 0.01, "{at}: {button:?}");
-            let header = (rig.text_rects().into_iter())
-                .find(|(_, t)| t == "MIDI:")
-                .expect("a header")
-                .0;
-            assert!(
-                (header.left() - column.0).abs() < 0.2 * u,
-                "{at}: {header:?}"
-            );
-        }
+    /// The rows that have a control on a page.
+    fn rows_with_a_control() -> Vec<&'static Row> {
+        let plain = |r: &&Row| {
+            !matches!(
+                r.kind,
+                Kind::Header
+                    | Kind::DisabledButton
+                    | Kind::FixedToggle(_)
+                    | Kind::Scan
+                    | Kind::ScaleLimit
+                    | Kind::ContentFolder
+                    | Kind::UserFolder
+                    | Kind::Credits
+                    | Kind::McpPort
+                    | Kind::McpToken
+                    | Kind::McpStatus
+            )
+        };
+        ROWS.iter().filter(plain).collect()
     }
 
     #[test]
-    fn a_toggle_is_a_menu_fill_bar_half_a_u_left_of_the_column_with_the_pill_and_the_label_in_it() {
-        // Each toggle rect starts 0.5 U left of the column and ends at the column's right edge; the pill is centred at
-        // x + 0.75 U (page left + 2.25 U); the label runs from x + 1.7 U to the right edge − 0.2 U, FontSize 2,
-        // left-aligned, vertically centred, in `text`. The latency toggle is 2.5 U shorter.
-        let colors = theme_by_id(0).colors;
-        let (menu_fill, text, control_fill) = (
-            colors.menu_fill.to_color32(),
-            colors.text.to_color32(),
-            colors.control_fill.to_color32(),
-        );
+    fn the_rows_of_a_page_stand_under_each_other_inside_its_column() {
         for (ppp, scale) in CONFIGS {
-            let rig = Rig::at(ppp, scale, WIDE_U);
-            let m = Metrics::from_pixels_per_point(ppp, scale);
-            let (u, t) = (m.u(1.0), m.t());
-            let column_right = rig.width - 2.0 * u;
-            let fills = fills(&rig);
-            assert_eq!(toggles().count(), 26);
-            for r in toggles() {
+            let mut rig = Rig::at(ppp, scale, WIDE_U);
+            for r in rows_with_a_control() {
                 let at = format!("ppp {ppp} scale {scale}: `{}`", r.label);
-                let control = rig.rect_of(row_id(index(r.label)));
-                let shorter = if matches!(r.kind, Kind::Latency) {
-                    2.5 * u
-                } else {
-                    0.0
-                };
-                // The rect: 1.5 U tall, from 0.5 U left of the column (page left + 1.5 U) to its right edge.
-                let want = Rect::from_x_y_ranges(
-                    rig.left + 1.5 * u..=column_right - shorter,
-                    control.y_range(),
-                );
-                assert!(
-                    (control.min - want.min).abs().max_elem() < 0.01,
-                    "{at}: {control:?}"
-                );
-                assert!(
-                    (control.max - want.max).abs().max_elem() < 0.01,
-                    "{at}: {control:?}"
-                );
-                assert!((control.height() - 1.5 * u).abs() < 0.01, "{at}");
-                // It is painted whole as a `menuFill` bar (not pressed).
-                // (A disabled row is drawn at the disabled alpha, bar, pill and label alike.)
-                let dim = |c: Color32| {
-                    if r.kind.disabled() {
-                        c.gamma_multiply(DISABLED_ALPHA)
-                    } else {
-                        c
+                let control = rig.row(r.label);
+                assert!(rig.rect().contains_rect(control), "{at}: {control:?}");
+                // Nothing else of the page is under it.
+                for other in ROWS.iter().filter(|o| o.label != r.label) {
+                    if matches!(other.kind, Kind::Header) {
+                        continue;
                     }
-                };
-                assert!(
-                    fills.contains(&(control, dim(menu_fill))),
-                    "{at}: no bar {control:?}"
-                );
-                // The pill: 10 t by 18 t, centred at the page's left + 2.25 U.
-                let pill = Rect::from_center_size(
-                    pos2(rig.left + 2.25 * u, control.center().y),
-                    vec2(10.0 * t, 18.0 * t),
-                );
-                let near = |a: &Rect| {
-                    (a.min - pill.min).abs().max_elem() < 0.01
-                        && (a.max - pill.max).abs().max_elem() < 0.01
-                };
-                assert!(
-                    fills
-                        .iter()
-                        .any(|(a, c)| *c == dim(control_fill) && near(a)),
-                    "{at}: no pill {pill:?}"
-                );
-                // The label: from x + 1.7 U (within 0.1 U), whole, 10 pt, in `text`, ending 0.2 U short of the right.
-                let (label, shown) = rig.label_rect(control.y_range().into());
-                assert_eq!(shown, r.label, "{at}");
-                let start = control.left() + 1.7 * u;
-                assert!(
-                    (label.left() - start).abs() <= 0.1 * u,
-                    "{at}: label at {} for {start}",
-                    label.left()
-                );
-                // (The latency label is the one that overflows with the test font, which is wider than the app's.)
-                if !matches!(r.kind, Kind::Latency) {
-                    assert!(
-                        label.right() <= control.right() - 0.2 * u,
-                        "{at}: {label:?}"
-                    );
+                    let id = row_id(index(other.label));
+                    if let Some(other_at) = rig.ctx.read_response(id).map(|r| r.rect) {
+                        let over = other_at.shrink(0.5).intersects(control.shrink(0.5));
+                        assert!(!over, "{at}: {control:?} and {} {other_at:?}", other.label);
+                    }
                 }
-                let (height, ten) = heights(&rig, &m, r.label);
-                assert!((height - ten).abs() < 0.01, "{at}: {height} vs 10 pt {ten}");
-                let ink = rig.shapes.iter().find_map(|s| match &s.shape {
-                    egui::Shape::Text(g) if g.galley.text() == r.label => {
-                        Some(g.galley.job.sections[0].format.color)
-                    }
-                    _ => None,
-                });
-                assert_eq!(ink, Some(text), "{at}");
             }
         }
     }
 
     #[test]
-    fn on_a_narrow_page_a_toggle_label_overflows_plain_with_its_pill_gap_kept() {
-        // The label is "drawn plain (no ellipsis; long text overflows)": not shrunk, and still 1.7 U from the rect's
-        // left, 0.95 U - 5 t (the pill's right half) from the pill.
-        for (ppp, scale) in [(1.0, SCALE_200), (2.0, SCALE_200)] {
-            let rig = Rig::at(ppp, scale, NARROW_U);
-            let m = Metrics::from_pixels_per_point(ppp, scale);
-            let (u, t) = (m.u(1.0), m.t());
-            let mut overflowed = 0;
-            for r in toggles() {
-                let at = format!("ppp {ppp}: `{}`", r.label);
-                let control = rig.rect_of(row_id(index(r.label)));
+    fn a_toggle_is_its_whole_row_with_its_name_at_the_left_and_the_switch_at_the_right() {
+        for (ppp, scale) in CONFIGS {
+            let mut rig = Rig::at(ppp, scale, WIDE_U);
+            for r in toggles().filter(|r| matches!(r.kind, Kind::Toggle(_))) {
+                let at = format!("ppp {ppp} scale {scale}: `{}`", r.label);
+                let control = rig.row(r.label);
+                let name = SettingsTab::shown_name(r.label);
+                let (label, _) = (rig.text_rects().into_iter())
+                    .find(|(_, shown)| shown == name)
+                    .unwrap_or_else(|| panic!("{at}: not drawn"));
+                assert!(control.contains_rect(label), "{at}: {label:?} {control:?}");
+                assert!(label.left() - control.left() < 0.2 * rig.ctx_u(), "{at}");
+                // The rest of the row, where the switch is, has no text.
+                let end = control.with_min_x(control.right() - 2.0 * rig.ctx_u());
+                let over = |(t, _): &(Rect, String)| t.intersects(end);
+                assert!(!rig.text_rects().iter().any(over), "{at}");
+            }
+        }
+    }
+
+    #[test]
+    fn on_a_narrow_page_a_toggles_name_stops_before_its_switch() {
+        for ppp in [1.0, 2.0] {
+            let mut rig = Rig::at(ppp, SCALE_200, NARROW_U);
+            for r in toggles().filter(|r| matches!(r.kind, Kind::Toggle(_))) {
+                let control = rig.row(r.label);
                 let (label, shown) = rig.label_rect(control.y_range().into());
-                assert_eq!(shown, r.label, "{at}: whole, no ellipsis");
-                let (height, ten) = heights(&rig, &m, r.label);
                 assert!(
-                    (height - ten).abs() < 0.01,
-                    "{at}: not shrunk ({height} vs {ten})"
+                    label.right() <= control.right() - 1.75 * rig.ctx_u(),
+                    "ppp {ppp}: `{shown}` {label:?} in {control:?}"
                 );
-                let pill_right = control.left() + 0.75 * u + 5.0 * t;
-                assert!(
-                    (label.left() - pill_right - (0.95 * u - 5.0 * t)).abs() <= 0.1 * u,
-                    "{at}: gap {}",
-                    label.left() - pill_right
-                );
-                overflowed += usize::from(label.right() > control.right());
             }
-            assert!(
-                overflowed > 0,
-                "ppp {ppp}: the page is narrow enough for some label to overflow"
-            );
         }
     }
 
     #[test]
-    fn a_pressed_toggle_bar_is_brighter_and_the_whole_rect_is_the_control() {
-        // "Each toggle paints its whole 1.5 U rect as a `menuFill` bar, x 1.15 brighter while pressed"; the rect is the
-        // control, so the label flips it too (and a tap beside the rect does not).
-        let menu_fill = theme_by_id(0).colors.menu_fill.to_color32();
+    fn a_toggles_name_flips_it_too_when_it_is_let_go() {
         let mut rig = Rig::new();
-        let control = rig.rect_of(row_id(index("Set middle C to C4")));
-        let on_label = pos2(control.left() + 9.0 * 32.0, control.center().y);
-        assert!(fills(&rig).contains(&(control, menu_fill)));
-        rig.frame(vec![Event::PointerMoved(on_label)]);
-        rig.button(on_label, true);
-        assert!(fills(&rig).contains(&(control, pressed(menu_fill))), "held");
-        assert!(
-            !rig.settings.middle_c_is_c4,
-            "not flipped before the release"
-        );
-        rig.button(on_label, false);
-        assert!(rig.settings.middle_c_is_c4, "the label flips it");
-        assert!(fills(&rig).contains(&(control, menu_fill)), "released");
-        // The pill and the bar's own left end flip it too; half a U left of the rect does not.
-        rig.click(pos2(control.left() + 0.75 * 32.0, control.center().y));
+        let control = rig.row("Set middle C to C4");
+        let on_name = pos2(control.left() + 2.0 * 32.0, control.center().y);
+        rig.frame(vec![Event::PointerMoved(on_name)]);
+        rig.button(on_name, true);
+        assert!(!rig.settings.middle_c_is_c4, "not before the release");
+        rig.button(on_name, false);
+        assert!(rig.settings.middle_c_is_c4, "the name flips it");
+        // The row's own ends flip it too; beside the row nothing does.
+        rig.click(pos2(control.right() - 2.0, control.center().y));
         assert!(!rig.settings.middle_c_is_c4);
         rig.click(pos2(control.left() + 2.0, control.center().y));
         assert!(rig.settings.middle_c_is_c4);
         rig.click(pos2(control.left() - 0.25 * 32.0, control.center().y));
-        assert!(rig.settings.middle_c_is_c4, "outside the rect");
+        assert!(rig.settings.middle_c_is_c4, "outside the row");
     }
 
     #[test]
@@ -2426,126 +2307,96 @@ mod tests {
         use egui::accesskit::{NodeId, Role};
         let mut rig = Rig::new();
         rig.ctx.enable_accesskit();
-        rig.frame(vec![]);
-        let update = rig.access.as_ref().expect("accesskit on");
-        for r in toggles() {
+        for r in toggles().filter(|r| !r.kind.disabled()) {
+            rig.row(r.label);
+            rig.frame(vec![]);
+            let update = rig.access.as_ref().expect("accesskit on");
             let id = NodeId(row_id(index(r.label)).value());
             let (_, node) = (update.nodes.iter().find(|(n, _)| *n == id)).expect("a node");
-            assert_eq!(node.label(), Some(r.label), "`{}`", r.label);
+            assert_eq!(
+                node.label(),
+                Some(SettingsTab::shown_name(r.label)),
+                "`{}`",
+                r.label
+            );
             assert_eq!(node.role(), Role::CheckBox, "`{}`", r.label);
         }
     }
 
     #[test]
-    fn the_pill_dots_are_text_when_on_and_menu_fill_when_off_4_t_from_the_middle() {
-        // The on-dot is `text`, the off-dot `menuFill`; radius 2 t, 4 t above (on) or below (off) the pill's centre.
-        let colors = theme_by_id(0).colors;
-        let (text, menu_fill) = (colors.text.to_color32(), colors.menu_fill.to_color32());
+    fn a_switchs_cap_and_lamp_change_sides_with_its_setting() {
+        // What is drawn at the row's end, in the left and in the right half of the switch.
+        let halves = |rig: &mut Rig| {
+            let row = rig.row("Enable ghost notes");
+            let u = rig.ctx_u();
+            let slot = Rect::from_center_size(
+                pos2(row.right() - 0.875 * u, row.center().y),
+                vec2(1.75 * u, u),
+            );
+            let (left, right) = slot.split_left_right_at_x(slot.center().x);
+            let count = |half: Rect| {
+                let within = |s: &&egui::epaint::ClippedShape| {
+                    let r = s.shape.visual_bounding_rect();
+                    r.is_positive() && half.expand(0.05 * u).contains_rect(r)
+                };
+                rig.shapes.iter().filter(within).count()
+            };
+            (count(left), count(right))
+        };
         for (ppp, scale) in CONFIGS {
             let mut rig = Rig::at(ppp, scale, WIDE_U);
-            let m = Metrics::from_pixels_per_point(ppp, scale);
-            let (u, t) = (m.u(1.0), m.t());
-            assert!(Settings::default().ghost_notes && !Settings::default().middle_c_is_c4);
-            let dots = |rig: &Rig, label: &str| -> Vec<(egui::Pos2, Color32)> {
-                let control = rig.rect_of(row_id(index(label)));
-                (rig.shapes.iter())
-                    .filter_map(|s| match &s.shape {
-                        egui::Shape::Circle(c)
-                            if (c.radius - 2.0 * t).abs() < 0.01
-                                && control.y_range().contains(c.center.y)
-                                && (c.center.x - (rig.left + 2.25 * u)).abs() < 0.01 =>
-                        {
-                            Some((c.center, c.fill))
-                        }
-                        _ => None,
-                    })
-                    .collect()
-            };
-            let at = format!("ppp {ppp} scale {scale}");
-            for (label, on) in [("Enable ghost notes", true), ("Set middle C to C4", false)] {
-                let middle = rig.rect_of(row_id(index(label))).center().y;
-                let found = dots(&rig, label);
-                let want = [(
-                    pos2(
-                        rig.left + 2.25 * u,
-                        middle + if on { -4.0 * t } else { 4.0 * t },
-                    ),
-                    if on { text } else { menu_fill },
-                )];
-                assert_eq!(found.len(), 1, "{at}: {label}: {found:?}");
-                assert!(
-                    (found[0].0 - want[0].0).length() < 0.01 && found[0].1 == want[0].1,
-                    "{at}: {label}: {found:?} vs {want:?}"
-                );
-            }
-            // Flipped: the dots swap.
+            assert!(rig.settings.ghost_notes);
+            let on = halves(&mut rig);
             rig.click_row("Enable ghost notes");
-            let middle = rig.rect_of(row_id(index("Enable ghost notes"))).center().y;
-            let found = dots(&rig, "Enable ghost notes");
-            assert!(
-                (found[0].0.y - (middle + 4.0 * t)).abs() < 0.01 && found[0].1 == menu_fill,
-                "{at}: {found:?}"
-            );
+            for _ in 0..20 {
+                rig.frame(vec![]);
+            }
+            let off = halves(&mut rig);
+            assert_ne!(on, off, "ppp {ppp} scale {scale}");
+            assert_ne!(on.0, off.0, "{on:?} {off:?}");
         }
     }
 
     #[test]
-    fn the_full_width_buttons_are_light_text_fills_and_the_bluetooth_row_is_plain() {
-        // `Share logs`, `Restore demo songs`, `Restore default settings` and the other full-width buttons are filled
-        // with `text`; `Scan Bluetooth MIDI Devices` is filled with `menuFill`, so it reads as plain text with an icon.
-        let colors = theme_by_id(0).colors;
-        let text = colors.text.to_color32();
-        for (ppp, scale) in [(1.0, DEFAULT_UI_SCALE), (2.0, DEFAULT_UI_SCALE)] {
-            let rig = Rig::at(ppp, scale, WIDE_U);
-            let u = Metrics::from_pixels_per_point(ppp, scale).u(1.0);
-            let fills = fills(&rig);
-            for (label, dimmed) in [
-                ("Share logs", true),
-                ("Restore demo songs", false),
-                ("Restore default settings", false),
-            ] {
-                let button = rig.rect_of(row_id(index(label)));
-                assert!(
-                    (button.width() - (rig.width - rig.left - 4.0 * u)).abs() < 0.01
-                        && (button.height() - u).abs() < 0.01,
-                    "`{label}` {button:?}"
-                );
-                let fill = if dimmed {
-                    text.gamma_multiply(DISABLED_ALPHA)
-                } else {
-                    text
-                };
-                assert!(
-                    fills.contains(&(button, fill)),
-                    "ppp {ppp}: `{label}` is not a `text` fill: {button:?}"
-                );
-            }
-            // The Bluetooth row paints no light fill: its ground is the menu's own `menuFill`.
-            let row = rig.rect_of(row_id(index("Scan Bluetooth MIDI Devices")));
-            for (r, f) in &fills {
-                let over = r.y_range().intersects(row.y_range());
-                let light = *f == text || *f == text.gamma_multiply(DISABLED_ALPHA);
-                assert!(
-                    !(over && light),
-                    "ppp {ppp}: a light fill {r:?} {f:?} in the Bluetooth row"
-                );
-            }
+    fn a_row_that_does_something_has_a_key_at_its_end_and_one_that_cannot_has_none() {
+        let mut rig = Rig::at(1.0, DEFAULT_UI_SCALE, WIDE_U);
+        for (label, word) in [
+            ("Restore demo songs", "RESTORE"),
+            ("Restore default settings", "RESET"),
+        ] {
+            let key = rig.row(label);
+            let (at, _) = (rig.text_rects().into_iter())
+                .find(|(at, t)| t == word && key.contains_rect(*at))
+                .unwrap_or_else(|| panic!("`{word}` not drawn"));
+            assert!(at.width() > 0.0);
+            let (name, shown) = rig.label_rect(key.y_range().into());
+            assert_eq!(shown, SettingsTab::shown_name(label));
+            assert!(name.right() < key.left(), "`{label}`");
         }
+        rig.tab.show_page_of("Share logs");
+        rig.frame(vec![]);
+        rig.frame(vec![]);
+        assert!(rig.ctx.read_response(row_id(index("Share logs"))).is_none());
+        assert!(rig.texts().contains(&"Not available yet".to_owned()));
     }
 
     #[test]
-    fn the_list_stops_at_its_last_row() {
-        // No further than the list: wheeling far past the end leaves the last row in view, within a row of the bottom,
-        // and a second wheel changes nothing.
+    fn a_page_stops_at_its_last_row_and_at_its_first() {
+        // Wheeling far past the end leaves the last row in view just over the bottom, and a second wheel changes
+        // nothing; the page's head stays.
         let mut rig = Rig::with_height(540.0);
-        let last = row_id(index("Install sound library…"));
-        let over = pos2(800.0, 300.0);
-        rig.frame(vec![Event::PointerMoved(over)]);
-        let wheel = |rig: &mut Rig| {
+        let (first, last) = ("Haptic feedback:", "Show hidden tracks");
+        let start = rig.row(first);
+        let head = Id::new("settings_tab").with("back");
+        let head_at = rig.rect_of(head);
+        let last = row_id(index(last));
+        assert!(rig.ctx.read_response(last).is_none(), "the page is long");
+        rig.frame(vec![Event::PointerMoved(pos2(800.0, 300.0))]);
+        let wheel = |rig: &mut Rig, by: f32| {
             for _ in 0..10 {
                 rig.frame(vec![Event::MouseWheel {
                     unit: egui::MouseWheelUnit::Point,
-                    delta: vec2(0.0, -500.0),
+                    delta: vec2(0.0, by),
                     modifiers: Default::default(),
                 }]);
             }
@@ -2553,32 +2404,17 @@ mod tests {
                 rig.frame(vec![]);
             }
         };
-        wheel(&mut rig);
-        let rect = rig.rect_of(last);
-        // The row's slot is 2 U (64) tall and centres its 1.5 U control: the last slot ends at or just above the bottom.
-        let slot_bottom = rect.center().y + 32.0;
+        wheel(&mut rig, -500.0);
+        let end = rig.rect_of(last);
         assert!(
-            slot_bottom <= 540.0 + 0.01 && slot_bottom > 540.0 - 64.0,
-            "{rect:?}"
+            end.bottom() <= 540.0 && end.bottom() > 540.0 - 2.0 * 32.0,
+            "{end:?}"
         );
-        wheel(&mut rig);
-        assert_eq!(rig.rect_of(last), rect, "no further");
-        // Wheeling back up past the top stops at the first row.
-        for _ in 0..3 {
-            for _ in 0..10 {
-                rig.frame(vec![Event::MouseWheel {
-                    unit: egui::MouseWheelUnit::Point,
-                    delta: vec2(0.0, 500.0),
-                    modifiers: Default::default(),
-                }]);
-            }
-        }
-        for _ in 0..30 {
-            rig.frame(vec![]);
-        }
-        // The first row is back where it rests: the header's slot above it, 2 U, and 0.25 U to its 1.5 U control.
-        let first = rig.rect_of(row_id(index("Input device:")));
-        assert_eq!(first.top(), 64.0 + 16.0, "{first:?}");
+        wheel(&mut rig, -500.0);
+        assert_eq!(rig.rect_of(last), end, "no further");
+        assert_eq!(rig.rect_of(head), head_at);
+        wheel(&mut rig, 500.0);
+        assert_eq!(rig.row(first), start);
     }
 
     #[test]
@@ -2586,9 +2422,10 @@ mod tests {
         // Issue #41: not in whole 2 U (64-point) rows. Out of the 0.5 U calm zone the list follows the finger 1:1, and
         // a release on a fast move keeps it going, slowing each frame, until it stops. On a row: its toggle lets the
         // drag through.
-        let mut rig = Rig::with_height(540.0);
-        let id = row_id(index("Multi core processing"));
-        let start = rig.rect_of(id).top();
+        let mut rig = Rig::with_height(400.0);
+        let label = "Round corners like the screen";
+        let id = row_id(index(label));
+        let start = rig.row(label).top();
         let at = |y| pos2(800.0, y);
         rig.frame(vec![Event::PointerMoved(at(300.0))]);
         rig.button(at(300.0), true);
@@ -2655,149 +2492,91 @@ mod tests {
     #[test]
     fn calibrate_shows_only_while_the_latency_toggle_is_on_and_a_tap_asks_the_app() {
         // Compensation is on exactly when the toggle is ON (Honeydew change, #129), and `Calibrate` is visible only
-        // then, on phones too. The toggle is then 2.5 U shorter and `Calibrate`, 2.5 U wide, takes the right end of the
-        // row.
+        // then, on phones too, before the switch.
         let mut rig = Rig::new();
         let label = "Enable audio recording latency compensation";
-        assert!(
-            rig.texts().contains(&"Calibrate".to_owned()),
-            "ON by default"
-        );
-        rig.click_row(label);
+        let key = row_id(index(label)).with("calibrate");
+        let word = |rig: &Rig| rig.texts().contains(&"CALIBRATE".to_owned());
+        let switch = rig.row(label);
+        assert!(word(&rig), "ON by default");
+        rig.click(switch.center());
         assert!(!rig.settings.latency_compensation);
         rig.frame(vec![]);
-        assert!(!rig.texts().contains(&"Calibrate".to_owned()), "OFF");
-        let off = rig.rect_of(row_id(index(label)));
-        rig.click_row(label);
+        rig.frame(vec![]);
+        assert!(!word(&rig), "OFF");
+        assert!(rig.ctx.read_response(key).is_none());
+        rig.click(switch.center());
         assert!(rig.settings.latency_compensation);
         rig.frame(vec![]);
-        let calibrate = rig.rect_of(row_id(index(label)).with("calibrate"));
-        let toggle = rig.rect_of(row_id(index(label)));
-        assert_eq!(
-            toggle, off,
-            "the toggle is as short with `Calibrate` hidden"
-        );
-        assert_eq!(calibrate.width(), 2.5 * 32.0);
-        // The rig's page is under 20 U wide: the column is 0.5 U in.
-        assert_eq!(calibrate.right(), rig.width - 0.5 * 32.0);
-        assert_eq!(calibrate.left(), toggle.right());
-        assert_eq!(calibrate.center().y, toggle.center().y);
-        assert_eq!(calibrate.height(), 32.0);
-        let (text, name) = rig.label_rect(toggle.top()..=toggle.bottom());
-        assert_eq!(name, label);
-        // (The label is plain text: a long one runs on under `Calibrate`.)
-        assert!(text.left() > toggle.left() + 1.5 * 32.0, "{text:?}");
-        assert!(rig.texts().contains(&"Calibrate".to_owned()));
+        assert_eq!(rig.row(label), switch, "the switch stays where it was");
+        let calibrate = rig.rect_of(key);
+        assert!(calibrate.right() <= switch.left(), "{calibrate:?}");
+        assert_eq!(calibrate.center().y, switch.center().y);
+        let (text, name) = rig.label_rect(switch.top()..=switch.bottom());
+        assert_eq!(name, SettingsTab::shown_name(label));
+        assert!(text.right() <= calibrate.left(), "{text:?} {calibrate:?}");
         assert!(!rig.tab.calibrate);
         rig.click(calibrate.center());
         assert!(rig.tab.calibrate, "the app starts it and clears this");
         assert!(rig.settings.latency_compensation, "no toggle");
-        // OFF again: hidden.
-        rig.click_row(label);
-        rig.frame(vec![]);
-        assert!(!rig.settings.latency_compensation);
-        assert!(!rig.texts().contains(&"Calibrate".to_owned()));
     }
 
     #[test]
-    fn a_dropdown_opens_its_popup_and_the_pick_is_stored() {
+    fn the_themes_open_their_gallery_a_field_its_menu_and_a_rail_takes_the_tap() {
         let mut rig = Rig::new();
         rig.click_row("Theme:");
-        assert_eq!(
-            rig.tab.menu.map(|(c, _)| c),
-            Some(Menu::Choice(Choice::Theme))
-        );
+        assert!(std::mem::take(&mut rig.tab.gallery));
+        assert_eq!(rig.tab.menu, None);
         assert!(!rig.take_changed());
-        // `Mint` is the seventh item.
-        let mint = rig.rect_of(popup_id().with((0_usize, 6_usize))).center();
-        rig.click(mint);
-        assert_eq!(rig.settings.theme, 6);
+
+        rig.click_row("Project version size limit:");
+        let menu = Menu::Choice(Choice::VersionSize);
+        assert_eq!(rig.tab.menu.map(|(c, _)| c), Some(menu));
+        assert!(!rig.take_changed());
+        rig.click_item(0);
+        let first = crate::settings::VERSION_SIZE_LIMITS[0];
+        assert_eq!(rig.settings.version_size_limit, first);
         assert!(rig.take_changed());
         assert_eq!(rig.tab.menu, None);
 
-        rig.click_row("Animation:");
-        let minimal = rig.rect_of(popup_id().with((0_usize, 2_usize))).center();
-        rig.click(minimal);
+        rig.click_key("Animation:", 2);
         assert_eq!(
             (rig.settings.animations, rig.settings.inertia),
             (false, false)
         );
-
-        rig.click_row("Sound mode:");
-        let multitrack = rig.rect_of(popup_id().with((0_usize, 1_usize))).center();
-        rig.click(multitrack);
+        rig.click_key("Sound mode:", 1);
         assert_eq!(rig.settings.sound_mode, 1);
+        assert_eq!(rig.tab.menu, None, "a rail has no menu");
     }
 
     #[test]
-    fn screen_orientation_shows_after_animation_only_where_the_app_can_lock_it() {
+    fn screen_orientation_shows_under_look_only_where_the_app_can_lock_it() {
         // Hidden unless the app says it can (Android: `views::main_menu`).
         let mut rig = Rig::new();
-        assert!(!rig.texts().iter().any(|t| t == "Screen orientation:"));
+        let shown = |rig: &Rig| rig.texts().iter().any(|t| t == "Screen orientation");
+        rig.row("Scaling:");
+        assert!(!shown(&rig));
         rig.tab.orientation = true;
-        // The first frame lays the rows out anew; the second reads them.
-        rig.frame(vec![]);
-        rig.frame(vec![]);
-        let at = rig.tab.rows().iter().position(|r| r.label == "Animation:");
-        let at = at.unwrap() + 1;
-        assert_eq!(rig.tab.rows()[at].label, "Screen orientation:");
-        assert!(rig.texts().iter().any(|t| t == "Screen orientation:"));
-        // `Landscape`, the third item, stores index 2.
-        rig.click(rig.rect_of(row_id(at)).center());
-        rig.click(rig.rect_of(popup_id().with((0_usize, 2_usize))).center());
-        assert_eq!(rig.settings.screen_orientation, 2);
+        rig.click_key("Screen orientation:", 2);
+        assert!(shown(&rig));
+        assert_eq!(rig.settings.screen_orientation, 2, "Landscape");
         assert!(rig.take_changed());
     }
 
     #[test]
     fn picking_the_current_item_or_closing_the_popup_changes_nothing() {
         let mut rig = Rig::new();
-        rig.click_row("Theme:");
-        let classic = rig.rect_of(popup_id().with((0_usize, 0_usize))).center();
-        rig.click(classic);
+        rig.click_row("Project version size limit:");
+        let limits = crate::settings::VERSION_SIZE_LIMITS;
+        let now = rig.settings.version_size_limit;
+        rig.click_item(limits.iter().position(|&l| l == now).expect("a limit"));
         assert_eq!(rig.tab.menu, None);
-        rig.click_row("Theme:");
+        rig.click_row("Project version size limit:");
         // A click outside the popup closes it.
         rig.click(pos2(10.0, 10.0));
         assert_eq!(rig.tab.menu, None);
         assert!(!rig.take_changed());
         assert_eq!(rig.settings, Settings::default());
-    }
-
-    #[test]
-    fn a_theme_pick_over_unsaved_creator_edits_asks_first() {
-        let mut rig = Rig::new();
-        let edits = theme_by_id(3).to_json();
-        rig.settings.custom_theme.clone_from(&edits);
-        rig.tab.creator_unsaved = true;
-        let item = |rig: &Rig, row: usize| rig.rect_of(popup_id().with((0_usize, row))).center();
-        let pick_mint = |rig: &mut Rig| {
-            rig.click_row("Theme:");
-            rig.click(item(rig, 6));
-            // The warning shows the next frame, and takes input once laid out.
-            rig.frame(vec![]);
-            rig.frame(vec![]);
-            assert_eq!(rig.tab.menu.map(|(m, _)| m), Some(Menu::ThemeConfirm));
-            assert_eq!(rig.settings.custom_theme, edits);
-            // Centred on the screen (#81), not on the `Theme:` button: its cells are the popup's width.
-            let x = item(rig, 3).x - rig.width / 2.0;
-            assert!(x.abs() < 1.0, "{x}");
-        };
-        // `Cancel` keeps the edits; `OK` puts Mint in use.
-        pick_mint(&mut rig);
-        rig.click(item(&rig, 4));
-        assert_eq!(
-            (rig.settings.theme, &rig.settings.custom_theme),
-            (0, &edits)
-        );
-        assert_eq!(rig.tab.menu, None);
-        pick_mint(&mut rig);
-        rig.click(item(&rig, 3));
-        assert_eq!(
-            (rig.settings.theme, rig.settings.custom_theme.as_str()),
-            (6, "")
-        );
-        assert_eq!(rig.tab.menu, None);
     }
 
     // The `Input device:` row.
@@ -2871,16 +2650,14 @@ mod tests {
         assert_eq!(rig.tab.menu.map(|(m, _)| m), Some(Menu::Midi));
         assert!(!rig.take_changed());
         // `Pad Box` is the fourth item.
-        let pad = rig.rect_of(popup_id().with((0_usize, 3_usize))).center();
-        rig.click(pad);
+        rig.click_item(3);
         assert_eq!(rig.settings.midi_device, "Pad Box");
         assert!(rig.take_changed());
         assert_eq!(rig.tab.menu, None);
         // The first two items are `<no midi input>` and `Any available`.
         for (row, label) in [(0_usize, "<no midi input>"), (1, "Any available")] {
             rig.click_row("Input device:");
-            let at = rig.rect_of(popup_id().with((0_usize, row))).center();
-            rig.click(at);
+            rig.click_item(row);
             assert_eq!(rig.settings.midi_device, label);
         }
         // Only the device changed.
@@ -2892,6 +2669,7 @@ mod tests {
         use egui::accesskit::{NodeId, Role};
         let mut rig = Rig::new();
         rig.settings.midi_device = "Pad Box".into();
+        rig.row("Input device:");
         rig.ctx.enable_accesskit();
         rig.frame(vec![]);
         let update = rig.access.as_ref().expect("accesskit on");
@@ -2944,15 +2722,15 @@ mod tests {
             rig.frame(vec![]);
         }
         assert!(!rig.tab.take_midi_rescan());
-        let any = rig.rect_of(popup_id().with((0_usize, 1_usize))).center();
-        rig.click(any);
+        rig.click_item(1);
         assert!(!rig.tab.take_midi_rescan());
         // Every open asks again, closed by a click outside or not.
         rig.click_row("Input device:");
         rig.click(pos2(10.0, 10.0));
         assert!(rig.tab.take_midi_rescan());
         // The other dropdowns do not.
-        rig.click_row("Theme:");
+        rig.frame(vec![]);
+        rig.click_row("Project version size limit:");
         assert!(rig.tab.menu.is_some());
         assert!(!rig.tab.take_midi_rescan());
     }
@@ -2978,6 +2756,7 @@ mod tests {
     fn the_input_device_button_shows_the_stored_name_even_when_it_is_not_connected() {
         let mut rig = Rig::new();
         let shown = |rig: &Rig, text: &str| rig.texts().iter().any(|t| t == text);
+        rig.row("Input device:");
         assert!(shown(&rig, "Any available"));
         rig.settings.midi_device = "Gone Keys".into();
         rig.frame(vec![]);
@@ -2995,7 +2774,7 @@ mod tests {
                 let mut rig = Rig::at(ppp, scale, tab_u);
                 rig.settings.midi_device = long.into();
                 rig.frame(vec![]);
-                let button = rig.rect_of(row_id(index("Input device:")));
+                let button = rig.row("Input device:");
                 let inside: Vec<_> = (rig.text_rects().into_iter())
                     .filter(|(r, _)| button.contains(r.center()))
                     .collect();
@@ -3010,16 +2789,16 @@ mod tests {
                 assert_ne!(shown, long, "ppp {ppp} scale {scale}");
             }
         }
-        // A name that fits is drawn whole, centred.
+        // A name that fits is drawn whole.
         let mut rig = Rig::at(1.0, DEFAULT_UI_SCALE, WIDE_U);
         rig.settings.midi_device = "Keys 49".into();
         rig.frame(vec![]);
-        let button = rig.rect_of(row_id(index("Input device:")));
+        let button = rig.row("Input device:");
         let (name, shown) = (rig.text_rects().into_iter())
             .find(|(r, _)| button.contains(r.center()))
             .unwrap();
         assert_eq!(shown, "Keys 49");
-        assert!((name.center().x - button.center().x).abs() < 1.0);
+        assert!(button.contains_rect(name));
     }
 
     #[test]
@@ -3035,16 +2814,18 @@ mod tests {
             "Sync automatically",
             "Sync only when connected to WiFi",
         ] {
-            rig.click_row(label);
+            // Its name is on its page, and a tap anywhere along its line does nothing.
+            rig.tab.show_page_of(label);
+            rig.frame(vec![]);
+            rig.frame(vec![]);
+            let name = SettingsTab::shown_name(label);
+            let (at, _) = (rig.text_rects().into_iter())
+                .find(|(_, t)| t == name)
+                .unwrap_or_else(|| panic!("`{name}` not drawn"));
+            for x in [at.center().x, rig.left + 300.0, rig.width - 60.0] {
+                rig.click(pos2(x, at.center().y));
+            }
             assert_eq!(rig.tab.menu, None, "{label}");
-            assert!(
-                !rig.ctx
-                    .read_response(row_id(index(label)))
-                    .unwrap()
-                    .sense
-                    .senses_click(),
-                "{label}"
-            );
         }
         assert!(!rig.take_changed());
         assert_eq!(rig.settings, edited());
@@ -3134,7 +2915,7 @@ mod tests {
     #[test]
     fn a_secondary_click_on_a_settings_toggle_opens_no_menu() {
         let mut rig = Rig::new();
-        let at = rig.rect_of(row_id(index("Set middle C to C4"))).center();
+        let at = rig.row("Set middle C to C4").center();
         rig.frame(vec![Event::PointerMoved(at)]);
         for pressed in [true, false] {
             rig.frame(vec![Event::PointerButton {
@@ -3157,7 +2938,7 @@ mod tests {
     fn a_secondary_click_on_the_level_slider_offers_reset_only() {
         // A slider's menu is `Reset`, then the parameter items only if it is bound to a parameter.
         let mut rig = Rig::new();
-        let at = rig.rect_of(row_id(index("Metronome level"))).center();
+        let at = rig.row("Metronome level").center();
         rig.frame(vec![Event::PointerMoved(at)]);
         for pressed in [true, false] {
             rig.frame(vec![Event::PointerButton {
@@ -3181,7 +2962,7 @@ mod tests {
     #[test]
     fn an_open_popup_is_dropped_while_the_tab_is_hidden() {
         let mut rig = Rig::new();
-        rig.click_row("Theme:");
+        rig.click_row("Project version size limit:");
         assert!(rig.tab.menu.is_some());
         rig.hidden = true;
         rig.frame(vec![]);
@@ -3207,12 +2988,12 @@ mod tests {
     #[test]
     fn dragging_the_metronome_slider_sets_the_level() {
         let mut rig = Rig::new();
-        let slider = rig.rect_of(row_id(index("Metronome level")));
+        let slider = rig.row("Metronome level");
         // The slider spans the column under the label line.
         assert!(slider.width() > 14.0 * 32.0, "{slider:?}");
-        // The thumb follows the pointer along the track, 1 U shorter than the slider: a quarter of it left takes a
+        // The thumb follows the pointer along the track, 0.6 U shorter than the slider: a quarter of it left takes a
         // quarter off.
-        let quarter = (slider.width() - 32.0) / 4.0;
+        let quarter = (slider.width() - 0.6 * 32.0) / 4.0;
         let from = slider.center();
         rig.frame(vec![Event::PointerMoved(from)]);
         rig.button(from, true);
@@ -3233,9 +3014,9 @@ mod tests {
     #[test]
     fn the_scaling_slider_shows_its_value_while_held_and_applies_it_when_let_go() {
         let mut rig = Rig::new();
-        let slider = rig.rect_of(row_id(index("Scaling:")));
-        // 60 % at the left end of the track (1 U shorter than the slider) to 200 % at the right: 100 % is 2/7 along.
-        let track = slider.width() - 32.0;
+        let slider = rig.row("Scaling:");
+        // 60 % at the left end of the track (0.6 U shorter than the slider) to 200 % at the right: 100 % is 2/7 along.
+        let track = slider.width() - 0.6 * 32.0;
         let from = slider.center();
         rig.frame(vec![Event::PointerMoved(from)]);
         rig.button(from, true);
@@ -3263,7 +3044,7 @@ mod tests {
         // fraction of it.
         let mut rig = Rig::new();
         rig.settings.metronome_level = 0.0;
-        let slider = rig.rect_of(row_id(index("Metronome level")));
+        let slider = rig.row("Metronome level");
         assert!(slider.width() > 14.0 * 32.0, "{slider:?}");
         let from = slider.center();
         rig.frame(vec![Event::PointerMoved(from)]);
@@ -3272,7 +3053,7 @@ mod tests {
             rig.frame(vec![Event::PointerMoved(from + vec2(dx, 0.0))]);
         }
         rig.button(from + vec2(128.0, 0.0), false);
-        let track = slider.width() - 32.0;
+        let track = slider.width() - 0.6 * 32.0;
         assert!(
             (rig.settings.metronome_level - 128.0 / track).abs() < 1e-5,
             "{}",
@@ -3283,7 +3064,7 @@ mod tests {
     #[test]
     fn the_list_scrolls_to_reach_the_last_rows() {
         let mut rig = Rig::with_height(540.0);
-        let last = row_id(index("Restore default settings"));
+        let last = Id::new("settings_tab").with(("topic", 9_usize));
         let below = |rig: &Rig| {
             rig.ctx
                 .read_response(last)
@@ -3304,6 +3085,14 @@ mod tests {
         assert!(rect.bottom() <= 540.0 && rect.top() >= 0.0, "{rect:?}");
         rig.settings.key_names = true;
         rig.click(rect.center());
+        for _ in 0..3 {
+            rig.frame(vec![]);
+        }
+        let reset = rig.rect_of(row_id(index("Restore default settings")));
+        rig.click(reset.center());
+        for _ in 0..10 {
+            rig.frame(vec![]);
+        }
         let yes = rig.rect_of(popup_id().with(YES)).center();
         rig.click(yes);
         assert_eq!(rig.settings, Settings::default());
@@ -3314,36 +3103,35 @@ mod tests {
         let folder = std::path::PathBuf::from("/home/me/.local/share/honeydew/Original Content");
         let mut rig = Rig::at(1.0, DEFAULT_UI_SCALE, 20.0);
         // Without a content folder (the web) the rows are not there.
-        assert!(
-            !rig.texts()
-                .iter()
-                .any(|t| t.starts_with("Original content"))
-        );
-        assert!(!rig.texts().contains(&OPEN_FOLDER.to_owned()));
+        let shown = |rig: &Rig, name: &str| rig.texts().iter().any(|t| t == name);
+        for label in ["Original content folder", "User folder"] {
+            rig.tab.show_page_of(label);
+            rig.frame(vec![]);
+            rig.frame(vec![]);
+            assert!(!shown(&rig, label));
+        }
         rig.tab.content = Some(folder.clone());
-        rig.frame(vec![]);
-        rig.frame(vec![]);
+        let at = rig.row("Original content folder").center();
         let texts = rig.texts();
-        assert!(texts.contains(&"Original content:".to_owned()), "{texts:?}");
-        assert!(texts.contains(&OPEN_FOLDER.to_owned()));
+        assert!(shown(&rig, "Original content folder"), "{texts:?}");
         // The path, shortened in the middle if it must be, keeps its end.
         assert!(
-            texts.iter().any(|t| t.ends_with("Original Content")),
+            texts
+                .iter()
+                .any(|t| t.ends_with("ntent") && t.contains('/')),
             "{texts:?}"
         );
         assert_eq!(rig.tab.take_reveal(), None);
-        let at = rig
-            .rect_of(row_id(index("Original content folder")))
-            .center();
         rig.click(at);
         assert_eq!(
             rig.tab.take_reveal(),
             Some(folder.join(crate::project_files::README_FILE))
         );
         assert_eq!(rig.tab.take_reveal(), None, "asked once");
-        // The user folder's row above it shows the folder the content folder is in; its button shows its `My Songs`.
-        assert!(texts.contains(&OPEN_USER_FOLDER.to_owned()), "{texts:?}");
-        rig.click(rig.rect_of(row_id(index("User folder"))).center());
+        // The user folder is the folder the content folder is in; its key shows its `My Songs`.
+        let at = rig.row("User folder").center();
+        assert!(shown(&rig, "User folder"));
+        rig.click(at);
         let user = folder
             .parent()
             .unwrap()

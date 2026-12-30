@@ -101,7 +101,7 @@ Gebaut (30.12.), wartet auf APK und Test:
 - BITE: nur flacher oder gedämpft, nicht besser. Anti-Aliasing: kein hörbarer Unterschied, CPU hoch.
 - WARP BOOST bringt nicht viel, bleibt aber drin; erst den Klang des Wavetable Osc überarbeiten.
 
-**Room One:** Aussehen und Presets passen. Echo: „Knobs machen zu wenig“, „zu brav“. Hall: „klingen alle wie ein Windhauch“, meistens Rauschen, kaum Vielfalt, klingt nicht wie ein guter Reverb; wichtige Optionen eines klassischen Reverbs fehlen. **Keine neuen Namen für Standardfunktionen**, sonst lassen sich Tutorials nicht übertragen (gilt für alle Module). **Reverb 2 zurück in die Liste.**
+**Room One:** Seite ECHO, Aussehen, DUCK und Presets passen. LOOP FX: „Knobs machen zu wenig“, „zu brav“. Hall: „klingen alle wie ein Windhauch“, meistens Rauschen, kaum Vielfalt, klingt nicht wie ein guter Reverb; wichtige Optionen eines klassischen Reverbs fehlen. **Keine neuen Namen für Standardfunktionen**, sonst lassen sich Tutorials nicht übertragen (gilt für alle Module). **Reverb 2 zurück in die Liste.**
 
 **EQ One (Antworten zu 1e):**
 - Grundaufbau „genau so“. LISTEN und FIND „unbedingt“; FIND muss „schlau genug sein, dass die Stellen wirklich gut sind“. CLASH „unbedingt“.

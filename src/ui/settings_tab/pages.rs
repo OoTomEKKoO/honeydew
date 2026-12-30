@@ -396,6 +396,21 @@ impl SettingsTab {
         self.pages.open = n;
     }
 
+    /// Opens the page that `label`'s row is on, or the start page for one on none, from its top.
+    #[cfg(test)]
+    pub(super) fn show_page_of(&mut self, label: &str) {
+        let on = |t: &Topic| t.groups.iter().any(|(_, rows)| rows.contains(&label));
+        let last = (self.unnamed().contains(&label)).then(|| TOPICS.len() - 1);
+        self.pages.open = TOPICS.iter().position(on).or(last);
+        (self.offset, self.kinetic) = (0.0, Default::default());
+    }
+
+    /// What `label`'s row is called on its page.
+    #[cfg(test)]
+    pub(super) fn shown_name(label: &'static str) -> &'static str {
+        names(label).0
+    }
+
     /// Whether [`Self::back`] has somewhere to go.
     pub fn goes_back(&self) -> bool {
         self.pages.open.is_some() || !self.pages.query.is_empty()
@@ -765,8 +780,11 @@ impl SettingsTab {
         };
         let title = |ui: &Ui, room: Rect, name: &str, word: &str| words(ui, cx, room, name, word);
         let before = |control: Rect| r.with_max_x(control.left() - m.u(0.3));
+        // A value at the right end of a fader's strip, and the room its name has before it.
+        let of_value = over.with_min_x(over.right() - m.u(4.0).min(over.width() * 0.45));
+        let before_value = over.with_max_x(of_value.left() - m.u(0.2));
         let value = |ui: &Ui, text: &str| {
-            let room = over.with_min_x(over.right() - m.u(4.5));
+            let room = of_value;
             let ink = gear::ink(cx, 0.9);
             gear::label(ui.painter(), cx, room, Align2::RIGHT_CENTER, text, 9, ink);
         };
@@ -852,7 +870,7 @@ impl SettingsTab {
             }
             Kind::Scan | Kind::DisabledButton => title(ui, r, name, word),
             Kind::Level => {
-                title(ui, over, name, word);
+                title(ui, before_value, name, word);
                 value(ui, &format!("{} %", (s.metronome_level * 100.0).round()));
                 let reset = Settings::default().metronome_level;
                 fader(
@@ -866,7 +884,7 @@ impl SettingsTab {
                 );
             }
             Kind::InputGain => {
-                title(ui, over, name, word);
+                title(ui, before_value, name, word);
                 let (lo, hi) = (*INPUT_GAIN_DB.start(), *INPUT_GAIN_DB.end());
                 let of = |db: f32| (db - lo) / (hi - lo);
                 let stored = of(s.input_gain_db);
@@ -887,7 +905,7 @@ impl SettingsTab {
                 value(ui, &gain_text(s.input_gain_db));
             }
             Kind::BufferSize => {
-                title(ui, over, name, word);
+                title(ui, before_value, name, word);
                 let max = (BUFFER_SIZES.len() - 1) as f32;
                 let stored = f32::from(s.low_latency.min(max as u8)) / max;
                 let mut v = self.buffer_size.unwrap_or(stored);
@@ -901,7 +919,7 @@ impl SettingsTab {
                 value(ui, &buffer_text((v.clamp(0.0, 1.0) * max).round() as usize));
             }
             Kind::Scaling => {
-                title(ui, over, name, word);
+                title(ui, before_value, name, word);
                 let (lo, hi) = (*UI_SCALE_RANGE.start() as f32, *UI_SCALE_RANGE.end() as f32);
                 let stored = (s.ui_scale as f32 - lo) / (hi - lo);
                 let mut v = self.scaling.unwrap_or(stored);

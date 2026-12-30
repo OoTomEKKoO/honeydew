@@ -6279,7 +6279,8 @@ mod tests {
             .navigate(Nav::Open(Overlay::MainMenu(MenuTab::Settings)));
         rig.frame(vec![]);
         rig.frame(vec![]);
-        // `Multi core processing`, the settings tab's row 5.
+        // `Multi core processing`, the settings tab's row 5, on the page `Audio`.
+        rig.click_id(egui::Id::new("settings_tab").with(("topic", 0_usize)));
         rig.click_id(egui::Id::new("settings_tab").with(5_usize));
         assert!(rig.app.settings.multi_core);
         assert_eq!(spy.counts(), (1, 1));
