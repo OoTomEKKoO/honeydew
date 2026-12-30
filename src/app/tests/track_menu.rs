@@ -95,8 +95,31 @@ impl Rig {
             }]);
         }
         self.frame(vec![]);
-        self.click_id(item(at.0, at.1));
+        self.track_menu_item(at);
         self.frame(vec![]);
+    }
+
+    /// Picks from the open track menu what the classic menu had at `at`: on the sheet its key goes by a shorter name.
+    pub(super) fn track_menu_item(&mut self, at: (usize, usize)) {
+        if !self.housed() {
+            return self.click_id(item(at.0, at.1));
+        }
+        use crate::ui::track_menu as menu;
+        let open = self
+            .app
+            .main_screen
+            .track_menu
+            .as_ref()
+            .expect("the menu is open");
+        let items = menu::track_menu(&self.app.song, open.0, open.1);
+        let op = (items.iter())
+            .find(|i| (i.col, i.row) == at)
+            .and_then(|i| i.id)
+            .expect("an item");
+        let key = menu::sheet_items(items)
+            .into_iter()
+            .find(|i| i.id == Some(op));
+        self.tap_named(&key.expect("its key").label);
     }
 
     /// Answers the open message: `Yes` (row `lines`) or `No` (the row after).
@@ -2351,7 +2374,7 @@ fn collapse_makes_a_tracks_row_thin_and_expand_makes_it_whole() {
     rig.frame(vec![]);
     rig.secondary_click(thin.center());
     rig.frame(vec![]);
-    rig.click_id(item(COLLAPSE.0, COLLAPSE.1));
+    rig.track_menu_item(COLLAPSE);
     rig.frame(vec![]);
     rig.frame(vec![]);
     assert!(!collapsed(&rig), "`Expand`");
@@ -2393,7 +2416,7 @@ fn collapse_all_and_expand_all_change_every_track_one_undo_step_each() {
     rig.frame(vec![]);
     rig.secondary_click(header_rect(&rig, 1).center());
     rig.frame(vec![]);
-    rig.click_id(item(ALL.0, ALL.1));
+    rig.track_menu_item(ALL);
     rig.frame(vec![]);
     assert_eq!(collapsed(&rig), [false; 3]);
     rig.frame(undo());

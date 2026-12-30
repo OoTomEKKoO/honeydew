@@ -86,11 +86,19 @@ const INSERT_ABOVE: (usize, usize) = (1, 1);
 const DELETE: (usize, usize) = (1, 4);
 
 /// Picks `item` from the ≡ menu of the card at `index` in `channel`'s open rack.
+#[track_caller]
 fn card_menu(rig: &mut Rig, channel: usize, index: usize, item: (usize, usize)) {
     let id = instance_id(rig, channel, index);
     rig.click_id(menu_button(channel, id));
     // The menu's first frame only sizes it.
     rig.frame(vec![]);
+    if rig.housed() {
+        let names = [
+            ["Minimize", "Save preset", "Move up", "Move down", ""],
+            ["Copy", "Insert above", "Insert below", "Replace", "Delete"],
+        ];
+        return rig.tap_named(names[item.0][item.1]);
+    }
     rig.click_id(menu_item(channel, id, item.0, item.1));
 }
 
@@ -105,6 +113,7 @@ pub(super) fn close_picker(rig: &mut Rig) {
     rig.frame(vec![]);
 }
 
+#[track_caller]
 pub(super) fn pick(rig: &mut Rig, query: &str) {
     for _ in 0..3 {
         rig.frame(vec![]);

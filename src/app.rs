@@ -5051,9 +5051,62 @@ mod tests {
         }
 
         /// Clicks the centre of the widget `id` where it comes to rest: a sheet takes some frames to rise.
+        #[track_caller]
         fn click_id(&mut self, id: egui::Id) {
-            let rect = self.settled(id).expect("the widget was drawn");
+            let rect = self.settled(id).unwrap_or_else(|| {
+                if std::env::var_os("HONEYDEW_NO_CLASSIC").is_some() {
+                    let test = std::thread::current()
+                        .name()
+                        .unwrap_or_default()
+                        .replace("::", "_");
+                    audio_tools::picture(self, &format!("missing_{test}"));
+                }
+                panic!("the widget was drawn")
+            });
             self.click(rect.center());
+        }
+
+        /// Taps the key or row called `label`, as the owner finds it: by its name, pulling the sheet up for it if it must.
+        #[track_caller]
+        fn tap_named(&mut self, label: &str) {
+            let place = |rig: &Self| {
+                let named = rig.out.shapes.iter().rev().filter_map(|s| match &s.shape {
+                    egui::Shape::Text(t) if t.galley.text().eq_ignore_ascii_case(label) => {
+                        let rect = t.visual_bounding_rect();
+                        s.clip_rect.contains(rect.center()).then_some(rect)
+                    }
+                    _ => None,
+                });
+                named.into_iter().next()
+            };
+            let mut last = None;
+            let mut pulls = 0;
+            for _ in 0..120 {
+                self.frame(vec![]);
+                let now = place(self);
+                if now.is_some() && now == last {
+                    return self.click(now.unwrap().center());
+                }
+                if now.is_none() && last.is_none() && pulls < 12 {
+                    pulls += 1;
+                    let at = self.ctx.content_rect().center();
+                    self.wheel(at, -40.0);
+                }
+                last = now;
+            }
+            if std::env::var_os("HONEYDEW_NO_CLASSIC").is_some() {
+                let test = std::thread::current()
+                    .name()
+                    .unwrap_or_default()
+                    .replace("::", "_");
+                audio_tools::picture(self, &format!("missing_{test}"));
+            }
+            panic!("no {label:?} to tap");
+        }
+
+        /// Whether the app has its real look in this test (`sheet::housed`).
+        fn housed(&self) -> bool {
+            crate::ui::sheet::housed(&self.app.theme)
         }
 
         /// Where the widget `id` lies once it has stopped moving; `None` if it never shows.
