@@ -24,7 +24,7 @@ impl Rig {
     /// The playhead x the play box on the ruler shows as last drawn (its centre less half its width), to a thousandth
     /// of a point ([`r3`]).
     fn box_x(&self) -> Option<f32> {
-        self.play_box_in(0.0..ROWS).map(|b| b.0)
+        self.play_box_in(0.0..PANEL_TOP).map(|b| b.0)
     }
 
     /// Lets the play box fade out (or in): at alpha 0 it takes no touch.
@@ -374,7 +374,9 @@ fn the_piano_rolls_playhead_knob_drags_and_seeks_where_it_lets_go() {
     rig.take();
     // The roll's ruler: a beat is 64 points from the grid's left edge (1.5 U + t, t = 2 points). The box at beat 0,
     // pressed on the playhead and dragged 3 U right: beat 1.5.
-    let beat = |b: f32| pos2(1.5 * U + 2.0 + b * 64.0, 0.75 * U);
+    let grid = rig.settled(egui::Id::new("piano_roll").with("grid"));
+    let grid = grid.expect("the roll's grid");
+    let beat = |b: f32| pos2(grid.left() + b * 64.0, grid.top() - 10.0);
     let to = beat(1.5);
     rig.press(beat(0.0));
     rig.drag_to(beat(0.75));

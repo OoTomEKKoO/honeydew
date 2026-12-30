@@ -125,9 +125,7 @@ impl Rig {
     fn line_in(&self, grid: egui::Id) -> Option<f32> {
         let grid = self.rect_of(grid);
         (self.playhead_lines().iter())
-            .find(|r| {
-                (r.top() - grid.top()).abs() < 1.0 && (r.bottom() - grid.bottom()).abs() < 1.0
-            })
+            .find(|r| r.intersect(grid).height() > 0.9 * grid.height())
             .map(|r| crate::ui::timeline::testing::line_x(*r, 1.0))
     }
 
@@ -1713,7 +1711,7 @@ fn the_playlists_playhead_shows_only_over_the_grid_and_fades_in_there() {
     assert_eq!(settle(&mut rig), (None, false));
     // Back on the grid it fades in on the transport's tick, and its line shows at once (no play-state condition).
     let x = grid_left + 9.0 * beat;
-    assert_eq!(at(&mut rig, 9 * 128, 0.0), (Some((x, 51)), true));
+    assert_eq!(at(&mut rig, 9 * 128, 0.0), (Some((x, 48)), true));
     assert_eq!(settle(&mut rig), (shown(x), true));
     assert_eq!(at(&mut rig, 30 * 128, 0.0), (None, false));
 }

@@ -7457,6 +7457,8 @@ mod tests {
                 false => egui::Id::new(("transport", label)),
             };
             self.click_id(id);
+            // The housing's key is heard by the app in the next frame.
+            self.frame(vec![]);
         }
     }
 

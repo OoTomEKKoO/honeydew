@@ -73,7 +73,7 @@ impl Rig {
 }
 
 #[test]
-fn solo_clip_shows_while_the_current_track_has_a_current_clip_in_every_view_and_lights_while_on() {
+fn solo_clip_shows_in_every_clip_editor_and_lights_while_on() {
     // A lane with no clip has no editor to open, and nothing to solo.
     let mut rig = Rig::with_synth();
     rig.app.navigate(Nav::Edit(1));
@@ -105,16 +105,16 @@ fn solo_clip_shows_while_the_current_track_has_a_current_clip_in_every_view_and_
     (0..10).for_each(|_| rig.frame(vec![]));
     assert!(rig.solo_shows() && !lit(&rig));
 
-    // The drum editor, the playlist and the mixer have it too: the current track keeps its current clip.
-    for nav in [
-        Nav::EditClip(DRUMS),
-        Nav::Show(View::Playlist),
-        Nav::Show(View::Mixer),
+    // The drum editor has it too. It is a key of the clip editors' bar: the playlist and the mixer have none.
+    for (nav, shows) in [
+        (Nav::EditClip(DRUMS), true),
+        (Nav::Show(View::Playlist), false),
+        (Nav::Show(View::Mixer), false),
     ] {
         rig.app.navigate(nav.clone());
+        rig.slide_split();
         rig.frame(vec![]);
-        rig.frame(vec![]);
-        assert!(rig.solo_shows(), "{nav:?}");
+        assert_eq!(rig.solo_shows(), shows, "{nav:?}");
     }
 }
 
@@ -126,10 +126,11 @@ fn undo_and_redo_always_show_and_ignore_taps_while_unavailable() {
         rig.ctx.read_response(id).map(|r| r.rect)
     };
     let (undo, redo) = (rect(&rig, "Undo").unwrap(), rect(&rig, "Redo").unwrap());
+    let kbd = rig.app.settings.preferred_kbd_size;
     // Nothing to undo: a tap does nothing (and is no tap on the bar's empty space).
     rig.click_text_button("Undo");
     assert!(!rig.app.history.can_redo());
-    assert_eq!(rig.app.settings.preferred_kbd_size, 5.0);
+    assert_eq!(rig.app.settings.preferred_kbd_size, kbd);
     rig.app.song.tempo_bpm = 150.0;
     rig.app.song_edited(SongEdit::Final, 0);
     rig.frame(vec![]);
@@ -834,7 +835,7 @@ fn a_clips_edit_opens_that_clip_whose_edits_land_in_it_and_preview_follows() {
     // `Edit` on the second clip.
     rig.click(clip_at(2, 1024));
     rig.frame(vec![]);
-    rig.click_id(egui::Id::new(("clip_button", 4_usize)));
+    rig.click_id(egui::Id::new(("transport", "editor")));
     assert_eq!(rig.app.nav.view, View::PianoRoll(2));
     rig.slide_split();
     assert_eq!(rig.app.preview, Some(SYNTH_2));
@@ -871,10 +872,8 @@ fn previewing_an_offset_clip_the_roll_maps_the_transport_as_in_the_song() {
     rig.app.main_screen.playing = false;
     rig.frame(vec![]);
     rig.take();
-    rig.click(pos2(
-        left + 2.05 * U,
-        super::editor_wiring::EDITOR_TOP + 24.0,
-    ));
+    let top = rig.ctx.read_response(grid).unwrap().rect.top();
+    rig.click(pos2(left + 2.05 * U, top - 10.0));
     assert_eq!(rig.take(), ["Seek 896"]);
 }
 
@@ -899,10 +898,9 @@ fn previewing_an_offset_clip_the_drum_editor_maps_the_transport_as_in_the_song()
     rig.frame(vec![]);
     // The step grid's playhead line (`text`, narrower than U, under the ruler) is there.
     let (x0, step) = rig.app.slots.drum_editor.step.time_axis().unwrap();
-    let text = rig.app.theme.colors.text.to_color32();
     // The editor's, under the playlist's (`ui::split`).
-    let line = (rig.rects(text).into_iter())
-        .find(|r| r.width() < U && r.top() >= super::editor_wiring::EDITOR_TOP + RULER)
+    let line = (rig.playhead_lines().into_iter())
+        .find(|r| r.width() < U)
         .expect("the playhead line");
     // Centred on the device pixel nearest the playhead's x (MM's line, ppp 1).
     assert_eq!(
