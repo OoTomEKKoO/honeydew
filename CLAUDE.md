@@ -90,7 +90,7 @@ Plattform-Schalter kommen aus `build.rs` (`desktop`, `mobile`, `plugin_host`, �
 ```sh
 tools/fork/build-tests.sh                     # cargo fmt + Unit-Tests bauen (1–3 min)
 tools/fork/run-tests.sh 100 mod_sources       # einzelne Gruppen, mehrere parallel möglich
-tools/fork/all-lib-tests.sh                   # alle Unit-Tests in drei Teilen (~5 min, im Hintergrund)
+tools/fork/all-lib-tests.sh                   # alle Unit-Tests (~5 min, im Hintergrund)
 cargo test --workspace --exclude honeydew     # Audio-Engine
 CARGO_INCREMENTAL=0 CARGO_PROFILE_DEV_DEBUG=0 CARGO_PROFILE_TEST_DEBUG=0 cargo test -p honeydew --bins --test '*'
 CARGO_TARGET_DIR=target/c91 cargo +1.91.0 clippy --workspace --all-targets -- -D warnings

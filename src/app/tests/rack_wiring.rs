@@ -88,8 +88,7 @@ const DELETE: (usize, usize) = (1, 4);
 /// Picks `item` from the ≡ menu of the card at `index` in `channel`'s open rack.
 fn card_menu(rig: &mut Rig, channel: usize, index: usize, item: (usize, usize)) {
     let id = instance_id(rig, channel, index);
-    let card = layout(rig, channel).cards[index];
-    rig.click(pos2(card.right() - 0.75 * U, card.top() + 0.75 * U));
+    rig.click_id(menu_button(channel, id));
     // The menu's first frame only sizes it.
     rig.frame(vec![]);
     rig.click_id(menu_item(channel, id, item.0, item.1));

@@ -39,15 +39,38 @@ const PULL: f32 = 1.5;
 /// A list this long can be searched.
 const SEARCHED: usize = 25;
 
-/// Whether menus have the app's look: always in the app. The many tests of the menus' layout measure the classic grid,
-/// but for a theme that asks for the `roomyMenus` look.
+/// Whether menus have the app's look: always, but for the tests that still measure the classic grid (`classic_test`).
 pub(crate) fn styled(cx: &UiCtx) -> bool {
     housed(cx.theme)
 }
 
 /// [`styled`] by the theme alone.
 pub(crate) fn housed(theme: &crate::theme::Theme) -> bool {
-    !cfg!(test) || theme.options.roomy_menus
+    #[cfg(test)]
+    if !theme.options.roomy_menus && classic_test() {
+        return false;
+    }
+    let _ = theme;
+    true
+}
+
+/// Whether the running test still measures the classic layout, which the app no longer has: `classic_tests.txt` names
+/// them. The list only ever gets shorter; when it is empty, the classic layout goes. A test finds itself by its
+/// thread's name (`HONEYDEW_NO_CLASSIC` ignores the list: `tools/fork/classic-tests.sh`), so the tests need two threads or more (with one, the harness may run them all on its own).
+#[cfg(test)]
+fn classic_test() -> bool {
+    use std::collections::HashSet;
+    static LIST: std::sync::LazyLock<HashSet<&str>> =
+        std::sync::LazyLock::new(|| include_str!("classic_tests.txt").lines().collect());
+    std::thread_local! {
+        static CLASSIC: bool = {
+            let thread = std::thread::current();
+            let name = thread.name().unwrap_or_default();
+            assert!(name != "main", "run the tests with --test-threads=2 or more");
+            std::env::var_os("HONEYDEW_NO_CLASSIC").is_none() && LIST.contains(name)
+        };
+    }
+    CLASSIC.with(|classic| *classic)
 }
 
 /// What a menu of the app is: every one is a sheet from below (owner, 25.12.: like the sound browser).

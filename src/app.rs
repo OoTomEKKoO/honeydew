@@ -5050,14 +5050,28 @@ mod tests {
             }
         }
 
-        /// Clicks the centre of the widget `id` as laid out last frame.
+        /// Clicks the centre of the widget `id` where it comes to rest: a sheet takes some frames to rise.
         fn click_id(&mut self, id: egui::Id) {
-            let rect = self
-                .ctx
-                .read_response(id)
-                .expect("the widget was drawn")
-                .rect;
+            let rect = self.settled(id).expect("the widget was drawn");
             self.click(rect.center());
+        }
+
+        /// Where the widget `id` lies once it has stopped moving; `None` if it never shows.
+        fn settled(&mut self, id: egui::Id) -> Option<egui::Rect> {
+            let place = |rig: &Self| rig.ctx.read_response(id).map(|r| r.rect);
+            let mut last = place(self);
+            if !crate::ui::sheet::housed(&self.app.theme) {
+                return last;
+            }
+            for _ in 0..60 {
+                self.frame(vec![]);
+                let now = place(self);
+                if now.is_some() && now == last {
+                    break;
+                }
+                last = now;
+            }
+            last
         }
     }
 
