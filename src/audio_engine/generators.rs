@@ -292,7 +292,7 @@ pub(super) fn fm_values(s: &ModSource) -> [f32; fm_tone::PARAMS] {
     let pick = |k: usize, n: usize| (f32::from(s.picks[k]) / (n - 1) as f32).min(1.0);
     all[fm_tone::WAVE] = pick(SHAPE, fm_tone::WAVES.len());
     all[fm_tone::MULTIPLIER] = pick(PLAYS, honeydew_audio::fm_mod::MULTIPLIER_ITEMS.len());
-    all[fm_tone::ALIAS] = pick(SNAP, honeydew_audio::fm_mod::ALIAS_ITEMS.len());
+    all[fm_tone::ALIAS] = pick(SNAP, honeydew_audio::fm_mod::TONE_ALIAS_ITEMS.len());
     all
 }
 

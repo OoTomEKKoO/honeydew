@@ -15,8 +15,8 @@ use std::sync::Arc;
 
 use crate::ProcessContext;
 use crate::fm_carrier::{MAX_INDEX, MAX_WIDE, MIN_CENTRE, SWING_KEY, SWING_SECONDS, glide};
-use crate::fm_mod::{FM_RELEASE_SECONDS, FmLink, FmSettings};
-use crate::halfband::HalfBand;
+use crate::fm_mod::{FM_RELEASE_SECONDS, FmLink, FmSettings, driven, soft};
+use crate::halfband::{HalfBand, down_all, up_all};
 use crate::instrument::Instrument;
 use crate::wavetable_osc::{MAX_VOICES, envelope_seconds};
 
@@ -25,7 +25,7 @@ pub const LANES: usize = 8;
 /// The most frames at a time.
 const CHUNK: usize = 128;
 /// The highest rate of the lines, against the engine's.
-const RATE: usize = 4;
+const RATE: usize = 8;
 /// How long a lane has to be silent to rest, in seconds (an echo may still come), and how quiet that is.
 const REST_S: f32 = 4.0;
 const REST: f32 = 1e-6;
@@ -231,6 +231,7 @@ impl FmLanes {
         (b, sample_rate): (Block, f32),
     ) {
         let s = &b.settings;
+        let (hard, back) = driven(s.bite);
         let height = ((f32::from(lane.key) - 36.0) / 72.0).clamp(0.0, 1.0);
         let velocity = 1.0 - s.velocity * (1.0 - lane.velocity);
         let target = s.amount * s.multiplier * velocity * (1.0 - s.key_track * height);
@@ -275,32 +276,17 @@ impl FmLanes {
                 let x = scratch[c][i];
                 let line = &mut lane.lines[c];
                 let mut high = [x; RATE];
-                if rate > 1 {
-                    let [p, q] = line.up[0].up(x);
-                    if rate == 2 {
-                        high[..2].copy_from_slice(&[p, q]);
-                    } else {
-                        // One stage after the other: the second is one filter over both of the first's samples.
-                        let [a, b] = line.up[1].up(p);
-                        let [c, d] = line.up[1].up(q);
-                        high = [a, b, c, d];
-                    }
-                }
+                up_all(&mut line.up, &mut high[..rate]);
                 let mut last = lane.last;
                 for (v, &delay) in high[..rate].iter_mut().zip(&delays) {
                     line.push(*v);
                     *v = line.pass(last, delay);
+                    if s.bite > 0.0 {
+                        *v = back * soft(hard * *v);
+                    }
                     last = delay;
                 }
-                out[i] += match rate {
-                    1 => high[0],
-                    2 => line.down[0].down(high[0], high[1]),
-                    _ => {
-                        let p = line.down[1].down(high[0], high[1]);
-                        let q = line.down[1].down(high[2], high[3]);
-                        line.down[0].down(p, q)
-                    }
-                };
+                out[i] += down_all(&mut line.down, &mut high[..rate]);
             }
             lane.last = delays[rate - 1];
         }

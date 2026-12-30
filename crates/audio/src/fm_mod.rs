@@ -50,6 +50,27 @@ pub const FM_RELEASE_SECONDS: f32 = 0.06;
 
 /// The Anti-Alias menu: how often the carrier is read per sample while FM runs.
 pub const ALIAS_ITEMS: [&str; 3] = ["Off", "2x", "4x"];
+/// The MOD bar's FM has more.
+pub const TONE_ALIAS_ITEMS: [&str; 5] = ["Off", "2x", "4x", "8x", "16x"];
+/// The highest of them.
+pub const MAX_RATE: usize = 16;
+
+/// The setting of a link only the MOD bar's FM has: how hard its tone's edges are, and how hard what it bends is driven.
+pub(crate) const BITE: usize = PARAMS;
+
+/// A soft clip: straight at first, ±1 from ±3 on.
+#[inline]
+pub(crate) fn soft(x: f32) -> f32 {
+    let x = x.clamp(-3.0, 3.0);
+    x * (27.0 + x * x) / (27.0 + 9.0 * x * x)
+}
+
+/// BITE at `v` on what is bent: driven into the clip at the high rate, and back to about the loudness it had. The gain in
+/// front and the one behind.
+pub(crate) fn driven(v: f32) -> (f32, f32) {
+    let k = 1.0 + 3.0 * v * v;
+    (k, k.powf(-0.88))
+}
 
 /// What the params start at: a moderate Amount, the modulator silent, no velocity or key scaling, 2x anti-alias, and an
 /// envelope that holds the Amount (instant attack, full sustain).
@@ -72,11 +93,13 @@ pub(crate) struct FmSettings {
     pub attack: f32,
     /// 1 holds the Amount; less fades it out, the sooner the lower.
     pub decay: f32,
+    /// 0 for an FM Mod.
+    pub bite: f32,
 }
 
 /// The settings and the modulator osc, shared by the three modules of one FM chain.
 pub struct FmLink {
-    settings: [AtomicU32; PARAMS],
+    settings: [AtomicU32; PARAMS + 1],
     pub(crate) modulator: Mutex<Modulator>,
     /// The modulator is the MOD bar's own tone.
     tone: bool,
@@ -240,7 +263,9 @@ impl FmLink {
     pub fn new(modulator: Modulator, max_block: usize) -> Arc<Self> {
         let room = max_block.max(1);
         Arc::new(Self {
-            settings: DEFAULTS.map(|v| AtomicU32::new(v.to_bits())),
+            settings: std::array::from_fn(|k| {
+                AtomicU32::new(DEFAULTS.get(k).copied().unwrap_or(0.0).to_bits())
+            }),
             tone: matches!(modulator, Modulator::Tone(_)),
             modulator: Mutex::new(modulator),
             pre: Mutex::new(PreRender {
@@ -329,8 +354,11 @@ impl FmLink {
     }
 
     pub(crate) fn settings(&self) -> FmSettings {
-        let alias = ((self.get(ALIAS) * (ALIAS_ITEMS.len() - 1) as f32).round() as usize)
-            .min(ALIAS_ITEMS.len() - 1);
+        let items = match self.tone {
+            true => TONE_ALIAS_ITEMS.len(),
+            false => ALIAS_ITEMS.len(),
+        };
+        let alias = ((self.get(ALIAS) * (items - 1) as f32).round() as usize).min(items - 1);
         let mult = ((self.get(MULTIPLIER) * (MULTIPLIER_ITEMS.len() - 1) as f32).round() as usize)
             .min(MULTIPLIER_ITEMS.len() - 1);
         // A disabled Mod bends nothing and leaves the modulator silent.
@@ -344,7 +372,8 @@ impl FmLink {
             },
             velocity: self.get(VELOCITY),
             key_track: self.get(KEY_TRACK),
-            oversample: [1, 2, 4][alias],
+            oversample: 1 << alias,
+            bite: self.get(BITE),
             attack: self.get(ATTACK),
             decay: self.get(DECAY),
             multiplier: [1.0, 2.0, 4.0, 8.0][mult],

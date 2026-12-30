@@ -106,6 +106,7 @@ pub const FM_VELOCITY: usize = SMOOTH;
 pub const FM_DECAY: usize = FADE;
 pub const FM_AMOUNT: usize = DEPTH;
 pub const FM_KEY: usize = BEND;
+pub const FM_BITE: usize = CHANCE;
 
 /// The param of FM's module in the engine ([`honeydew_audio::fm_tone`]) that its knob `index` sets.
 pub fn fm_param(index: usize) -> Option<usize> {
@@ -119,6 +120,7 @@ pub fn fm_param(index: usize) -> Option<usize> {
         FM_DECAY => f::DECAY,
         FM_AMOUNT => f::AMOUNT,
         FM_KEY => f::KEY_TRACK,
+        FM_BITE => f::BITE,
         _ => return None,
     })
 }
@@ -272,6 +274,7 @@ impl ModSource {
                 // As high as the note.
                 (params[FM_RATIO], params[FM_FINE]) = (0.5, 0.5);
                 (params[FM_AMOUNT], params[FM_DECAY]) = (0.3, 1.0);
+                params[FM_BITE] = 0.35;
                 picks[SNAP] = 2;
             }
         }
@@ -397,13 +400,13 @@ impl ModSource {
 
     /// FM's wave at `x` cycles, −1 … 1, leaning on itself as FEEDBACK has it.
     pub fn tone(&self, x: f32) -> f32 {
-        use honeydew_audio::fm_tone::{fed, wave};
+        use honeydew_audio::fm_tone::{edged, fed, wave};
         let (shape, mut at) = (usize::from(self.picks[SHAPE]), x);
         // From far off it takes a few rounds more than from where it was last.
         for _ in 0..4 {
             at = fed(shape, x, self.params[FM_FEEDBACK], at).0;
         }
-        wave(shape, at)
+        edged(wave(shape, at), self.params[FM_BITE])
     }
 
     /// The picture of its signal over `cycles` cycles from cycle `from` on, in `n` steps, as it goes out: SMOOTH rounds

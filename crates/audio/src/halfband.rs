@@ -82,6 +82,36 @@ impl HalfBand {
     }
 }
 
+/// `high`, a power of two of samples in a row at the high rate, brought down to one, a stage each: `stages[0]` is the last.
+#[inline]
+pub fn down_all(stages: &mut [HalfBand], high: &mut [f32]) -> f32 {
+    let mut n = high.len();
+    while n > 1 {
+        n /= 2;
+        let stage = &mut stages[n.trailing_zeros() as usize];
+        for k in 0..n {
+            high[k] = stage.down(high[2 * k], high[2 * k + 1]);
+        }
+    }
+    high[0]
+}
+
+/// The other way: `high[0]` to all of `high`.
+#[inline]
+pub fn up_all(stages: &mut [HalfBand], high: &mut [f32]) {
+    let mut n = 1;
+    while n < high.len() {
+        let stage = &mut stages[n.trailing_zeros() as usize];
+        // From the last on, so that none is written over before it is read; the filter takes them in their order.
+        let mut low = [0.0; 16];
+        low[..n].copy_from_slice(&high[..n]);
+        for (k, &x) in low[..n].iter().enumerate() {
+            [high[2 * k], high[2 * k + 1]] = stage.up(x);
+        }
+        n *= 2;
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

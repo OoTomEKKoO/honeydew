@@ -46,7 +46,7 @@ const TARGET_H: f32 = 1.65;
 const CLOSE_UP_S: f32 = 0.16;
 
 /// FM's oversampling ([`honeydew_audio::fm_mod::ALIAS_ITEMS`]), as the keys write it.
-const ALIAS: [&str; 3] = ["OFF", "2x", "4x"];
+const ALIAS: [&str; 5] = ["OFF", "2x", "4x", "8x", "16x"];
 
 /// A source: its channel's id and its own.
 type Key = (i32, i32);
@@ -1733,6 +1733,7 @@ fn knobs(
             ("RATIO", mods::FM_RATIO, &ratio, Some(fm_tone::RATIOS.len())),
             ("FINE", mods::FM_FINE, &cents, None),
             ("FEEDBACK", mods::FM_FEEDBACK, &hundred, None),
+            ("BITE", mods::FM_BITE, &hundred, None),
         ],
         ModKind::Motion => vec![("SPEED", RATE, &speed, Some(SPEEDS.len())), depth, smooth],
         ModKind::Envelope => vec![

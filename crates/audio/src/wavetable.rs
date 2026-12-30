@@ -31,6 +31,14 @@ const STRIDE: usize = FRAME_LEN + 1;
 const INDEX_SHIFT: u32 = 32 - FRAME_LEN.trailing_zeros();
 const FRACTION: f32 = 1.0 / (1_u64 << INDEX_SHIFT) as f32;
 
+/// The binary logarithm of `x` ≥ 1, straight between the powers of two: never further off than 0.09, without a jump, and
+/// much quicker. For fading from one band-limited version to the next.
+#[inline]
+pub fn near_log2(x: f32) -> f32 {
+    let bits = x.to_bits();
+    (bits >> 23) as f32 - 128.0 + f32::from_bits(bits & 0x007f_ffff | 0x3f80_0000)
+}
+
 /// The groups of overtones BOOST weighs against each other, by the version that holds all up to a group's last: 1–2, 3–8,
 /// 9–32, 33–128, and the rest.
 pub const GROUPS: usize = 5;
@@ -218,6 +226,11 @@ impl FrameTable {
 
     /// The pair of frames at `position` (0…1, clamped; a position that is not a number is 0) in `level`.
     pub fn pair(&self, level: usize, position: f32) -> FramePair<'_> {
+        self.pair_at(level, self.spot(position))
+    }
+
+    /// Where `position` stands: its first frame, and how far it is to the next.
+    pub fn spot(&self, position: f32) -> (usize, f32) {
         let p = if position.is_finite() {
             position.clamp(0.0, 1.0)
         } else {
@@ -225,10 +238,16 @@ impl FrameTable {
         };
         let x = p * (self.frames - 1) as f32;
         let first = (x.floor() as usize).min(self.frames - 1);
+        (first, x - first as f32)
+    }
+
+    /// [`Self::pair`] at a [`Self::spot`].
+    #[inline]
+    pub fn pair_at(&self, level: usize, (first, mix): (usize, f32)) -> FramePair<'_> {
         FramePair {
             a: self.frame(first, level),
             b: self.frame(first + 1, level),
-            mix: x - first as f32,
+            mix,
             first,
             last: self.frames - 1,
         }

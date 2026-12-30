@@ -17,9 +17,10 @@
 use std::sync::{Arc, OnceLock};
 
 use crate::ProcessContext;
-use crate::halfband::HalfBand;
+use crate::fm_mod::{MAX_RATE, driven, soft};
+use crate::halfband::{HalfBand, down_all, up_all};
 use crate::instrument::Instrument;
-use crate::wavetable::FrameTable;
+use crate::wavetable::{FrameTable, near_log2};
 use crate::wavetable_factory;
 
 /// The module's type id (the fork's ids run from 1005: Modulator, Snake, MSEG).
@@ -134,12 +135,21 @@ pub fn skew_exponent(s: f32) -> f32 {
 
 /// A stage that rises, `x` (0…1) of the way through: slow at first with a skew above one half, quick at first below it.
 pub fn rise(x: f32, skew: f32) -> f32 {
-    x.clamp(0.0, 1.0).powf(skew_exponent(skew))
+    let x = x.clamp(0.0, 1.0);
+    // Straight, as it mostly is, and asked for with every sample.
+    match skew == 0.5 {
+        true => x,
+        false => x.powf(skew_exponent(skew)),
+    }
 }
 
 /// A stage that falls, `x` (1 at its start, 0 at its end) of the way left: quick at first with a skew above one half.
 pub fn fall(x: f32, skew: f32) -> f32 {
-    x.clamp(0.0, 1.0).powf(1.0 / skew_exponent(skew))
+    let x = x.clamp(0.0, 1.0);
+    match skew == 0.5 {
+        true => x,
+        false => x.powf(1.0 / skew_exponent(skew)),
+    }
 }
 
 /// The level of an envelope whose linear state is `env`, with its stage's skew: `attacking` rises with the attack's skew,
@@ -504,12 +514,10 @@ struct Voice {
     fm_os: usize,
     /// The last offset it was read at.
     fm_last: f32,
-    /// Half-band stages of the oversampled FM read: the modulator's offset up to 2x and 4x, and the carrier's left and
-    /// right signal back down (4x to 2x, then 2x to 1x).
-    hb_up1: HalfBand,
-    hb_up2: HalfBand,
-    hb_dn2: [HalfBand; 2],
-    hb_dn1: [HalfBand; 2],
+    /// Half-band stages of the oversampled FM read: the modulator's offset up, and the carrier's left and right signal back
+    /// down.
+    hb_up: [HalfBand; 4],
+    hb_down: [[HalfBand; 4]; 2],
 }
 
 impl Voice {
@@ -533,10 +541,8 @@ impl Voice {
         fm_amt: -1.0,
         fm_os: 1,
         fm_last: 0.0,
-        hb_up1: HalfBand::new(),
-        hb_up2: HalfBand::new(),
-        hb_dn2: [HalfBand::new(); 2],
-        hb_dn1: [HalfBand::new(); 2],
+        hb_up: [HalfBand::new(); 4],
+        hb_down: [[HalfBand::new(); 4]; 2],
     };
 }
 
@@ -621,7 +627,7 @@ impl WavetableOsc {
     pub fn with_fm(mut self, link: Arc<crate::fm_mod::FmLink>) -> Self {
         self.fm = Some(link.clone());
         // The MOD bar's tone comes at the rate this osc reads at.
-        let rate = if link.tone() { 4 } else { 1 };
+        let rate = if link.tone() { MAX_RATE } else { 1 };
         self.fm_buf = vec![0.0; rate * MAX_VOICES * crate::fm_mod::FM_CHUNK].into_boxed_slice();
         self.fm_pre = vec![0.0; link.capacity()].into_boxed_slice();
         self
@@ -816,10 +822,8 @@ impl Instrument for WavetableOsc {
             fm_amt: -1.0,
             fm_os: 1,
             fm_last: 0.0,
-            hb_up1: HalfBand::new(),
-            hb_up2: HalfBand::new(),
-            hb_dn2: [HalfBand::new(); 2],
-            hb_dn1: [HalfBand::new(); 2],
+            hb_up: [HalfBand::new(); 4],
+            hb_down: [[HalfBand::new(); 4]; 2],
         };
         self.go_to(slot, key);
     }
@@ -1092,16 +1096,20 @@ impl WavetableOsc {
             // Other factor than the filters' history belongs to: start them clean (no click, no stale tail).
             if voice.fm_os != oversample {
                 voice.fm_os = oversample;
-                voice.hb_up1.reset();
-                voice.hb_up2.reset();
-                for hb in voice.hb_dn1.iter_mut().chain(voice.hb_dn2.iter_mut()) {
-                    hb.reset();
-                }
+                voice.hb_up = [HalfBand::new(); 4];
+                voice.hb_down = [[HalfBand::new(); 4]; 2];
             }
             // Twice the highest overtone the voice's table has, and how far one reading goes, for the tone alone: the FM Mod's
             // songs keep the sound they were made with.
-            let top_harmonic = (crate::wavetable::FRAME_LEN >> table_level) as f32;
             let clean = fm.is_some_and(|f| f.tone);
+            // What folds back stays above 20 kHz up to a rate less that, and the way down takes it out.
+            let high = self.sample_rate * oversample as f32;
+            let free = (0.5 / (1.0 - 20_000.0 / high)).clamp(0.5, 1.0);
+            let top_harmonic = free * (crate::wavetable::FRAME_LEN >> table_level) as f32;
+            let bite = fm.map_or(0.0, |f| f.settings.bite);
+            let (hard, back) = driven(bite);
+            // Without a warp the phase needs no way through numbers between 0 and 1.
+            let straight = clean && !late && mode1 == 0 && mode2 == 0;
             let tone_way = |step: u32, bent: f32| match clean {
                 true => step as f32 * to_unit + bent,
                 false => 0.0,
@@ -1116,7 +1124,8 @@ impl WavetableOsc {
                     false => [Late::NONE; 2],
                 };
                 voice.position += position_step * (pos - voice.position);
-                let pair = table.pair(table_level, voice.position);
+                let spot = table.spot(voice.position);
+                let pair = table.pair_at(table_level, spot);
                 let boosts = bends.map(|b| b.boost);
                 let lift = (boosts != [0.0; 2]).then(|| {
                     let gains = table.lift(table_level, voice.position, boosts);
@@ -1140,7 +1149,7 @@ impl WavetableOsc {
                     skews,
                 );
                 let amp = shaped * voice.velocity;
-                let mut offsets = [0.0; 4];
+                let mut offsets = [0.0; MAX_RATE];
                 // Phase modulation: the modulator's sample moves the read phase by up to 1.6 cycles at full Amount.
                 let offset = match (fm, fm_rates) {
                     (Some(f), Some((attack, decay, release))) => {
@@ -1191,22 +1200,28 @@ impl WavetableOsc {
                             *o = offset * m;
                         }
                     }
-                } else if oversample == 1 {
-                    offsets[0] = offset;
                 } else {
-                    let [a, b] = voice.hb_up1.up(offset);
-                    if oversample == 2 {
-                        offsets[..2].copy_from_slice(&[a, b]);
-                    } else {
-                        let [c, d] = voice.hb_up2.up(a);
-                        let [e, f] = voice.hb_up2.up(b);
-                        offsets = [c, d, e, f];
-                    }
+                    offsets[0] = offset;
+                    up_all(&mut voice.hb_up, &mut offsets[..oversample]);
                 }
-                let (mut high_l, mut high_r) = ([0.0_f32; 4], [0.0_f32; 4]);
+                let (mut high_l, mut high_r) = ([0.0_f32; MAX_RATE], [0.0_f32; MAX_RATE]);
+                let alone = unison == 1 && oversample > 1;
+                let mut sides = [1.0; 2];
                 for u in 0..unison {
                     let inc = (base_inc * f64::from(ratio[u])) as u32;
                     let read = |phase: u32, offset: f32, way: f32| {
+                        if straight {
+                            let at = phase.wrapping_add((offset * 4_294_967_296.0) as i64 as u32);
+                            let over = way.abs() * top_harmonic;
+                            if over <= 1.0 {
+                                return pair.read(at);
+                            }
+                            let level = (table_level as f32 + near_log2(over))
+                                .min((crate::wavetable::LEVELS - 1) as f32);
+                            let k = level as usize;
+                            let [a, b] = [k, k + 1].map(|k| table.pair_at(k, spot).read(at));
+                            return a + (b - a) * (level - k as f32);
+                        }
                         let mut p = phase as f32 * to_unit + offset;
                         p -= p.floor();
                         p = warp(mode1, p, amount1);
@@ -1225,9 +1240,9 @@ impl WavetableOsc {
                                 false => pair.read(place(p)),
                             };
                         }
-                        let level = table_level as f32 + over.log2();
+                        let level = table_level as f32 + near_log2(over);
                         let level = level.min((crate::wavetable::LEVELS - 1) as f32);
-                        let pairs = [0, 1].map(|k| table.pair(level as usize + k, voice.position));
+                        let pairs = [0, 1].map(|k| table.pair_at(level as usize + k, spot));
                         let low = lift
                             .map(|(g, _)| table.lifted(level.ceil() as usize, voice.position, g));
                         let both = |p: f32| {
@@ -1240,6 +1255,15 @@ impl WavetableOsc {
                     };
                     let gl = from_l[u] + (gain_l[u] - from_l[u]) * t;
                     let gr = from_r[u] + (gain_r[u] - from_r[u]) * t;
+                    // One voice alone comes down once and takes its sides after.
+                    let (gl, gr) = match alone {
+                        true => {
+                            let top = gl.max(gr).max(1e-9);
+                            sides = [gl / top, gr / top];
+                            (top, 0.0)
+                        }
+                        false => (gl, gr),
+                    };
                     if oversample <= 1 {
                         voice.phase[u] = voice.phase[u].wrapping_add(inc);
                         let way = tone_way(inc, offsets[0] - voice.fm_last);
@@ -1256,26 +1280,33 @@ impl WavetableOsc {
                             last = offsets[k];
                             let s = read(voice.phase[u], offsets[k], way);
                             high_l[k] += s * gl;
-                            high_r[k] += s * gr;
+                            if !alone {
+                                high_r[k] += s * gr;
+                            }
                         }
                     }
                 }
                 voice.fm_last = offsets[oversample - 1];
                 if oversample > 1 {
-                    for (c, high) in [high_l, high_r].into_iter().enumerate() {
-                        let low = if oversample == 2 {
-                            voice.hb_dn1[c].down(high[0], high[1])
-                        } else {
-                            let a = voice.hb_dn2[c].down(high[0], high[1]);
-                            let b = voice.hb_dn2[c].down(high[2], high[3]);
-                            voice.hb_dn1[c].down(a, b)
-                        };
-                        if c == 0 {
-                            l = low;
-                        } else {
-                            r = low;
+                    for (k, high) in [&mut high_l, &mut high_r].into_iter().enumerate() {
+                        let high = &mut high[..oversample];
+                        if alone && k == 1 {
+                            continue;
+                        }
+                        if bite > 0.0 {
+                            high.iter_mut().for_each(|v| *v = back * soft(hard * *v));
+                        }
+                        let low = down_all(&mut voice.hb_down[k], high);
+                        match k {
+                            0 => l = low,
+                            _ => r = low,
                         }
                     }
+                    if alone {
+                        (l, r) = (l * sides[0], l * sides[1]);
+                    }
+                } else if bite > 0.0 {
+                    [l, r] = [l, r].map(|v| back * soft(hard * v));
                 }
                 if sub > 0.0 || from_sub > 0.0 {
                     voice.sub = voice.sub.wrapping_add((base_inc * 0.5) as u32);
