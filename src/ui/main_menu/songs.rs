@@ -1095,13 +1095,16 @@ impl SongsTab {
         self.scroll_home();
     }
 
-    /// Escape in the browser: hides the search bar (leaving select mode, the focus on `Search`), else
+    /// Escape in the browser: empties the search (leaving select mode, the focus on its place), else
     /// stops select mode. Returns whether it did either; if not, the menu closes.
     pub(super) fn escape(&mut self, ctx: &eframe::egui::Context) -> bool {
         if self.search.shown() {
+            // Nor does its text come back: the field on the page is empty now.
+            self.search.restore("");
             self.search.end();
             self.scroll_home();
-            focus::move_to(ctx, Id::new("main_menu_songs").with(("side", 1)));
+            // The search field's place stays the focus: `startSearch` works from there.
+            focus::move_to(ctx, Id::new("main_menu_songs").with("search"));
         } else if self.selection.is_none() {
             return false;
         }

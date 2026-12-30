@@ -549,17 +549,6 @@ impl Sweep {
     }
 }
 
-/// The popup's screen rect and the rect of each item's cell (in `items` order).
-fn geometry<T>(
-    ctx: &Context,
-    items: &[PopupItem<T>],
-    center: Pos2,
-    bounds: Rect,
-    m: &Metrics,
-) -> (Rect, Vec<Rect>) {
-    geometry_in(ctx, items, center, bounds, m, Look { roomy: false })
-}
-
 /// [`geometry`] in `look`.
 fn geometry_in<T>(
     ctx: &Context,
@@ -848,7 +837,7 @@ mod tests {
             };
             // The first frames size the area; settle before any input. (The opening sweep is off in unit tests unless a
             // test enables it, as `sweep_tests` do.)
-            for _ in 0..3 {
+            for _ in 0..6 {
                 rig.frame(vec![]);
             }
             rig
@@ -888,16 +877,17 @@ mod tests {
             (result.unwrap(), output.shapes)
         }
 
-        /// The colour each label was painted in, by label.
-        fn label_colors(&mut self) -> Vec<(String, Color32)> {
+        /// How strongly each label was painted (its glyphs' alpha), by label.
+        fn label_alphas(&mut self) -> Vec<(String, f32)> {
             let (_, shapes) = self.frame_with_shapes(vec![]);
-            shapes
-                .into_iter()
+            let strongest = |t: &egui::epaint::TextShape| {
+                let rows = t.galley.rows.iter();
+                let inks = rows.flat_map(|r| r.visuals.mesh.vertices.iter().map(|v| v.color.a()));
+                f32::from(inks.max().unwrap_or(0)) / 255.0
+            };
+            (shapes.into_iter())
                 .filter_map(|clipped| match clipped.shape {
-                    egui::Shape::Text(text) => Some((
-                        text.galley.text().to_owned(),
-                        text.galley.job.sections[0].format.color,
-                    )),
+                    egui::Shape::Text(t) => Some((t.galley.text().to_owned(), strongest(&t))),
                     _ => None,
                 })
                 .collect()
@@ -909,13 +899,8 @@ mod tests {
         }
 
         fn cell_rect(&self, col: usize, row: usize) -> Rect {
-            let i = self
-                .items
-                .iter()
-                .position(|it| it.col == col && it.row == row)
-                .unwrap();
-            let (_, cells) = geometry(&self.ctx, &self.items, CENTER, BOUNDS, &metrics());
-            cells[i]
+            let id = Id::new(MENU_ID).with((col, row));
+            self.ctx.read_response(id).expect("the item").rect
         }
 
         /// Moves to `pos`, presses and releases; returns the result of the release frame.
@@ -990,44 +975,40 @@ mod tests {
     #[test]
     fn headers_and_disabled_items_do_nothing() {
         let mut rig = Rig::new(menu());
-        for (col, row) in [(0, 0), (0, 2)] {
-            let at = rig.cell(col, row);
+        // The first heading is the sheet's title.
+        let (_, shapes) = rig.frame_with_shapes(vec![]);
+        for at in [text_rect(&shapes, "Head").center(), rig.cell(0, 2)] {
             assert_eq!(
                 rig.click(at),
                 PopupResult {
                     selected: None,
                     close: false
                 },
-                "({col}, {row})"
+                "{at:?}"
             );
         }
     }
 
     #[test]
-    fn only_disabled_items_are_dimmed_headers_are_not() {
-        let ink = label_ink(&theme_by_id(0).colors);
+    fn only_disabled_items_are_dimmed() {
         let mut rig = Rig::new(vec![
-            PopupItem::header(0, 0, "Header:"),
+            PopupItem::header(0, 0, "Name:"),
             item(0, 1, "Plain"),
             PopupItem {
                 disabled: true,
                 ..item(0, 2, "Off")
             },
-            // A header that is also disabled, as the Project Scale picker's are.
-            PopupItem {
-                disabled: true,
-                ..PopupItem::header(1, 0, "Both:")
-            },
+            PopupItem::header(1, 0, "More:"),
+            item(1, 1, "Other"),
         ]);
-        let colors = rig.label_colors();
-        let color = |label: &str| colors.iter().find(|(l, _)| l == label).unwrap().1;
-        let alpha = |label: &str| f32::from(color(label).a()) / 255.0;
-        // Header and plain item: the full ink, not dimmed.
-        assert_eq!(color("Header:"), ink);
-        assert_eq!(color("Plain"), ink);
-        // Disabled, and header + disabled: 30 % alpha.
-        assert!((alpha("Off") - 0.3).abs() < 0.01, "{}", alpha("Off"));
-        assert!((alpha("Both:") - 0.3).abs() < 0.01, "{}", alpha("Both:"));
+        let alphas = rig.label_alphas();
+        let alpha = |label: &str| alphas.iter().find(|(l, _)| l == label).unwrap().1;
+        assert_eq!(alpha("Plain"), alpha("Other"));
+        assert!(alpha("Plain") > 0.8 && alpha("MORE") > 0.5, "{alphas:?}");
+        assert!(
+            (alpha("Off") / alpha("Plain") - 0.35).abs() < 0.02,
+            "{alphas:?}"
+        );
     }
 
     #[test]
@@ -1059,37 +1040,27 @@ mod tests {
 
     #[test]
     fn the_popup_appears_at_full_strength_without_a_fade() {
-        // `fade_in(false)`: from its first visible frame the popup is opaque (an egui fade starts near 0 and lowers
-        // every shape's opacity).
-        let fill = panel_fill(&theme_by_id(0).colors);
+        // `fade_in(false)`: it comes up from below, but from its first visible frame its keys are as strong as at rest
+        // (an egui fade starts near 0 and lowers every shape's opacity).
+        let rest = Rig::new(menu()).label_alphas();
         let mut rig = Rig {
             ctx: Context::default(),
             items: menu(),
             pointer: Pos2::ZERO,
             time: 0.0,
         };
+        anim::enable(&rig.ctx);
         let mut seen = 0;
-        for _ in 0..3 {
+        for _ in 0..4 {
             // Frames 10 ms apart, well inside egui's fade time (the rig steps 100 ms).
             rig.time -= 0.09;
-            let (_, shapes) = rig.frame_with_shapes(vec![]);
-            for clipped in &shapes {
-                match &clipped.shape {
-                    egui::Shape::Text(t) => {
-                        assert_eq!(t.opacity_factor, 1.0, "{}", t.galley.text())
-                    }
-                    egui::Shape::Rect(r) if r.rect.size() == rig.cell_rect(0, 0).size() => {}
-                    // The screen's dim.
-                    egui::Shape::Rect(r) if r.rect == BOUNDS => {}
-                    egui::Shape::Rect(r) => {
-                        assert_eq!(r.fill, fill);
-                        seen += 1;
-                    }
-                    _ => {}
-                }
+            let shown = rig.label_alphas();
+            for label in &shown {
+                assert!(rest.contains(label), "{label:?}");
             }
+            seen += shown.len();
         }
-        assert!(seen >= 2, "{seen}");
+        assert!(seen > 0);
     }
 
     /// One frame with up to two popups open, `inner` shown first, then `outer`, over a red screen rect in the
@@ -1193,14 +1164,14 @@ mod tests {
             .position(|c| matches!(&c.shape, egui::Shape::Rect(r) if r.fill == Color32::RED))
             .unwrap();
         assert!(screen < index("Outer") && index("Outer") < index("Inner"));
-        // One dim for both (#118), the inner popup's: over the outer one.
+        // Each dims what is under it.
         let dim = anim::dim(theme.colors.background.to_color32(), anim::DIM_ALPHA);
         let dims: Vec<usize> = (shapes.iter().enumerate())
-            .filter(|(_, c)| matches!(&c.shape, egui::Shape::Rect(r) if r.fill == dim))
+            .filter(|(_, c)| matches!(&c.shape, egui::Shape::Rect(r) if r.fill == dim && r.rect == BOUNDS))
             .map(|(i, _)| i)
             .collect();
         assert!(
-            dims.len() == 1 && index("Outer") < dims[0] && dims[0] < index("Inner"),
+            dims.len() == 2 && dims[0] < index("Outer") && index("Outer") < dims[1],
             "{dims:?}"
         );
 
@@ -1261,57 +1232,52 @@ mod tests {
     }
 
     #[test]
-    fn the_current_item_is_a_background_bar_with_a_text_label() {
-        let colors = theme_by_id(0).colors;
-        let (text, bg) = (colors.text.to_color32(), colors.background.to_color32());
+    fn the_current_item_is_a_lit_key_with_a_lamp() {
+        let theme = theme_by_id(0);
+        let m = metrics();
+        let cx = UiCtx {
+            theme: &theme,
+            m: &m,
+        };
         let mut rig = Rig::new(vec![
             item(0, 0, "Plain"),
             PopupItem {
                 current: true,
                 ..item(0, 1, "Now")
             },
-            PopupItem {
-                current: true,
-                disabled: true,
-                ..item(0, 2, "Now off")
-            },
         ]);
         let (_, shapes) = rig.frame_with_shapes(vec![]);
-        let bars = |fill: Color32| -> Vec<Rect> {
-            shapes
-                .iter()
-                .filter_map(|clipped| match &clipped.shape {
-                    egui::Shape::Rect(r) if r.fill == fill => Some(r.rect),
-                    _ => None,
-                })
-                .collect()
+        let ink = |label: &str| {
+            shapes.iter().find_map(|c| match &c.shape {
+                egui::Shape::Text(t) if t.galley.text() == label => {
+                    Some(t.galley.job.sections[0].format.color)
+                }
+                _ => None,
+            })
         };
-        assert_eq!(bars(bg), [rig.cell_rect(0, 1)]);
-        // A disabled item is drawn at 30 % alpha, its bar included.
-        assert_eq!(bars(bg.gamma_multiply(0.3)), [rig.cell_rect(0, 2)]);
-
-        let colors = rig.label_colors();
-        let color = |label: &str| colors.iter().find(|(l, _)| l == label).unwrap().1;
-        assert_eq!(color("Plain"), label_ink(&theme_by_id(0).colors));
-        assert_eq!(color("Now"), text);
-        // Disabled and current: the item is drawn at 30 % as a whole, so the dimmed bar keeps a plain `text` label,
-        // the colour the composited label would land on (it stays readable).
-        assert_eq!(color("Now off"), text);
+        use crate::ui::widgets::gear;
+        let light = gear::light(&cx);
+        assert_eq!(ink("Plain"), Some(gear::key_ink(&cx, None, 0.95)));
+        assert_eq!(ink("Now"), Some(gear::key_ink(&cx, Some(light), 0.95)));
+        // The lamp on it, and on none of the others.
+        let lamps = |cell: Rect| {
+            let lit = (shapes.iter())
+                .filter(|c| matches!(&c.shape, egui::Shape::Circle(o) if cell.contains(o.center)));
+            lit.count()
+        };
+        assert!(lamps(rig.cell_rect(0, 1)) > 0);
+        assert_eq!(lamps(rig.cell_rect(0, 0)), 0);
     }
 
     #[test]
     fn a_popup_taller_than_the_screen_scrolls() {
-        // 30 rows at the 1 U floor: 960 points in a 600-point screen.
-        let mut rig = Rig::new(column(30));
-        let (_, shapes) = rig.frame_with_shapes(vec![]);
-        // Everything is clipped to the screen, and the popup uses all of its height.
-        for s in &shapes {
-            assert_eq!(s.clip_rect.y_range(), BOUNDS.y_range());
-        }
-        // The bottom of the screen shows an early row; after scrolling down, a late one.
-        let bottom = pos2(CENTER.x, BOUNDS.bottom() - 10.0);
-        rig.frame(vec![Event::PointerMoved(bottom)]);
-        for _ in 0..20 {
+        // Far more rows than the sheet has room for.
+        let mut rig = Rig::new(column(90));
+        let last = Id::new(MENU_ID).with((0_usize, 89_usize));
+        let first = rig.cell(0, 0);
+        assert!(rig.ctx.read_response(last).is_none(), "below the edge");
+        rig.frame(vec![Event::PointerMoved(first)]);
+        for _ in 0..40 {
             rig.frame(vec![Event::MouseWheel {
                 unit: egui::MouseWheelUnit::Point,
                 delta: vec2(0.0, -200.0),
@@ -1321,32 +1287,29 @@ mod tests {
         for _ in 0..10 {
             rig.frame(vec![]);
         }
-        assert_eq!(rig.click(bottom).selected, Some(29));
+        let at = rig.cell(0, 89);
+        assert!(BOUNDS.contains(at));
+        assert_eq!(rig.click(at).selected, Some(89));
     }
 
-    /// 40 one-row columns of about 50 points: 2000 points in an 800-point screen.
+    /// 90 one-row columns: one after the other in the sheet, whose rows they fill, it scrolls down.
     fn wide() -> Rig {
-        Rig::new((0..40).map(|c| item(c, 0, "x")).collect())
+        Rig::new((0..90).map(|c| item(c, 0, "x")).collect())
     }
 
-    /// The row the popup's one row is on, and a point on the screen's right edge on it.
-    fn right_edge() -> Pos2 {
-        pos2(BOUNDS.right() - 10.0, CENTER.y)
+    /// Whether the last frame laid out the item in column `col`.
+    fn shows(rig: &Rig, col: usize) -> bool {
+        (rig.ctx.read_response(Id::new(MENU_ID).with((col, 0_usize)))).is_some()
     }
 
     #[test]
-    fn a_popup_wider_than_the_screen_scrolls_sideways_by_the_wheel() {
-        // The SoundFont Player's patch menu: a bank of 128 patches is 11 columns of 12, wider than the screen. The
-        // popup is pinned to the left edge, its width the screen's.
+    fn a_popup_of_many_columns_scrolls_by_the_wheel() {
+        // The SoundFont Player's patch menu: a bank of 128 patches is 11 columns of 12.
         let mut rig = wide();
-        let (_, shapes) = rig.frame_with_shapes(vec![]);
-        for s in &shapes {
-            assert_eq!(s.clip_rect.x_range(), BOUNDS.x_range());
-        }
-        // The right edge shows an early column; after the wheel, the last (a plain wheel: the only direction).
-        let right = right_edge();
-        rig.frame(vec![Event::PointerMoved(right)]);
-        for _ in 0..30 {
+        assert!(!shows(&rig, 89));
+        let at = rig.cell(1, 0);
+        rig.frame(vec![Event::PointerMoved(at)]);
+        for _ in 0..40 {
             rig.frame(vec![Event::MouseWheel {
                 unit: egui::MouseWheelUnit::Point,
                 delta: vec2(0.0, -200.0),
@@ -1356,33 +1319,44 @@ mod tests {
         for _ in 0..10 {
             rig.frame(vec![]);
         }
-        assert_eq!(rig.click(right).selected, Some(390));
+        let last = rig.cell(89, 0);
+        assert_eq!(rig.click(last).selected, Some(890));
     }
 
     #[test]
-    fn a_popup_wider_than_the_screen_scrolls_sideways_by_a_drag() {
+    fn a_popup_of_many_columns_scrolls_by_a_drag() {
         let mut rig = wide();
-        // A tap on the early column at the right edge selects it; dragging left instead scrolls and selects nothing.
-        let right = right_edge();
+        // A drag that starts on an item scrolls and selects nothing.
         let button = |pos, pressed| Event::PointerButton {
             pos,
             button: PointerButton::Primary,
             pressed,
             modifiers: Default::default(),
         };
-        rig.frame(vec![Event::PointerMoved(right)]);
-        rig.frame(vec![button(right, true)]);
-        let mut at = right;
-        for _ in 0..30 {
-            at.x -= 40.0;
-            rig.frame(vec![Event::PointerMoved(at)]);
+        while !shows(&rig, 89) {
+            let bottom = pos2(CENTER.x, BOUNDS.bottom() - 60.0);
+            rig.frame(vec![Event::PointerMoved(bottom)]);
+            rig.frame(vec![button(bottom, true)]);
+            let mut at = bottom;
+            for _ in 0..10 {
+                at.y -= 25.0;
+                rig.frame(vec![Event::PointerMoved(at)]);
+            }
+            let released = rig.frame(vec![button(at, false)]);
+            assert_eq!(
+                released,
+                PopupResult {
+                    selected: None,
+                    close: false
+                }
+            );
+            for _ in 0..10 {
+                rig.frame(vec![]);
+            }
+            assert!(!shows(&rig, 0) || shows(&rig, 89), "it went on");
         }
-        let released = rig.frame(vec![button(at, false)]);
-        assert_eq!(released.selected, None);
-        for _ in 0..10 {
-            rig.frame(vec![]);
-        }
-        assert_eq!(rig.click(right).selected, Some(390));
+        let last = rig.cell(89, 0);
+        assert_eq!(rig.click(last).selected, Some(890));
     }
 
     /// Where the last frame painted `text`.
@@ -1398,19 +1372,19 @@ mod tests {
 
     #[test]
     fn a_scrolling_popup_opens_with_its_current_item_in_view_each_time_it_opens() {
-        // 40 columns; the current item is far to the right. egui keeps a scroll area's offset, so a popup opened again
+        // 90 items; the current one is far down. egui keeps a scroll area's offset, so a popup opened again
         // would stay where it was left: it scrolls to the current item whenever it opens, and only then.
-        let items = (0..40).map(|c| PopupItem {
-            current: c == 35,
+        let items = (0..90).map(|c| PopupItem {
+            current: c == 80,
             ..PopupItem::new(c, c, 0, format!("c{c}"))
         });
         let mut rig = Rig::new(items.collect());
         let in_view = |rig: &mut Rig, text: &str| {
             let (_, shapes) = rig.frame_with_shapes(vec![]);
-            let r = text_rect(&shapes, text);
-            r.left() >= BOUNDS.left() && r.right() <= BOUNDS.right()
+            (shapes.iter())
+                .any(|c| matches!(&c.shape, egui::Shape::Text(t) if t.galley.text() == text))
         };
-        assert!(in_view(&mut rig, "c35") && !in_view(&mut rig, "c0"));
+        assert!(in_view(&mut rig, "c80") && !in_view(&mut rig, "c0"));
         // Scrolled away by the wheel, it stays there while open.
         rig.frame(vec![Event::PointerMoved(CENTER)]);
         for _ in 0..40 {
@@ -1420,12 +1394,12 @@ mod tests {
                 modifiers: Default::default(),
             }]);
         }
-        assert!(in_view(&mut rig, "c0") && !in_view(&mut rig, "c35"));
+        assert!(in_view(&mut rig, "c0") && !in_view(&mut rig, "c80"));
         // Closed (not shown for a few frames) and opened again: the current item is back in view.
         for _ in 0..3 {
             let _ = rig.ctx.run(RawInput::default(), |_| {});
         }
-        assert!(in_view(&mut rig, "c35") && !in_view(&mut rig, "c0"));
+        assert!(in_view(&mut rig, "c80") && !in_view(&mut rig, "c0"));
     }
 
     #[test]
@@ -1445,7 +1419,7 @@ mod tests {
 
 #[cfg(test)]
 mod sweep_tests {
-    //! The menu opening animation of popup lists, frame by frame.
+    //! How a popup's list comes up, frame by frame.
     use super::*;
     use crate::metrics::DEFAULT_UI_SCALE;
     use crate::theme::theme_by_id;
@@ -1521,134 +1495,72 @@ mod sweep_tests {
                 .is_zero();
             (result, output.shapes, now)
         }
-
-        /// The popup's full rect.
-        fn rect(&self) -> Rect {
-            let m = Metrics::from_pixels_per_point(self.ppp, DEFAULT_UI_SCALE);
-            geometry(&self.ctx, &items(), CENTER, SCREEN, &m).0
-        }
-    }
-
-    fn fill() -> Color32 {
-        panel_fill(&theme_by_id(0).colors)
-    }
-
-    /// The `text`-filled rects painted (the popup's fill, bar or band).
-    fn fills(shapes: &[ClippedShape]) -> Vec<Rect> {
-        (shapes.iter())
-            .filter_map(|c| match &c.shape {
-                Shape::Rect(r) if r.fill == fill() => Some(r.rect),
-                _ => None,
-            })
-            .collect()
-    }
-
-    fn texts(shapes: &[ClippedShape]) -> usize {
-        (shapes.iter())
-            .filter(|c| matches!(&c.shape, Shape::Text(_)))
-            .count()
-    }
-
-    fn near(a: f32, b: f32) -> bool {
-        (a - b).abs() <= 0.51
     }
 
     #[test]
-    fn the_screen_dims_from_the_first_frame_and_the_bar_then_the_fill_sweep_open_in_10_frames_each()
-    {
+    fn the_screen_dims_as_the_list_rises_into_its_place() {
         for ppp in [1.0, 2.0] {
             let mut rig = Rig::new(ppp);
-            let px = 1.0 / ppp;
-            let dim = theme_by_id(0)
-                .colors
-                .background
-                .to_color32()
-                .gamma_multiply(0.6);
-            for n in 1..=22 {
+            let ink = theme_by_id(0).colors.background.to_color32();
+            let key = Id::new(ID).with((0_usize, 1_usize));
+            let (mut was, mut top) = (0, f32::INFINITY);
+            for n in 1..=30 {
                 let (_, shapes, again) = rig.frame(true, vec![]);
-                let rect = rig.rect();
-                // The dim, every frame, over the whole screen and under the popup.
-                let dims: Vec<usize> = (shapes.iter().enumerate())
-                    .filter(|(_, c)| matches!(&c.shape, Shape::Rect(r) if r.fill == dim && r.rect == SCREEN))
-                    .map(|(i, _)| i)
+                // The dim, over the whole screen and under the sheet, never weaker than the frame before.
+                let dims: Vec<u8> = (shapes.iter())
+                    .filter_map(|c| match &c.shape {
+                        Shape::Rect(r) if r.rect == SCREEN => Some(r.fill.a()),
+                        _ => None,
+                    })
                     .collect();
                 assert_eq!(dims.len(), 1, "ppp {ppp} frame {n}");
-                let fills = fills(&shapes);
-                assert!(fills.len() <= 1, "{fills:?}");
-                // Tests run at 60 fps: frame n is n/60 s in. The bar runs frames 1–10, the fill 11–20.
-                let (phase, a) = crate::ui::anim::sweep(n as f32 / 60.0);
-                assert_eq!(phase, [1, 2, 3][(n as usize - 1) / 10], "frame {n}");
-                match phase {
-                    // egui lays a new area out unseen the first time it shows it.
-                    1 if n == 1 => assert_eq!(fills, [], "frame 1"),
-                    1 => {
-                        // A 2 px bar at the left edge, (1 − a)·H tall, centred on the popup.
-                        let h = (1.0 - a) * rect.height();
-                        match fills.first() {
-                            None => assert!(h < px, "frame {n}"),
-                            Some(bar) => {
-                                assert!(near(bar.width() * ppp, 2.0), "frame {n}: {bar:?}");
-                                assert_eq!(bar.left(), rect.left());
-                                assert!(
-                                    near(bar.height() * ppp, h * ppp),
-                                    "frame {n}: {bar:?} {h}"
-                                );
-                                assert!(
-                                    (bar.center().y - rect.center().y).abs() <= px,
-                                    "frame {n}"
-                                );
-                            }
-                        }
-                    }
-                    2 => {
-                        let band = fills[0];
-                        let w = 2.0 * px + (1.0 - a) * (rect.width() - 2.0 * px);
-                        assert!(near(band.width() * ppp, w * ppp), "frame {n}: {band:?} {w}");
-                        assert_eq!((band.left(), band.y_range()), (rect.left(), rect.y_range()));
-                    }
-                    _ => assert_eq!(fills, [rect], "frame {n}"),
+                assert!(dims[0] >= was, "frame {n}");
+                was = dims[0];
+                // Its keys come up with it, and stop where they lie.
+                if let Some(at) = rig.ctx.read_response(key).filter(|_| n > 1) {
+                    assert!(at.rect.top() <= top, "frame {n}");
+                    top = at.rect.top();
                 }
-                // The items show from frame 21; the animation asks for frames until then (frame 21 lays out new glyphs,
-                // which asks for one more frame of its own).
-                assert_eq!(texts(&shapes) > 0, n >= 21, "frame {n}");
-                if n != 21 {
-                    assert_eq!(again, n < 21, "frame {n}");
+                if n > 24 {
+                    assert!(!again, "at rest it asks for no more frames ({n})");
                 }
             }
+            assert_eq!(was, ink.gamma_multiply(anim::DIM_ALPHA).a());
+            assert!(top < SCREEN.bottom() - 30.0);
         }
     }
 
     #[test]
-    fn an_item_can_be_picked_before_it_is_drawn_and_a_click_outside_closes_at_once() {
+    fn an_item_can_be_picked_while_it_comes_up_and_a_click_outside_closes_at_once() {
         let mut rig = Rig::new(1.0);
-        rig.frame(true, vec![]);
-        rig.frame(true, vec![]);
-        let m = Metrics::from_pixels_per_point(1.0, DEFAULT_UI_SCALE);
-        let cell = geometry(&rig.ctx, &items(), CENTER, SCREEN, &m).1[1].center();
-        let button = |pressed| Event::PointerButton {
-            pos: cell,
+        let key = Id::new(ID).with((0_usize, 1_usize));
+        let button = |pos, pressed| Event::PointerButton {
+            pos,
             button: PointerButton::Primary,
             pressed,
             modifiers: Default::default(),
         };
-        rig.frame(true, vec![Event::PointerMoved(cell)]);
-        rig.frame(true, vec![button(true)]);
-        let (result, ..) = rig.frame(true, vec![button(false)]);
-        assert_eq!(result.selected, Some(1), "frame 5");
+        // As soon as it has come up far enough to be under a finger.
+        let mut at = None;
+        for n in 1..=12 {
+            rig.frame(true, vec![]);
+            at = rig.ctx.read_response(key).map(|r| r.rect.center());
+            if n > 5 && at.is_some() {
+                break;
+            }
+        }
+        let at = at.expect("the item");
+        rig.frame(true, vec![Event::PointerMoved(at)]);
+        rig.frame(true, vec![button(at, true)]);
+        let (result, ..) = rig.frame(true, vec![button(at, false)]);
+        assert_eq!(result.selected, Some(1));
         // Reopened: from the start again. A click outside on its second frame closes it.
         rig.frame(false, vec![]);
         rig.frame(true, vec![]);
         let out = pos2(5.0, 5.0);
-        let at = |pressed| Event::PointerButton {
-            pos: out,
-            button: PointerButton::Primary,
-            pressed,
-            modifiers: Default::default(),
-        };
         rig.frame(true, vec![Event::PointerMoved(out)]);
-        rig.frame(true, vec![at(true)]);
-        let (result, shapes, _) = rig.frame(true, vec![at(false)]);
+        rig.frame(true, vec![button(out, true)]);
+        let (result, ..) = rig.frame(true, vec![button(out, false)]);
         assert!(result.close);
-        assert_eq!(texts(&shapes), 0, "still opening");
     }
 }
