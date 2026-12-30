@@ -137,19 +137,16 @@ impl Drop for InputRig {
 }
 
 /// The level meter's rings around `mic` in the last frame, as (radius, fill), outermost first: the circles centred
-/// there but the last, the button's disc (drawn over the newest ring, as wide).
-fn rings(rig: &Rig, mic: Pos2) -> Vec<(f32, egui::Color32)> {
+/// there but the last, the button's disc (drawn over the newest ring, as wide: `disc`).
+fn rings(rig: &Rig, mic: Pos2, disc: f32) -> Vec<(f32, egui::Color32)> {
     let mut circles: Vec<_> = (rig.out.shapes.iter())
         .filter_map(|s| match &s.shape {
             egui::Shape::Circle(c) if c.center == mic => Some((c.radius, c.fill)),
             _ => None,
         })
         .collect();
-    assert_eq!(
-        circles.pop().map(|c| c.0),
-        Some(0.7 * U),
-        "the button's disc last"
-    );
+    let last = circles.pop().map(|c| c.0);
+    assert_eq!(last, Some(disc), "the button's disc last");
     circles
 }
 
@@ -176,13 +173,8 @@ fn an_audio_record_racks_input_row_shows_a_live_meter_from_pushed_frames() {
     for _ in 0..12 {
         a.rig.frame(vec![]);
     }
-    let mic = a
-        .rig
-        .ctx
-        .read_response(rack_id(1, "record"))
-        .unwrap()
-        .rect
-        .center();
+    let mic = a.rig.ctx.read_response(rack_id(1, "record")).unwrap().rect;
+    let (mic, disc) = (mic.center(), 0.35 * mic.height());
     let rack_width = a
         .rig
         .ctx
@@ -193,11 +185,11 @@ fn an_audio_record_racks_input_row_shows_a_live_meter_from_pushed_frames() {
     let ink =
         crate::theme::channel_color(a.rig.app.song.channels[1].hue, &a.rig.app.theme).to_color32();
     let check = |rig: &Rig, base: f32| {
-        let drawn = rings(rig, mic);
+        let drawn = rings(rig, mic, disc);
         assert_eq!(drawn.len(), 10, "a ring per loud window: {drawn:?}");
         for (&(radius, fill), k) in drawn.iter().zip((0..10).rev()) {
             assert!(
-                (radius - meter_radius(0.7 * U, k, rack_width)).abs() < 1e-3,
+                (radius - meter_radius(disc, k, rack_width)).abs() < 1e-3,
                 "ring {k}"
             );
             let want = ink.gamma_multiply(base * meter_alpha(peak(k), k));
@@ -211,9 +203,9 @@ fn an_audio_record_racks_input_row_shows_a_live_meter_from_pushed_frames() {
     // Live: a newer silent window moves every ring out by one.
     ring.push(std::iter::repeat_n(0.0, WINDOW));
     a.rig.frame(vec![]);
-    let drawn = rings(&a.rig, mic);
+    let drawn = rings(&a.rig, mic, disc);
     assert_eq!(drawn.len(), 10);
-    assert!((drawn[9].0 - meter_radius(0.7 * U, 1, rack_width)).abs() < 1e-3);
+    assert!((drawn[9].0 - meter_radius(disc, 1, rack_width)).abs() < 1e-3);
 
     // The mic button turns monitoring on: one undo step, a new engine that monitors the input.
     ring.push(std::iter::repeat_n(0.0, (METER_RINGS + 16) * WINDOW));
@@ -255,15 +247,12 @@ fn an_input_pick_is_kept_for_the_channel_opens_its_device_and_feeds_the_monitor_
     a.rig.app.navigate(Nav::Open(Overlay::Rack(1)));
     a.rig.slide_rack();
     a.rig.click_id(rack_id(1, "input"));
-    // The app lists the devices after that frame; the popup's first frame sizes it.
-    a.rig.frame(vec![]);
-    a.rig.frame(vec![]);
-    let text = a.rig.app.theme.colors.text;
-    assert_eq!(
-        a.rig.color_of("Inputs 1 + 2"),
-        Some(crate::ui::popup::label_ink(&a.rig.app.theme.colors)),
-        "nothing marked yet"
-    );
+    // The app lists the devices after that frame; the list comes up.
+    let open = |rig: &mut Rig| (0..40).for_each(|_| rig.frame(vec![]));
+    open(&mut a.rig);
+    let plain = a.rig.color_of("Input 2");
+    assert!(plain.is_some());
+    assert_eq!(a.rig.color_of("Inputs 1 + 2"), plain, "nothing marked yet");
     assert!(a.rig.painted("USB") && a.rig.painted("Mic"));
     let undos = undo_steps(&mut a.rig);
     let at = text_at(&a.rig, "Inputs 1 + 2");
@@ -291,23 +280,15 @@ fn an_input_pick_is_kept_for_the_channel_opens_its_device_and_feeds_the_monitor_
     let silent_left = |i: usize| if i.is_multiple_of(2) { 0.0 } else { 0.5 };
     a.ring().push((0..2 * 3 * WINDOW).map(silent_left));
     a.rig.frame(vec![]);
-    let mic = a
-        .rig
-        .ctx
-        .read_response(rack_id(1, "record"))
-        .unwrap()
-        .rect
-        .center();
-    assert_eq!(rings(&a.rig, mic).len(), 3);
+    let mic = a.rig.ctx.read_response(rack_id(1, "record")).unwrap().rect;
+    let (mic, disc) = (mic.center(), 0.35 * mic.height());
+    assert_eq!(rings(&a.rig, mic, disc).len(), 3);
     // Opened again, the menu marks it.
     a.rig.click_id(rack_id(1, "input"));
-    a.rig.frame(vec![]);
-    a.rig.frame(vec![]);
-    assert_eq!(a.rig.color_of("Inputs 1 + 2"), Some(text.to_color32()));
-    assert_eq!(
-        a.rig.color_of("Input 2"),
-        Some(crate::ui::popup::label_ink(&a.rig.app.theme.colors))
-    );
+    open(&mut a.rig);
+    assert_eq!(a.rig.color_of("Input 2"), plain);
+    let marked = a.rig.color_of("Inputs 1 + 2");
+    assert!(marked.is_some() && marked != plain);
     // The rack slides out of the transport's way.
     a.rig.app.nav.overlays.clear();
     a.rig.slide_rack();

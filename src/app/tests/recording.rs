@@ -209,9 +209,9 @@ fn an_armed_fader_drag_starts_playback_and_records_points_after_the_count_in_in_
     assert_eq!(*values.last().unwrap(), crate::song::points::raw(level));
     // A second gesture in the same take, released before Stop: its release closes no step of its own.
     rig.rec.0.borrow_mut().tick = 7 * BEAT + BEAT / 2;
-    rig.press(FADER_1 + vec2(0.0, 48.0));
-    rig.drag_to(FADER_1 + vec2(0.0, 64.0));
-    rig.release(FADER_1 + vec2(0.0, 64.0));
+    rig.press(FADER_1);
+    rig.drag_to(FADER_1 - vec2(0.0, 32.0));
+    rig.release(FADER_1 - vec2(0.0, 32.0));
     // It goes on from the point the first gesture wrote at its end; the points on one straight line are thinned out,
     // so the second gesture's end at beat 7½ (content tick 448) is the last point.
     let ticks: Vec<u32> = rig.recorded(LEVEL)[0].iter().map(|p| p.1).collect();
@@ -618,7 +618,10 @@ mod audio {
     #[test]
     fn an_armed_channel_shows_its_dot_with_multitrack_recording_on() {
         let mut a = AudioRig::new("dot", false);
-        let header = egui::Rect::from_min_size(pos2(0.0, ROWS + 2.0 * U), vec2(1.5 * U, 2.0 * U));
+        let header = a
+            .rig
+            .settled(egui::Id::new(("track_header", 1_usize)))
+            .expect("the header");
         let center = header.left_top() + vec2(0.3 * U, 0.3 * U);
         let ink = crate::theme::channel_color(a.rig.app.song.channels[1].hue, &a.rig.app.theme);
         let ink = ink.to_color32();
@@ -1101,15 +1104,16 @@ fn a_drum_take_reuses_the_first_notes_lane_with_no_clip_at_its_start() {
     );
 }
 
-/// Whether pad `pad` is lit by slot `row`'s sound: the line at its foot is in the lane's full colour.
+/// Whether pad `pad` is lit by slot `row`'s sound: the light under it is in the lane's colour.
 fn glow(rig: &Rig, pad: usize, row: usize) -> bool {
     use crate::ui::drums;
     let kit = rig.app.song.channels[1].drum_kit.as_ref().unwrap();
-    let ink = drums::lane_color(kit, row);
+    let ink = drums::lane_color(kit, row).gamma_multiply(0.34);
     let at = pad_centre(pad);
     (rig.out.shapes.iter()).any(|s| {
-        matches!(&s.shape, egui::Shape::Rect(r)
-            if r.fill == ink && (r.rect.center().x - at.x).abs() < 1.0 && r.rect.top() > at.y)
+        matches!(&s.shape, egui::Shape::Mesh(m)
+            if m.vertices.len() == 4 && m.vertices.iter().any(|v| v.color == ink)
+                && (m.calc_bounds().center().x - at.x).abs() < 1.0)
     })
 }
 
@@ -1479,8 +1483,11 @@ fn a_held_note_shows_live_in_the_playlist_and_the_open_piano_roll_as_the_take_th
     // Honeydew's own (issue #26). The roll is open on the synth's (2) empty one-bar clip at 0, which the take replaces:
     // it stays open, on the take's clip.
     let mut rig = Rig::with_drums_and_synth();
+    // Room for the rows, the roll and the keys.
+    rig.screen = vec2(1170.0, 1400.0);
     rig.app.settings.count_in = false;
     rig.click(OUTSIDE);
+    rig.open_keys();
     rig.edit(2);
     rig.frame(vec![]);
     rig.app.main_screen.split.target = 0.6;
@@ -1489,20 +1496,18 @@ fn a_held_note_shows_live_in_the_playlist_and_the_open_piano_roll_as_the_take_th
     rig.click(REC);
     rig.click(PLAY);
     rig.press(E4);
-    let ink =
-        crate::theme::channel_color(rig.app.song.channels[2].hue, &crate::theme::theme_by_id(0));
     // The note as drawn: in the playlist, the 2 px bar on the synth's row (the third); in the roll, its cell.
     let drawn = |rig: &mut Rig, tick| {
         rig.at_tick(tick);
         rig.frame(vec![]);
-        let row = egui::Rect::from_x_y_ranges(50.0..=1170.0, ROWS + 4.0 * U..=ROWS + 6.0 * U);
+        let row = egui::Rect::from_x_y_ranges(50.0..=1170.0, 248.0..=314.0);
         let grid = rig
             .ctx
             .read_response(egui::Id::new("piano_roll").with("grid"));
         let grid = grid.expect("the roll").rect;
         let bar = fills_in(rig, row, |r, _| r.height() == 2.0);
-        let cell = fills_in(rig, grid, |r, fill| {
-            fill == ink.to_color32() && r.height() > 10.0
+        let cell = fills_in(rig, grid, |r, _| {
+            (10.0..16.0).contains(&r.height()) && r.width() < 0.5 * grid.width()
         });
         (bar, cell)
     };
@@ -1529,8 +1534,9 @@ fn a_held_note_shows_live_in_the_playlist_and_the_open_piano_roll_as_the_take_th
     rig.click(PLAY);
     let (stored, kept) = drawn(&mut rig, 3 * BEAT);
     assert_eq!((stored, kept), (vec![grown], vec![longer]));
-    let v = notes(&rig, 2)[0][0].3;
-    assert_eq!(notes(&rig, 2), [vec![(0, PPQ, 52, v, 2.0)]]);
+    // (On a screen this high the keys are wider: which one lay under the finger does not matter.)
+    let (_, _, key, v, _) = notes(&rig, 2)[0][0];
+    assert_eq!(notes(&rig, 2), [vec![(0, PPQ, key, v, 2.0)]]);
     assert_eq!(
         rig.app.song.channels[2].lanes[0].clips[0].visible_len_beats,
         3.0

@@ -4385,6 +4385,14 @@ mod tests {
                     }
                 }
             }
+            if pos == MUTE_1 && self.app.nav.view == View::Mixer {
+                let base: Option<egui::Id> =
+                    (self.ctx).data(|d| d.get_temp(egui::Id::new("mixer base")));
+                let id = base.map(|b| b.with((1_usize, crate::ui::mixer::MUTE)));
+                if let Some(mute) = id.and_then(|id| self.settled(id)) {
+                    return mute.center();
+                }
+            }
             if let Some(pad) =
                 (0..8).find(|&i| pad_centre(i) == pos || i < 4 && editor_wiring::pad(i) == pos)
             {

@@ -68,7 +68,7 @@ fn a_note_held_while_the_view_changes_or_an_overlay_opens_gets_its_note_off() {
         rig.press(E4);
         rig.app.navigate(change.clone());
         rig.frame(vec![]);
-        rig.release(E4);
+        let_go(&mut rig);
         rig.frame(vec![]);
         assert_eq!(rig.take(), held, "{change:?}");
     }

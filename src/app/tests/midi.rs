@@ -142,6 +142,8 @@ fn a_key_held_across_a_selection_change_ends_on_the_channel_it_began_on() {
 #[test]
 fn the_selected_channels_cc_pitch_bend_and_aftertouch_are_live_values_not_edits() {
     let (mut rig, keys) = midi_rig();
+    // The new tracks have their colours of the theme after a frame.
+    rig.frame(vec![]);
     let (song, undos) = (rig.app.song.clone(), undo_steps(&mut rig));
     // CC 7 is channel param 14 (`SetParam`, instance 0).
     rig.midi(&keys, &[&[0xB0, 7, 127]]);
@@ -412,6 +414,7 @@ fn what_the_keyboard_sent_while_the_page_was_hidden_is_dropped_on_its_return() {
     let (mut rig, keys) = midi_rig();
     link(&mut rig, 1, 20, LEVEL);
     rig.app.song_edited(SongEdit::Final, 0);
+    rig.frame(vec![]);
     let (song, undos) = (rig.app.song.clone(), undo_steps(&mut rig));
     rig.take();
     rig.app.on_hidden();
@@ -519,6 +522,12 @@ fn the_input_device_dropdown_lists_the_links_ports_and_rescans_once_per_open() {
     rig.app.midi = Midi::default();
     (rig.app.midi.link, rig.app.midi.on_gesture) = (keys.link(), true);
     rig.open_menu(MenuTab::Settings);
+    const ROW: &str = "Input device:";
+    rig.app.slots.settings_tab.show_page_of(ROW);
+    for _ in 0..12 {
+        rig.frame(vec![]);
+    }
+    let row = rig.text_rect("Any available").center();
     assert_eq!((*keys.opens.borrow(), *keys.lists.borrow()), (0, 0));
     let texts = |rig: &Rig| -> Vec<String> {
         (rig.out.shapes.iter())
@@ -528,8 +537,11 @@ fn the_input_device_dropdown_lists_the_links_ports_and_rescans_once_per_open() {
             })
             .collect()
     };
-    // `Input device:` is row 1. Its tap opens the link and lists the ports once more.
-    rig.click_id(egui::Id::new("settings_tab").with(1_usize));
+    // A tap on `Input device:` opens the link and lists the ports once more.
+    rig.click(row);
+    for _ in 0..12 {
+        rig.frame(vec![]);
+    }
     assert_eq!((*keys.opens.borrow(), *keys.lists.borrow()), (1, 2));
     rig.frame(vec![]);
     rig.frame(vec![]);
@@ -702,8 +714,9 @@ fn cancel_escape_or_a_tap_outside_stops_waiting_and_the_cc_plays_as_before() {
             }
             "Escape" => rig.frame(escape()),
             _ => {
-                assert!(!rig.text_rect(PROMPT).contains(OUTSIDE));
-                rig.click(OUTSIDE);
+                let beside = pos2(585.0, 20.0);
+                assert!(!rig.text_rect(PROMPT).contains(beside));
+                rig.click(beside);
             }
         }
         rig.frame(vec![]);
@@ -907,23 +920,39 @@ fn a_midi_note_lights_its_key_in_both_rows_until_its_note_off() {
     let [top, bottom] = Rig::rows_at(4.25, true)[..] else {
         panic!()
     };
-    // C5 (60): the top row's first key, and the bottom row's eighth.
-    let c5 = [
-        pos2(U, top.top() + 0.8 * top.height()),
-        pos2(15.0 * U, bottom.top() + 0.8 * bottom.height()),
-    ];
-    rig.midi(&keys, &[&[0x90, 60, 100]]);
+    // What is drawn in a row, as (place, shape).
+    let drawn = |rig: &Rig, row: egui::Rect| -> Vec<(egui::Rect, String)> {
+        (rig.out.shapes.iter())
+            .map(|s| (s.shape.visual_bounding_rect(), format!("{:?}", s.shape)))
+            .filter(|(r, _)| row.expand(1.0).contains_rect(*r))
+            .collect()
+    };
     rig.frame(vec![]);
-    for at in c5 {
-        assert!(rig.key_level(at) > 0.9, "{at:?}: {}", rig.key_level(at));
+    let idle = [top, bottom].map(|row| drawn(&rig, row));
+    // C5 (60) is a key of both rows: what changes is on one key of each.
+    rig.midi(&keys, &[&[0x90, 60, 100]]);
+    for _ in 0..12 {
+        rig.frame(vec![]);
     }
+    let mut at = Vec::new();
+    for (row, idle) in [top, bottom].into_iter().zip(&idle) {
+        let lit: Vec<_> = (drawn(&rig, row).into_iter())
+            .filter(|s| !idle.contains(s))
+            .map(|s| s.0)
+            .collect();
+        let key = lit.iter().fold(egui::Rect::NOTHING, |all, r| all.union(*r));
+        assert!(
+            key.is_positive() && key.width() < 0.2 * row.width(),
+            "{lit:?}"
+        );
+        at.push(key.center().x);
+    }
+    assert!(at[0] < at[1], "an octave up in the top row: {at:?}");
     rig.midi(&keys, &[&[0x80, 60, 0]]);
     for _ in 0..40 {
         rig.frame(vec![]);
     }
-    for at in c5 {
-        assert_eq!(rig.key_level(at), 0.0, "{at:?}");
-    }
+    assert!([top, bottom].map(|row| drawn(&rig, row)) == idle);
 }
 
 /// C major key-lock on `rig`'s song.

@@ -398,7 +398,7 @@ impl SettingsTab {
 
     /// Opens the page that `label`'s row is on, or the start page for one on none, from its top.
     #[cfg(test)]
-    pub(super) fn show_page_of(&mut self, label: &str) {
+    pub(crate) fn show_page_of(&mut self, label: &str) {
         let on = |t: &Topic| t.groups.iter().any(|(_, rows)| rows.contains(&label));
         let last = (self.unnamed().contains(&label)).then(|| TOPICS.len() - 1);
         self.pages.open = TOPICS.iter().position(on).or(last);
