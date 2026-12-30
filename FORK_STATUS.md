@@ -67,6 +67,10 @@ Als Vorbild für Technik, nicht 1:1. **Filter One und Wavetable Osc schauen auf 
 - **Weglassen (Vorschlag):** Harvester, XY-Feld, Resynthese mit 120 Oszillatoren, Kompressor je Korn, Formel-Editor.
 - **Infiltrator** ist für ein eigenes Plugin **später** (Besitzer): 10 Effekt-Plätze in Reihe, jeder mit eigener Hüllkurve, Sequencer, am Ende Drive und Kompressor.
 
+### Antwort auf den Vorschlag (Besitzer, 30.12.)
+- **SPECTRAL startet absichtlich mit SCAN 0 %: so lassen.** Besser werden muss nur, wie der stehende Klang klingt (Leben, Lautstärke). Für CYCLES keinen anderen SCAN-Startwert annehmen, ohne zu fragen.
+- Fragt: „Ist das wirklich alles? Denke wirklich an alle wichtigen Punkte.“ Will ein **Klang-Artefakt mit vielen Beispielen**, um zu hören, was wirklich etwas bringt. (Entwürfe, App unverändert.)
+
 ### Auftrag (Besitzer, 30.12., Chat): gründlich weitersuchen
 - **RAND steht bewusst auf 0**: FM-Leads müssen bei jedem Schlag gleich klingen. Unisono darf das nicht über Zufall lösen.
 - „Wir übersehen etwas.“ Wavetable Osc mit FM, das Filter und der Sampler (CYCLES, GRANULAR, SPECTRAL) brauchen den „richtigen Klang-Kick“: drücken, fett, sauber, vielseitig; **nicht blechern, hohl, enttäuschend, kratzig**.
