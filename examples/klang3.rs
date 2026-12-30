@@ -10,7 +10,12 @@ fn main() {
     let folder = std::env::args().nth(1).expect("a folder");
     // The gap between two notes in blocks of 128 (2.7 ms), the ratio's place, whether FM is on.
     for gap in [2, 8, 20, 30] {
-        for (name, ratio) in [("off", None), ("1", Some(13)), ("3", Some(16)), ("3.5", Some(17))] {
+        for (name, ratio) in [
+            ("off", None),
+            ("1", Some(13)),
+            ("3", Some(16)),
+            ("3.5", Some(17)),
+        ] {
             let mut song = Song::default();
             song.add_channel(ChannelKind::Rack);
             let ch = &mut song.channels[1];
@@ -32,7 +37,10 @@ fn main() {
                         engine.note_off(1, 58);
                     }
                     engine.render(&mut out, 2);
-                    all.extend(out.chunks(2).flat_map(|v| (0.5 * (v[0] + v[1])).to_le_bytes()));
+                    all.extend(
+                        out.chunks(2)
+                            .flat_map(|v| (0.5 * (v[0] + v[1])).to_le_bytes()),
+                    );
                 }
             }
             std::fs::write(format!("{folder}/hit_{name}_{gap}.f32"), all).unwrap();

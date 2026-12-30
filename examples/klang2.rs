@@ -5,7 +5,13 @@ use honeydew::song::{ChannelKind, Song};
 use honeydew_audio::device::AudioRenderer;
 use honeydew_audio::{filter as f, wavetable_osc as w};
 
-fn play(name: &str, keys: &[u8], osc: &[(usize, f32)], filter: Option<&[(usize, f32)]>, offset: usize) {
+fn play(
+    name: &str,
+    keys: &[u8],
+    osc: &[(usize, f32)],
+    filter: Option<&[(usize, f32)]>,
+    offset: usize,
+) {
     let mut song = Song::default();
     song.add_channel(ChannelKind::Rack);
     let rack = &mut song.channels[1].rack;
@@ -35,7 +41,12 @@ fn play(name: &str, keys: &[u8], osc: &[(usize, f32)], filter: Option<&[(usize, 
 
 fn main() {
     let uni = |n: f32, detune: f32, rand: f32| {
-        [(w::UNISON, (n - 1.0) / 7.0), (w::DETUNE, detune), (w::RAND, rand), (w::SPREAD, 1.0)]
+        [
+            (w::UNISON, (n - 1.0) / 7.0),
+            (w::DETUNE, detune),
+            (w::RAND, rand),
+            (w::SPREAD, 1.0),
+        ]
     };
     play("one", &[45], &[], None, 0);
     for (n, rand) in [("uni0", 0.0), ("uni1", 1.0)] {
@@ -43,14 +54,34 @@ fn main() {
     }
     play("chord1", &[45, 52, 57, 60], &[], None, 0);
     play("chord7", &[45, 52, 57, 60], &uni(7.0, 0.25, 0.0), None, 0);
-    for (c, name) in ["clean", "warm", "ladder", "acid", "scream"].iter().enumerate() {
+    for (c, name) in ["clean", "warm", "ladder", "acid", "scream"]
+        .iter()
+        .enumerate()
+    {
         let c = c as f32 / 4.0;
         for reso in [0.0, 0.3, 0.6, 0.9] {
             for drive in [0.0, 0.5] {
-                let set = [(f::CHARACTER, c), (f::CUTOFF, 0.5), (f::RESO, reso), (f::DRIVE, drive)];
-                play(&format!("flt_{name}_{reso}_{drive}"), &[29], &[], Some(&set), 0);
+                let set = [
+                    (f::CHARACTER, c),
+                    (f::CUTOFF, 0.5),
+                    (f::RESO, reso),
+                    (f::DRIVE, drive),
+                ];
+                play(
+                    &format!("flt_{name}_{reso}_{drive}"),
+                    &[29],
+                    &[],
+                    Some(&set),
+                    0,
+                );
                 let sine = [(w::POSITION, 0.0)];
-                play(&format!("sin_{name}_{reso}_{drive}"), &[29], &sine, Some(&set), 0);
+                play(
+                    &format!("sin_{name}_{reso}_{drive}"),
+                    &[29],
+                    &sine,
+                    Some(&set),
+                    0,
+                );
             }
         }
         let open = [(f::CHARACTER, c), (f::CUTOFF, 1.0)];

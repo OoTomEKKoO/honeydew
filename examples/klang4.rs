@@ -66,7 +66,10 @@ fn main() {
     let at = |k: usize| (s::MODE, k as f32 / 4.0);
     for kind in ["saw", "tex"] {
         let x = sound(kind);
-        write(&format!("{kind}_original"), x.iter().flatten().copied().collect());
+        write(
+            &format!("{kind}_original"),
+            x.iter().flatten().copied().collect(),
+        );
         let bytes = wav(&x);
         let ways: [(&str, Vec<(usize, f32)>); 10] = [
             ("repitch", vec![at(0)]),
@@ -74,11 +77,37 @@ fn main() {
             ("cycles_go", vec![at(1), (s::C_SCAN, 0.75)]),
             ("spectral_stand", vec![at(3), (s::X_POSITION, 0.4)]),
             ("spectral_go", vec![at(3), (s::X_SCAN, 0.75)]),
-            ("spectral_best_go", vec![at(3), (s::X_SCAN, 0.75), (s::CHARACTER, 1.0)]),
+            (
+                "spectral_best_go",
+                vec![at(3), (s::X_SCAN, 0.75), (s::CHARACTER, 1.0)],
+            ),
             ("grains_start", vec![at(4), (s::G_POSITION, 0.4)]),
-            ("grains_go", vec![at(4), (s::G_SCAN, 0.75), (s::G_SPREAD, 0.0)]),
-            ("grains_tiny", vec![at(4), (s::G_POSITION, 0.4), (s::G_SPREAD, 0.0), (s::G_SIZE, 0.0), (s::DENSITY, 1.0), (s::G_TIMING, 0.0)]),
-            ("grains_tiny_up", vec![at(4), (s::G_POSITION, 0.4), (s::G_SPREAD, 0.0), (s::G_SIZE, 0.0), (s::DENSITY, 1.0), (s::G_TIMING, 0.0)]),
+            (
+                "grains_go",
+                vec![at(4), (s::G_SCAN, 0.75), (s::G_SPREAD, 0.0)],
+            ),
+            (
+                "grains_tiny",
+                vec![
+                    at(4),
+                    (s::G_POSITION, 0.4),
+                    (s::G_SPREAD, 0.0),
+                    (s::G_SIZE, 0.0),
+                    (s::DENSITY, 1.0),
+                    (s::G_TIMING, 0.0),
+                ],
+            ),
+            (
+                "grains_tiny_up",
+                vec![
+                    at(4),
+                    (s::G_POSITION, 0.4),
+                    (s::G_SPREAD, 0.0),
+                    (s::G_SIZE, 0.0),
+                    (s::DENSITY, 1.0),
+                    (s::G_TIMING, 0.0),
+                ],
+            ),
         ];
         for (name, set) in ways {
             let mut song = Song::default();

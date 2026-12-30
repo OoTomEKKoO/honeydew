@@ -17,7 +17,11 @@ fn main() {
         ("mono_glide", vec![mono, (w::GLIDE, 0.4)], true),
         ("fine", vec![(w::FINE, 0.55)], false),
         ("drift", vec![(w::DRIFT, 0.3)], false),
-        ("unison", vec![(w::UNISON, 2.0 / 7.0), (w::DETUNE, 0.2)], false),
+        (
+            "unison",
+            vec![(w::UNISON, 2.0 / 7.0), (w::DETUNE, 0.2)],
+            false,
+        ),
     ];
     for (name, set, overlap) in ways {
         for fm in [false, true] {
@@ -47,11 +51,17 @@ fn main() {
                         if !long && !overlap && block == 32 {
                             engine.note_off(1, key);
                         }
-                        if overlap && block == 4 && let Some(old) = last {
+                        if overlap
+                            && block == 4
+                            && let Some(old) = last
+                        {
                             engine.note_off(1, old);
                         }
                         engine.render(&mut out, 2);
-                        all.extend(out.chunks(2).flat_map(|v| (0.5 * (v[0] + v[1])).to_le_bytes()));
+                        all.extend(
+                            out.chunks(2)
+                                .flat_map(|v| (0.5 * (v[0] + v[1])).to_le_bytes()),
+                        );
                     }
                     last = Some(key);
                 }
