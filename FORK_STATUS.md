@@ -32,6 +32,12 @@ Kurz halten: nur, was jetzt gilt. Ist ein Auftrag erledigt und vom Besitzer best
 - **GRANULAR, CYCLES, SPECTRAL:** als Textur-Generator, oft SPRAY 0 %, hohe Dichte, sehr kurze Körner; danach im Sample „geile Stellen“ für Soundeffekte suchen und weiterverwenden (Resampling). **Weniger für Pads.**
 - Fragen zu EQ, Tonleiter und den fünf kleinen Punkten sind **noch nicht beantwortet**.
 
+### Hauptfund FM (30.12., `examples/klang3.rs`): kein Schlag klingt wie der andere
+- `FmTone::note_on` (`crates/audio/src/fm_tone.rs`): Wird dieselbe Taste angeschlagen, solange der letzte Ton noch klingt oder vor weniger als 60 ms endete, **läuft der Modulator weiter** (`..if on { old }`), der Wavetable Osc beginnt aber bei Phase 0. Sechzehntel auf einer Taste, RAND 0: Schläge weichen um bis zu 177 % des Pegels voneinander ab, bei 1:1 bis 25 dB in einem Frequenzband. Ohne FM: 0 %.
+- Probe `let on = false;`: 0 % bei allen Ratios und Pausen. Wieder zurückgenommen.
+- Richtige Lösung braucht je Anschlag eine eigene Modulatorstimme (der alte Ton klingt mit seiner weiter), sonst knackst der ausklingende Ton, der sich heute die Stimme mit dem neuen teilt.
+- **Unisono ohne Zufall:** feste, aber verschiedene Startphasen je Unisono-Stimme (jeder Schlag gleich, kein Knall am Anfang).
+
 ### Auftrag (Besitzer, 30.12., Chat): gründlich weitersuchen
 - **RAND steht bewusst auf 0**: FM-Leads müssen bei jedem Schlag gleich klingen. Unisono darf das nicht über Zufall lösen.
 - „Wir übersehen etwas.“ Wavetable Osc mit FM, das Filter und der Sampler (CYCLES, GRANULAR, SPECTRAL) brauchen den „richtigen Klang-Kick“: drücken, fett, sauber, vielseitig; **nicht blechern, hohl, enttäuschend, kratzig**.
