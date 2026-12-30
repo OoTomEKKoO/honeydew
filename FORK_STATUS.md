@@ -58,6 +58,19 @@ Gebaut (30.12.), wartet auf APK und Test:
   - Timing: Mirror verzögert links auch das Original; Ping-Pong spielt bei Mono-Signal beide Seiten gleichzeitig; lange Zeiten werden bei 4 s abgeschnitten; beim Ändern der Zeit bleibt Altes im Speicher stehen.
 - **Mixer:** `Song::rack_order()` sortiert nach Datei statt nach Playlist; `src/ui/mixer.rs` und `mixer/housed.rs` müssen `playlist()` folgen (das Schreiben der Datei behält seine Ordnung).
 
+## 1e. Nächster Auftrag: EQ One und der EQ im Mixer (Besitzer, 30.12.)
+
+**Stand:** erst PNG-Vorschläge zeigen und abstimmen, nicht bauen.
+
+- **Den bestehenden Equalizer auf unser Level bringen**, in Design und Funktion. Er ist „schon eine gute Basis, weil er gut und einfach zu bedienen ist“; optisch deutlich aufwerten, mit Analyser. „Wir brauchen nicht 10 Bänder.“
+- **Analyser:** der vorhandene ist „schon ganz gut“, verbraucht aber „komischerweise viel CPU“: Ursache suchen.
+- Gern ein kreativer Twist oder eine Spezialfunktion, „die nützlich und vielseitig ist“. Im Grunde aber „ein wirklich guter Equalizer, der schön aussieht und gut funktioniert“.
+- Es geht „weniger um kreatives Sounddesign als um sauberes Mixing, Erkenntnisse und Chirurgie mit simplem, effektivem Workflow“. Überlegen, was dafür sehr nützlich wäre.
+- **Jede Spur hat einen EQ** in einem festen Slot: immer da, frisst im Rack keinen Platz, sitzt automatisch am Ende der Kette. Aus = kein CPU, 100 % transparent, keine Phasenverschiebung (echter Bypass). Wie genau: überlegen.
+- **Im Mixer** die EQs aller Spuren im Kanal nebeneinander sehen; Tipp darauf öffnet unten einen Editor mit dem Modul dieser Spur.
+- Auch einzeln als Modul im Rack.
+- **Alle EQs des Projekts in einem Fenster** (wie bei Pro-Q 4): an- und ausschalten, übereinander zeigen, schnell wechseln, welchen man steuert, „weil man genau sehen kann, wo es clasht, bei Kick und Bass z. B.“ Eigene Optik, nichts übernehmen.
+
 ## 3. Danach: Fork aufräumen
 
 Erledigt am 29.12.: alte Doku ins Archiv, überholte Entwurfsbilder (230 MB) gelöscht, tote Verweise in Kommentaren entfernt.
