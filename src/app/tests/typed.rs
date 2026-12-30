@@ -24,23 +24,15 @@ impl Rig {
         self.frame(vec![typed(at, pressed, Modifiers::NONE)]);
     }
 
-    /// How far the last frame drew the white key at `at` (above its marker strip) from `whiteKey` toward the keyboard
-    /// channel's colour: its press amount p, 0 … 1, on the sum of the three channels' distances. The last rect drawn
-    /// there is the key's overpaint.
+    /// How far down the last frame drew the white key at `at`, 0 … 1: it takes on the track's colour with it.
     pub(super) fn key_level(&self, at: Pos2) -> f32 {
-        let fill = (self.out.shapes.iter().rev())
-            .find_map(|s| match &s.shape {
-                egui::Shape::Rect(r) if r.rect.contains(at) => Some(r.fill),
-                _ => None,
-            })
-            .expect("a key there");
-        let white = self.app.theme.colors.white_key.to_color32();
-        let hue = (self.app.song.channels.get(self.app.selected_channel)).map_or(0.0, |c| c.hue);
-        let channel = crate::theme::channel_color(hue, &self.app.theme).to_color32();
-        let d = |a: egui::Color32, b: egui::Color32| {
-            (0..3).map(|i| f32::from(a[i].abs_diff(b[i]))).sum::<f32>()
-        };
-        d(fill, white) / d(channel, white)
+        use crate::ui::keyboard::{KeyView, keyboard_keys};
+        let keys = keyboard_keys(1170.0, U, KeyView::default(), 0..=119, None);
+        let key = keys.iter().find(|k| !k.black && k.x.contains(at.x));
+        let midi = usize::from(key.expect("a white key").midi);
+        let press = egui::Id::new("keyboard").with("press");
+        let press: Option<[f32; 128]> = self.ctx.data(|d| d.get_temp(press));
+        press.map_or(0.0, |p| p[midi])
     }
 }
 

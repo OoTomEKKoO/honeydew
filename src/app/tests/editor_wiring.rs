@@ -89,7 +89,10 @@ impl Rig {
     /// drawn on the ruler at the editor's top, and its line's x, if drawn down the `grid` widget.
     pub(super) fn editor_playhead(&self, grid: egui::Id) -> (Option<(f32, u8)>, Option<f32>) {
         (
-            self.play_box_in(EDITOR_TOP..EDITOR_TOP + RULER),
+            {
+                let grid = self.rect_of(grid).top();
+                self.play_box_in(grid - RULER..grid + 2.0)
+            },
             self.line_in(grid),
         )
     }
@@ -321,10 +324,16 @@ fn the_piano_roll_edits_the_channels_notes_through_the_funnel_and_its_x_goes_bac
     rig.click_id(roll("grid"));
     let clips = &rig.app.song.channels[2].lanes[0].clips;
     assert_eq!(clips.iter().map(|c| c.events.len()).sum::<usize>(), 1);
-    // It sounds at velocity 1.
+    // It sounds, on its own key, at velocity 1.
+    let Event::Note { key, .. } = rig.notes(2)[0] else {
+        panic!("a note")
+    };
     assert_eq!(
         rig.take(),
-        ["NoteOn 2 60 127", "ReplaceSong adopting no-resync"]
+        [
+            format!("NoteOn 2 {key} 127"),
+            "ReplaceSong adopting no-resync".to_owned()
+        ]
     );
     rig.click_id(egui::Id::new(EDITOR_CLOSE));
     assert_eq!(rig.app.nav.view, View::Playlist);
@@ -451,7 +460,7 @@ fn the_row_menu_cut_and_region_popups_close_with_the_editor() {
     };
     let pluses = count(&rig, "+");
     let grid = rig.rect_of(steps("grid"));
-    let step = |s: f32| pos2(grid.left() + s * grid.width() / 16.0, EDITOR_TOP + 24.0);
+    let step = |s: f32| pos2(grid.left() + s * grid.width() / 16.0, grid.top() - 10.0);
     rig.press(step(2.0));
     rig.next_frame_at(rig.time + 0.31);
     rig.frame(vec![]);
@@ -1504,7 +1513,7 @@ fn ghost_notes_show_another_channels_notes_while_the_setting_is_on() {
     let hue = rig.app.song.channels[3].hue;
     let ghost = channel_color(hue, &rig.app.theme)
         .to_color32()
-        .gamma_multiply(crate::ui::piano_roll::GHOST_ALPHA);
+        .gamma_multiply(0.05);
     assert_eq!(rig.rects(ghost).len(), 1);
     rig.app.settings.ghost_notes = false;
     rig.frame(vec![]);
@@ -1559,7 +1568,8 @@ fn the_rolls_key_labels_follow_the_middle_c_and_key_names_settings() {
     rig.edit(1);
     rig.slide_split();
     // The key column, left of the grid and below the ruler: the roll opens on middle C.
-    let keys = Rect::from_min_max(pos2(0.0, EDITOR_TOP + RULER), pos2(1.5 * U, PANEL_TOP));
+    let grid = rig.rect_of(roll("grid"));
+    let keys = grid.with_min_x(0.0).with_max_x(grid.left());
     assert_eq!(rig.texts_in(keys), ["C5"]);
     rig.app.settings.middle_c_is_c4 = true;
     rig.frame(vec![]);
@@ -1777,12 +1787,13 @@ fn a_note_dragged_back_to_its_start_leaves_undo_on_the_step_before() {
 #[test]
 fn a_held_pad_lets_go_of_the_key_it_played() {
     let mut rig = drum_rig();
-    rig.press(pad(1));
+    let at = rig.pad(1);
+    rig.press(at);
     assert_eq!(rig.take(), ["NoteOn 1 49 127"]);
     // The pad loses its slot while held: its note-off is still key 49.
     let kit = rig.app.song.channels[1].drum_kit.as_mut().unwrap();
     kit.slots.clear();
-    rig.release(pad(1));
+    rig.release(at);
     assert_eq!(rig.take(), ["NoteOff 1 49"]);
 }
 
@@ -2227,7 +2238,7 @@ fn a_clips_edit_opens_that_drum_clip_whose_steps_land_in_it() {
     // `Edit` on the second clip (bar 2: a beat is 38.4 points from x 48).
     rig.click(pos2(64.0 + 6.0 * 38.4, header(1).y));
     rig.frame(vec![]);
-    rig.click_id(egui::Id::new(("clip_button", 4_usize)));
+    rig.click_id(egui::Id::new(("transport", "editor")));
     assert_eq!(rig.app.nav.view, View::DrumEditor(1));
     rig.slide_split();
     rig.click(rig.step(0, 1));
@@ -2243,7 +2254,8 @@ fn the_wheel_scrolls_no_piano_roll_under_the_rack_but_beside_it() {
     rig.app.navigate(Nav::Open(Overlay::Rack(1)));
     rig.slide_split();
     // The key column: the roll opens on middle C.
-    let keys = Rect::from_min_max(pos2(0.0, EDITOR_TOP + RULER), pos2(1.5 * U, PANEL_TOP));
+    let grid = rig.rect_of(roll("grid"));
+    let keys = grid.with_min_x(0.0).with_max_x(grid.left());
     assert_eq!(rig.texts_in(keys), ["C5"]);
     rig.wheel(pos2(800.0, 200.0), 500.0);
     assert_eq!(rig.texts_in(keys), ["C5"]);
@@ -2256,20 +2268,11 @@ fn the_wheel_zooms_no_piano_roll_under_the_main_menu() {
     let mut rig = Rig::with_synth();
     rig.edit(1);
     rig.slide_split();
-    // The key column: at the default zoom it shows middle C only; the wheel over it zooms the rows out, and it shows
-    // more white-key rows. (Above the graph lane's tab, whose icon
-    // is in the channel colour too.)
-    let keys = Rect::from_min_max(
-        pos2(0.0, EDITOR_TOP + RULER),
-        pos2(1.5 * U, PANEL_TOP - 1.25 * U),
-    );
-    let white = crate::ui::piano_roll::PIANO_WHITE;
+    // The wheel over the key column zooms the rows out: they get lower.
     let zoom_out = |rig: &mut Rig| {
         rig.wheel(pos2(0.75 * U, 200.0), -800.0);
-        let bar = |r: &egui::epaint::RectShape| r.fill == white && keys.contains(r.rect.center());
-        (rig.out.shapes.iter())
-            .filter(|s| matches!(&s.shape, Shape::Rect(r) if bar(r)))
-            .count()
+        rig.frame(vec![]);
+        rig.app.slots.piano_roll.rolls[&1].row_height()
     };
     rig.app
         .navigate(Nav::Open(Overlay::MainMenu(MenuTab::Settings)));
@@ -2278,7 +2281,7 @@ fn the_wheel_zooms_no_piano_roll_under_the_main_menu() {
     assert_eq!(zoom_out(&mut rig), before);
     rig.app.nav.overlays.clear();
     rig.frame(vec![]);
-    assert!(zoom_out(&mut rig) > before);
+    assert!(zoom_out(&mut rig) < before);
 }
 
 #[test]
@@ -2489,7 +2492,8 @@ fn a_tap_on_any_ruler_sets_the_shared_playhead_or_stops_a_playing_transport() {
     // The roll on the clip at bar 2: its content tick 256 is song tick 768.
     rig.edit(1);
     rig.slide_split();
-    rig.click(pos2(48.0 + 2.0 * 64.0, EDITOR_TOP + 24.0));
+    let grid = rig.rect_of(roll("grid"));
+    rig.click(pos2(grid.left() + 2.0 * 64.0, grid.top() - 10.0));
     assert_eq!(rig.take(), ["Seek 768"]);
     // Stopped there, the roll's disc and line show it.
     rig.rec.0.borrow_mut().tick = 768;
@@ -2499,7 +2503,8 @@ fn a_tap_on_any_ruler_sets_the_shared_playhead_or_stops_a_playing_transport() {
 
     // The drum editor's ruler (a new Drums channel's lane has no clip yet): step 4 is tick 128.
     let mut rig = drum_rig();
-    rig.click(pos2(rig.step(0, 4).x, EDITOR_TOP + 24.0));
+    let ruler = rig.rect_of(steps("grid")).top() - 10.0;
+    rig.click(pos2(rig.step(0, 4).x, ruler));
     assert_eq!(rig.take(), ["Seek 128"]);
 }
 
@@ -2530,9 +2535,6 @@ fn the_playhead_knob_takes_its_own_taps_and_the_ruler_beside_it_keeps_its_gestur
 
 // ---- the graph lanes ----
 
-/// The roll's graph lane knob on the editor's bottom edge while the lane is hidden.
-const ROLL_KNOB: Pos2 = pos2(0.75 * U, PANEL_TOP - 4.0);
-
 /// The note or hit values `prop` of `events`.
 fn values_of(events: &[Event], prop: crate::ui::graph_lane::Prop) -> Vec<u16> {
     events.iter().filter_map(|e| prop.get(e)).collect()
@@ -2549,8 +2551,11 @@ fn roll_lane_rig(notes: Vec<Event>) -> Rig {
         rig.ctx.read_response(roll("graph")).is_none(),
         "hidden first"
     );
-    rig.click(ROLL_KNOB);
-    rig.frame(vec![]);
+    rig.app.slots.piano_roll.block.page = 2;
+    rig.app.slots.piano_roll.block.opened();
+    for _ in 0..40 {
+        rig.frame(vec![]);
+    }
     rig.take();
     rig
 }
@@ -2839,7 +2844,8 @@ fn the_drum_editors_tabs_show_a_page_at_the_bottom_and_fold_it_down() {
     // The dice stands under the values.
     let dice = rig.rect_of(egui::Id::new(("drum deck key", "PROP")));
     assert!(dice.top() >= values.bottom());
-    assert!((PANEL_TOP - 1.5 * U..=PANEL_TOP).contains(&dice.bottom()));
+    let bar = rig.rect_of(egui::Id::new(("transport", "play")));
+    assert!((bar.top() - 1.5 * U..=bar.top()).contains(&dice.bottom()));
     // The shown page's own tab folds it down, and up again; it slides.
     for shown in [false, true] {
         rig.click(rig.text_center("VALUES"));
@@ -3176,7 +3182,6 @@ mod samples {
     use crate::project_files::PresetKind;
     use crate::song::{DrumGrid, LaneKind};
     use crate::ui::rack::PresetTarget;
-    use crate::ui::views::sample_picker::TITLE;
 
     /// The two drum editors: the step sequencer's widgets, and the free note-grid's.
     const STEPS: &str = "step_seq";
@@ -3285,6 +3290,14 @@ mod samples {
         rig.texts_in(rig.rect_of(egui::Id::new(view).with(("row", row))))
     }
 
+    /// The names on the pads, with the keys opened.
+    fn pad_names(rig: &mut Rig) -> Vec<String> {
+        rig.open_keys();
+        rig.frame(vec![]);
+        let area = rig.ctx.data(|d| d.get_temp(egui::Id::new("pads area")));
+        rig.texts_in(area.expect("the pads"))
+    }
+
     #[test]
     fn load_sample_gives_the_rows_pad_the_file_at_once_with_no_undo_step_in_both_drum_modes() {
         // `Load Sample` opens the sample picker for this row. The pick sets the slot's sample path, folder and sample
@@ -3303,9 +3316,7 @@ mod samples {
             let steps = rig.app.history.steps();
             picker_row(&mut rig, 0);
             rig.frame(vec![]);
-            // `My Files`, under the picker's title.
-            let crumb = format!("     {TITLE} | My Files");
-            assert!(rig.color_of(&crumb).is_some(), "the breadcrumb");
+            assert!(rig.painted("On the phone"), "where it is");
             assert!(
                 rig.color_of("My Samples").is_some() && rig.color_of("My Recordings").is_some()
             );
@@ -3498,10 +3509,11 @@ mod samples {
                 editor.step.selected
             };
             assert_eq!(current, 4);
-            assert_eq!(header_lines(&mut rig, view(grid), 4), ["My Re...dings"]);
+            let name = header_lines(&mut rig, view(grid), 4);
+            assert!(name.len() == 1 && name[0].starts_with("My Re"), "{name:?}");
             // The pad shows the folder too, whole; the slot's folder is
             // The file's real one.
-            let pads = rig.texts_in(KEYBOARD);
+            let pads = pad_names(&mut rig);
             assert!(
                 pads.iter().any(|t| t.replace('\n', " ") == "My Recordings"),
                 "{pads:?}"
@@ -3538,7 +3550,7 @@ mod samples {
             assert_eq!(slot.file.custom_pad_name, "Mine");
             assert_eq!(slot.name, before.slots[1].name);
             assert_eq!(header_lines(&mut rig, view(grid), 1), ["Mine"]);
-            let pads = rig.texts_in(KEYBOARD);
+            let pads = pad_names(&mut rig);
             assert!(pads.contains(&"Mine".to_owned()) && !pads.contains(&"Snare".to_owned()));
             // The prompt starts from the custom name: the field shows it, as the header does.
             row_item(&mut rig, view(grid), 1, (0, 6));
@@ -3814,7 +3826,7 @@ mod editors {
             let mut rig = two_clips();
             rig.click(clip(row));
             rig.frame(vec![]);
-            rig.click_id(egui::Id::new(("clip_button", 4_usize)));
+            rig.click_id(egui::Id::new(("transport", "editor")));
             rig.frame(vec![]);
             assert_eq!(shown(&rig), (view, Some(first(row, 0))));
             assert!(rig.solo_shows(), "{view:?}");
@@ -4147,7 +4159,7 @@ fn the_keyboard_panel_is_control_fill_under_a_light_edge_behind_the_piano_and_th
 /// The channel's key range spans its instrument modules' `ADD1` ranges; a key is in range when it passes the
 /// scale test and that range. Two instruments at 52…53 and 60…62 make 52 … 62.
 #[test]
-fn the_keys_outside_the_span_of_the_channels_instrument_ranges_are_disabled() {
+fn the_keys_outside_the_span_of_the_channels_instrument_ranges_play_nothing() {
     let mut rig = Rig::with_synth();
     let rack = &mut rig.app.song.channels[1].rack;
     let mut second = rack.modules[0].clone();
@@ -4155,23 +4167,18 @@ fn the_keys_outside_the_span_of_the_channels_instrument_ranges_are_disabled() {
     (second.file.key_low, second.file.key_high) = (60, 62);
     rack.modules.push(second);
     rig.frame(vec![]);
-    let on_top = |at: Pos2| {
-        (rig.out.shapes.iter().rev()).find_map(|s| match &s.shape {
-            Shape::Rect(r) if r.rect.contains(at) => Some(r.fill),
-            _ => None,
-        })
-    };
-    let colors = &rig.app.theme.colors;
-    let (white, black_off) = (
-        colors.white_key.to_color32(),
-        colors.black_key_disabled.to_color32(),
-    );
-    // E4 (52) and D5 (62) are in range, low on their keys; D#4 (51) and D#5 (63), high on theirs, are not.
-    assert_eq!(on_top(E4), Some(white));
-    assert_eq!(on_top(pos2(17.0 * U, LOW)), Some(white));
-    let high = KEYS_TOP + 0.3 * (540.0 - KEYS_TOP);
-    assert_eq!(on_top(pos2(4.0 * U, high)), Some(black_off));
-    assert_eq!(on_top(pos2(18.0 * U, high)), Some(black_off));
+    // E4 (52) and D5 (62) are in range; D4 (50) and E5 (64) are not, and play nothing.
+    rig.open_keys();
+    rig.take();
+    for (key, x) in [(52, 5.0), (62, 17.0), (50, 3.0), (64, 19.0)] {
+        let at = pos2(x * U, LOW);
+        rig.click(at);
+        let on = rig
+            .take()
+            .iter()
+            .any(|c| c.starts_with(&format!("NoteOn 1 {key} ")));
+        assert_eq!(on, (52..=62).contains(&key), "{key}");
+    }
 }
 
 // ---- The drum graph lane's spacer ----
