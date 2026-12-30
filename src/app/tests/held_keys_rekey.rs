@@ -36,8 +36,8 @@ fn apply(rig: &mut Rig, m: Move) {
     }
 }
 
-/// The chord keyboard's top cell of strip 0 on the default 5 U panel.
-const CELL: Pos2 = pos2(1170.0 / 16.0, KEYS_TOP + 18.0);
+/// The chord keyboard's top cell of strip 0 on keys 3.25 U tall.
+const CELL: Pos2 = super::chrome::CELL;
 
 /// The keys the commands `log` turn on or off (`on`), on the channel each names.
 fn notes(log: &[String], on: bool) -> Vec<(usize, u8)> {
@@ -63,6 +63,7 @@ fn held_through(source: Source, m: Move, undo: bool) {
     if let Source::Chord = source {
         rig.app.settings.keyboard_kind = KeyboardMode::Chords as u8;
     }
+    rig.keys_u(3.25);
     let b = rig.app.song.channels[2].id;
     let at = |rig: &Rig| (rig.app.song.channels.iter()).position(|c| c.id == b);
     if undo {
@@ -149,6 +150,7 @@ fn a_held_key_whose_channel_is_deleted_stops_there_and_its_release_sends_nothing
         let device = matches!(source, Source::Midi).then(|| rig.plug_midi());
         if let Source::Chord = source {
             rig.app.settings.keyboard_kind = KeyboardMode::Chords as u8;
+            rig.keys_u(3.25);
             rig.frame(vec![egui::Event::PointerMoved(CELL)]);
         }
         rig.take();
@@ -166,6 +168,7 @@ fn a_held_key_whose_channel_is_deleted_stops_there_and_its_release_sends_nothing
         };
         hold(&mut rig, true);
         let on = notes(&rig.take(), true);
+        assert!(!on.is_empty(), "{source:?}");
         // B itself goes: its notes stop in the engine they sound in, before the rebuild.
         rig.app.delete_channel(2, 0);
         let log = rig.take();
@@ -307,7 +310,7 @@ fn a_key_column_press_held_as_its_rolls_channel_moves_sounds_on_until_its_releas
 fn a_song_load_under_a_held_piano_key_or_chord_editor_button_sounds_nothing_until_pressed_again() {
     // The load stops every live note; a finger still on the piano or on the chord editor's button
     // holds nothing on the new song until it lifts and presses again.
-    let seventh = pos2(1.5 * 1170.0 / 7.0, KEYS_TOP + 0.4 * U);
+    let seventh = pos2(1.5 * 1170.0 / 7.0, 540.0 - 3.25 * U + 0.4 * U);
     for editor in [false, true] {
         let mut rig = Rig::with_synth();
         rig.app.settings.keyboard_kind = match editor {
@@ -315,8 +318,8 @@ fn a_song_load_under_a_held_piano_key_or_chord_editor_button_sounds_nothing_unti
             false => KeyboardMode::Classic,
         } as u8;
         rig.app.slots.keyboard_settings.editor = editor;
-        rig.frame(vec![]);
-        let at = if editor { seventh } else { E4 };
+        rig.keys_u(3.25);
+        let at = if editor { seventh } else { rig.spot(E4) };
         let touch = |phase| {
             vec![egui::Event::Touch {
                 device_id: egui::TouchDeviceId(1),

@@ -206,23 +206,19 @@ fn normalize_over_a_quiet_range_writes_a_float_wav_whose_peak_is_1() {
     rig.app.slots.audio_editor.editor.set_view((1, 0, 1), view);
     rig.frame(vec![]);
     // Through the editor: a ruler range over beats 1 … 2, its `+`, then `Normalize`.
-    let (screen, m) = screen_metrics();
-    // Under the playlist (`ui::split`, settled at f = 0).
-    let view = Regions::new(screen, &m).editor;
-    let f = Frame::new(crate::ui::split::split_rects(view, 0.0, &m).1, &m);
-    let y = f.time.center().y;
-    let (a, b) = (
-        pos2(f.grid.left() + 128.0, y),
-        pos2(f.grid.left() + 256.0, y),
-    );
+    let grid = egui::Id::new("audio_editor").with("grid");
+    let left = rig.ctx.read_response(grid).expect("the grid").rect.left();
+    let y = rig.text_rect("LOOP").center().y;
+    let (a, b) = (pos2(left + 128.0, y), pos2(left + 256.0, y));
     rig.press(a);
     for _ in 0..5 {
         rig.frame(vec![]);
     }
     rig.drag_to(b);
     rig.release(b);
-    rig.click(pos2(b.x, f.time.bottom() + 20.0));
+    rig.click(pos2(b.x, y + 45.0));
     rig.frame(vec![]);
+    rig.picture();
     let at = painted(&rig, "Normalize")
         .expect("the region menu")
         .center();

@@ -166,10 +166,10 @@ fn turning_preview_on_or_off_silences_a_held_chord_typed_or_midi_key_too() {
     // dark, and the key's release later sends nothing: a chord cell's (and its finger's slide onto another cell), the
     // chord editor's button's, a typed key's and a MIDI key's.
     use egui::TouchPhase::{End, Move, Start};
-    let cell = pos2(1170.0 / 16.0, KEYS_TOP + 18.0);
+    let cell = super::chrome::CELL;
     // The strip's second cell, and the editor's `7` in the band above the strips (5 U panel: 0.75 U).
     let next_cell = cell + vec2(0.0, U);
-    let seventh = pos2(1.5 * 1170.0 / 7.0, KEYS_TOP + 0.4 * U);
+    let seventh = pos2(1.5 * 1170.0 / 7.0, 540.0 - 3.25 * U + 0.4 * U);
     let touch = |phase, pos| {
         vec![egui::Event::Touch {
             device_id: egui::TouchDeviceId(1),
@@ -186,7 +186,7 @@ fn turning_preview_on_or_off_silences_a_held_chord_typed_or_midi_key_too() {
             if ["chord", "slide", "editor"].contains(&source) {
                 rig.app.settings.keyboard_kind = KeyboardMode::Chords as u8;
                 rig.app.slots.keyboard_settings.editor = source == "editor";
-                rig.frame(vec![]);
+                rig.keys_u(3.25);
             }
             if !on {
                 rig.preview();
@@ -918,10 +918,11 @@ fn previewing_an_offset_clip_the_drum_editor_maps_the_transport_as_in_the_song()
     rig.app.main_screen.playing = false;
     rig.frame(vec![]);
     rig.take();
-    rig.click(pos2(
-        x0 + 8.2 * step,
-        super::editor_wiring::EDITOR_TOP + 24.0,
-    ));
+    let grid = rig
+        .ctx
+        .read_response(egui::Id::new("step_seq").with("grid"));
+    let top = grid.expect("the grid").rect.top();
+    rig.click(pos2(x0 + 8.2 * step, top - 10.0));
     assert_eq!(rig.take(), ["Seek 512"]);
 }
 

@@ -4917,6 +4917,7 @@ mod tests {
     #[test]
     fn each_finger_sounds_its_own_key_at_its_own_depth_on_the_selected_channel() {
         let mut rig = Rig::with_synth();
+        rig.open_keys();
         let touch = |id, phase, pos| egui::Event::Touch {
             device_id: egui::TouchDeviceId(0),
             id: egui::TouchId(id),
@@ -4925,19 +4926,21 @@ mod tests {
             force: None,
         };
         use egui::TouchPhase::{End, Move, Start};
-        // G4 half way down: velocity 0.5 (MIDI 64).
-        let g4 = pos2(9.0 * U, (KEYS_TOP + 540.0) / 2.0);
-        rig.frame(vec![touch(1, Start, E4)]);
+        // G4 half way down: velocity 0.5 (MIDI 63).
+        let [e4, f4, mut g4] = [E4, F4, pos2(9.0 * U, LOW)].map(|p| rig.spot(p));
+        let keys = rig.ctx.read_response(egui::Id::new("keyboard")).unwrap();
+        g4.y = keys.rect.center().y;
+        rig.frame(vec![touch(1, Start, e4)]);
         rig.frame(vec![touch(2, Start, g4)]);
         // The first finger slides onto F4: E4 stops, F4 sounds at E4's velocity; G4 sounds on.
-        rig.frame(vec![touch(1, Move, F4)]);
+        rig.frame(vec![touch(1, Move, f4)]);
         rig.frame(vec![touch(2, End, g4)]);
-        rig.frame(vec![touch(1, End, F4)]);
+        rig.frame(vec![touch(1, End, f4)]);
         assert_eq!(
             rig.take(),
             [
                 "NoteOn 1 52 108",
-                "NoteOn 1 55 64",
+                "NoteOn 1 55 63",
                 "NoteOff 1 52",
                 "NoteOn 1 53 108",
                 "NoteOff 1 55",
@@ -4981,9 +4984,11 @@ mod tests {
     #[test]
     fn leaving_the_keyboard_and_releasing_outside_stops_the_note() {
         let mut rig = Rig::with_synth();
+        rig.open_keys();
         rig.press(E4);
-        rig.drag_to(OUTSIDE);
-        rig.release(OUTSIDE);
+        // Up onto the tracks.
+        rig.drag_to(pos2(600.0, 150.0));
+        rig.release(pos2(600.0, 150.0));
         rig.frame(vec![]);
         assert_eq!(rig.take(), ["NoteOn 1 52 108", "NoteOff 1 52"]);
     }
@@ -5191,11 +5196,10 @@ mod tests {
         assert_eq!(rig.take(), Vec::<String>::new());
     }
 
-    /// Transport button centres: mixer, keyboard settings, CTRL and close.
+    /// Transport button centres: mixer, keyboard settings and CTRL.
     const MIXER: Pos2 = pos2(0.75 * U, BAR_Y);
     const KEYBOARD_SETTINGS: Pos2 = pos2(2.25 * U, BAR_Y);
     const CTRL: Pos2 = pos2(585.0 + 2.0 * 1.75 * U, BAR_Y);
-    const CLOSE: Pos2 = pos2(1170.0 - 0.75 * U, BAR_Y);
     /// Inside the logo quarter-disc in the top-right corner, and the rack tab on the right edge (centred on the
     /// track rows, from the 1.5 U ruler to the panel).
     const LOGO: Pos2 = pos2(1150.0, 20.0);
@@ -5351,67 +5355,53 @@ mod tests {
     }
 
     #[test]
-    fn the_transport_switches_to_the_mixer_and_back_and_toggles_its_panels() {
+    fn the_transport_switches_to_the_mixer_and_back_and_its_keys_open_and_shut_in_both() {
         let mut rig = Rig::new();
         rig.click(MIXER);
         assert_eq!(rig.app.nav.view, View::Mixer);
         rig.click(MIXER);
         assert_eq!(rig.app.nav.view, View::Playlist);
-        rig.click(KEYBOARD_SETTINGS);
-        assert_eq!(rig.overlays(), [Overlay::KeyboardSettings]);
-        rig.click(CTRL);
-        assert_eq!(
-            rig.overlays(),
-            [Overlay::KeyboardSettings, Overlay::CtrlMenu]
-        );
-        // The CTRL menu is a modal popup, shown from its second frame (egui sizes it first): a tap on CTRL
-        // closes it through its backdrop, which goes with the repaint the closing asks for.
-        rig.frame(vec![]);
-        rig.click(CTRL);
-        rig.frame(vec![]);
-        rig.click(KEYBOARD_SETTINGS);
-        assert_eq!(rig.overlays(), []);
-        // Switching the view closes the overlays; the close X hides the panel and keeps the mixer.
-        rig.click(KEYBOARD_SETTINGS);
-        rig.click(MIXER);
-        assert_eq!((rig.app.nav.view, rig.overlays()), (View::Mixer, vec![]));
-        rig.click(CLOSE);
-        assert_eq!(rig.app.nav.view, View::Mixer);
-        assert!(rig.app.main_screen.panel_hidden);
+        // KEYS lifts the panel off the keys and puts it down again, in both views.
+        for view in [View::Playlist, View::Mixer] {
+            let shut = rig.app.settings.preferred_kbd_size;
+            rig.open_keys();
+            assert!(rig.app.settings.preferred_kbd_size > shut);
+            assert_eq!(rig.app.nav.view, view);
+            rig.click_id(egui::Id::new(("transport", "keyboard_settings")));
+            for _ in 0..12 {
+                rig.frame(vec![]);
+            }
+            assert_eq!(rig.app.settings.preferred_kbd_size, shut);
+            assert_eq!((rig.app.nav.view, rig.overlays()), (view, vec![]));
+            rig.click(MIXER);
+        }
     }
 
     #[test]
-    fn a_clips_edit_button_opens_its_channels_editor_and_the_close_x_goes_back() {
+    fn editor_opens_the_selected_clips_editor_and_the_close_x_goes_back() {
         let mut rig = Rig::with_drums_and_synth();
-        let edit = egui::Id::new(("clip_button", 4_usize));
+        rig.frame(vec![]);
+        let edit = egui::Id::new(("transport", "editor"));
         let plus = egui::Id::new("clip_insert").with(0);
-        // A tap on the empty drum lane makes its track current, the next shows the insert menu, whose `New Clip` adds a
-        // clip and selects it; its Edit opens the drum editor.
-        rig.click(lane(1));
-        rig.click(lane(1));
-        rig.frame(vec![]);
-        rig.click_id(plus);
-        rig.frame(vec![]);
-        rig.click_id(edit);
-        assert_eq!(rig.app.nav.view, View::DrumEditor(1));
-        rig.slide_split();
-        rig.click_id(egui::Id::new("editor_close"));
-        assert_eq!(rig.app.nav.view, View::Playlist);
-        // On the synth lane: the first tap clears the selection, the second makes the track current, the third shows
-        // the insert menu.
-        for _ in 0..3 {
-            rig.click(lane(2));
+        for (track, editor, taps) in [(1, View::DrumEditor(1), 2), (2, View::PianoRoll(2), 3)] {
+            // On an empty lane: a tap that clears a selection there is, one that makes the track current, and one that
+            // shows the insert menu, whose `New Clip` adds a clip and selects it.
+            for _ in 0..taps {
+                rig.click(lane(track));
+            }
+            rig.frame(vec![]);
+            rig.click_id(plus);
+            rig.slide_split();
+            // A clip edit reaches the song.
+            assert_eq!(rig.app.song.channels[track].lanes[0].clips.len(), 1);
+            // EDITOR opens the editor of its track.
+            rig.click_id(edit);
+            assert_eq!(rig.app.nav.view, editor);
+            rig.slide_split();
+            rig.click_id(egui::Id::new("editor_close"));
+            assert_eq!(rig.app.nav.view, View::Playlist);
+            rig.slide_split();
         }
-        rig.frame(vec![]);
-        rig.click_id(plus);
-        rig.frame(vec![]);
-        rig.click_id(edit);
-        assert_eq!(rig.app.nav.view, View::PianoRoll(2));
-        rig.slide_split();
-        rig.click_id(egui::Id::new("editor_close"));
-        assert_eq!(rig.app.nav.view, View::Playlist);
-        // A clip edit reaches the song.
-        assert_eq!(rig.app.song.channels[2].lanes[0].clips.len(), 1);
     }
 
     #[test]
@@ -5477,16 +5467,17 @@ mod tests {
     }
 
     #[test]
-    fn the_main_menu_takes_the_clicks_on_it_and_a_click_beside_it_only_closes_it() {
+    fn the_main_menu_takes_the_clicks_on_it_and_its_cross_only_closes_it() {
         let mut rig = Rig::with_synth();
+        rig.open_keys();
         rig.click(LOGO);
         rig.frame(vec![]);
-        // The main menu covers the right of the screen (20 U), keyboard included.
-        rig.click(pos2(900.0, 520.0));
+        // The main menu covers the screen, the keys included: a tap between its things does nothing.
+        rig.click(pos2(1160.0, 530.0));
         assert_eq!(rig.take(), Vec::<String>::new());
         assert_eq!(rig.overlays(), [Overlay::MainMenu(MenuTab::Songs)]);
-        // A click left of it closes it and reaches nothing below.
-        rig.click(E4);
+        // Its cross closes it and reaches nothing below.
+        rig.click_id(egui::Id::new("main_menu").with("close"));
         assert_eq!(rig.overlays(), []);
         assert_eq!(rig.take(), Vec::<String>::new());
         rig.click(E4);
@@ -5588,14 +5579,16 @@ mod tests {
     }
 
     #[test]
-    fn the_close_x_on_the_playlist_only_hides_the_panel() {
+    fn keys_shuts_the_panel_and_leaves_the_rack() {
         let mut rig = Rig::with_synth();
         rig.app.navigate(Nav::Open(Overlay::Rack(1)));
-        rig.app.navigate(Nav::Open(Overlay::KeyboardSettings));
-        rig.frame(vec![]);
-        rig.click(CLOSE);
-        assert!(rig.app.main_screen.panel_hidden);
-        let overlays = vec![Overlay::Rack(1), Overlay::KeyboardSettings];
+        rig.slide_rack();
+        let shut = rig.app.settings.preferred_kbd_size;
+        rig.open_keys();
+        rig.click_id(egui::Id::new(("transport", "keyboard_settings")));
+        rig.slide_split();
+        assert_eq!(rig.app.settings.preferred_kbd_size, shut);
+        let overlays = vec![Overlay::Rack(1)];
         assert_eq!(
             (rig.app.nav.view, rig.overlays()),
             (View::Playlist, overlays)
@@ -6212,9 +6205,12 @@ mod tests {
         let mut rig = Rig::new();
         rig.app = HoneydewApp::with_storage(Some(Box::new(spy.clone())));
         assert!(rig.background_is(6));
-        assert!(!rig.texts().contains(&"CPU".to_owned()));
-        // Loading is not a change: nothing is written back.
-        assert_eq!(spy.counts(), (0, 0));
+        assert!(!rig.texts().iter().any(|t| t.contains("FPS")));
+        // Loading is not a change. The first start of all shuts the keys and keeps that; the next writes nothing back.
+        assert_eq!(spy.counts(), (1, 1));
+        rig.app = HoneydewApp::with_storage(Some(Box::new(spy.clone())));
+        assert!(rig.background_is(6));
+        assert_eq!(spy.counts(), (1, 1));
     }
 
     #[test]
@@ -6249,10 +6245,14 @@ mod tests {
         // master alone there is none, so no labels at all.
         let has = |texts: &[String], t: &str| texts.iter().any(|x| x == t);
         let mut rig = Rig::new();
+        rig.open_keys();
+        rig.app.main_screen.keys_view = crate::ui::keyboard::KeyView::default();
         let texts = rig.texts();
         assert!(!has(&texts, "C4") && !has(&texts, "C5"), "{texts:?}");
         // Defaults: middle C (MIDI 60) is C5, no key names.
         let mut rig = Rig::with_synth();
+        rig.open_keys();
+        rig.app.main_screen.keys_view = crate::ui::keyboard::KeyView::default();
         let texts = rig.texts();
         assert!(has(&texts, "C4") && has(&texts, "C5"), "{texts:?}");
         assert!(!has(&texts, "C3") && !has(&texts, "D"));
@@ -6443,22 +6443,18 @@ mod tests {
     }
 
     #[test]
-    fn songs_save_quick_saves_and_the_library_keeps_the_saved_song() {
+    fn project_save_quick_saves_and_the_library_keeps_the_saved_song() {
         let (mut rig, mem) =
             rig_with_file("/songs/Beat.flm", &synthetic_file(2, FORMAT_VERSION, ""));
         command(&mut rig, egui::Key::O);
         rig.app.add_default_drums(0);
-        rig.open_menu(MenuTab::Songs);
-        // A swipe left on `Save` (a tap asks for the name).
-        let save = rig.ctx.read_response(songs_id(("big", 1_usize))).unwrap();
-        let at = save.rect.center();
-        rig.press(at);
-        rig.drag_to(at - vec2(16.0, 0.0));
-        rig.drag_to(at - vec2(32.0, 0.0));
-        rig.release(at - vec2(32.0, 0.0));
+        rig.open_menu(MenuTab::Project);
+        // PROJECT's `Save` writes the song's own file.
+        rig.click_id(project_id("Save"));
+        rig.frame(vec![]);
         assert_eq!(
             rig.overlays(),
-            [Overlay::MainMenu(MenuTab::Songs)],
+            [Overlay::MainMenu(MenuTab::Project)],
             "it asked"
         );
         let three = synthetic_file(3, FORMAT_VERSION, "");
@@ -6764,38 +6760,12 @@ mod tests {
         meta.info_url = "example.com".into();
         rig.app.files.saved();
         rig.open_menu(MenuTab::Project);
-        for text in [
-            "13m 2s",
-            "10 October 2026 23:55:03",
-            "11 October 2026 00:02:20",
-            "Me",
-        ] {
+        for text in ["13m 2s", "10 Oct 2026, 23:55", "11 Oct 2026, 00:02", "Me"] {
             assert!(rig.painted(text), "{text}");
         }
-        // The link is below the fold.
-        let content = crate::ui::main_menu::shell_layout(
-            egui::Rect::from_min_size(Pos2::ZERO, vec2(1170.0, 540.0)),
-            &Metrics::from_pixels_per_point(1.0, DEFAULT_UI_SCALE),
-        )
-        .content;
-        let scroll = |rig: &mut Rig, dy: f32| {
-            let wheel = egui::Event::MouseWheel {
-                unit: egui::MouseWheelUnit::Point,
-                delta: vec2(0.0, dy),
-                modifiers: Default::default(),
-            };
-            rig.frame(vec![egui::Event::PointerMoved(content.center()), wheel]);
-            for _ in 0..60 {
-                rig.frame(vec![]);
-            }
-        };
-        scroll(&mut rig, -5000.0);
         assert!(rig.painted("example.com"));
         // Typed into the song's META: an unsaved change, as the title is, and nothing for the audio or the history.
-        // Each field is scrolled to the middle of the view first (#139's fields made the page taller than it).
         for (field, typed) in [("Author:", "!"), ("Online link:", "/a")] {
-            let at = rig.ctx.read_response(project_id(field)).unwrap().rect;
-            scroll(&mut rig, content.center().y - at.center().y);
             rig.click_id(project_id(field));
             rig.frame(vec![egui::Event::Text(typed.into())]);
             rig.frame(vec![key_event(egui::Key::Enter, egui::Modifiers::NONE)]);
@@ -6811,14 +6781,13 @@ mod tests {
         assert_eq!(rig.take(), Vec::<String>::new());
         // `Reset` asks, then zeroes the time, which no undo brings back. It sets no song-changed flag.
         rig.app.files.saved();
-        scroll(&mut rig, 5000.0);
         rig.click_id(project_id("Reset"));
         rig.frame(vec![]);
         assert_eq!(asking(&rig), Some("main_menu_reset_time"));
         rig.click_id(message_item(2));
         rig.frame(vec![]);
         assert_eq!(rig.app.song.file.meta.editing_seconds, 0.0);
-        assert!(rig.painted("0m 0s"));
+        assert!(rig.painted("0m 0s  ·  120 BPM"));
         assert!(!rig.app.files.modified());
         assert!(!rig.app.history.can_undo());
     }
@@ -6932,7 +6901,7 @@ mod tests {
                 file: Default::default(),
             });
         rig.open_menu(MenuTab::Project);
-        assert!(rig.painted("0m 4s"));
+        assert!(rig.painted("0m 4s  ·  120 BPM"));
     }
 
     #[test]
@@ -7437,15 +7406,15 @@ mod tests {
     const REC: Pos2 = pos2(585.0 - 2.0 * 1.75 * U, BAR_Y);
     const TEMPO_DIAL: Pos2 = pos2(585.0, 270.0);
 
-    /// On the dial, 1 U out: 3, 6, 9 and 12 o'clock for `quarter` 0 to 3 (and on round), so that each next one is a
-    /// quarter turn clockwise, +0.25 BPM.
-    fn dial(quarter: usize) -> Pos2 {
-        TEMPO_DIAL + [vec2(U, 0.0), vec2(0.0, U), vec2(-U, 0.0), vec2(0.0, -U)][quarter % 4]
+    /// On the plate's scale, `steps` of 16 points to the left: each one turns the tempo up.
+    fn dial(steps: usize) -> Pos2 {
+        TEMPO_DIAL - vec2(16.0 * steps as f32, 0.0)
     }
-    /// In the keyboard settings strip (from the keys' band top, 3 U under the 1.75 U button bar, the keys below it; six
-    /// 5 U cells from x 105): the key spinner's `v` and the scale spinner's `^`.
-    const KEY_DOWN: Pos2 = pos2(345.0, KEYS_TOP + 79.0);
-    const SCALE_UP: Pos2 = pos2(505.0, KEYS_TOP + 33.0);
+    /// The keyboard settings strip (3 U under the transport, the keys below it; six 5 U cells from x 105), the key
+    /// spinner's `v` and the scale spinner's `^` in it.
+    const STRIP_TOP: f32 = 324.0;
+    const KEY_DOWN: Pos2 = pos2(345.0, STRIP_TOP + 79.0);
+    const SCALE_UP: Pos2 = pos2(505.0, STRIP_TOP + 33.0);
 
     /// Ctrl/Cmd+Z with `extra` held.
     fn z(extra: egui::Modifiers) -> Vec<egui::Event> {
@@ -7526,28 +7495,27 @@ mod tests {
         rig.click(BPM);
         assert_eq!(rig.overlays(), [Overlay::TempoEditor]);
         rig.frame(vec![]);
-        // A full turn clockwise: +1 BPM.
+        // To the left on the scale: the tempo goes up, and the engine takes it live, nothing rebuilt mid-drag.
         rig.press(dial(0));
-        for quarter in 1..=4 {
-            rig.drag_to(dial(quarter));
+        let mut last = 120.0;
+        for step in 1..=4 {
+            rig.drag_to(dial(step));
+            let bpm = rig.app.song.tempo_bpm;
+            assert!(bpm > last, "{last} {bpm}");
+            assert_eq!(rig.take(), [format!("SetTempo {bpm:.3}")]);
+            last = bpm;
         }
-        assert!((rig.app.song.tempo_bpm - 121.0).abs() < 1e-9);
-        // The engine takes the tempo live, nothing rebuilt mid-drag.
-        let live = [
-            "SetTempo 120.250",
-            "SetTempo 120.500",
-            "SetTempo 120.750",
-            "SetTempo 121.000",
-        ];
-        assert_eq!(rig.take(), live);
         rig.release(dial(4));
         assert_eq!(rig.take(), ["ReplaceSong adopting no-resync"]);
         rig.frame(vec![]);
-        assert!(rig.painted("121"), "the transport shows the new tempo");
+        assert!(
+            rig.painted(&format!("{last}")),
+            "the transport shows the new tempo"
+        );
         // The dialog is modal: undo waits until it closes (the BPM button under it is swallowed too).
         rig.frame(z(egui::Modifiers::NONE));
-        assert!((rig.app.song.tempo_bpm - 121.0).abs() < 1e-9);
-        rig.click(BPM);
+        assert_eq!(rig.app.song.tempo_bpm, last);
+        rig.click(TEMPO_DIAL);
         assert_eq!(rig.overlays(), [Overlay::TempoEditor]);
         rig.frame(escape());
         assert_eq!(rig.overlays(), []);
@@ -7560,30 +7528,29 @@ mod tests {
         for _ in 0..2 {
             rig.frame(z(egui::Modifiers::SHIFT));
         }
-        assert!((rig.app.song.tempo_bpm - 121.0).abs() < 1e-9);
+        assert_eq!(rig.app.song.tempo_bpm, last);
         let redone = ["ReplaceSong adopting"; 3];
         assert_eq!(rig.take(), redone);
     }
 
     #[test]
-    fn the_tempo_dialog_swallows_a_touch_on_its_disc_and_closes_on_one_off_it() {
+    fn the_tempo_plate_swallows_a_touch_on_it_and_closes_on_one_beside_it() {
         let mut rig = Rig::with_synth();
         rig.click(BPM);
         rig.frame(vec![]);
         assert_eq!(rig.overlays(), [Overlay::TempoEditor]);
-        // On its 7.5 U disc, over the tracks and the transport, off the dial and the buttons: nothing happens, to the
-        // dialog or to what is under it.
-        for at in [
-            pos2(TEMPO_DIAL.x, TEMPO_DIAL.y - 6.0 * U),
-            pos2(TEMPO_DIAL.x, TEMPO_DIAL.y + 7.0 * U),
-            BPM,
-        ] {
+        for _ in 0..14 {
+            rig.frame(vec![]);
+        }
+        // On the plate, over the tracks, off the scale and the keys: nothing happens, to it or to what is under it.
+        let title = rig.text_rect("TEMPO");
+        for at in [title.center(), pos2(TEMPO_DIAL.x, title.center().y)] {
             rig.click(at);
             assert_eq!(rig.overlays(), [Overlay::TempoEditor], "{at:?}");
             assert_eq!(rig.take(), Vec::<String>::new());
         }
-        // 7.6 U left: it closes, and reaches nothing below.
-        rig.click(pos2(TEMPO_DIAL.x - 7.6 * U, TEMPO_DIAL.y));
+        // Beside it: it closes, and reaches nothing below.
+        rig.click(pos2(100.0, TEMPO_DIAL.y));
         assert_eq!(rig.overlays(), []);
         assert_eq!(rig.take(), Vec::<String>::new());
     }
@@ -7597,8 +7564,10 @@ mod tests {
         rig.drag_to(dial(1));
         rig.frame(escape());
         assert_eq!(rig.overlays(), []);
-        assert_eq!(rig.app.song.tempo_bpm, 120.25);
-        let ended = ["SetTempo 120.250", "ReplaceSong adopting no-resync"];
+        let turned = rig.app.song.tempo_bpm;
+        assert!(turned > 120.0);
+        let live = format!("SetTempo {turned:.3}");
+        let ended = [&live, "ReplaceSong adopting no-resync"];
         assert_eq!(rig.take(), ended);
         rig.release(dial(1));
         assert_eq!(rig.take(), Vec::<String>::new());
@@ -7615,12 +7584,15 @@ mod tests {
         rig.press(dial(0));
         rig.drag_to(dial(1));
         rig.frame(z(egui::Modifiers::NONE));
-        assert!((rig.app.song.tempo_bpm - 120.25).abs() < 1e-9);
-        assert_eq!(rig.take(), ["SetTempo 120.250"]);
+        let turned = rig.app.song.tempo_bpm;
+        assert!(turned > 120.0);
+        assert_eq!(rig.take(), [format!("SetTempo {turned:.3}")]);
         rig.drag_to(dial(2));
         rig.release(dial(2));
-        assert!((rig.app.song.tempo_bpm - 120.5).abs() < 1e-9);
-        let ended = ["SetTempo 120.500", "ReplaceSong adopting no-resync"];
+        let further = rig.app.song.tempo_bpm;
+        assert!(further > turned);
+        let live = format!("SetTempo {further:.3}");
+        let ended = [&live, "ReplaceSong adopting no-resync"];
         assert_eq!(rig.take(), ended);
         // Closed, one undo takes the whole drag back.
         rig.frame(escape());
@@ -7648,65 +7620,44 @@ mod tests {
     }
 
     #[test]
-    fn a_narrow_windows_transport_is_one_row_over_a_drawer_with_the_other_buttons() {
+    fn a_narrow_windows_transport_keeps_every_key_on_the_screen_and_apart() {
         let mut rig = Rig::with_synth();
         rig.app.song.channels[1].lanes[0].add_clip(0, 4.0);
         rig.edit(1);
-        let rect = |rig: &Rig, label: &str| {
-            let id = egui::Id::new(("transport", label));
-            rig.ctx.read_response(id).map(|r| r.rect)
-        };
-        // At 100 % the 1170-point window is 36.6 U wide: every button in the bar, no drawer.
-        for _ in 0..2 {
-            rig.frame(vec![]);
-        }
-        assert_eq!(rig.app.main_screen.bar_u, TRANSPORT_H);
-        assert!(rect(&rig, "drawer").is_none() && rect(&rig, "song").is_none());
-        let (control, undo) = (rect(&rig, "CONTROL").unwrap(), rect(&rig, "Undo").unwrap());
-        assert_eq!(undo.top(), control.top());
-        // At 150 % it is 24.4 U, under the 27.25 U the right group needs with the meters: the drawer.
-        rig.app.settings.ui_scale = 150;
-        for _ in 0..30 {
-            rig.frame(vec![]);
-        }
-        assert_eq!(rig.app.main_screen.bar_u, crate::ui::main_screen::NARROW_H);
-        let keys = rig.app.main_screen.panel.unwrap();
-        let play = rect(&rig, "play").unwrap();
-        rig.click_id(egui::Id::new(("transport", "drawer")));
-        for _ in 0..30 {
-            rig.frame(vec![]);
-        }
-        assert_eq!(rig.app.main_screen.drawer, (1.0, 1.0));
-        // The keys keep their height and the main row its place; the other buttons lie over it.
-        assert_eq!(rig.app.main_screen.panel.unwrap(), keys);
-        assert_eq!(rect(&rig, "play").unwrap(), play);
-        for label in [
-            "Redo",
-            "automation_view",
-            "keyboard_settings",
+        let bar = |name: &'static str| egui::Id::new(("transport", name));
+        let keys = [
+            "mixer",
             "sample_browser",
-            "clip_editor",
-            "navigator",
-            "step_prev",
-            "step_next",
-            "CONTROL",
-            "SOLO CLIP",
-            "generate",
-            "hide",
-            "meters",
-        ] {
-            let at = rect(&rig, label).unwrap_or_else(|| panic!("{label} is lost"));
-            assert!(at.bottom() <= play.top(), "{label}");
+            "song",
+            "editor",
+            "rack",
+            "REWIND",
+            "play",
+            "REC",
+        ];
+        let head = ["BPM", "automation_view", "navigator", "keyboard_settings"];
+        for scale in [100, 150, 200] {
+            rig.app.settings.ui_scale = scale;
+            for _ in 0..30 {
+                rig.frame(vec![]);
+            }
+            let screen = egui::Rect::from_min_size(Pos2::ZERO, rig.screen);
+            for row in [&keys[..], &head[..]] {
+                let mut left = 0.0;
+                for &name in row {
+                    let at = rig.ctx.read_response(bar(name));
+                    let at = at
+                        .unwrap_or_else(|| panic!("{name} is lost at {scale}"))
+                        .rect;
+                    assert!(
+                        screen.contains_rect(at) && at.width() > 20.0,
+                        "{name}: {at:?}"
+                    );
+                    assert!(at.left() >= left - 0.5, "{name} at {scale}: {at:?}");
+                    left = at.right();
+                }
+            }
         }
-        // CONTROL takes its taps there.
-        rig.click_id(egui::Id::new(("transport", "CONTROL")));
-        assert_eq!(rig.overlays(), [Overlay::CtrlMenu]);
-        rig.app.nav.overlays.clear();
-        rig.click_id(egui::Id::new(("transport", "drawer")));
-        for _ in 0..30 {
-            rig.frame(vec![]);
-        }
-        assert_eq!(rig.app.main_screen.drawer, (0.0, 0.0));
     }
 
     #[test]
@@ -7801,6 +7752,7 @@ mod tests {
     #[test]
     fn keyboard_settings_show_the_songs_key_lock_and_its_picks_are_undo_steps_without_a_rebuild() {
         let mut rig = Rig::with_synth();
+        rig.open_keys();
         // A loaded song locked to D and to stored scale 40, past the id list, which reads as Chromatic.
         rig.app.song.key_root = 2;
         rig.app.song.key_scale = 40;
@@ -7834,8 +7786,9 @@ mod tests {
         rig.take();
         // The strip covers the top 3 U of the keyboard band: a press on it plays nothing, and the keys start under it.
         // (Held past a tap: a tap on its gaps toggles the panel's size.)
-        let strip_bottom = KEYS_TOP + 3.0 * U;
-        for y in [KEYS_TOP + 48.0, strip_bottom - 1.0] {
+        let size = rig.app.settings.preferred_kbd_size;
+        let strip_bottom = STRIP_TOP + 3.0 * U;
+        for y in [STRIP_TOP + 48.0, strip_bottom - 1.0] {
             rig.press(pos2(900.0, y));
             for _ in 0..3 {
                 rig.frame(vec![]);
@@ -7843,18 +7796,18 @@ mod tests {
             rig.release(pos2(900.0, y));
             assert_eq!(rig.take(), Vec::<String>::new(), "y {y}");
         }
-        assert_eq!(rig.app.settings.preferred_kbd_size, PANEL_H);
+        assert_eq!(rig.app.settings.preferred_kbd_size, size);
         // (A key's top edge plays its least velocity: KP's velocity by depth.)
-        rig.click(pos2(E4.x, strip_bottom + 1.0));
+        rig.click(pos2(417.0, strip_bottom + 1.0));
         let played = rig.take();
         assert!(
             played.len() == 2
-                && played[0].starts_with("NoteOn 1 52 ")
-                && played[1] == "NoteOff 1 52",
+                && played[0].starts_with("NoteOn 1 64 ")
+                && played[1] == "NoteOff 1 64",
             "{played:?}"
         );
         // Escape closes an open spinner popup first, then the panel.
-        rig.click(pos2(KEY_DOWN.x, KEYS_TOP + 60.0));
+        rig.click(pos2(KEY_DOWN.x, STRIP_TOP + 57.0));
         rig.frame(vec![]);
         assert!(rig.painted("G# / Ab"), "the key popup is open");
         rig.frame(escape());

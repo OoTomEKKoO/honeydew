@@ -88,25 +88,19 @@ fn busy(rig: &Rig) -> bool {
     rig.overlays().contains(&screen)
 }
 
-/// Taps SETTINGS `Restore demo songs` in the main menu (switching to SETTINGS when it is open, else opening it
-/// there), below the screen's end until the tab is scrolled to its end.
+/// Taps SETTINGS `Demo songs`' `Restore` in the main menu (switching to SETTINGS when it is open, else opening it
+/// there), on the page of its topic.
 fn tap_restore(rig: &mut Rig) {
     match (rig.overlays().iter()).any(|o| matches!(o, Overlay::MainMenu(_))) {
         true => rig.click_id(tab(2)),
         false => rig.open_menu(MenuTab::Settings),
     }
-    rig.wheel(pos2(900.0, 300.0), -5000.0);
-    // Back two rows (4 U) from the end, so that the button clears the tab row.
-    rig.wheel(pos2(900.0, 300.0), 128.0);
-    let label = "Restore demo songs";
-    let at = (rig.output(vec![]).shapes.into_iter())
-        .find_map(|c| match c.shape {
-            egui::Shape::Text(t) if t.galley.text().eq_ignore_ascii_case(label) => {
-                Some(t.visual_bounding_rect().center())
-            }
-            _ => None,
-        })
-        .expect("the button is on screen");
+    // Its row on the page of its topic.
+    let settings = &mut rig.app.slots.settings_tab;
+    settings.show_page_of("Restore demo songs");
+    rig.frame(vec![]);
+    rig.frame(vec![]);
+    let at = rig.text_rect("RESTORE").center();
     rig.click(at);
 }
 

@@ -104,6 +104,13 @@ fn an_automation_or_audio_drag_whose_editor_goes_lands_nowhere_when_it_comes_bac
         rig.click(OUTSIDE);
         rig.app.navigate(Nav::EditClip(key));
         rig.slide_split();
+        if audio {
+            // The sound's window has no curve until MORE's list puts one over it.
+            for name in ["CLIP", "MORE", "Level"] {
+                rig.tap_named(name);
+                rig.slide_split();
+            }
+        }
         // A point a tap adds, then a drag of it the editor stops seeing: shown again, nothing has moved.
         let grid = rect(&rig, egui::Id::new(name).with("grid"));
         let at = pos2(grid.left() + 64.0, grid.center().y);
@@ -111,6 +118,7 @@ fn an_automation_or_audio_drag_whose_editor_goes_lands_nowhere_when_it_comes_bac
         rig.frame(vec![]);
         let pts = |rig: &Rig| points::points(key.clip(&rig.app.song).expect("the clip"), kind);
         let before = pts(&rig);
+
         assert_eq!(before.len(), 1, "{name}");
         rig.take();
         rig.press(at);
@@ -147,9 +155,12 @@ fn lane_rig() -> (Rig, egui::Rect) {
     rig.app.song_edited(SongEdit::Final, 0);
     rig.edit(1);
     rig.slide_split();
-    // The lane's knob on the editor's bottom edge, at 0.75 U.
-    rig.click(pos2(0.75 * U, PANEL_TOP - 4.0));
-    rig.frame(vec![]);
+    // The lane is VALUES' block.
+    let values = rig.text_rect("VALUES").center();
+    rig.click(values);
+    for _ in 0..40 {
+        rig.frame(vec![]);
+    }
     rig.take();
     let lane = rect(&rig, egui::Id::new("piano_roll").with("graph"));
     (rig, lane)
@@ -171,6 +182,7 @@ fn a_lane_paint_the_playlist_takes_away_is_one_undo_step_and_reaches_the_engine(
     let x = lane.left() + 10.0;
     rig.press(pos2(x, lane.center().y));
     rig.drag_to(pos2(x, lane.top()));
+
     assert_eq!(velocity(&rig), 255);
     assert!(!rig.take().iter().any(|c| c.starts_with("ReplaceSong")));
     rig.app.navigate(Nav::Show(View::Playlist));

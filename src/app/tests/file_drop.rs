@@ -75,9 +75,10 @@ fn dropped_audio_files_become_clips_on_the_audio_track_or_new_channels_one_undo_
             .user_file_exists(Path::new("My Samples/b.wav"))
     );
     assert_eq!(rig.app.history.steps(), steps + 1);
+    let play = rig.spot(PLAY);
     // Off the playlist (over the transport bar): a new Audio channel at the end, its clip at the playhead; the same
     // name again is kept under a free one.
-    drop_at(&mut rig, PLAY, &["a.wav"]);
+    drop_at(&mut rig, play, &["a.wav"]);
     assert_eq!(rig.app.song.channels.len(), 3);
     assert_eq!(rig.app.song.channels[2].kind, ChannelKind::AudioClip);
     assert_eq!(clips(&rig, 2), [(0, "My Samples/a (1).wav".to_owned())]);
@@ -87,7 +88,7 @@ fn dropped_audio_files_become_clips_on_the_audio_track_or_new_channels_one_undo_
     rig.app.step(&ctx, Step::Undo, 0);
     assert_eq!(rig.app.song.channels.len(), 2);
     // A sound with a colour of its own in the browser gives it to its new track.
-    drop_at(&mut rig, PLAY, &["Kick 01.wav"]);
+    drop_at(&mut rig, play, &["Kick 01.wav"]);
     let red = crate::theme::Tint::Red.hue();
     assert_eq!(rig.app.song.channels[2].hue, red);
     rig.app.step(&ctx, Step::Undo, 0);

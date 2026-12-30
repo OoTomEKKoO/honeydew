@@ -1181,7 +1181,7 @@ impl Rig {
 }
 
 /// The top cell of the first strip of keys 3.25 U tall: inversion +3 of C major, 48 52 55.
-const CELL: Pos2 = pos2(1170.0 / 16.0, 540.0 - 3.25 * U + 18.0);
+pub(super) const CELL: Pos2 = pos2(1170.0 / 16.0, 540.0 - 3.25 * U + 18.0);
 
 #[test]
 fn the_chord_kinds_play_the_set_on_the_live_input_and_the_strips_hold_latches() {

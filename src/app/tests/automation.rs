@@ -344,10 +344,11 @@ fn add_midi_cc_track_picks_a_cc_by_name_for_a_lane_on_the_selected_channel_in_on
     let (undos, lanes) = (rig.undos(), rig.app.song.channels[1].lanes.len());
     rig.ctrl_pick("Add MIDI CC track…");
     // The picker, past its slide-in: search, then the one match.
-    for _ in 0..3 {
+    for _ in 0..12 {
         rig.frame(vec![]);
     }
-    rig.click_id(egui::Id::new("cc_picker").with("search"));
+    let search = rig.text_rect("Search").center();
+    rig.click(search);
     rig.frame(vec![egui::Event::Text("bright".into())]);
     rig.frame(vec![]);
     rig.click_id(egui::Id::new("cc_picker").with(("row", 0_usize)));
@@ -1238,12 +1239,14 @@ fn escape_mid_drag_on_a_note_effects_param_still_rebuilds_the_engine() {
 #[test]
 fn fine_tune_from_the_level_dialogs_slider_closes_that_dialog_under_the_fine_tune_dialog() {
     let mut rig = effects_rig();
-    // An effect's icon (left of its name in the card header) opens its Mix / Post Gain / Wet Pan dialog on a click.
-    let name = rig.text_rect("Distortion");
-    rig.click(pos2(name.left() - 1.2 * U, name.center().y));
-    rig.frame(vec![]);
-    assert!(rig.painted("Wet Pan"), "the level dialog is open");
-    let mix = rig.text_rect("Mix").center();
+    // A card's menu has its levels.
+    rig.click_id(super::rack_wiring::menu_button(2, 2));
+    for _ in 0..12 {
+        rig.frame(vec![]);
+    }
+    assert!(rig.painted("PANNING"), "the card's menu is open");
+    // WET's fader is a row over PANNING's.
+    let mix = pos2(620.0, rig.text_rect("PANNING").center().y - 35.0);
     assert!(pick_fine_tune(&mut rig, mix));
     assert_eq!(
         fine_tuning(&rig),
