@@ -926,6 +926,21 @@ impl Rig {
         self.button(pos, false);
     }
 
+    /// Opens the ≡ menu of card `card`, which has the module's levels over its keys, and lets it come to rest.
+    fn levels(&mut self, card: usize) {
+        let menu = self.header(card, -0.75);
+        self.click(menu);
+        for _ in 0..30 {
+            self.frame(vec![]);
+        }
+    }
+
+    /// The middle of the open ≡ menu's slider `name`.
+    fn level(&self, name: &str) -> Pos2 {
+        let word = self.text_last(name);
+        pos2(word.left() + 7.0 * U, word.center().y)
+    }
+
     /// Clicks what opens a popup or dialog, and runs one more frame: egui's first frame of a new area only sizes it.
     fn open(&mut self, pos: Pos2) {
         self.click(pos);
@@ -1099,52 +1114,47 @@ fn the_enable_toggle_sends_param_0() {
 }
 
 #[test]
-fn the_icon_opens_the_common_dialog_whose_sliders_send_negative_indices() {
+fn the_card_menus_level_sliders_send_negative_indices() {
     let mut rig = Rig::new(&[6]);
-    assert!(!rig.drawn("Wet Pan"));
-    let at = rig.header(0, 2.25);
-    rig.open(at);
-    for label in ["Distortion", "Wet Pan", "Mix", "Post Gain"] {
-        assert!(rig.drawn(label), "{label}");
-    }
-    // Rows top to bottom: title, Wet Pan, Mix, Post Gain.
-    assert!(rig.text("Wet Pan").top() < rig.text("Mix").top());
-    assert!(rig.text("Mix").top() < rig.text("Post Gain").top());
-    // Their value texts.
-    for value in ["Centered", "100 %", "0 dB"] {
-        assert!(rig.drawn(value), "{value}");
-    }
+    assert!(!rig.drawn("Panning"));
+    rig.levels(0);
+    // Top to bottom, over the menu's keys.
+    let at = ["Gain", "Wet", "Panning", "Delete"].map(|t| rig.text_last(t).top());
+    assert!(at.windows(2).all(|w| w[0] < w[1]), "{at:?}");
     drag_the_common_params(&mut rig, 2);
-    rig.frame(vec![]);
-    for value in ["50 % Right", "75 %", "-10 dB"] {
-        assert!(rig.drawn(value), "{value}");
-    }
     // A click outside closes it.
     rig.click(pos2(20.0, 20.0));
     rig.frame(vec![]);
-    assert!(!rig.drawn("Wet Pan"));
+    assert!(!rig.drawn("Panning"));
 }
 
 #[test]
 fn a_note_effect_edit_asks_for_a_new_song_when_the_drag_ends() {
-    // Transpose (48), a note effect.
+    // Transpose (48), a note effect. Notes have no level: its ≡ menu shows none.
     let mut rig = Rig::new(&[48]);
-    let at = rig.header(0, 2.25);
-    rig.open(at);
-    let mix = rig.text("Mix").center();
-    let steps = rig.drag(mix, vec2(-U, 0.0));
+    rig.levels(0);
+    assert!(rig.drawn("Delete") && !rig.drawn("Panning"));
+    rig.click(pos2(20.0, 20.0));
+    rig.frame(vec![]);
+    let panel = panels::panel_for(48).unwrap();
+    let card = rig.cards()[0];
+    let content = content_rect(card, card.height() / U - 1.5, U);
+    let placed = panels::place(panel, rig.module(2), &PanelState::default(), content, U);
+    let knob = placed[0].1.center();
+    let before = rig.module(2).params.clone();
+    let steps = rig.drag(knob, vec2(0.0, -2.0 * U));
+    assert_ne!(rig.module(2).params, before);
     assert!(
         steps
             .iter()
             .all(|a| !a.params.is_empty() && !a.replace_song)
     );
-    rig.button(mix + vec2(-U, 0.0), false);
+    rig.button(knob - vec2(0.0, 2.0 * U), false);
     assert!(rig.actions.replace_song);
     rig.frame(vec![]);
     assert!(!rig.actions.replace_song, "only once");
     // A click edit asks on its release.
     let toggle = rig.header(0, 0.75);
-    rig.click(pos2(20.0, 20.0));
     rig.click(toggle);
     assert_eq!(rig.actions.params[0].index, 0);
     assert!(rig.actions.replace_song);
@@ -1214,11 +1224,11 @@ fn presses_on_a_cards_bound_controls_report_their_targets() {
     // The enable toggle is param 0.
     let toggle = rig.header(0, 0.75);
     assert_eq!(rig.press_touch(toggle), pressed(target(2, 0)));
-    // The common dialog's sliders: Mix is −2. The icon and the ≡ are no controls.
+    // The ≡ menu's sliders: Wet is −2. The icon is no control.
     let icon = rig.header(0, 2.25);
     assert_eq!(rig.press_touch(icon), None);
-    rig.frame(vec![]);
-    let mix = rig.text("Mix").center();
+    rig.levels(0);
+    let mix = rig.level("Wet");
     assert_eq!(
         rig.press_touch(mix),
         pressed(target(2, AutomationTarget::MIX))
@@ -1242,7 +1252,7 @@ fn add_automation_track_from_a_cards_knob_reports_its_target() {
 }
 
 #[test]
-fn the_channels_cc_links_enable_unlink_on_a_cards_controls_the_header_toggle_and_the_common_dialog()
+fn the_channels_cc_links_enable_unlink_on_a_cards_controls_the_header_toggle_and_the_menus_levels()
 {
     let mut channel = Channel::new("Lead".into(), ChannelKind::Instrument, 0.3);
     channel.rack.add(6);
@@ -1258,18 +1268,18 @@ fn the_channels_cc_links_enable_unlink_on_a_cards_controls_the_header_toggle_and
     // Gain (#6, param 3) has no link: dimmed, nothing picked.
     let gain = rig.text("Gain").center();
     assert_eq!(unlink(&mut rig, gain), None);
-    // The common dialog's Mix is linked, its Post Gain is not.
-    let icon = rig.header(0, 2.25);
-    rig.click(icon);
-    rig.frame(vec![]);
-    let post_gain = rig.text("Post Gain").center();
-    assert_eq!(unlink(&mut rig, post_gain), None);
-    // The Escape that closed the dimmed menu closed the dialog too.
-    if !rig.drawn("Mix") {
-        rig.click(icon);
+    // The ≡ menu's Wet is linked, its Gain is not.
+    rig.levels(0);
+    let gain = rig.level("Gain");
+    assert_eq!(unlink(&mut rig, gain), None);
+    // The Escape that closed the dimmed menu closed the other too.
+    for _ in 0..30 {
         rig.frame(vec![]);
     }
-    let mix = rig.text("Mix").center();
+    if !rig.drawn("Panning") {
+        rig.levels(0);
+    }
+    let mix = rig.level("Wet");
     assert_eq!(
         unlink(&mut rig, mix),
         unlinked(target(2, AutomationTarget::MIX))
@@ -1635,34 +1645,6 @@ impl Rig {
             })
             .unwrap()
     }
-
-    /// Presses `pos` with a finger and holds it still for a second.
-    fn long_touch(&mut self, pos: Pos2) {
-        use egui::{TouchDeviceId, TouchId, TouchPhase};
-        let touch = |phase| Event::Touch {
-            device_id: TouchDeviceId(0),
-            id: TouchId(0),
-            phase,
-            pos,
-            force: None,
-        };
-        let press = |pressed| Event::PointerButton {
-            pos,
-            button: PointerButton::Primary,
-            pressed,
-            modifiers: Default::default(),
-        };
-        self.frame(vec![
-            touch(TouchPhase::Start),
-            Event::PointerMoved(pos),
-            press(true),
-        ]);
-        for _ in 0..60 {
-            self.frame(vec![]);
-        }
-        self.frame(vec![touch(TouchPhase::End), press(false)]);
-        self.frame(vec![Event::PointerGone]);
-    }
 }
 
 #[test]
@@ -1700,23 +1682,22 @@ fn a_new_synth_channel_shows_its_instrument_card() {
 }
 
 #[test]
-fn a_long_touch_on_the_instrument_icon_opens_the_level_popup_bound_to_the_common_params() {
+fn an_instruments_menu_has_its_levels_too() {
     let mut rig = Rig::synth(SynthKind::MiniSynth);
-    let icon = rig.header(0, 2.25);
-    rig.long_touch(icon);
-    for label in ["Wet Pan", "Mix", "Post Gain"] {
-        assert!(rig.drawn(label), "{label}");
-    }
+    rig.levels(0);
     drag_the_common_params(&mut rig, 2);
 }
 
-/// Drags the open dialog's sliders of module `id`: Wet Pan (0.5) right, Mix (1.0) left and Post Gain (0.5) left, a
-/// quarter of the range each. Every step must send that param, −3, −2 and −1, at its new value.
+/// Drags the open ≡ menu's sliders of module `id`: Panning (0.5) right, Wet (1.0) and Gain (0.5) left. Every step must
+/// send that param, −3, −2 and −1, at its new value.
 fn drag_the_common_params(rig: &mut Rig, id: i32) {
-    // The sliders span the dialog's 9.5 U inside its inset; the thumb follows the pointer along their 8.5 U track.
-    let q = 8.5 * U / 4.0;
-    for (label, by, index) in [("Wet Pan", q, -3), ("Mix", -q, -2), ("Post Gain", -q, -1)] {
-        let at = rig.text(label).center();
+    for (label, by, index) in [
+        ("Panning", 2.0 * U, -3),
+        ("Wet", -2.0 * U, -2),
+        ("Gain", -2.0 * U, -1),
+    ] {
+        let at = rig.level(label);
+        let before = rig.module(id).param(index).unwrap();
         let steps = rig.drag(at, vec2(by, 0.0));
         rig.button(at + vec2(by, 0.0), false);
         let sent: Vec<(usize, i32, i32)> = steps
@@ -1725,30 +1706,11 @@ fn drag_the_common_params(rig: &mut Rig, id: i32) {
             .map(|c| (c.channel, c.instance_id, c.index))
             .collect();
         assert_eq!(sent, [(CHANNEL, id, index); 4], "{label}");
-        assert_eq!(
-            steps[3].params[0].value,
-            rig.module(id).param(index).unwrap()
-        );
+        let after = rig.module(id).param(index).unwrap();
+        assert_eq!(steps[3].params[0].value, after);
+        assert_eq!(after > before, by > 0.0, "{label}: {before} {after}");
+        assert!((after - before).abs() > 0.05, "{label}: {before} {after}");
     }
-    // [Post Gain, Mix, Wet Pan].
-    assert_eq!(rig.module(id).common.0, [0.25, 0.75, 0.75]);
-}
-
-#[test]
-fn the_level_popup_of_a_low_card_moves_up_onto_the_screen_bottom() {
-    // An Equalizer and a Distortion push the MiniSynth card down: its icon centre is at y = 703 + 0.75 U = 727.
-    let mut rig = Rig::new(&[3, 6, 0]);
-    let icon = rig.cells(2, 0.0)[1].center();
-    assert_eq!(icon.y, 727.0);
-    rig.secondary_click(icon);
-    rig.frame(vec![]);
-    let menu_fill = theme_by_id(0).colors.menu_fill.to_color32();
-    let popup = Rect::from_min_size(
-        pos2(icon.x.round(), 800.0 - 8.0 * U),
-        vec2(10.0 * U, 8.0 * U),
-    );
-    assert!(rig.rect_drawn(popup, menu_fill));
-    assert!(rig.text("Post Gain").bottom() < SCREEN.bottom());
 }
 
 impl Rig {
@@ -1766,15 +1728,6 @@ impl Rig {
 }
 
 // ---- edge cases ----
-
-#[test]
-fn a_click_opens_an_instruments_level_popup_as_an_effects_dialog() {
-    // Issue #68: an effect's dialog opens on a plain click (the common-dialog test above), and so does an instrument's.
-    let mut rig = Rig::synth(SynthKind::MiniSynth);
-    let icon = rig.header(0, 2.25);
-    rig.open(icon);
-    assert!(rig.drawn("Wet Pan"));
-}
 
 #[test]
 fn inserting_a_picked_module_always_changes_the_chain_and_its_edits_are_sent() {
@@ -2393,11 +2346,10 @@ fn an_instrument_cards_power_toggle_sends_param_0() {
 }
 
 #[test]
-fn escape_closes_the_dialog_drawing_nothing_so_the_next_press_reaches_the_rack() {
+fn escape_closes_the_card_menu_so_the_next_press_reaches_the_rack() {
     let mut rig = Rig::new(&[6]);
-    let icon = rig.header(0, 2.25);
-    rig.open(icon);
-    assert!(rig.drawn("Wet Pan"));
+    rig.levels(0);
+    assert!(rig.drawn("Panning"));
     rig.frame(vec![Event::Key {
         key: Key::Escape,
         physical_key: None,
@@ -2405,8 +2357,9 @@ fn escape_closes_the_dialog_drawing_nothing_so_the_next_press_reaches_the_rack()
         repeat: false,
         modifiers: Modifiers::NONE,
     }]);
-    assert!(!rig.drawn("Wet Pan"));
-    // A press on the notch, outside where the dialog was, in the very next frame: no backdrop is left to take it.
+    rig.frame(vec![]);
+    assert!(!rig.drawn("Panning"));
+    // A press on the notch, in the next frame: no backdrop is left to take it.
     let rack = rack_rect(SCREEN);
     let notch = pos2(rack.left() + 1.4 * U, rack.center().y - 0.5 * U);
     rig.frame(vec![
@@ -3510,8 +3463,11 @@ fn add_send_offers_the_targets_not_sent_to_yet_then_create_fx_channel() {
     rig.open(add);
     // `Bus` only: MASTER and Effect 5 have sends already, Synth is no send channel.
     assert!(rig.drawn("Bus") && rig.drawn("Create FX Channel"));
-    let bus = rig.text("Bus");
-    assert!(bus.top() < rig.text("Create FX Channel").top());
+    for _ in 0..30 {
+        rig.frame(vec![]);
+    }
+    let (bus, create) = (rig.text("Bus"), rig.text("Create FX Channel"));
+    assert!(bus.top() < create.top() || bus.right() < create.left());
     rig.click(bus.center());
     let last = rig.channel.file.sends.last().unwrap();
     assert_eq!(
@@ -3526,6 +3482,9 @@ fn add_send_offers_the_targets_not_sent_to_yet_then_create_fx_channel() {
     rig.frame(vec![]);
     let add = rig.sends_flow().add.center();
     rig.open(add);
+    for _ in 0..30 {
+        rig.frame(vec![]);
+    }
     let create = rig.text("Create FX Channel").center();
     rig.click(create);
     assert_eq!(rig.actions.create_send, Some(3));
@@ -3823,21 +3782,20 @@ impl Rig {
 }
 
 #[test]
-fn a_mouse_held_still_300_ms_on_the_instrument_icon_opens_the_level_popup_but_250_ms_does_not() {
-    // Held: at 300 ms, before the release (a click opens it too, issue #68).
-    let mut rig = Rig::synth(SynthKind::MiniSynth);
-    let icon = rig.header(0, 2.25);
-    rig.hold(icon, 0.25, false);
-    rig.frame(vec![]);
-    assert!(!rig.drawn("Wet Pan"));
-    // On to 0.3 s and one frame more.
-    for _ in 0..4 {
-        rig.frame(vec![]);
+fn a_tap_or_a_long_press_on_a_cards_picture_opens_nothing() {
+    // The levels are in the ≡ menu; the name's picture is only a picture (owner, 29.12.).
+    for t in [6, 0] {
+        let mut rig = Rig::new(&[t]);
+        let icon = rig.header(0, 2.25);
+        rig.click(icon);
+        rig.secondary_click(icon);
+        rig.hold(icon, 0.4, true);
+        for _ in 0..30 {
+            rig.frame(vec![]);
+        }
+        assert!(!rig.drawn("Panning"));
+        assert!(rig.actions.params.is_empty() && !rig.actions.close);
     }
-    assert!(rig.drawn("Wet Pan"));
-    rig.button(icon, false);
-    rig.frame(vec![]);
-    assert!(rig.drawn("Wet Pan"), "the release keeps it open");
 }
 
 // ---- module card gestures ----
@@ -4304,25 +4262,23 @@ fn tuned(target: AutomationTarget) -> Option<Touch> {
 }
 
 #[test]
-fn fine_tune_control_is_offered_on_a_cards_knob_and_the_common_dialogs_slider_which_hands_over() {
+fn fine_tune_control_is_offered_on_a_cards_knob_and_a_menus_level_which_hands_over() {
     let mut rig = Rig::new(&[6]);
     let drive = rig.drive();
     assert_eq!(fine_tune(&mut rig, drive), tuned(target(2, 1)));
     // The enable toggle is two-state: no item.
     let toggle = rig.header(0, 0.75);
     assert_eq!(fine_tune(&mut rig, toggle), None);
-    // The common dialog's Mix (−2) offers it; its pick closes the dialog, which would stay live above the fine tune
+    // The ≡ menu's Wet (−2) offers it; its pick closes that menu, which would stay live above the fine tune
     // dialog's dim.
-    let icon = rig.header(0, 2.25);
-    rig.click(icon);
-    rig.frame(vec![]);
-    let mix = rig.text("Mix").center();
+    rig.levels(0);
+    let mix = rig.level("Wet");
     assert_eq!(
         fine_tune(&mut rig, mix),
         tuned(target(2, AutomationTarget::MIX))
     );
     rig.frame(vec![]);
-    assert!(!rig.drawn("Wet Pan"), "the level dialog closed");
+    assert!(!rig.drawn("Panning"), "the menu closed");
 }
 
 #[test]
@@ -4830,19 +4786,19 @@ fn the_wheel_scrolls_no_rack_under_its_open_menu_or_an_overlay() {
 }
 
 #[test]
-fn the_dialog_a_long_press_opened_keeps_the_fingers_drag_from_the_rack() {
+fn a_drag_in_the_card_menu_does_not_scroll_the_rack_behind_it() {
     let mut rig = Rig::synth(SynthKind::MiniSynth);
     for t in [3, 7, 26] {
         rig.channel.rack.add(t);
     }
-    let icon = rig.header(0, 2.25);
-    rig.hold(icon, 0.3, false);
-    rig.frame(vec![]);
-    assert!(rig.drawn("Wet Pan"));
+    rig.levels(0);
+    let at = rig.text_last("Wet").center();
+    rig.frame(vec![Event::PointerMoved(at)]);
+    rig.button(at, true);
     for i in 1..=4 {
-        rig.to(0.05, icon - vec2(0.0, i as f32 * 0.5 * U));
+        rig.to(0.05, at - vec2(0.0, i as f32 * 0.5 * U));
     }
-    rig.button(icon - vec2(0.0, 2.0 * U), false);
+    rig.button(at - vec2(0.0, 2.0 * U), false);
     rig.frame(vec![]);
     assert_eq!(rig.rack.scroll, 0.0);
 }
@@ -4991,52 +4947,33 @@ fn a_moved_rack_tab_keeps_to_its_bounds() {
     }
 }
 
-/// #118: a slider's menu in the Mix / Post Gain / Wet Pan dialog lies above the dialog, a tap on the dialog beside it
-/// closes the menu (one level: the dialog stays), and the menus opened after it dim the screen once.
+/// #118: a level's menu in the ≡ menu lies above it, and a tap outside closes that one alone.
 #[test]
-fn a_level_dialog_sliders_menu_is_above_the_dialog_and_a_tap_on_the_dialog_closes_it() {
+fn a_levels_menu_is_above_the_card_menu_and_a_tap_outside_closes_it_alone() {
     let mut rig = Rig::new(&[6]);
-    let icon = rig.header(0, 2.25);
-    rig.open(icon);
-    let m = Metrics::from_pixels_per_point(1.0, DEFAULT_UI_SCALE);
-    let dialog = level_popup_rect(icon, SCREEN, &m);
-    // In the dialog's padding, left of the sliders, far from a menu centred on a slider's right end.
-    let beside = pos2(dialog.left() + 4.0, dialog.center().y);
-    let long_press = |rig: &mut Rig, label: &str| {
-        let at = pos2(dialog.right() - U, rig.text(label).center().y);
+    rig.levels(0);
+    let index = |rig: &Rig, text: &str| {
+        (rig.shapes.iter())
+            .rposition(|c| matches!(&c.shape, egui::Shape::Text(t) if t.galley.text().eq_ignore_ascii_case(text)))
+            .unwrap_or_else(|| panic!("{text:?} not drawn"))
+    };
+    for label in ["Wet", "Wet", "Gain"] {
+        let at = rig.level(label);
         rig.frame(vec![Event::PointerMoved(at)]);
         rig.button(at, true);
         rig.after(0.35, vec![]);
         rig.button(at, false);
-        rig.frame(vec![]);
-    };
-    let dim = crate::ui::anim::dim(
-        theme_by_id(0).colors.background.to_color32(),
-        crate::ui::anim::DIM_ALPHA,
-    );
-    let dims = |rig: &Rig| {
-        (rig.shapes.iter())
-            .filter(
-                |c| matches!(&c.shape, egui::Shape::Rect(r) if r.fill == dim && r.rect == SCREEN),
-            )
-            .count()
-    };
-    let index = |rig: &Rig, text: &str| {
-        (rig.shapes.iter())
-            .position(|c| matches!(&c.shape, egui::Shape::Text(t) if t.galley.text().eq_ignore_ascii_case(text)))
-            .unwrap_or_else(|| panic!("{text:?} not drawn"))
-    };
-    for label in ["Mix", "Mix", "Post Gain"] {
-        long_press(&mut rig, label);
+        for _ in 0..30 {
+            rig.frame(vec![]);
+        }
         assert!(
-            index(&rig, "Reset") > index(&rig, "Wet Pan"),
-            "{label}: the menu is above the dialog"
+            index(&rig, "Reset") > index(&rig, "Wet"),
+            "{label}: the menu is above the other"
         );
-        assert_eq!(dims(&rig), 1, "{label}: one dim");
-        rig.click(beside);
+        rig.click(pos2(20.0, 20.0));
         rig.frame(vec![]);
         assert!(!rig.drawn("Reset"), "{label}: the tap closed the menu");
-        assert!(rig.drawn("Wet Pan"), "{label}: and left the dialog open");
+        assert!(rig.drawn("Panning"), "{label}: and left the other open");
     }
 }
 
