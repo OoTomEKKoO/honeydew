@@ -12,10 +12,10 @@ index 6f813d8..3891cbb 100644
  mod spreader;
 diff --git a/src/panels/fx/room_draft.rs b/src/panels/fx/room_draft.rs
 new file mode 100644
-index 0000000..2372cee
+index 0000000..1d4c889
 --- /dev/null
 +++ b/src/panels/fx/room_draft.rs
-@@ -0,0 +1,479 @@
+@@ -0,0 +1,773 @@
 +//! First draft of the one module for echo and room, pictures only.
 +use eframe::egui::{Align2, Color32, Id, Rect, Ui, pos2, vec2};
 +
@@ -29,9 +29,19 @@ index 0000000..2372cee
 +use crate::ui::widgets::{pick, picture};
 +
 +const GAP: f32 = 0.1;
-+pub(crate) const FX: [&str; 12] = [
-+    "TUBE", "TAPE", "FILTER", "PITCH", "REVERSE", "GRAINS", "CHORUS", "PHASER", "SHIFT", "CRUSH",
-+    "GATE", "BLUR",
++pub(crate) const FX: [(&str, &str, [&str; 3]); 12] = [
++    ("TUBE", "warmer each time", ["DRIVE", "TONE", "MIX"]),
++    ("TAPE", "drifts like a tape", ["WOBBLE", "AGE", "MIX"]),
++    ("FILTER", "opens and closes", ["SWEEP", "SPEED", "RESO"]),
++    ("PITCH", "climbs or falls", ["STEP", "GLIDE", "MIX"]),
++    ("REVERSE", "echoes run back", ["LENGTH", "FADE", "MIX"]),
++    ("GRAINS", "falls to pieces", ["SIZE", "SPRAY", "MIX"]),
++    ("CHORUS", "two beside each other", ["DEPTH", "SPEED", "MIX"]),
++    ("PHASER", "notches that wander", ["DEPTH", "SPEED", "RESO"]),
++    ("SHIFT", "bends to metal", ["HERTZ", "SPREAD", "MIX"]),
++    ("CRUSH", "coarse and digital", ["BITS", "RATE", "MIX"]),
++    ("STUTTER", "one hit, many times", ["COUNT", "SHORT", "MIX"]),
++    ("BLUR", "melts into a cloud", ["SIZE", "SMEAR", "MIX"]),
 +];
 +
 +fn flag(st: &PanelState, name: &'static str) -> usize {
@@ -50,24 +60,24 @@ index 0000000..2372cee
 +            ("TIME", 3, |_| "1/8 D".into()),
 +            ("REPEATS", 4, pc),
 +            ("L - R", 5, |v| format!("{:+.0}", 200.0 * v - 100.0)),
-+            ("SWING", 6, pc),
++            ("TONE", 6, |_| "DARKER".into()),
 +            ("WIDTH", 7, pc),
 +            ("ECHO", 8, db),
 +        ],
 +        [
-+            ("AMOUNT 1", 3, pc),
-+            ("SET 1", 4, |_| "+12 st".into()),
-+            ("AMOUNT 2", 5, |_| "35 %".into()),
-+            ("SET 2", 6, pc),
-+            ("LOW CUT", 7, |_| "180 Hz".into()),
-+            ("HIGH CUT", 8, |_| "6.5 kHz".into()),
++            ("STEP", 3, |_| "+12 st".into()),
++            ("GLIDE", 4, pc),
++            ("MIX", 5, pc),
++            ("COUNT", 6, |_| "4 x".into()),
++            ("SHORT", 7, pc),
++            ("MIX", 8, pc),
 +        ],
 +        [
 +            ("LENGTH", 3, |_| "2.8 s".into()),
-+            ("SIZE", 4, pc),
-+            ("PRE", 5, |_| "1/64".into()),
-+            ("DAMP", 6, pc),
-+            ("MOTION", 7, pc),
++            ("DISTANCE", 4, pc),
++            ("BRIGHT", 5, pc),
++            ("MOTION", 6, pc),
++            ("CLEAR", 7, pc),
 +            ("ROOM", 8, db),
 +        ],
 +        [
@@ -94,6 +104,9 @@ index 0000000..2372cee
 +        show(2, window, Size::Flex(1.0)).margins(0.0, 0.0, GAP, 0.0),
 +        show(1, pages, Size::U(1.35)).margins(0.0, 0.0, GAP, 0.0),
 +        knobs.h(Size::U(3.35)).margins(0.0, 0.0, GAP, 0.0),
++        show(4, when, Size::U(1.2))
++            .margins(0.0, 0.0, GAP, 0.0)
++            .show(Show::Flag("page", 1)),
 +        show(3, foot, Size::U(1.45)),
 +    ])
 +    .margins(0.08, 0.12, -0.32, 0.12)]))
@@ -116,6 +129,34 @@ index 0000000..2372cee
 +        .map(|(k, w)| Key::new(w, (k == flag(st, "page")).then_some(ink)))
 +        .collect();
 +    gear::rail(ui, cx, id, r, &keys);
++    Vec::new()
++}
++
++/// Which echoes the effects take: every one, each second, more with each, or thrown by dice.
++fn when(
++    ui: &mut Ui,
++    cx: &UiCtx,
++    id: Id,
++    r: Rect,
++    _: &mut ModuleInstance,
++    _: &mut PanelState,
++    ink: Color32,
++) -> Vec<usize> {
++    let gap = cx.m.u(GAP);
++    let w = 0.5 * (r.width() - gap);
++    for (k, on) in [(0, 2), (1, 3)] {
++        let x = r.left() + k as f32 * (w + gap);
++        let keys: Vec<Key> = (["ALL", "2ND", "BUILD", "DICE"].iter().enumerate())
++            .map(|(i, w)| Key::new(w, (i == on).then_some(ink)))
++            .collect();
++        gear::rail(
++            ui,
++            cx,
++            id.with(k),
++            Rect::from_x_y_ranges(x..=x + w, r.y_range()),
++            &keys,
++        );
++    }
 +    Vec::new()
 +}
 +
@@ -165,26 +206,28 @@ index 0000000..2372cee
 +        1 => {
 +            let c = cells(&[1.0, 1.0]);
 +            for (k, at) in c.into_iter().enumerate() {
-+                let kind = [3, 0][k];
-+                field(at, ["1", "2"][k], FX[kind]);
++                let kind = [3, 10][k];
++                field(at, ["FX 1", "FX 2"][k], FX[kind].0);
 +                let name = gear::width(ui.painter(), cx, "REVERSE", 9.0);
 +                let hole = Rect::from_x_y_ranges(
 +                    at.left() + cx.m.u(0.48) + name..=at.right() - cx.m.u(1.08),
 +                    at.top() + cx.m.u(0.2)..=at.bottom() - cx.m.u(0.2),
 +                );
-+                small(ui, cx, hole, kind, ink);
++                small(ui, cx, hole, kind, 40, ink);
 +            }
 +        }
 +        2 => {
-+            let c = cells(&[1.0, 2.9]);
-+            field(c[0], "KIND", "HALL");
++            let c = cells(&[3.3, 1.25]);
++            field(c[1], "PLACE", "AFTER ECHO");
 +            row(
 +                ui,
-+                c[1],
++                c[0],
 +                &[
-+                    ("AFTER ECHO", true),
-+                    ("BESIDE", false),
-+                    ("IN THE LOOP", false),
++                    ("ROOM", false),
++                    ("PLATE", false),
++                    ("HALL", true),
++                    ("SPRING", false),
++                    ("CLOUD", false),
 +                ],
 +            );
 +        }
@@ -201,91 +244,158 @@ index 0000000..2372cee
 +    Vec::new()
 +}
 +
-+/// How three repeats sound after effect `kind`: their level and how bright they are, 0 ... 1 each.
-+fn repeat(kind: usize, t: f32) -> (f32, f32, f32) {
-+    let turn = t * 3.0;
-+    let (k, x) = (turn.floor(), turn.fract());
-+    let fall = 0.72_f32.powf(k);
-+    let hit = (1.0 - (-x * 40.0).exp()) * (-x * 3.2).exp();
-+    let wave = |f: f32| (std::f32::consts::TAU * f * turn).sin();
-+    let plain = 1.1 * fall * hit;
++/// The picture of effect `kind`: at `t` across, what was there and what is there now, each from and to, −1 … 1 or 0 … 1.
++fn made(kind: usize, t: f32) -> ((f32, f32), (f32, f32)) {
++    use std::f32::consts::{PI, TAU};
++    let sine = |v: f32| (TAU * v).sin();
++    let up = |v: f32| (0.0, v);
++    let hump = |c: f32, w: f32| (-((t - c) / w).powi(2)).exp();
++    let block = |n: f32| ((t * n).floor(), (t * n).fract());
 +    match kind {
-+        0 => (plain, 0.0, (plain * (1.0 + 0.5 * (k + 1.0))).min(0.95)),
++        // A wave bent flat; one that drifts; one in steps.
++        0 => (
++            up(0.5 * sine(2.0 * t)),
++            up((2.8 * sine(2.0 * t)).tanh() * 0.95),
++        ),
 +        1 => (
-+            plain,
-+            0.0,
-+            1.0 * 0.72_f32.powf(k * 1.1) * (-(x - 0.09) * (x - 0.09) * 14.0).exp(),
++            up(0.0),
++            up((0.55 + 0.4 * sine(1.0 * t).abs()) * sine(4.0 * t + 0.42 * sine(1.5 * t))),
 +        ),
-+        2 => (
-+            plain,
-+            0.0,
-+            plain * (0.55 + 0.45 * (std::f32::consts::TAU * 0.33 * turn).sin().abs()) * 0.9,
++        9 => (
++            up(0.0),
++            up(0.95 * (2.4 * sine((t * 14.0).floor() / 14.0 * 1.5 + 0.03)).round() / 2.4),
 +        ),
-+        3 => (plain, 0.18 * k, 0.18 * k + plain * 0.8),
-+        4 => (plain, 0.0, 0.95 * fall * (3.2 * (x - 1.0)).exp()),
-+        5 => (
-+            plain,
-+            0.0,
-+            if (x * 7.0).fract() < 0.5 {
-+                plain * 0.6 + 0.35 * fall * ((x * 9.0 + k * 3.1).sin().abs())
++        // The pitches a filter lets through, up to its peak.
++        2 => {
++            let edge = 0.55;
++            let v = if t < edge - 0.12 {
++                0.55
++            } else if t < edge {
++                0.55 + 0.4 * ((t - edge + 0.12) / 0.12)
 +            } else {
-+                0.0
-+            },
-+        ),
-+        6 => (plain, 0.0, plain * (0.85 + 0.25 * wave(3.0))),
-+        7 => (plain, 0.0, plain * (0.55 + 0.5 * wave(1.6).abs())),
-+        8 => (
-+            plain,
-+            0.09 * (k + 1.0) * x,
-+            plain * 0.8 + 0.14 * (k + 1.0) * x,
-+        ),
-+        9 => (plain, 0.0, (plain * 4.0).ceil() / 4.4),
-+        10 => (
-+            plain,
-+            0.0,
-+            if (x * 4.0).fract() < 0.55 {
-+                0.9 * fall * (-x * 1.1).exp()
++                0.95 * (1.0 - (t - edge) / 0.16).max(0.0)
++            };
++            (up(0.55), up(v))
++        }
++        7 => {
++            let hole = [0.17, 0.42, 0.67, 0.9]
++                .iter()
++                .map(|c| hump(*c, 0.055))
++                .fold(0.0, f32::max);
++            (up(0.85), up(0.85 * (1.0 - hole)))
++        }
++        // The same tones, moved on.
++        8 => {
++            let at = |by: f32| {
++                let x = (t - by) * 5.0;
++                if x > 0.0 && x.fract() < 0.22 {
++                    0.85 - 0.1 * x.floor()
++                } else {
++                    0.0
++                }
++            };
++            (up(at(0.02)), up(at(0.115)))
++        }
++        // Echoes: a stair; backwards; in pieces; one of them over and over; melted.
++        3 => {
++            let (k, x) = block(4.0);
++            if x > 0.82 {
++                (up(0.0), up(0.0))
 +            } else {
-+                0.0
-+            },
++                ((0.0, 0.16), (0.05 + 0.24 * k, 0.24 + 0.24 * k))
++            }
++        }
++        4 => {
++            let (_, x) = block(2.0);
++            (
++                up(0.8 * (-4.5 * x).exp()),
++                up(if x < 0.94 {
++                    0.95 * (3.4 * (x - 0.94)).exp()
++                } else {
++                    0.0
++                }),
++            )
++        }
++        5 => {
++            let (k, x) = block(13.0);
++            let low = 0.72 * (0.5 + 0.5 * (k * 2.7).sin());
++            if x > 0.62 {
++                (up(0.0), up(0.0))
++            } else {
++                (up(0.0), (low, low + 0.17 + 0.08 * (k * 1.3).cos()))
++            }
++        }
++        10 => {
++            // Each half as long as the one before.
++            let edges = [0.0, 0.36, 0.6, 0.77, 0.89, 0.97];
++            let k = edges.iter().rposition(|e| t >= *e).unwrap_or(0);
++            let long = edges.get(k + 1).unwrap_or(&1.0) - edges[k];
++            let x = (t - edges[k]) / long;
++            (
++                up(0.0),
++                up(if x < 0.72 {
++                    0.92 * (-1.3 * x).exp()
++                } else {
++                    0.0
++                }),
++            )
++        }
++        11 => (
++            up(0.95 * hump(0.5, 0.035)),
++            up(0.62 * (PI * t).sin().powi(2)),
 +        ),
-+        _ => (
-+            plain,
-+            0.0,
-+            0.8 * fall * (0.4 + 0.6 * (std::f32::consts::PI * x).sin()),
-+        ),
++        // Two waves beside each other.
++        _ => (up(0.75 * sine(2.0 * t)), up(0.75 * sine(2.0 * t - 0.16))),
 +    }
 +}
 +
-+/// Three repeats in a small window: bright what the effect adds, quiet what it takes away.
-+fn small(ui: &Ui, cx: &UiCtx, hole: Rect, kind: usize, ink: Color32) {
++/// Effect `kind` in a small window: quiet what was there, in the track's colour what it leaves, bright what it adds.
++fn small(ui: &Ui, cx: &UiCtx, hole: Rect, kind: usize, n: usize, ink: Color32) {
 +    let m = cx.m;
 +    picture::recess(ui.painter(), cx, hole, m.u(0.12));
 +    let r = hole.shrink(m.u(0.1));
-+    let n = 48;
 +    let step = r.width() / n as f32;
 +    let glass = gear::shade(cx, -0.6);
-+    let (body, tip, gone) = (
-+        gear::mix(glass, ink, 0.88),
-+        picture::bright(ink),
-+        gear::mix(glass, picture::slate(cx), 0.7),
-+    );
++    let (body, tip) = (gear::mix(glass, ink, 0.92), picture::bright(ink));
++    let gone = gear::mix(glass, picture::slate(cx), 0.95);
++    let wave = matches!(kind, 0 | 1 | 6 | 9);
 +    let mut bars = picture::Bars::default();
 +    for i in 0..n {
-+        let (was, from, to) = repeat(kind, (i as f32 + 0.5) / n as f32);
++        let (was, now) = made(kind, (i as f32 + 0.5) / n as f32);
 +        let x = r.left() + step * i as f32;
-+        let mut bar = |a: f32, b: f32, c: Color32| {
-+            let y = |v: f32| r.bottom() - v.clamp(0.0, 1.0) * r.height();
-+            bars.add(Rect::from_x_y_ranges(x..=x + 0.7 * step, y(b)..=y(a)), c, c);
++        let mut bar = |(a, b): (f32, f32), c: Color32| {
++            let y = |v: f32| match wave {
++                true => r.center().y - 0.5 * v.clamp(-1.0, 1.0) * r.height(),
++                false => r.bottom() - v.clamp(0.0, 1.0) * r.height(),
++            };
++            bars.add(
++                Rect::from_x_y_ranges(x..=x + 0.72 * step, y(a.max(b))..=y(a.min(b))),
++                c,
++                c,
++            );
 +        };
-+        if from > 0.0 {
-+            bar(0.0, was.min(from), gone)
++        bar(was, gone);
++        bar(now, body);
++        let over = now.1.abs() > was.1.abs() && now.0 == 0.0 && was.1 * now.1 > 0.0;
++        if over && kind != 6 {
++            bar((was.1, now.1), tip)
 +        }
-+        bar(from, was.min(to), body);
-+        if to > was {
-+            bar(was.max(from), to, tip)
-+        } else {
-+            bar(to, was, gone)
++        if kind == 6 {
++            bar(was, body);
++            bar(now, gear::mix(tip, body, 0.25));
++            if was.1 * now.1 > 0.0 {
++                bar((0.0, was.1.abs().min(now.1.abs()).copysign(now.1)), body)
++            }
++        }
++        if matches!(kind, 3 | 5) {
++            bar(
++                now,
++                if i * 4 / n == 0 && kind == 3 {
++                    body
++                } else {
++                    gear::mix(body, tip, (i as f32 / n as f32).min(0.9))
++                },
++            )
 +        }
 +    }
 +    bars.paint(ui.painter());
@@ -302,7 +412,7 @@ index 0000000..2372cee
 +) -> Vec<usize> {
 +    let m = cx.m;
 +    let (w, h) = (rect.width() / 3.0, rect.height() / 4.0);
-+    for (k, name) in FX.iter().enumerate() {
++    for (k, (name, says, _)) in FX.iter().enumerate() {
 +        let at = pos2(
 +            rect.left() + w * (k % 3) as f32,
 +            rect.top() + h * (k / 3) as f32,
@@ -310,15 +420,199 @@ index 0000000..2372cee
 +        let r = Rect::from_min_size(at, vec2(w, h)).shrink(m.u(0.07));
 +        gear::trough(ui.painter(), cx, r);
 +        let hole = r
-+            .shrink2(vec2(m.u(0.22), m.u(0.2)))
-+            .with_max_y(r.bottom() - m.u(0.76));
-+        small(ui, cx, hole, k, ink);
-+        let word = Rect::from_x_y_ranges(
-+            hole.x_range(),
-+            hole.bottom() + m.u(0.06)..=r.bottom() - m.u(0.1),
++            .shrink2(vec2(m.u(0.2), m.u(0.18)))
++            .with_max_y(r.bottom() - m.u(1.12));
++        small(ui, cx, hole, k, 44, ink);
++        let c = if k == 3 { ink } else { gear::ink(cx, 0.95) };
++        let line = |y: f32, h: f32| {
++            Rect::from_x_y_ranges(
++                hole.x_range(),
++                hole.bottom() + m.u(y)..=hole.bottom() + m.u(y + h),
++            )
++        };
++        gear::label(
++            ui.painter(),
++            cx,
++            line(0.08, 0.5),
++            Align2::CENTER_CENTER,
++            name,
++            9,
++            c,
 +        );
-+        let c = if k == 3 { ink } else { gear::ink(cx, 0.92) };
-+        gear::label(ui.painter(), cx, word, Align2::CENTER_CENTER, name, 9, c);
++        gear::label(
++            ui.painter(),
++            cx,
++            line(0.55, 0.4),
++            Align2::CENTER_CENTER,
++            says,
++            7,
++            gear::ink(cx, 0.55),
++        );
++    }
++    Vec::new()
++}
++
++/// The start points: a name, what for, and the echo (beats, how much comes back, side by side) and room (level, beats).
++type Preset = (&'static str, &'static str, (f32, f32, bool), (f32, f32));
++const PRESETS: [Preset; 10] = [
++    (
++        "CLEAR EIGHTHS",
++        "Leads, vocals",
++        (0.75, 0.55, false),
++        (0.12, 0.8),
++    ),
++    ("WIDE PING", "Plucks, keys", (0.5, 0.68, true), (0.15, 1.0)),
++    ("DUB TAPE", "Chords, snares", (1.5, 0.8, false), (0.35, 1.4)),
++    (
++        "SLAP + BOOTH",
++        "Close and dry",
++        (0.25, 0.2, false),
++        (0.4, 0.3),
++    ),
++    (
++        "VOCAL PLATE",
++        "Never in the way",
++        (99.0, 0.0, false),
++        (0.9, 1.1),
++    ),
++    ("FAR HALL", "Pads, strings", (2.0, 0.35, true), (1.3, 2.6)),
++    (
++        "STAR LADDER",
++        "Octaves that climb",
++        (0.75, 0.82, true),
++        (0.6, 2.0),
++    ),
++    (
++        "BACK BLOOM",
++        "Echoes run back",
++        (1.0, 0.7, false),
++        (0.7, 1.6),
++    ),
++    (
++        "DICE GLITCH",
++        "Stutter and crush",
++        (0.25, 0.88, true),
++        (0.1, 0.5),
++    ),
++    (
++        "FROZEN CLOUD",
++        "Holds for ever",
++        (1.0, 0.96, true),
++        (1.5, 9.0),
++    ),
++];
++
++pub(crate) fn presets() -> Panel {
++    Panel::new(vstack([display(2).draw(starts).h(Size::Flex(1.0))]))
++}
++
++fn starts(
++    ui: &mut Ui,
++    cx: &UiCtx,
++    _: Id,
++    rect: Rect,
++    _: &mut ModuleInstance,
++    _: &mut PanelState,
++    ink: Color32,
++) -> Vec<usize> {
++    let m = cx.m;
++    let (w, h) = (0.5 * rect.width(), rect.height() / 5.0);
++    let glass = gear::shade(cx, -0.6);
++    let cool = gear::mix(
++        glass,
++        gear::mix(picture::slate(cx), Color32::from_rgb(120, 170, 215), 0.45),
++        0.85,
++    );
++    for (k, &(name, says, (time, back, wide), (room, long))) in PRESETS.iter().enumerate() {
++        let r = Rect::from_min_size(
++            pos2(
++                rect.left() + w * (k % 2) as f32,
++                rect.top() + h * (k / 2) as f32,
++            ),
++            vec2(w, h),
++        )
++        .shrink(m.u(0.07));
++        gear::trough(ui.painter(), cx, r);
++        let hole = r
++            .shrink2(vec2(m.u(0.2), m.u(0.18)))
++            .with_max_y(r.bottom() - m.u(0.95));
++        picture::recess(ui.painter(), cx, hole, m.u(0.12));
++        let f = hole.shrink(m.u(0.1));
++        let n = 84;
++        let step = f.width() / n as f32;
++        let mut bars = picture::Bars::default();
++        for i in 0..n {
++            let t = 6.0 * (i as f32 + 0.5) / n as f32;
++            let x = f.left() + step * i as f32;
++            for side in 0..2 {
++                let mut echo = 0.0_f32;
++                for e in 1..30 {
++                    let at = time * e as f32;
++                    if t < at {
++                        break;
++                    }
++                    let own = if !wide || (e + 1) % 2 == side {
++                        1.0
++                    } else {
++                        0.08
++                    };
++                    // BACK BLOOM: they swell up to the beat.
++                    let x = (t - at) / time;
++                    let form = if k == 7 {
++                        if x < 1.0 {
++                            (4.0 * (x - 1.0)).exp()
++                        } else {
++                            0.0
++                        }
++                    } else {
++                        (-(t - at) * 7.0).exp()
++                    };
++                    echo = echo.max(own * back.powi(e - 1) * form);
++                }
++                let wash = 0.3 * room * (1.0 - (-t * 6.0).exp()) * (-t / long).exp();
++                let mut bar = |v: f32, c: Color32| {
++                    let v = v.clamp(0.0, 1.0).powf(0.62) * 0.48 * f.height();
++                    let y = f.center().y;
++                    let r = if side == 0 {
++                        Rect::from_x_y_ranges(x..=x + 0.7 * step, y - v..=y)
++                    } else {
++                        Rect::from_x_y_ranges(x..=x + 0.7 * step, y..=y + v)
++                    };
++                    bars.add(r, c, c);
++                };
++                bar(wash, cool);
++                if echo > 0.03 {
++                    bar(echo, gear::mix(glass, ink, 0.92))
++                }
++                let dry = (-t * 9.0).exp();
++                if dry > 0.05 {
++                    bar(dry, gear::ink(cx, 0.85))
++                }
++            }
++        }
++        bars.paint(ui.painter());
++        let foot = Rect::from_x_y_ranges(
++            hole.x_range().shrink(m.u(0.1)),
++            hole.bottom()..=r.bottom() - m.u(0.06),
++        );
++        gear::label(
++            ui.painter(),
++            cx,
++            foot,
++            Align2::LEFT_CENTER,
++            name,
++            9,
++            gear::ink(cx, 0.95),
++        );
++        gear::label(
++            ui.painter(),
++            cx,
++            foot,
++            Align2::RIGHT_CENTER,
++            says,
++            7,
++            gear::ink(cx, 0.55),
++        );
 +    }
 +    Vec::new()
 +}
@@ -509,10 +803,10 @@ index 43028fb..db82e3e 100644
  /// The id (`#n`) of the text the rack gives Snake's panel for the target `slot` of its MOD page: `Param : Module`
  /// ([`PanelState::texts`]).
 diff --git a/src/ui/snapshot.rs b/src/ui/snapshot.rs
-index 393640a..be11601 100644
+index 393640a..a4cb113 100644
 --- a/src/ui/snapshot.rs
 +++ b/src/ui/snapshot.rs
-@@ -521,6 +521,48 @@ fn the_distortion_card_is_written_as_a_picture() {
+@@ -521,6 +521,50 @@ fn the_distortion_card_is_written_as_a_picture() {
      }
  }
  
@@ -521,11 +815,12 @@ index 393640a..be11601 100644
 +fn the_room_draft_is_written_as_a_picture() {
 +    use honeydew_audio::distortion as d;
 +    let pages = [
-+        ("1_echo", [0.45, 0.62, 0.5, 0.0, 0.8, 0.5]),
-+        ("2_loop", [0.4, 1.0, 0.35, 0.5, 0.3, 0.75]),
-+        ("3_room", [0.45, 0.7, 0.15, 0.4, 0.25, 0.42]),
++        ("1_echo", [0.45, 0.62, 0.5, 0.36, 0.8, 0.5]),
++        ("2_loop", [1.0, 0.2, 0.45, 0.35, 0.5, 0.7]),
++        ("3_room", [0.45, 0.55, 0.6, 0.25, 0.7, 0.42]),
 +        ("4_out", [0.45, 0.3, 0.2, 1.0, 1.0, 0.35]),
 +        ("5_list", [0.0; 6]),
++        ("6_presets", [0.0; 6]),
 +    ];
 +    for (page, (name, knobs)) in pages.into_iter().enumerate() {
 +        let mut module = ModuleInstance::new(d::DISTORTION, 1);
@@ -543,6 +838,7 @@ index 393640a..be11601 100644
 +        });
 +        let panel = match page {
 +            4 => panels::fx::room_draft::list(),
++            5 => panels::fx::room_draft::presets(),
 +            _ => panels::fx::room_draft::panel(page),
 +        };
 +        let name = format!("room_{name}");
