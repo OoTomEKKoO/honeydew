@@ -625,9 +625,11 @@ pub(super) fn sound(painter: &Painter, cx: &UiCtx, rect: Rect, row: &Sound) {
     };
     let mut end = rect.right() - m.u(if row.file.is_some() { WORD } else { 0.5 });
     if let Some(word) = row.word {
-        let room = Rect::from_x_y_ranges(end - m.u(2.4)..=end, rect.y_range());
+        // A module's name leaves its category room to be read whole ("Reverb & Delay").
+        let wide = m.u(if row.file.is_some() { 2.4 } else { 3.8 });
+        let room = Rect::from_x_y_ranges(end - wide..=end, rect.y_range());
         gear::label(painter, cx, room, Align2::RIGHT_CENTER, word, 7, row.color);
-        end -= gear::width(painter, cx, word, 7.0).min(m.u(2.4)) + m.u(0.3);
+        end -= gear::width(painter, cx, word, 7.0).min(wide) + m.u(0.3);
     }
     // Without a wave the name stands at the left, after the symbol of what it is.
     let mut from = rect.left() + m.u(NAME);

@@ -1432,8 +1432,12 @@ impl SidePanel {
                     ui.set_clip_rect(ui.clip_rect().intersect(shown.with_min_y(screen.top())));
                 }
                 let painter = ui.painter().clone();
+                if gear {
+                    // Its head's keys are part of the browser: the focus on one keeps the browser's own keys.
+                    focus::open(ui, browser_id, at.panel);
+                }
                 if decked {
-                    match self.deck_head(ui, cx, &at, chrome, half) {
+                    match self.deck_head(ui, cx, &at, chrome, self.is_half(screen)) {
                         Some(deck::Tapped::Close) => click = Some(PanelClick::Close),
                         Some(deck::Tapped::Back) => click = Some(PanelClick::Back),
                         Some(deck::Tapped::Home) => click = Some(PanelClick::Crumb(0)),
@@ -1497,7 +1501,9 @@ impl SidePanel {
 
                 // The browser: the left buttons, the search bar and the list.
                 let browser = at.panel.with_min_y(at.header.bottom());
-                focus::open(ui, browser_id, browser);
+                if !gear {
+                    focus::open(ui, browser_id, browser);
+                }
                 // Search toggles the bar; the others are the caller's.
                 let d = m.u(BUTTON_D);
                 // The `Search` button is not drawn where the line is always in sight; the buttons below it move up.

@@ -509,7 +509,7 @@ impl Rig {
             instruments,
             action: None,
             shapes: Vec::new(),
-            focus: false,
+            focus: true,
         };
         // As the app opens it: the start page, the search line in sight.
         rig.browser.fold_all();
@@ -634,21 +634,41 @@ impl Rig {
             .collect()
     }
 
+    /// Whether `text` is drawn, in whatever case: keys and tiles are in capitals.
     fn shows(&self, text: &str) -> bool {
-        self.texts().iter().any(|(t, _)| t == text)
+        (self.texts().iter()).any(|(t, _)| t.eq_ignore_ascii_case(text))
     }
 
     fn text_at(&self, text: &str) -> Pos2 {
         let texts = self.texts();
-        let found = texts.iter().find(|(t, _)| t == text);
+        let found = (texts.iter()).find(|(t, _)| t.eq_ignore_ascii_case(text));
         found
             .unwrap_or_else(|| panic!("{text} not drawn: {texts:?}"))
             .1
             .center()
     }
 
-    fn layout(&self) -> Layout {
-        layout(SCREEN, 1.0, &metrics())
+    /// The window the rows stand in.
+    fn list(&self) -> Rect {
+        self.rect_of(Id::new("modules_browser").with("list"))
+    }
+
+    /// The lowest row laid out, as far as it goes.
+    fn last_row(&self) -> Rect {
+        let row = |i: usize| Id::new("modules_browser").with(("row", i));
+        let drawn = (0..200).filter_map(|i| self.ctx.read_response(row(i)));
+        drawn.last().expect("rows").rect
+    }
+
+    /// Where the key `name` in the head is.
+    fn key_at(&self, name: &str) -> Pos2 {
+        let id = Id::new("modules_browser").with(name);
+        self.rect_of(id).center()
+    }
+
+    /// The search line is there.
+    fn searching(&self) -> bool {
+        self.browser.panel.search.shown()
     }
 }
 
@@ -678,9 +698,10 @@ fn the_panel_is_18_u_wide_on_the_left() {
 }
 
 #[test]
-fn the_panel_slides_in_from_the_left_with_p_halving_its_gap_a_frame_as_the_screen_dims() {
-    // p ← (p + 1)/2 a drawn frame from 0, 1 once the gap is under 0.001 (frame 10); drawn at x + (p − 1)·W, the
-    // screen dimmed to α 0.6·p.
+fn the_panel_slides_in_from_below_with_p_halving_its_gap_a_frame_and_nothing_dims() {
+    // p ← (p + 1)/2 a drawn frame from 0, 1 once the gap is under 0.001 (frame 10); drawn (1 − p) of its height lower.
+    // It stands beside the song as an editor does: nothing is dimmed.
+    let rest = Rig::new().text_at("Modules").y;
     let mut rig = Rig {
         ctx: Context::default(),
         browser: ModulesBrowser::default(),
@@ -692,28 +713,19 @@ fn the_panel_slides_in_from_the_left_with_p_halving_its_gap_a_frame_as_the_scree
     };
     crate::ui::anim::enable(&rig.ctx);
     rig.browser.fold_all();
-    let colors = theme_by_id(0).colors;
-    let (fill, bg) = (
-        colors.menu_fill.to_color32(),
-        colors.background.to_color32(),
-    );
     let mut p = 0.0f32;
     for n in 1..=11 {
         rig.frame(vec![]);
         p = if n >= 10 { 1.0 } else { (p + 1.0) / 2.0 };
-        let panel = (rig.shapes.iter()).find_map(|c| match &c.shape {
-            Shape::Rect(r) if r.fill == fill && r.rect.height() == 800.0 => Some(r.rect),
-            _ => None,
+        let dim = (rig.shapes.iter()).any(|c| match &c.shape {
+            Shape::Rect(r) => r.rect == SCREEN && r.fill.a() > 0,
+            _ => false,
         });
-        let dim = (rig.shapes.iter()).find_map(|c| match &c.shape {
-            Shape::Rect(r) if r.rect == SCREEN => Some(r.fill),
-            _ => None,
-        });
-        assert_eq!(dim, Some(bg.gamma_multiply(0.6 * p)), "frame {n}");
+        assert!(!dim, "frame {n}");
         // egui lays a new area out unseen the first time it ever shows it.
         if n > 1 {
-            let panel = panel.expect("the panel");
-            assert_eq!(panel.left(), ((p - 1.0) * 576.0).round(), "frame {n}");
+            let off = rig.text_at("Modules").y - rest;
+            assert!((off - (1.0 - p) * 800.0).abs() <= 1.0, "frame {n}: {off}");
         }
     }
     assert_eq!(p, 1.0);
@@ -722,24 +734,19 @@ fn the_panel_slides_in_from_the_left_with_p_halving_its_gap_a_frame_as_the_scree
 #[test]
 fn the_rows_are_drawn_in_order_down_the_list() {
     let rig = Rig::new();
-    assert!(rig.shows("Modules") && rig.shows("Sort") && rig.shows("Clear"));
-    let list = rig.layout().list;
-    // The actions, then the category tiles (two to a line: Instruments and Modulators share one).
-    let ys: Vec<f32> = [
-        "Paste",
-        "Rack Preset",
-        "Instrument",
-        "Instruments",
-        "Dynamics",
-    ]
-    .iter()
-    .map(|t| rig.text_at(t).y)
-    .collect();
-    assert!(ys.windows(2).all(|w| w[1] > w[0]), "{ys:?}");
-    // One row per 1.5 U, the first under the search line (1.75 U).
-    assert_eq!(ys[0], list.top() + 56.0 + 24.0);
-    assert_eq!(ys[1] - ys[0], 48.0);
-    // Rows below the list are not drawn.
+    assert!(rig.shows("Modules"));
+    // The actions are keys side by side, the category tiles under them, three to a line.
+    let at = |names: [&str; 3]| names.map(|t| rig.text_at(t));
+    let keys = at(["Paste", "Rack Preset", "Instrument"]);
+    let first = at(["Instruments", "Modulators", "Dynamics"]);
+    let second = at(["EQ & Filter", "Distortion", "Reverb & Delay"]);
+    for line in [keys, first, second] {
+        assert!(line.windows(2).all(|w| w[1].x > w[0].x), "{line:?}");
+        assert!(line.iter().all(|p| (p.y - line[0].y).abs() < 1.0));
+    }
+    assert!(rig.list().top() < keys[0].y && keys[0].y < first[0].y);
+    assert!((second[0].y - first[0].y - metrics().round_px(metrics().u(2.95))).abs() < 1.0);
+    // What is in a category is not drawn, but for the examples under its name.
     assert!(!rig.shows("Transpose"));
 }
 
@@ -772,7 +779,7 @@ fn section_headers_pick_nothing_and_an_instrument_row_picks_its_module_id() {
         let mut rig = Rig::new();
         rig.open_section("INSTRUMENTS");
         // The last rows scrolled into view.
-        let bottom = rig.layout().list.bottom() - 48.0;
+        let bottom = rig.list().bottom() - 48.0;
         if !rig.shows(name) || rig.text_at(name).y > bottom {
             rig.drag(pos2(200.0, 480.0), pos2(200.0, 280.0));
         }
@@ -811,7 +818,7 @@ impl Rig {
     /// The colour `text` was painted in.
     fn color(&self, text: &str) -> egui::Color32 {
         let found = self.shapes.iter().find_map(|c| match &c.shape {
-            egui::Shape::Text(t) if t.galley.text() == text => {
+            egui::Shape::Text(t) if t.galley.text().eq_ignore_ascii_case(text) => {
                 Some(t.galley.job.sections[0].format.color)
             }
             _ => None,
@@ -823,9 +830,8 @@ impl Rig {
 #[test]
 fn paste_is_always_enabled() {
     // Even with nothing on the clipboard: the caller then flashes `Cannot paste module`.
-    let text = theme_by_id(0).colors.text.to_color32();
     let mut rig = Rig::new();
-    assert_eq!(rig.color("Paste"), text);
+    assert_eq!(rig.color("Paste"), rig.color("Instrument"));
     let at = rig.text_at("Paste");
     assert_eq!(rig.click(at), Some(BrowserAction::Paste));
 }
@@ -840,7 +846,7 @@ fn rack_preset_asks_for_the_rack_preset_picker() {
 #[test]
 fn the_close_x_an_outside_click_and_escape_close() {
     let mut rig = Rig::new();
-    let close = rig.layout().close;
+    let close = rig.key_at("close");
     assert_eq!(rig.click(close), Some(BrowserAction::Close));
 
     let mut rig = Rig::new();
@@ -874,24 +880,27 @@ fn a_secondary_or_middle_click_outside_closes_like_the_popup() {
     }
 }
 
-/// The browser opens with its search line in sight (`fold_all`, as the app opens it): Escape, the Back key of a phone,
-/// leaves at once while the line is untouched, and a tap on `Search` takes the line for typing instead of hiding it.
+/// The search line comes by its key in the head, ready to type; Escape, the Back key of a phone, puts it away first.
 #[test]
-fn the_search_line_in_sight_does_not_hold_back_escape_and_search_takes_it() {
+fn the_search_key_brings_the_line_and_escape_puts_it_away_before_it_closes() {
     let mut rig = Rig::new();
-    rig.browser.fold_all();
-    rig.frame(vec![]);
-    assert!(rig.shows("Clear"), "the line is in sight");
+    assert!(!rig.searching(), "a key in the head brings the line");
     rig.escape();
     assert_eq!(rig.action, Some(BrowserAction::Close), "one Escape leaves");
     let mut rig = Rig::new();
-    rig.browser.fold_all();
-    rig.frame(vec![]);
-    rig.start_search();
+    let search = rig.key_at("search");
+    assert_eq!(rig.click(search), None);
     rig.frame(vec![Event::Text("de".into())]);
-    assert!(rig.typing() && rig.shows("de"), "a tap focused the line");
+    assert!(rig.typing() && rig.shows("de"), "the tap focused the line");
     rig.escape();
-    assert_eq!(rig.action, None, "typed text: the first Escape hides it");
+    assert_eq!(rig.action, None, "the first Escape puts the line away");
+    // The key puts it away as well.
+    rig.frame(vec![]);
+    rig.click(search);
+    assert!(rig.searching());
+    rig.frame(vec![]);
+    rig.click(search);
+    assert!(!rig.searching());
 }
 
 #[test]
@@ -907,8 +916,8 @@ fn escape_hides_the_search_bar_first_then_closes() {
     assert_eq!(rig.action, None, "the first Escape only hides the bar");
     rig.frame(vec![]);
     assert!(
-        rig.shows("Paste") && !rig.shows("de"),
-        "the query cleared, the line stays"
+        rig.shows("Paste") && !rig.shows("de") && !rig.searching(),
+        "the query cleared, the line away"
     );
     rig.escape();
     assert_eq!(rig.action, Some(BrowserAction::Close));
@@ -922,19 +931,22 @@ fn search_filters_as_you_type_and_hides_again_keeping_its_text() {
     rig.frame(vec![Event::Text("lay".into())]);
     rig.frame(vec![]);
     // The hits carry a pill naming their category.
-    assert!(rig.shows("Reverb & Delay") && rig.shows("Room One"));
+    assert!(
+        rig.shows("Reverb & Delay") && rig.shows("Room One"),
+        "{:?}",
+        rig.texts()
+    );
     for gone in ["Paste", "Instruments", "Reverb", "Dynamics"] {
         assert!(!rig.shows(gone), "{gone}");
     }
-    // The query is centred in the bar (y + 0.25 U, 1.5 U tall); the list starts 1.75 U lower.
-    let list = rig.layout().list;
-    let query = rig.text_at("delay").y - list.top();
-    assert!((query - 32.0).abs() <= 1.0, "{query}");
-    assert_eq!(rig.text_at("Room One").y, list.top() + 56.0 + 24.0);
+    // The query is over the hits.
+    let list = rig.list();
+    assert!(rig.text_at("delay").y < list.top());
+    assert!(rig.text_at("Room One").y < list.top() + 58.0);
     let at = rig.text_at("Room One");
     assert_eq!(rig.click(at), Some(BrowserAction::Pick(1021)));
 
-    // Escape clears the filter: the start page is back, the line stays in sight, empty.
+    // Escape clears the filter: the start page is back, the line gone.
     let mut rig = Rig::new();
     rig.start_search();
     rig.frame(vec![Event::Text("zzz".into())]);
@@ -943,7 +955,7 @@ fn search_filters_as_you_type_and_hides_again_keeping_its_text() {
     rig.escape();
     rig.frame(vec![]);
     assert!(rig.shows("Paste") && rig.shows("Instruments") && !rig.shows("zzz"));
-    assert!(rig.shows("Clear"));
+    assert!(!rig.searching());
 }
 
 // ---- the orderings and the `Sort` menu ----
@@ -1093,10 +1105,11 @@ fn a_z_lists_every_entry_by_its_name_naturally_with_no_sections() {
 impl Rig {
     /// Taps `Sort`, then lets its menu settle: egui lays a new area out unseen the first time it shows it.
     fn open_sort(&mut self) {
-        let sort = self.layout().button(0);
+        let sort = self.key_at("sort");
         assert_eq!(self.click(sort), None);
-        self.frame(vec![]);
-        self.frame(vec![]);
+        for _ in 0..30 {
+            self.frame(vec![]);
+        }
     }
 }
 
@@ -1109,7 +1122,7 @@ fn sort_offers_a_z_and_category_whose_pick_reorders_the_list() {
     rig.open_sort();
     assert!(rig.shows("A-Z") && rig.shows("Category"));
     assert!(!rig.shows("Top Level"));
-    assert!(rig.text_at("A-Z").y < rig.text_at("Category").y);
+    assert!(rig.text_at("A-Z").x < rig.text_at("Category").x);
     let (plain, current) = (rig.color("A-Z"), rig.color("Category"));
     assert_ne!(plain, current, "Category highlighted");
     let item = rig.text_at("A-Z");
@@ -1140,14 +1153,14 @@ fn dragging_scrolls_to_the_end_of_the_list_and_no_further() {
     let mut rig = Rig::new();
     // The longest category: LEMON STUDIO.
     rig.open_section("LEMON STUDIO");
-    let list = rig.layout().list;
+    let list = rig.list();
     for _ in 0..12 {
         rig.drag(pos2(200.0, 480.0), pos2(200.0, 80.0));
     }
     // The drags pick nothing, and the last row now sits at the bottom of the list.
     assert_eq!(rig.action, None);
     assert!(!rig.shows("Citrus"));
-    assert_eq!(rig.text_at("Tesla").y, list.bottom() - 24.0);
+    assert!((rig.last_row().bottom() - list.bottom()).abs() < 2.0);
     let at = rig.text_at("Tesla");
     let tesla = "clap:org.openstudio.tesla";
     assert_eq!(rig.click(at), Some(BrowserAction::Plugin(tesla)));
@@ -1157,24 +1170,29 @@ fn dragging_scrolls_to_the_end_of_the_list_and_no_further() {
 fn the_wheel_scrolls_the_list_only_over_it() {
     let mut rig = Rig::new();
     rig.open_section("LEMON STUDIO");
-    let list = rig.layout().list;
+    let list = rig.list();
     let first = rig.text_at("Lemon Trio").y;
-    // The search line (1.75 U) is above the rows; Lemon Trio is the fifth.
-    assert_eq!(first, list.top() + 56.0 + 4.0 * 48.0 + 24.0);
-    // Over the panel's button column: nothing moves.
-    rig.wheel(pos2(30.0, 400.0), -80.0);
-    assert_eq!(rig.text_at("Lemon Trio").y, first);
+    let near = |rig: &Rig, y: f32| {
+        let at = rig.text_at("Lemon Trio").y;
+        assert!((at - y).abs() < 0.1, "{at} {y}");
+    };
+    // Lemon Trio is the fifth row.
+    let top = list.top() + 4.0 * metrics().u(deck::SOUND);
+    assert!((top..top + 40.0).contains(&first), "{first}");
+    // Over the panel's head: nothing moves.
+    rig.wheel(pos2(200.0, 40.0), -80.0);
+    near(&rig, first);
     // Over the list, a turn of 80 points moves the rows up by that much, and back.
     rig.wheel(pos2(200.0, 400.0), -80.0);
-    assert_eq!(rig.text_at("Lemon Trio").y, first - 80.0);
+    near(&rig, first - 80.0);
     rig.wheel(pos2(200.0, 400.0), 40.0);
-    assert_eq!(rig.text_at("Lemon Trio").y, first - 40.0);
+    near(&rig, first - 40.0);
     // It stops at the top.
     rig.wheel(pos2(200.0, 400.0), 1000.0);
-    assert_eq!(rig.text_at("Lemon Trio").y, first);
+    near(&rig, first);
     // And at the end.
     rig.wheel(pos2(200.0, 400.0), -5000.0);
-    assert_eq!(rig.text_at("Tesla").y, list.bottom() - 24.0);
+    assert!((rig.last_row().bottom() - list.bottom()).abs() < 2.0);
 }
 
 #[test]
@@ -1195,33 +1213,32 @@ fn a_narrower_query_clamps_the_scroll_to_the_shorter_list() {
 
     // Still longer than the list: the end of the new list sits at the bottom, not past it.
     let mut rig = scrolled();
-    let list = rig.layout().list;
-    // The search line moves the list down 1.75 U; the rows are 48 points high.
+    let list = rig.list();
     let shown = az("e");
     assert!(
-        shown.len() as f32 * 48.0 > list.height() - 56.0,
+        shown.len() as f32 * metrics().u(deck::SOUND) > list.height(),
         "pick a longer query"
     );
     rig.frame(vec![Event::Text("e".into())]);
     rig.frame(vec![]);
     let last = shown.last().unwrap().name();
-    assert_eq!(rig.text_at(last).y, list.bottom() - 24.0);
+    assert!(rig.shows(last));
+    assert!((rig.last_row().bottom() - list.bottom()).abs() < 2.0);
 
     // Short enough to fit: back at the top, under the search line, not scrolled out of sight.
     let mut rig = scrolled();
-    let list = rig.layout().list;
+    let list = rig.list();
     rig.frame(vec![Event::Text("delay".into())]);
     rig.frame(vec![]);
-    assert_eq!(rig.text_at("Room One").y, list.top() + 56.0 + 24.0);
+    assert!(rig.text_at("Room One").y < list.top() + 58.0);
 }
 
 #[test]
 fn the_rows_take_touches_at_rest_while_the_panel_slides_in() {
     // No animation blocks input, and touch handlers never check the animation state. On its 3rd frame the panel is
-    // drawn 72 points short of its rest (p = 0.875), but a row takes a touch where it will rest.
+    // drawn 100 points under its rest (p = 0.875), but a row takes a touch where it will rest.
     let paste = Rig::new().text_at("Paste");
-    // Past the drawn panel's right edge (504), left of the scrollbar's grab (the right 1.5 U, #111).
-    let at = pos2(520.0, paste.y);
+    let at = paste;
     let mut rig = Rig {
         ctx: Context::default(),
         browser: ModulesBrowser::default(),
@@ -1235,7 +1252,7 @@ fn the_rows_take_touches_at_rest_while_the_panel_slides_in() {
     rig.browser.fold_all();
     rig.frame(vec![]);
     assert_eq!(rig.click(at), Some(BrowserAction::Paste));
-    // Drawn where it is in the slide meanwhile: the row text is still left of its rest.
+    // Drawn where it is in the slide meanwhile: the key is still under its rest.
     let mut rig = Rig {
         ctx: Context::default(),
         browser: ModulesBrowser::default(),
@@ -1250,7 +1267,7 @@ fn the_rows_take_touches_at_rest_while_the_panel_slides_in() {
     rig.frame(vec![]);
     rig.frame(vec![]);
     assert!(
-        (rig.text_at("Paste").x - (paste.x - 144.0)).abs() < 0.5,
+        (rig.text_at("Paste").y - (paste.y + 200.0)).abs() <= 1.0,
         "frame 2: p = 0.75"
     );
 }
@@ -1259,7 +1276,7 @@ impl Rig {
     /// The size of the font `text` was drawn in.
     fn font_size(&self, text: &str) -> f32 {
         let size = self.shapes.iter().find_map(|c| match &c.shape {
-            egui::Shape::Text(t) if t.galley.text() == text => {
+            egui::Shape::Text(t) if t.galley.text().eq_ignore_ascii_case(text) => {
                 Some(t.galley.job.sections[0].format.font_id.size)
             }
             _ => None,
@@ -1268,34 +1285,26 @@ impl Rig {
     }
 }
 
-/// Every item row in the folder rows' FontSize 4, a section's label in FontSize 3; the left buttons' labels are 8 pt,
-/// shrunk to fit their button.
+/// What is alike is lettered alike: the keys, the category tiles and the rows of a category each in one size.
 #[test]
-fn every_row_is_in_fontsize_4_and_the_button_labels_in_8_pt() {
+fn the_keys_the_tiles_and_the_rows_each_have_one_size_of_lettering() {
     let rig = Rig::new();
-    let m = metrics();
-    let pt = |s: FontSize| m.font_id(s).size;
-    // The start page: the actions in the rows' size, a tile's title in 12 pt bold.
-    assert_eq!(rig.font_size("Paste"), pt(FontSize::Pt14));
-    assert_eq!(rig.font_size("Instruments"), pt(FontSize::Pt12));
-    // A category's rows are the compact colour rows, in 12 pt too.
+    let same = |rig: &Rig, names: &[&str]| {
+        let sizes: Vec<f32> = names.iter().map(|n| rig.font_size(n)).collect();
+        assert!(
+            sizes.windows(2).all(|w| w[0] == w[1]),
+            "{names:?} {sizes:?}"
+        );
+        sizes[0]
+    };
+    let keys = same(&rig, &["Paste", "Rack Preset", "Instrument"]);
+    let tiles = same(&rig, &["Instruments", "Dynamics", "Reverb & Delay"]);
     let mut inner = Rig::new();
     inner.open_section("INSTRUMENTS");
-    assert_eq!(inner.font_size("3x Osc"), pt(FontSize::Pt14));
-    let d = m.u(BUTTON_D);
-    for label in ["Sort", "Clear"] {
-        let size = rig.font_size(label);
-        assert!(
-            size <= pt(FontSize::Pt8) && size > pt(FontSize::Pt6),
-            "{label}: {size}"
-        );
-        let (_, rect) = (rig.texts().into_iter()).find(|(t, _)| t == label).unwrap();
-        assert!(
-            rect.width() <= d,
-            "{label} fits its button: {}",
-            rect.width()
-        );
-    }
+    let rows = same(&inner, &["3x Osc", "MiniSynth", "SoundFont Player"]);
+    // None is too small to read (U = 32: 8 pt and up).
+    let least = metrics().font_id_pt(8.0).size;
+    assert!(keys >= least && tiles >= least && rows >= least);
 }
 
 #[test]
@@ -1312,10 +1321,7 @@ fn a_sort_pick_lists_from_the_top_and_refreshes_the_list() {
     rig.click(item);
     rig.frame(vec![]);
     assert_eq!(rig.browser.panel.scroll_y, 0.0);
-    assert_eq!(
-        rig.text_at("3x Osc").y,
-        rig.layout().list.top() + 56.0 + 24.0
-    );
+    assert!(rig.text_at("3x Osc").y < rig.list().top() + 58.0);
     assert!(!rig.browser.panel.audition.on, "refreshed");
 }
 
@@ -1363,40 +1369,25 @@ impl Rig {
 }
 
 #[test]
-fn ctrl_f_shows_the_bar_lit_moves_the_list_down_and_gives_the_field_the_keyboard() {
+fn ctrl_f_shows_the_line_moves_the_list_down_and_gives_the_field_the_keyboard() {
     // The picker moved the focus into its browser as it opened, so Ctrl+F is the browser's.
     let mut rig = Rig::new();
-    assert!(rig.shows("Clear") && !rig.typing(), "in sight, not typing");
+    assert!(!rig.searching() && !rig.typing());
     let paste = rig.text_at("Paste").y;
     rig.ctrl_f();
     rig.frame(vec![]);
-    let id = Id::new("modules_browser");
-    // (x + 1.75 U, y + 0.25 U, w − 2 U, 1.5 U) under the 2 U header (U = 32, the panel 576 wide); `Clear` 2 U wide at
-    // its right end, the field the rest.
-    // Flush with the row names: 2.1 U in, 2.7 U short (owner, 12.12.).
-    let bar = Rect::from_min_size(pos2(56.0 + 11.2, 72.0), vec2(512.0 - 22.4, 48.0));
-    // `Clear` is a round pill inside the line's right end (0.1 U in from the sides, 0.25 U from top and bottom).
-    assert_eq!(
-        rig.rect_of(id.with("query").with("clear")),
-        bar.with_min_x(bar.right() - 64.0).shrink2(vec2(3.2, 8.0))
-    );
-    let (got, want) = (
-        rig.rect_of(id.with("query")),
-        bar.with_max_x(bar.right() - 64.0),
-    );
-    assert!((got.min - want.min).length() < 0.5 && (got.max - want.max).length() < 0.5);
-    assert!(rig.typing());
-    let c = theme_by_id(0).colors;
-    let text = c.text.to_color32();
-    // The empty field shows `Search` at 25 % alpha, in 12 pt; `Clear` is a label in the text colour on a round pill.
-    let m = metrics();
-    let hint = rig.painted_as("Search")[0];
-    assert!(bar.contains(hint.0.center()));
+    assert!(rig.searching() && rig.typing());
+    let id = Id::new("modules_browser").with("query");
+    let (field, clear) = (rig.rect_of(id), rig.rect_of(id.with("clear")));
+    // The field between the glass and the key that empties it, over the rows, which went down for it.
+    assert!(field.right() <= clear.left() + 4.0 && field.width() > 400.0);
+    assert!(field.bottom() <= rig.list().top() + 1.0);
+    assert!(rig.text_at("Paste").y > paste + 40.0);
+    // The empty field says what it searches, at 25 % alpha.
+    let text = theme_by_id(0).colors.text.to_color32();
+    let hint = rig.painted_as("Search all modules")[0];
+    assert!(field.contains(hint.0.center()));
     assert_eq!(hint.1, text.gamma_multiply(0.25));
-    assert_eq!(hint.2, m.font_id(FontSize::Pt12).size);
-    assert_eq!(rig.color("Clear"), text);
-    // The list was already below the line.
-    assert_eq!(rig.text_at("Paste").y, paste);
     // Typing goes to the field.
     rig.frame(vec![Event::Text("tape".into())]);
     rig.frame(vec![]);
@@ -1411,24 +1402,23 @@ fn a_second_ctrl_f_keeps_the_bar_its_text_and_its_filter() {
     rig.frame(vec![]);
     rig.ctrl_f();
     rig.frame(vec![]);
-    assert!(rig.shows("Clear") && rig.shows("tape") && rig.typing());
+    assert!(rig.searching() && rig.shows("tape") && rig.typing());
     assert!(rig.shows("Tape Stop") && !rig.shows("Paste"));
 }
 
 #[test]
-fn escape_empties_the_line_which_stays_and_ctrl_f_takes_it_again() {
-    // The Modules browser's line is always in sight: Escape clears what was typed instead of hiding the line.
+fn escape_puts_the_line_away_and_ctrl_f_brings_it_back_with_its_text() {
     let mut rig = Rig::new();
     rig.ctrl_f();
     rig.frame(vec![Event::Text("tape".into())]);
     rig.escape();
     rig.frame(vec![]);
-    assert!(rig.shows("Paste") && !rig.shows("tape"));
+    assert!(rig.shows("Paste") && !rig.searching());
     rig.ctrl_f();
     rig.frame(vec![]);
     assert!(
-        rig.shows("Paste") && rig.typing(),
-        "the empty line took the keyboard"
+        rig.shows("tape") && rig.shows("Tape Stop") && rig.typing(),
+        "what was typed is there again"
     );
 }
 
@@ -1445,7 +1435,7 @@ fn clear_or_deleting_every_character_empties_the_query_and_keeps_the_bar_open_an
     assert_eq!(rig.click(clear), None);
     rig.frame(vec![]);
     rig.frame(vec![]);
-    assert!(rig.shows("Paste") && rig.shows("Clear") && !rig.shows("tape"));
+    assert!(rig.shows("Paste") && rig.searching() && !rig.shows("tape"));
     assert!(rig.typing());
 
     let mut rig = Rig::new();
@@ -1455,7 +1445,7 @@ fn clear_or_deleting_every_character_empties_the_query_and_keeps_the_bar_open_an
         rig.key(Key::Backspace, Modifiers::NONE);
     }
     rig.frame(vec![]);
-    assert!(rig.shows("Paste") && rig.shows("Clear") && rig.typing());
+    assert!(rig.shows("Paste") && rig.searching() && rig.typing());
 }
 
 #[test]
@@ -1489,7 +1479,8 @@ fn the_caret_is_1_px_wide_and_shows_for_half_of_a_60_frame_cycle() {
     let mut rig = Rig::new();
     rig.ctrl_f();
     let text = theme_by_id(0).colors.text.to_color32();
-    let field = Rect::from_min_size(pos2(56.0, 72.0), vec2(448.0, 48.0));
+    rig.frame(vec![]);
+    let field = rig.rect_of(Id::new("modules_browser").with("query"));
     let caret = |rig: &Rig| {
         rig.shapes.iter().any(|c| match &c.shape {
             egui::Shape::LineSegment { points, stroke } => {
@@ -1518,10 +1509,11 @@ fn up_or_down_in_the_field_leaves_it_for_the_list() {
     rig.key(Key::ArrowDown, Modifiers::NONE);
     rig.frame(vec![]);
     assert!(!rig.typing());
-    let row = Id::new("modules_browser").with(("row", 0_usize));
-    assert_eq!(crate::ui::focus::focused(&rig.ctx), Some(row));
+    // One of the keys in the list's first line.
+    let on = crate::ui::focus::focused(&rig.ctx).expect("the focus");
+    assert!(rig.rect_of(on).y_range().contains(rig.text_at("Paste").y));
     // The bar stays, with what was typed.
-    assert!(rig.shows("Clear"));
+    assert!(rig.searching());
 }
 
 #[test]
@@ -1534,8 +1526,9 @@ fn a_search_tap_then_down_moves_from_the_field_into_the_list() {
     assert!(rig.typing());
     rig.key(Key::ArrowDown, Modifiers::NONE);
     rig.frame(vec![]);
-    let row = Id::new("modules_browser").with(("row", 0_usize));
-    assert_eq!(crate::ui::focus::focused(&rig.ctx), Some(row));
+    // One of the keys in the list's first line.
+    let on = crate::ui::focus::focused(&rig.ctx).expect("the focus");
+    assert!(rig.rect_of(on).y_range().contains(rig.text_at("Paste").y));
 }
 
 /// One frame at `t` of a bare side panel listing `rows` (name, folder), all enabled; its painted shapes.
@@ -1652,8 +1645,6 @@ fn a_drag_on_the_scrollbar_moves_the_list_by_its_share_and_a_swipe_on_the_rows_s
     let names: Vec<_> = (0..1000).map(|i| format!("Kick {i}")).collect();
     let rows: Vec<_> = names.iter().map(|n| (n.as_str(), false)).collect();
     let m = metrics();
-    let list = layout(SCREEN, 1.0, &m).list;
-    let range = 1000.0 * m.round_px(m.u(search_bar::ROW_H)) - list.height();
     let finger = m.u(1.5);
     let press = |pos, pressed| Event::PointerButton {
         pos,
@@ -1678,6 +1669,9 @@ fn a_drag_on_the_scrollbar_moves_the_list_by_its_share_and_a_swipe_on_the_rows_s
         }
     };
     run(&mut panel, vec![vec![]; 3]);
+    let list = ctx.read_response(Id::new("bare").with("list"));
+    let list = list.expect("the list").rect;
+    let range = 1000.0 * m.round_px(m.u(search_bar::ROW_H)) - list.height();
     let grab = pos2(list.right() - 0.8 * finger, list.top() + finger / 2.0);
     run(&mut panel, drag(grab, grab + vec2(0.0, 100.0)));
     let want = 100.0 / (list.height() - finger) * range;
