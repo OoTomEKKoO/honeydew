@@ -102,7 +102,10 @@ Als Vorbild für Technik, nicht 1:1. **Filter One und Wavetable Osc schauen auf 
 - **Nicht gewollt:** Vocoder („Brauchen wir nicht“), Lemon Limiter „nicht relevant“.
 - Er findet: gute Sachen dabei, „aber zum Schluss hast du den Fokus verloren“. Künftig bei den Modulen bleiben, um die es geht.
 - **Neue Arbeitsweise (steht in `CLAUDE.md`):** vor Klang-Änderungen erst Hörproben; Klang, Aussehen und Bedienung getrennt beurteilen.
-- **Nächster Build:** alles aus Runde 1 und unsere Absprachen **auf jeden Fall**. Was aus Runde 2 dazukommt, sagt er nach der Zusammenfassung (Pakete A bis F im Chat: A Filter One, B GRANULAR, C Distortion One, D Room One, E Drums, F Einzelstücke). **Wartet auf seine Auswahl.**
+- **Nächster Build:** alles aus Runde 1 und unsere Absprachen **auf jeden Fall**. Was aus Runde 2 dazukommt, sagt er nach der Zusammenfassung (Pakete A bis F im Chat: A Filter One, B GRANULAR, C Distortion One, D Room One, E Drums, F Einzelstücke). **Bestätigt (Besitzer, 30.12.): „So wie du gesagt hast machen wir es.“**
+- **Umfang des Klang-Builds:** alles aus Runde 1, die Absprachen (Envelope/MSEG-Umbau, MSEG-Linien, Fader-Sprung, Filter-Vorschau, SKEW, GRANULAR mit Skala und klaren Namen), dazu **A Filter One** und **B GRANULAR**. **C bis F im Build danach**, dann oder danach EQ One (Reihenfolge noch abstimmen).
+- Altes Tonband (Wow & Flutter) und Shimmer sind ihm „nicht so wichtig“: kein neuer Entwurf nötig. Kleiner Raum bekommt einen, wenn Room One dran ist.
+- **Vor „so bauen“ noch zeigen:** Hörproben FM mit 7 Stimmen (kräftiger Anschlag), fließender Modulator-Envelope, CYCLES in Stereo ohne Bewegung; Bilder für Envelope und MSEG.
 
 ### Auftrag (Besitzer, 30.12., Chat): gründlich weitersuchen
 - **RAND steht bewusst auf 0**: FM-Leads müssen bei jedem Schlag gleich klingen. Unisono darf das nicht über Zufall lösen.
