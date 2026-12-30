@@ -4055,6 +4055,7 @@ mod tests {
     #[cfg(not(target_arch = "wasm32"))]
     mod pictures;
     // The surface resized between frames (a phone's rotation; PR #87).
+    mod room_one;
     mod rotation;
     // SONGS' audio files: preview and `Send to playlist` (#106).
     #[cfg(not(target_arch = "wasm32"))]

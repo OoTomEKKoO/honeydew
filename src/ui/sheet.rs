@@ -27,6 +27,8 @@ pub(crate) const HEAD: f32 = 1.75;
 const TITLE: f32 = 0.85;
 const KEY: f32 = 1.95;
 const ROW: f32 = 1.4;
+/// How high an item with a picture is.
+const PICTURED_ROW: f32 = 2.25;
 pub(crate) const ANSWER: f32 = 1.8;
 pub(crate) const WIDEST: f32 = 24.0;
 /// The most of the window a sheet takes; past that its rows scroll.
@@ -523,12 +525,12 @@ pub(crate) fn list<T: Copy>(
         })
     });
     let columns = ((width + m.u(SEAM)) / (widest + m.u(0.9 + SEAM))).floor();
-    let columns = (columns as usize).clamp(1, 4).min(picks.max(1));
-    let laid = seated(
-        &order,
-        flow(&order, width, columns, m.u(ROW), m.u(SEAM), m),
-        m,
-    );
+    // Items with pictures lie two beside each other, a little higher: room for the picture, and for what they say.
+    let pictured = items.iter().any(|i| i.picture.is_some());
+    let columns = (columns as usize).clamp(1, if pictured { 2 } else { 4 });
+    let columns = columns.min(picks.max(1));
+    let row = m.u(if pictured { PICTURED_ROW } else { ROW });
+    let laid = seated(&order, flow(&order, width, columns, row, m.u(SEAM), m), m);
     let sunk = troughs(&order, &laid.0, (width, columns), m);
     let field_h = if picks >= SEARCHED { m.u(1.75) } else { 0.0 };
     // While it is searched the sheet keeps its height.
@@ -596,15 +598,27 @@ fn entry<T>(ui: &Ui, cx: &UiCtx, cell: Rect, item: &PopupItem<T>, down: bool) {
         painter.circle_filled(at, m.u(0.1), gear::light(cx));
         text.max.x -= m.u(0.3);
     }
-    gear::label(
-        &painter,
-        cx,
-        text,
-        Align2::CENTER_CENTER,
-        &item.label,
-        10,
-        ink,
-    );
+    let Some((picture, tint)) = &item.picture else {
+        let at = Align2::CENTER_CENTER;
+        gear::label(&painter, cx, text, at, &item.label, 10, ink);
+        return;
+    };
+    // The picture in a window of its own at the right, the name and what it says beside it.
+    let glass = cell.shrink(m.u(0.2));
+    let glass = glass.with_min_x(glass.right() - 0.42 * cell.width());
+    gear::trough(&painter, cx, glass);
+    let inner = glass.shrink2(vec2(m.u(0.25), m.u(0.2)));
+    crate::ui::widgets::picture::paint(&painter, cx, inner, picture, *tint);
+    text.max.x = glass.left() - m.u(0.15);
+    let left = Align2::LEFT_CENTER;
+    if item.says.is_empty() {
+        gear::label(&painter, cx, text, left, &item.label, 10, ink);
+        return;
+    }
+    let (up, low) = text.split_top_bottom_at_fraction(0.56);
+    gear::label(&painter, cx, up, left, &item.label, 10, ink);
+    let quiet = ink.gamma_multiply(0.62);
+    gear::label(&painter, cx, low, left, item.says, 7, quiet);
 }
 
 /// A search field in the look of the sheets: a window with a glass, `hint` while it is empty and a cross that empties it.

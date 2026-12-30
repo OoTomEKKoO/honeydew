@@ -177,6 +177,9 @@ fn pictures_of_the_pages() {
 /// [`picture`] with a finger still down at the place it last was: the same context, whose font textures are asked for
 /// again by another size limit.
 pub(super) fn picture_held(rig: &mut Rig, name: &str) {
+    // A limit no picture before had: the second one of a test would be black.
+    static TAKEN: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
+    let side = 4096 - TAKEN.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
     let size = rig.screen;
     let mut canvas = Canvas::new(size.x as usize, size.y as usize);
     for last in [false, true] {
@@ -184,7 +187,7 @@ pub(super) fn picture_held(rig: &mut Rig, name: &str) {
         let input = egui::RawInput {
             screen_rect: Some(egui::Rect::from_min_size(Pos2::ZERO, size)),
             time: Some(rig.time),
-            max_texture_side: Some(4096),
+            max_texture_side: Some(side),
             ..Default::default()
         };
         let (app, rec) = (&mut rig.app, &rig.rec);
