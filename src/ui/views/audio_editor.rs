@@ -79,7 +79,6 @@ pub fn show(state: &mut State, ui: &mut egui::Ui, app: &mut AppCtx, channel: usi
     state.editor.snap.size = app.settings.grid_size;
     // The app's look has the clip's panel in the editor's own block.
     let name = slot.map_or(String::new(), |s| s.name.clone());
-    let styled = crate::ui::sheet::styled(&app.cx);
     let page = crate::app::slicing::page(
         app.song,
         &app.audio.samples,
@@ -92,7 +91,7 @@ pub fn show(state: &mut State, ui: &mut egui::Ui, app: &mut AppCtx, channel: usi
     let desk = &mut state.editor.desk;
     desk.muted = muted;
     desk.side = state.side;
-    desk.row = styled.then(|| (Row::of(slot, "", page), name));
+    desk.row = Some((Row::of(slot, "", page), name));
     desk.looped = looped.is_some() && app.song.play_loop == looped;
     let actions = (state.editor).show(&mut ui, &app.cx, app.song, at, sample.as_ref(), transport);
     app.settings.grid_size = state.editor.snap.size;

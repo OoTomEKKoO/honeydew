@@ -49,14 +49,6 @@ use crate::ui::main_menu::SongEntry;
 use crate::ui::main_menu::library::MAX_LISTED;
 use crate::ui::widgets::{gear, truncated, truncated_bold};
 
-/// How far the bar moves the breadcrumbs and the list down while it shows, in U.
-pub(crate) const DROP: f32 = 1.75;
-/// The bar's inset from the browser's left edge (past the 1.5 U button column at x + 0.25 U) and top, the width it
-/// leaves out, and its height, in U.
-const LEFT: f32 = 1.5 + ROW_PAD;
-const TOP: f32 = 0.25;
-const SHORT: f32 = LEFT + ROW_PAD;
-const H: f32 = 1.5;
 /// `Clear`, at the bar's right end.
 const CLEAR_W: f32 = 2.0;
 /// The field's text margins, left and right, top and bottom.
@@ -558,20 +550,6 @@ impl SearchBar {
         true
     }
 
-    /// The bar in browser rect `browser` (x, y, w): (x + 1.75 U, y + 0.25 U, w − 2 U, 1.5 U).
-    pub(crate) fn rect(browser: Rect, m: &Metrics) -> Rect {
-        let size = vec2(browser.width() - m.u(SHORT), m.u(H));
-        Rect::from_min_size(browser.min + vec2(m.u(LEFT), m.u(TOP)), size)
-    }
-
-    /// Draws the shown bar for browser rect `browser`: the `menuFill` band, the field `field` (a focus target of the
-    /// browser) and `Clear` (`field.with("clear")`). Returns whether the query changed this frame (last frame's edit):
-    /// the browser refreshes its list.
-    pub(crate) fn show(&mut self, ui: &mut Ui, cx: &UiCtx, field: Id, browser: Rect) -> bool {
-        let bar = Self::rect(browser, cx.m);
-        self.show_in(ui, cx, field, bar)
-    }
-
     /// [`Self::show`] in `bar`.
     pub(crate) fn show_in(&mut self, ui: &mut Ui, cx: &UiCtx, field: Id, bar: Rect) -> bool {
         let refresh = std::mem::take(&mut self.edited);
@@ -580,35 +558,19 @@ impl SearchBar {
         }
         let (c, m) = (&cx.theme.colors, cx.m);
         let text = c.text.to_color32();
-        let look = crate::ui::sheet::styled(cx);
         // A rounded rectangle, not a pill (owner, 12.12.).
-        let pill = corner(m);
-        if look {
-            gear::glass(ui.painter(), cx, bar, m.u(0.28));
-            let glass = bar.with_max_x(bar.left() + bar.height());
-            draw_icon(
-                ui.painter(),
-                glass,
-                IconId::Search,
-                gear::ink(cx, 0.55),
-                0.6,
-                m,
-            );
-        } else {
-            let fill = c.menu_fill.to_color32();
-            ui.painter().rect_filled(bar, pill, fill);
-            ui.painter().rect_stroke(
-                bar,
-                pill,
-                Stroke::new(1.0_f32, text.gamma_multiply(0.25)),
-                eframe::egui::StrokeKind::Inside,
-            );
-        }
+        gear::glass(ui.painter(), cx, bar, m.u(0.28));
+        let glass = bar.with_max_x(bar.left() + bar.height());
+        draw_icon(
+            ui.painter(),
+            glass,
+            IconId::Search,
+            gear::ink(cx, 0.55),
+            0.6,
+            m,
+        );
         let (rect, clear) = bar.split_left_right_at_x(bar.right() - m.u(CLEAR_W));
-        let rect = match look {
-            true => rect.with_min_x(rect.left() + bar.height() - m.u(MARGIN_X)),
-            false => rect,
-        };
+        let rect = rect.with_min_x(rect.left() + bar.height() - m.u(MARGIN_X));
         let ctx = ui.ctx().clone();
         // A target of the browser's focus, with no `open` of its own (Enter does nothing).
         focus::register(ui, field, rect, Kind::Container);
@@ -641,16 +603,13 @@ impl SearchBar {
             self.blink += 1;
             ctx.request_repaint();
         }
-        let hint = match look {
-            true => self.hint.unwrap_or("Search"),
-            false => "Search",
-        };
+        let hint = self.hint.unwrap_or("Search");
         let hint = RichText::new(hint).color(text.gamma_multiply(HINT_ALPHA));
         let edit = TextEdit::singleline(&mut self.text)
             .id(field)
             .char_limit(TEXT_LIMIT)
             .frame(false)
-            .font(m.font_id_pt(if look { 10.0 } else { 12.0 }))
+            .font(m.font_id_pt(10.0))
             .text_color(text)
             .hint_text(hint)
             .margin(vec2(m.u(MARGIN_X), m.u(MARGIN_Y)))
@@ -681,27 +640,10 @@ impl SearchBar {
         // `Clear` is a round pill of its own inside the line's right end.
         let clear = clear.shrink2(vec2(m.u(0.1), m.u(0.25)));
         let clear_response = focus::interact(ui, clear, field.with("clear"), Sense::click());
-        if look {
-            // A cross, while there is something to clear.
-            if !self.text.is_empty() {
-                let ink = gear::ink(cx, 0.6);
-                draw_icon(ui.painter(), clear, IconId::Close, ink, 0.5, m);
-            }
-        } else {
-            let shade = if clear_response.is_pointer_button_down_on() {
-                0.3
-            } else {
-                0.15
-            };
-            ui.painter()
-                .rect_filled(clear, corner(m), text.gamma_multiply(shade));
-            ui.painter().text(
-                clear.center(),
-                Align2::CENTER_CENTER,
-                "Clear",
-                m.font_id(FontSize::Pt8),
-                text,
-            );
+        // A cross, while there is something to clear.
+        if !self.text.is_empty() {
+            let ink = gear::ink(cx, 0.6);
+            draw_icon(ui.painter(), clear, IconId::Close, ink, 0.5, m);
         }
         if clear_response.clicked() {
             crate::haptics::fine(ui.ctx());

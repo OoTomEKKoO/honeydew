@@ -12,82 +12,6 @@ fn near(a: f32, b: f32) -> bool {
     (a - b).abs() < 1e-3
 }
 
-fn area(x: f32, y: f32, w: f32, h: f32) -> Rect {
-    Rect::from_min_size(pos2(x, y), vec2(w, h))
-}
-
-// Pad grid geometry.
-
-// Strip geometry.
-
-#[test]
-fn strips_stack_at_the_area_height_over_the_rows_less_a_pixel() {
-    let a = area(10.0, 20.0, 600.0, 200.0);
-    assert_eq!(strip_rect(a, 4, 0, 1.0), area(10.0, 20.0, 600.0, 49.0));
-    assert_eq!(strip_rect(a, 4, 3, 1.0), area(10.0, 170.0, 600.0, 49.0));
-    assert_eq!(strip_rect(a, 4, 1, 2.0), area(10.0, 70.0, 600.0, 49.5));
-}
-
-#[test]
-fn each_page_splits_the_layer_by_the_spec_weights() {
-    // A 600 × 60 px strip at U = 32: a 96 px header, then the 504 px layer. Pages are 45 px rows, centred.
-    let strip = area(0.0, 0.0, 600.0, 60.0);
-    let widths = |page| {
-        let (header, controls) = place_strip(page, strip, 32.0);
-        assert_eq!(header, area(0.0, 0.0, 96.0, 60.0));
-        for (_, r) in &controls {
-            assert_eq!((r.top(), r.height()), (7.0, 45.0), "{page:?}");
-        }
-        controls
-            .iter()
-            .map(|(ctl, r)| (*ctl, r.left(), r.width()))
-            .collect::<Vec<_>>()
-    };
-    use Ctl::*;
-    // Weights 1 · 1 · 2 · 4 over 504 px.
-    assert_eq!(
-        widths(StripPage::Mix),
-        [
-            (Mute, 96.0, 63.0),
-            (Solo, 159.0, 63.0),
-            (Pan, 222.0, 126.0),
-            (Level, 348.0, 252.0)
-        ]
-    );
-    // 1 · 1 · 2 · 2 · 2, the knobs with 8 px (0.25 U) right margins: 480 px / 8.
-    assert_eq!(
-        widths(StripPage::Pitch),
-        [
-            (Sample, 96.0, 60.0),
-            (Rev, 156.0, 60.0),
-            (Pitch, 216.0, 120.0),
-            (Stretch, 344.0, 120.0),
-            (Start, 472.0, 120.0)
-        ]
-    );
-    // Four flex 1 knobs with 8 px right margins: 472 / 4.
-    assert_eq!(
-        widths(StripPage::Envelope),
-        [
-            (Atk, 96.0, 118.0),
-            (Dec, 222.0, 118.0),
-            (Sus, 348.0, 118.0),
-            (Rel, 474.0, 118.0)
-        ]
-    );
-    // 2 · 1 · 1 · 2 · 1.2: 70 px per unit of weight.
-    assert_eq!(
-        widths(StripPage::Options),
-        [
-            (Hold, 96.0, 140.0),
-            (Cut, 236.0, 70.0),
-            (Poly, 306.0, 70.0),
-            (Shift, 376.0, 140.0),
-            (Aux, 516.0, 84.0)
-        ]
-    );
-}
-
 // Offscreen egui: the views in a real context, driven by synthetic pointer events (ppp 1, U = 32).
 
 /// Points of vertical drag that move a knob a quarter of its range (0.24 per 192-point inch).
@@ -100,21 +24,25 @@ const PADS: Rect = Rect {
     min: pos2(0.0, 0.0),
     max: pos2(1000.0, 400.0),
 };
-const STRIPS: Rect = Rect {
+const PAGE: Rect = Rect {
     min: pos2(0.0, 100.0),
-    max: pos2(800.0, 292.0),
+    max: pos2(800.0, 500.0),
 };
 const U: f32 = 32.0;
 
 #[derive(Clone, Copy, PartialEq)]
 enum View {
     Pads,
-    Strips,
+    /// The `SAMPLE` page ([`show_sample`]) of one row.
+    Sample,
 }
 
 struct Rig {
     ctx: Context,
     view: View,
+    /// The row whose sound the page shows, and the page's id.
+    row: usize,
+    page: Id,
     kit: DrumKit,
     state: DrumsState,
     /// The pads are locked (`lockpads`).
@@ -122,7 +50,7 @@ struct Rig {
     actions: Vec<DrumsAction>,
     shapes: Vec<ClippedShape>,
     time: f64,
-    /// The channel's CC links the strips are drawn with.
+    /// The channel's CC links the page is drawn with.
     links: Vec<CcLink>,
 }
 
@@ -147,6 +75,8 @@ impl Rig {
         let mut rig = Self {
             ctx: Context::default(),
             view,
+            row: 0,
+            page: Id::NULL,
             kit,
             state: DrumsState::default(),
             locked: false,
@@ -177,12 +107,34 @@ impl Rig {
         };
         let (view, kit, state) = (self.view, &mut self.kit, &mut self.state);
         let (locked, links) = (self.locked, &self.links);
+        let (row, page) = (self.row, &mut self.page);
         let mut actions = Vec::new();
         let output = self.ctx.run(raw, |ctx| {
             egui::CentralPanel::default().show(ctx, |ui| {
+                *page = ui.id();
                 actions = match view {
                     View::Pads => show_pads(ui, &cx, PADS, kit, state, None, locked),
-                    View::Strips => show_strips(ui, &cx, STRIPS, kit, state, Color32::RED, links),
+                    View::Sample => {
+                        let wave =
+                            |_: &Painter,
+                             _: Rect,
+                             _: Rangef,
+                             _: &SamplerSlot,
+                             _: &dyn Fn(f32) -> [f32; 2]| {};
+                        let ink = Color32::RED;
+                        show_sample(
+                            ui,
+                            &cx,
+                            PAGE,
+                            kit,
+                            row,
+                            state,
+                            ink,
+                            links,
+                            HALF_SECOND,
+                            wave,
+                        )
+                    }
                 };
             });
         });
@@ -226,31 +178,26 @@ impl Rig {
         all
     }
 
-    /// The centre of control `ctl` of strip `row` on the current page.
-    fn at(&self, row: usize, ctl: Ctl) -> Pos2 {
-        self.rect_at(row, ctl).center()
+    /// Shows the sound of `row`.
+    fn sound(row: usize) -> Self {
+        let mut rig = Self::new(View::Sample);
+        rig.show(row);
+        rig
     }
 
-    /// The rect of control `ctl` of strip `row` on the current page.
-    fn rect_at(&self, row: usize, ctl: Ctl) -> Rect {
-        let rows = self.kit.slots.len();
-        let (_, controls) = place_strip(self.state.page, strip_rect(STRIPS, rows, row, 1.0), U);
-        controls
-            .into_iter()
-            .find(|(c, _)| *c == ctl)
-            .map(|(_, r)| r)
-            .expect("on this page")
+    fn show(&mut self, row: usize) {
+        self.row = row;
+        self.frame(vec![]);
     }
 
-    /// A horizontal slider's travel from 0 to 1: its track, 1 U shorter than the control.
-    fn track(&self, row: usize, ctl: Ctl) -> f32 {
-        self.rect_at(row, ctl).width() - U
-    }
-
-    fn header(&self, row: usize) -> Pos2 {
-        let rows = self.kit.slots.len();
-        place_strip(self.state.page, strip_rect(STRIPS, rows, row, 1.0), U)
-            .0
+    /// The centre of the page's control `ctl`.
+    fn at(&self, ctl: Ctl) -> Pos2 {
+        let id = self.kit.slots[self.row].file.id;
+        let id = self.page.with(("drum sample", id)).with(ctl);
+        self.ctx
+            .read_response(id)
+            .expect("on the page")
+            .rect
             .center()
     }
 
@@ -387,139 +334,143 @@ fn a_press_older_than_the_pads_state_plays_nothing() {
     assert!(rig.actions.is_empty());
 }
 
+/// Everything a drum's sound has, on one page: each control edits its own slot param and nothing else.
 #[test]
-fn switching_the_page_switches_every_strip() {
-    let mut rig = Rig::new(View::Strips);
-    let pages = [
-        (StripPage::Mix, &["Solo"][..]),
-        (StripPage::Pitch, &["REV", "Pitch", "Stretch", "Start"][..]),
-        (StripPage::Envelope, &["ATK", "DEC", "SUS", "REL"][..]),
-        (
-            StripPage::Options,
-            &["Hold", "Cut...", "Poly", "Shift", "AUX"][..],
-        ),
-    ];
-    for (page, _) in pages {
-        rig.state.page = page;
-        rig.frame(vec![]);
-        for (other, others) in pages {
-            for caption in others {
-                let n = if other == page { 3 } else { 0 };
-                assert_eq!(rig.count(caption), n, "{page:?}: {caption}");
-            }
-        }
-    }
-}
-
-#[test]
-fn strip_controls_edit_their_slot_params() {
+fn the_sample_pages_controls_edit_their_slot_params() {
     use DrumsAction::Param;
-    let mut rig = Rig::new(View::Strips);
-    // Mix: the pill flips Mute, the text toggle Solo, the sliders drag Pan and Level. The pill is the mixer's inverted
-    // one: dot up in the channel colour while audible, down in `menuFill` once muted (issue #36).
-    let dot = |rig: &Rig| {
-        let rect = rig.rect_at(1, Ctl::Mute);
-        (rig.shapes.iter()).find_map(|c| match &c.shape {
-            Shape::Circle(c) if rect.contains(c.center) => {
-                Some((c.center.y < rect.center().y, c.fill))
-            }
-            _ => None,
-        })
-    };
-    let menu = theme_by_id(0).colors.menu_fill.to_color32();
-    assert_eq!(dot(&rig), Some((true, Color32::RED)));
-    rig.click(rig.at(1, Ctl::Mute));
-    assert_eq!(rig.actions, [Param { slot: 1, param: 3 }]);
-    assert_eq!(rig.kit.slots[1].params[3], 1.0);
-    assert_eq!(dot(&rig), Some((false, menu)));
-    rig.click(rig.at(2, Ctl::Solo));
-    assert_eq!(rig.actions, [Param { slot: 2, param: 4 }]);
-    assert_eq!(rig.kit.slots[2].params[4], 1.0);
-    rig.click(rig.at(2, Ctl::Solo));
-    assert_eq!(rig.kit.slots[2].params[4], 0.0);
-    let quarter = rig.track(0, Ctl::Level) / 4.0;
-    let all = rig.drag(rig.at(0, Ctl::Level), vec2(-quarter, 0.0));
-    assert!(all.iter().all(|a| *a == Param { slot: 0, param: 0 }) && !all.is_empty());
-    assert!(near(rig.kit.slots[0].params[0], 0.8531 - 0.25));
-    let quarter = rig.track(0, Ctl::Pan) / 4.0;
-    rig.drag(rig.at(0, Ctl::Pan), vec2(quarter, 0.0));
-    assert!(near(rig.kit.slots[0].params[1], 0.75));
-    // Pitch: Speed snaps to its 49 steps; Start is the other bound knob.
-    rig.state.page = StripPage::Pitch;
-    rig.frame(vec![]);
-    // 60 points up is +0.075: 0.575 lands on step 28 of 48.
-    rig.drag(rig.at(1, Ctl::Pitch), vec2(0.0, -60.0));
-    assert_eq!(rig.kit.slots[1].params[2], 28.0 / 48.0);
-    // Start drags at half the knob law: 0.12 of the range per inch.
-    let all = rig.drag(rig.at(2, Ctl::Start), vec2(0.0, KNOB_QUARTER));
-    assert!(all.contains(&Param { slot: 2, param: 10 }));
-    assert!(near(rig.kit.slots[2].params[10], 0.375));
-    // Envelope: ATK DEC SUS REL are params 6 to 9.
-    rig.state.page = StripPage::Envelope;
-    rig.frame(vec![]);
-    // ATK starts at 0 and goes up; the others start at 1 and go down.
-    for (ctl, p, dy) in [
-        (Ctl::Atk, 6, -KNOB_QUARTER),
-        (Ctl::Dec, 7, KNOB_QUARTER),
-        (Ctl::Sus, 8, KNOB_QUARTER),
-        (Ctl::Rel, 9, KNOB_QUARTER),
+    let mut rig = Rig::sound(1);
+    let fresh = SamplerSlot::default().params;
+    for caption in [
+        "LEVEL", "PAN", "PITCH", "STRETCH", "SHIFT", "HOLD", "LOAD", "M", "S", "POLY", "REV",
+        "CUT -", "AUX",
     ] {
-        let all = rig.drag(rig.at(0, ctl), vec2(0.0, dy));
-        assert!(all.contains(&Param { slot: 0, param: p }), "{ctl:?}");
+        assert_eq!(rig.count(caption), 1, "{caption}");
     }
-    assert!(near(rig.kit.slots[0].params[6], 0.25) && near(rig.kit.slots[0].params[9], 0.75));
-    // Options: Hold is Length (5).
-    rig.state.page = StripPage::Options;
-    rig.frame(vec![]);
-    let half = rig.track(1, Ctl::Hold) / 2.0;
-    rig.drag(rig.at(1, Ctl::Hold), vec2(half, 0.0));
-    assert!(near(rig.kit.slots[1].params[5], 0.5));
+    for (ctl, param) in [(Ctl::Mute, 3), (Ctl::Solo, 4)] {
+        rig.click(rig.at(ctl));
+        assert_eq!(rig.actions, [Param { slot: 1, param }]);
+        assert_eq!(rig.kit.slots[1].params[param], 1.0);
+        rig.click(rig.at(ctl));
+        assert_eq!(rig.kit.slots[1].params[param], 0.0);
+    }
+    for (ctl, param, dy, want) in [
+        (Ctl::Level, 0, KNOB_QUARTER, fresh[0] - 0.25),
+        (Ctl::Pan, 1, -KNOB_QUARTER, 0.75),
+        // Speed snaps to its 49 steps: 60 points up is +0.075, 0.575 lands on step 28 of 48.
+        (Ctl::Pitch, 2, -60.0, 28.0 / 48.0),
+        // Hold is Length.
+        (Ctl::Hold, 5, -KNOB_QUARTER, fresh[5] + 0.25),
+    ] {
+        let all = rig.drag(rig.at(ctl), vec2(0.0, dy));
+        assert!(!all.is_empty(), "{ctl:?}");
+        assert!(
+            all.iter().all(|a| *a == Param { slot: 1, param }),
+            "{all:?}"
+        );
+        let got = rig.kit.slots[1].params[param];
+        assert!(near(got, want), "{ctl:?}: {got}, not {want}");
+    }
     // Nothing else moved.
-    assert_eq!(rig.kit.slots[1].params[0], DRUM_SLOT_PARAMS[0].default);
+    assert_eq!(rig.kit.slots[1].params[6..], fresh[6..]);
+    assert_eq!(
+        (rig.kit.slots[0].params, rig.kit.slots[2].params),
+        (fresh, fresh)
+    );
+}
+
+/// The keys of the page are lit while what they stand for is on, and `CUT` says its group.
+#[test]
+fn the_sample_pages_keys_are_lit_while_on() {
+    let mut rig = Rig::sound(1);
+    let ink = |rig: &Rig, label: &str| rig.texts().into_iter().find(|t| t.0 == label).unwrap().1;
+    for (ctl, label) in [(Ctl::Solo, "S"), (Ctl::Rev, "REV"), (Ctl::Poly, "POLY")] {
+        let before = ink(&rig, label);
+        rig.click(rig.at(ctl));
+        rig.frame(vec![Event::PointerGone]);
+        assert_ne!(ink(&rig, label), before, "{label}");
+        rig.click(rig.at(ctl));
+        rig.frame(vec![Event::PointerGone]);
+        assert_eq!(ink(&rig, label), before, "{label}");
+    }
+    rig.kit.slots[1].cut_group = 2;
+    rig.frame(vec![]);
+    assert_eq!(rig.count("CUT B"), 1);
 }
 
 #[test]
-fn a_bound_strip_controls_press_is_its_slot_param_touch() {
-    let mut rig = Rig::new(View::Strips);
+fn load_asks_for_the_pads_sample_picker() {
+    let mut rig = Rig::sound(2);
+    // Every tap acts: it has no on state.
+    for _ in 0..2 {
+        rig.click(rig.at(Ctl::Sample));
+        assert_eq!(rig.actions, [DrumsAction::LoadSample(2)]);
+    }
+}
+
+#[test]
+fn the_sample_pages_knobs_offer_fine_tune_control_for_slot_params_but_mute_and_solo_do_not() {
+    let mut rig = Rig::sound(1);
+    for (ctl, want) in [
+        (Ctl::Level, true),
+        (Ctl::Pan, true),
+        (Ctl::Pitch, true),
+        (Ctl::Hold, true),
+        (Ctl::Mute, false),
+        (Ctl::Solo, false),
+        // Bound to no slot param.
+        (Ctl::Stretch, false),
+    ] {
+        rig.param_menu(ctl);
+        let open = rig.count("Reset") == 1 || rig.count("Add automation track") == 1;
+        assert!(open, "{ctl:?}: the menu is open");
+        assert_eq!(rig.count("Fine tune control") == 1, want, "{ctl:?}");
+        rig.frame(key_tap(egui::Key::Escape, Default::default()));
+        rig.frame(vec![]);
+    }
+}
+
+#[test]
+fn a_bound_controls_press_is_its_slot_param_touch() {
+    let mut rig = Rig::sound(1);
     rig.kit.slots[1].file.id = 7;
-    let press = |rig: &mut Rig, row, ctl| {
+    rig.frame(vec![]);
+    let press = |rig: &mut Rig, ctl| {
         rig.state.touch = None;
-        let at = rig.at(row, ctl);
+        let at = rig.at(ctl);
         rig.press(at);
         let touch = rig.state.touch.take();
         rig.release(at);
         touch.map(|t| (t.target.instance_id, t.target.param, t.pick))
     };
     // Instance −slot id, the slot param: Level is 0, Mute 3.
-    assert_eq!(press(&mut rig, 1, Ctl::Level), Some((-7, 0, None)));
-    assert_eq!(press(&mut rig, 1, Ctl::Mute), Some((-7, 3, None)));
+    assert_eq!(press(&mut rig, Ctl::Level), Some((-7, 0, None)));
+    assert_eq!(press(&mut rig, Ctl::Mute), Some((-7, 3, None)));
     // Bound to no slot param: no touch.
-    rig.state.page = StripPage::Pitch;
-    rig.frame(vec![]);
-    assert_eq!(press(&mut rig, 1, Ctl::Stretch), None);
-    assert_eq!(press(&mut rig, 1, Ctl::Pitch), Some((-7, 2, None)));
+    assert_eq!(press(&mut rig, Ctl::Stretch), None);
+    assert_eq!(press(&mut rig, Ctl::Pitch), Some((-7, 2, None)));
 }
 
 #[test]
-fn a_strip_controls_menu_unlinks_only_a_linked_slot_param_and_unbound_knobs_have_no_link_items() {
-    let mut rig = Rig::new(View::Strips);
+fn a_controls_menu_unlinks_only_a_linked_slot_param_and_unbound_knobs_have_no_link_items() {
+    let mut rig = Rig::sound(1);
     rig.kit.slots[1].file.id = 7;
+    rig.frame(vec![]);
     // The channel links CC 20 to slot 7's Level (instance −7, param 0).
     rig.links = vec![CcLink {
         cc: 20,
         instance_id: -7,
         param: 0,
     }];
-    let menu = |rig: &mut Rig, row, ctl| {
-        let at = rig.at(row, ctl);
+    let menu = |rig: &mut Rig, ctl| {
+        let at = rig.at(ctl);
         rig.frame(vec![Event::PointerMoved(at)]);
         rig.button(at, PointerButton::Secondary, true);
         rig.button(at, PointerButton::Secondary, false);
         rig.frame(vec![]);
     };
     let escape = |rig: &mut Rig| rig.frame(key_tap(egui::Key::Escape, Default::default()));
-    let unlink = |rig: &mut Rig, row, ctl| {
-        menu(rig, row, ctl);
+    let unlink = |rig: &mut Rig, ctl| {
+        menu(rig, ctl);
         // The secondary press was a touch of its own.
         rig.state.touch = None;
         rig.click(rig.text_at("Unlink from MIDI CC"));
@@ -528,63 +479,21 @@ fn a_strip_controls_menu_unlinks_only_a_linked_slot_param_and_unbound_knobs_have
         touch.map(|t| (t.target.instance_id, t.target.param, t.pick))
     };
     assert_eq!(
-        unlink(&mut rig, 1, Ctl::Level),
+        unlink(&mut rig, Ctl::Level),
         Some((-7, 0, Some(CtrlAction::UnlinkMidiCc)))
     );
     // Its Mute is not linked: dimmed, nothing picked.
-    assert_eq!(unlink(&mut rig, 1, Ctl::Mute), None);
+    assert_eq!(unlink(&mut rig, Ctl::Mute), None);
     // Stretch is bound to no slot param: Reset only.
-    rig.state.page = StripPage::Pitch;
-    rig.frame(vec![]);
-    menu(&mut rig, 1, Ctl::Stretch);
+    menu(&mut rig, Ctl::Stretch);
     assert_eq!(rig.count("Reset"), 1);
     assert_eq!(rig.count("Link to MIDI CC"), 0);
 }
 
 #[test]
-fn strip_controls_offer_fine_tune_control_for_slot_params_but_mute_and_solo() {
-    let mut rig = Rig::new(View::Strips);
-    let offers = |rig: &mut Rig, ctl| {
-        let at = rig.at(1, ctl);
-        rig.frame(vec![Event::PointerMoved(at)]);
-        rig.button(at, PointerButton::Secondary, true);
-        rig.button(at, PointerButton::Secondary, false);
-        rig.frame(vec![]);
-        let open = rig.count("Reset") == 1 || rig.count("Add automation track") == 1;
-        assert!(open, "{ctl:?}: the menu is open");
-        let offered = rig.count("Fine tune control") == 1;
-        rig.frame(key_tap(egui::Key::Escape, Default::default()));
-        rig.frame(vec![]);
-        offered
-    };
-    // Mix page: Level and Pan, not Mute or Solo (their menus have no Reset: toggles).
-    assert!(offers(&mut rig, Ctl::Level));
-    assert!(offers(&mut rig, Ctl::Pan));
-    assert!(!offers(&mut rig, Ctl::Mute));
-    assert!(!offers(&mut rig, Ctl::Solo));
-    // Pitch page: the Pitch knob (Speed, p2) and Start (p10); Stretch is bound to no slot param.
-    rig.state.page = StripPage::Pitch;
-    rig.frame(vec![]);
-    assert!(offers(&mut rig, Ctl::Pitch));
-    assert!(offers(&mut rig, Ctl::Start));
-    assert!(!offers(&mut rig, Ctl::Stretch));
-    // The envelope knobs (p6…p9) and Hold (Length, p5).
-    rig.state.page = StripPage::Envelope;
-    rig.frame(vec![]);
-    for ctl in [Ctl::Atk, Ctl::Dec, Ctl::Sus, Ctl::Rel] {
-        assert!(offers(&mut rig, ctl), "{ctl:?}");
-    }
-    rig.state.page = StripPage::Options;
-    rig.frame(vec![]);
-    assert!(offers(&mut rig, Ctl::Hold));
-}
-
-#[test]
 fn the_cut_menu_picks_the_cut_group() {
-    let mut rig = Rig::new(View::Strips);
-    rig.state.page = StripPage::Options;
-    rig.frame(vec![]);
-    rig.click(rig.at(1, Ctl::Cut));
+    let mut rig = Rig::sound(1);
+    rig.click(rig.at(Ctl::Cut));
     rig.frame(vec![]);
     for item in CUT_ITEMS {
         assert_eq!(rig.count(item), 1, "{item}");
@@ -596,10 +505,10 @@ fn the_cut_menu_picks_the_cut_group() {
     assert_eq!(rig.count("Cut group B"), 0, "closed");
 }
 
-// ---- The strip controls' looks, value laws and actions ----
+// ---- The controls' value laws and actions ----
 
 #[test]
-fn the_strip_value_laws() {
+fn the_controls_value_laws() {
     // Pitch: trunc(48v − 24), no sign or unit; truncated toward zero, not rounded (0.96 and −0.96 are 0).
     for (v, want) in [
         (0.0, "-24"),
@@ -647,43 +556,9 @@ fn the_strip_value_laws() {
 }
 
 impl Rig {
-    /// Every text shape: text, centre, font size (px) and colour.
-    fn text_shapes(&self) -> Vec<(String, Pos2, f32, Color32)> {
-        (self.shapes.iter())
-            .filter_map(|c| match &c.shape {
-                Shape::Text(t) => Some((
-                    t.galley.text().to_owned(),
-                    t.pos + t.galley.rect.center().to_vec2(),
-                    t.galley.job.sections[0].format.font_id.size,
-                    t.fallback_color,
-                )),
-                _ => None,
-            })
-            .collect()
-    }
-
-    /// The text shapes centred inside `rect`.
-    fn texts_in(&self, rect: Rect) -> Vec<(String, Pos2, f32, Color32)> {
-        let shapes = self.text_shapes().into_iter();
-        shapes.filter(|t| rect.contains(t.1)).collect()
-    }
-
-    /// The last disc drawn centred on `at`: radius and fill.
-    fn disc(&self, at: Pos2) -> Option<(f32, Color32)> {
-        (self.shapes.iter().rev()).find_map(|c| match &c.shape {
-            Shape::Circle(c) if (c.center - at).length() < 0.01 => Some((c.radius, c.fill)),
-            _ => None,
-        })
-    }
-
-    /// A frame with the pointer gone: nothing hovered.
-    fn away(&mut self) {
-        self.frame(vec![Event::PointerGone]);
-    }
-
-    /// Opens control `ctl`'s parameter menu on strip `row` with a secondary click.
-    fn param_menu(&mut self, row: usize, ctl: Ctl) {
-        let at = self.at(row, ctl);
+    /// Opens control `ctl`'s parameter menu with a secondary click.
+    fn param_menu(&mut self, ctl: Ctl) {
+        let at = self.at(ctl);
         self.frame(vec![Event::PointerMoved(at)]);
         self.button(at, PointerButton::Secondary, true);
         self.button(at, PointerButton::Secondary, false);
@@ -691,190 +566,28 @@ impl Rig {
     }
 }
 
-fn colors() -> (Color32, Color32) {
-    let colors = theme_by_id(0).colors;
-    (colors.text.to_color32(), colors.module_fill.to_color32())
-}
-
-#[test]
-fn strip_knobs_caption_a_left_column_and_show_a_fixed_8_pt_value_on_the_disc() {
-    let mut rig = Rig::new(View::Strips);
-    rig.kit.slots[0].params[10] = 0.0;
-    let column = |rect: Rect| Rect::from_min_size(rect.min, vec2(1.25 * U, rect.height()));
-    let check = |rig: &Rig, ctl: Ctl, caption: &str, value: Option<&str>| {
-        let rect = rig.rect_at(0, ctl);
-        let texts = rig.texts_in(rect);
-        let (text, at, px, color) = texts
-            .iter()
-            .find(|t| t.0 == caption)
-            .cloned()
-            .unwrap_or_else(|| panic!("{caption}: {texts:?}"));
-        assert_eq!((text.as_str(), px, color), (caption, 16.0, Color32::RED));
-        assert!(
-            (at - column(rect).center()).length() < 1.0,
-            "{caption} at {at:?}"
-        );
-        let disc = rect.with_min_x(rect.left() + 1.25 * U);
-        let values: Vec<_> = texts.iter().filter(|t| t.0 != caption).collect();
-        match value {
-            Some(value) => {
-                assert_eq!(values.len(), 1, "{caption}: {values:?}");
-                let (text, at, px, color) = values[0].clone();
-                assert_eq!((text.as_str(), px, color), (value, 16.0, Color32::RED));
-                assert!((at - disc.center()).length() < 1.0, "{value} at {at:?}");
-            }
-            None => assert!(values.is_empty(), "{caption}: {values:?}"),
-        }
-    };
-    rig.state.page = StripPage::Pitch;
-    rig.frame(vec![]);
-    check(&rig, Ctl::Pitch, "Pitch", Some("0"));
-    check(&rig, Ctl::Stretch, "Stretch", Some("1.00"));
-    // Never fitted: the widest Start text stays 8 pt.
-    check(&rig, Ctl::Start, "Start", Some("-500"));
-    rig.state.page = StripPage::Envelope;
-    rig.frame(vec![]);
-    for (ctl, caption) in [
-        (Ctl::Atk, "ATK"),
-        (Ctl::Dec, "DEC"),
-        (Ctl::Sus, "SUS"),
-        (Ctl::Rel, "REL"),
-    ] {
-        check(&rig, ctl, caption, None);
-    }
-    rig.state.page = StripPage::Options;
-    rig.frame(vec![]);
-    check(&rig, Ctl::Shift, "Shift", Some("0"));
-}
-
-#[test]
-fn strip_knobs_reset_to_their_own_values_rel_to_0() {
-    let mut rig = Rig::new(View::Strips);
-    let reset = |rig: &mut Rig, ctl: Ctl| {
-        // A second apart from any other touch, then two touch-downs: the second resets.
-        rig.time += 1.0;
-        let at = rig.at(1, ctl);
-        rig.click(at);
-        rig.press(at);
-        rig.release(at);
-    };
-    rig.state.page = StripPage::Envelope;
-    rig.frame(vec![]);
-    for (ctl, p, want) in [
-        (Ctl::Atk, 6, 0.0),
-        (Ctl::Dec, 7, 1.0),
-        (Ctl::Sus, 8, 1.0),
-        (Ctl::Rel, 9, 0.0),
-    ] {
-        rig.kit.slots[1].params[p] = 0.3;
-        reset(&mut rig, ctl);
-        assert_eq!(rig.kit.slots[1].params[p], want, "{ctl:?}");
-    }
-    rig.state.page = StripPage::Pitch;
-    rig.frame(vec![]);
-    for (ctl, p) in [(Ctl::Pitch, 2), (Ctl::Start, 10)] {
-        rig.kit.slots[1].params[p] = 0.3;
-        reset(&mut rig, ctl);
-        assert_eq!(rig.kit.slots[1].params[p], 0.5, "{ctl:?}");
-    }
-}
-
-#[test]
-fn rev_poly_and_solo_are_discs_lit_in_text_when_on() {
-    let (text, module_fill) = colors();
-    let mut rig = Rig::new(View::Strips);
-    // (page, control, k, label px)
-    for (page, ctl, k, px) in [
-        (StripPage::Pitch, Ctl::Rev, 0.9, 16.0),
-        (StripPage::Options, Ctl::Poly, 0.8, 20.0),
-        (StripPage::Mix, Ctl::Solo, 0.9, 16.0),
-    ] {
-        rig.state.page = page;
-        rig.away();
-        let rect = rig.rect_at(1, ctl);
-        let r = k * 0.5 * rect.width().min(rect.height());
-        let look = |rig: &Rig| {
-            let label = rig.texts_in(rect).into_iter().next().expect("a label");
-            let disc = rig.disc(rect.center()).expect("a disc");
-            assert!(near(disc.0, r), "{ctl:?}: {} vs {r}", disc.0);
-            assert_eq!(label.2, px, "{ctl:?}");
-            (disc.1, label.3)
-        };
-        // `Poly` starts on (MAIN@1050 defaults to 1), the others off.
-        let on = ctl == Ctl::Poly;
-        let lit = |on: bool| {
-            if on {
-                (text, module_fill)
-            } else {
-                (module_fill, text)
-            }
-        };
-        assert_eq!(look(&rig), lit(on), "{ctl:?}");
-        rig.click(rect.center());
-        rig.away();
-        assert_eq!(look(&rig), lit(!on), "{ctl:?} flipped");
-        // A press grows the disc by 5 %.
-        rig.press(rect.center());
-        rig.frame(vec![]);
-        let grown = rig.disc(rect.center()).expect("a disc").0;
-        assert!(near(grown, 1.05 * r), "{ctl:?}: {grown}");
-        rig.release(rect.center());
-        rig.click(rect.center());
-    }
-}
-
 #[test]
 fn rev_and_poly_toggle_the_slots_main_flags() {
-    let mut rig = Rig::new(View::Strips);
-    rig.state.page = StripPage::Pitch;
-    rig.frame(vec![]);
-    rig.click(rig.at(1, Ctl::Rev));
+    let mut rig = Rig::sound(1);
+    rig.click(rig.at(Ctl::Rev));
     assert_eq!(rig.actions, [DrumsAction::Reverse(1)]);
     assert!(rig.kit.slots[1].file.reverse);
-    rig.click(rig.at(1, Ctl::Rev));
+    rig.click(rig.at(Ctl::Rev));
     assert!(!rig.kit.slots[1].file.reverse);
-    rig.state.page = StripPage::Options;
-    rig.frame(vec![]);
-    rig.click(rig.at(2, Ctl::Poly));
+    rig.show(2);
+    rig.click(rig.at(Ctl::Poly));
     assert_eq!(rig.actions, [DrumsAction::Poly(2)]);
     assert!(!rig.kit.slots[2].file.overlapping_voices);
     // Neither is bound to a slot param: no touch, and no parameter menu.
     assert_eq!(rig.state.touch, None);
-    rig.param_menu(2, Ctl::Poly);
+    rig.param_menu(Ctl::Poly);
     assert_eq!(rig.count("Add automation track"), 0);
 }
 
 #[test]
-fn the_icon_button_is_a_hidden_disc_under_a_text_icon_and_asks_for_the_pads_sample_picker() {
-    let (text, module_fill) = colors();
-    let mut rig = Rig::new(View::Strips);
-    rig.state.page = StripPage::Pitch;
-    rig.away();
-    let rect = rig.rect_at(2, Ctl::Sample);
-    let r = 0.9 * 0.5 * rect.width().min(rect.height());
-    let disc = rig.disc(rect.center()).expect("a disc");
-    assert!(near(disc.0, r) && disc.1 == module_fill, "{disc:?}");
-    // Every tap acts: no on state.
-    for _ in 0..2 {
-        rig.click(rect.center());
-        assert_eq!(rig.actions, [DrumsAction::LoadSample(2)]);
-        rig.away();
-        assert_eq!(rig.disc(rect.center()).map(|d| d.1), Some(module_fill));
-    }
-    // The icon is the only ink: no `text` disc of the button's size behind it.
-    let behind = |c: &ClippedShape| {
-        matches!(&c.shape, Shape::Circle(c)
-            if c.fill == text && c.radius > r / 2.0 && rect.contains(c.center))
-    };
-    assert!(!rig.shapes.iter().any(behind));
-}
-
-#[test]
 fn stretch_follows_the_finger_in_its_text_and_sets_the_str1_ratio_on_release() {
-    let mut rig = Rig::new(View::Strips);
-    rig.state.page = StripPage::Pitch;
-    rig.frame(vec![]);
-    let at = rig.at(1, Ctl::Stretch);
+    let mut rig = Rig::sound(1);
+    let at = rig.at(Ctl::Stretch);
     rig.press(at);
     for k in 1..=3 {
         rig.frame(vec![Event::PointerMoved(
@@ -899,7 +612,7 @@ fn stretch_follows_the_finger_in_its_text_and_sets_the_str1_ratio_on_release() {
     rig.frame(vec![]);
     assert_eq!(rig.count("1.41"), 1, "the knob shows the stored ratio");
     // `Reset` from the parameter menu, with no finger on the knob, applies at once: ratio 1, mode 0.
-    rig.param_menu(1, Ctl::Stretch);
+    rig.param_menu(Ctl::Stretch);
     rig.click(rig.text_at("Reset"));
     assert_eq!(rig.actions, [DrumsAction::Stretch(1)]);
     assert_eq!(str1(&rig), (0, 1.0));
@@ -915,10 +628,8 @@ fn stretch_follows_the_finger_in_its_text_and_sets_the_str1_ratio_on_release() {
 
 #[test]
 fn shift_writes_the_beat_offset_and_its_control_value_when_its_step_changes() {
-    let mut rig = Rig::new(View::Strips);
-    rig.state.page = StripPage::Options;
-    rig.frame(vec![]);
-    let at = rig.at(1, Ctl::Shift);
+    let mut rig = Rig::sound(1);
+    let at = rig.at(Ctl::Shift);
     let file = |rig: &Rig| rig.kit.slots[1].file.clone();
     // 216 points up: v = 0.77, k = 17, offset 17/128 beat, shown as 53 (% of a sixteenth). Written at the release.
     let all = rig.drag(at, vec2(0.0, -216.0));
@@ -939,14 +650,12 @@ fn shift_writes_the_beat_offset_and_its_control_value_when_its_step_changes() {
 fn a_stretch_that_lands_on_the_stored_ratio_does_nothing() {
     // A stretch to the stored ratio does nothing. At ratio 2 the knob is at its top: down, then back up past it, ends
     // where it started.
-    let mut rig = Rig::new(View::Strips);
+    let mut rig = Rig::sound(1);
     (
         rig.kit.slots[1].file.stretch_mode,
         rig.kit.slots[1].file.stretch_ratio,
     ) = (1, 2.0);
-    rig.state.page = StripPage::Pitch;
-    rig.frame(vec![]);
-    let at = rig.at(1, Ctl::Stretch);
+    let at = rig.at(Ctl::Stretch);
     rig.press(at);
     let mut all = Vec::new();
     for dy in [50.0, 100.0, -100.0, -300.0] {
@@ -961,43 +670,12 @@ fn a_stretch_that_lands_on_the_stored_ratio_does_nothing() {
 }
 
 #[test]
-fn the_cut_menu_shows_no_current_item() {
-    // Its current item is never synced from the slot; the header badge is the only display.
-    let mut rig = Rig::new(View::Strips);
-    rig.kit.slots[1].cut_group = 2;
-    rig.state.page = StripPage::Options;
-    rig.frame(vec![]);
-    rig.click(rig.at(1, Ctl::Cut));
-    rig.frame(vec![]);
-    let color = |rig: &Rig, item: &str| rig.texts().into_iter().find(|t| t.0 == item).map(|t| t.1);
-    let plain = color(&rig, "Cut group A");
-    assert!(plain.is_some());
-    for item in CUT_ITEMS {
-        assert_eq!(color(&rig, item), plain, "{item}");
-    }
-}
-
-#[test]
-fn the_header_cells_keep_their_room_but_are_neither_drawn_nor_sensed() {
-    // The host's row headers (the step view's) fill them.
-    let mut rig = Rig::new(View::Strips);
-    rig.frame(vec![]);
-    assert!(rig.texts().iter().all(|(t, _)| t != "Hat"), "a header name");
-    rig.click(rig.header(1));
-    rig.frame(vec![Event::PointerMoved(rig.header(1))]);
-    rig.button(rig.header(1), PointerButton::Secondary, true);
-    rig.button(rig.header(1), PointerButton::Secondary, false);
-    assert!(rig.actions.is_empty());
-    assert!(rig.header(1).x < rig.at(1, Ctl::Mute).x);
-}
-
-#[test]
-fn the_level_slider_resets_to_its_own_value_not_the_stored_default() {
-    let mut rig = Rig::new(View::Strips);
+fn the_level_knob_resets_to_its_own_value_not_the_stored_default() {
+    let mut rig = Rig::sound(1);
     assert_eq!(rig.kit.slots[1].params[0], 0.8531);
-    // A double tap resets the strip's Level to 0.90909, not to the 0.8531 a new slot stores, on the second
+    // A double tap resets Level to 0.90909, not to the 0.8531 a new slot stores, on the second
     // touch-down.
-    let at = rig.at(1, Ctl::Level);
+    let at = rig.at(Ctl::Level);
     rig.click(at);
     assert_eq!(rig.kit.slots[1].params[0], 0.8531);
     rig.press(at);
@@ -1005,7 +683,7 @@ fn the_level_slider_resets_to_its_own_value_not_the_stored_default() {
     assert_eq!(rig.actions, [DrumsAction::Param { slot: 1, param: 0 }]);
     rig.release(at);
     // Other bound controls reset to their stored default.
-    let pan = rig.at(1, Ctl::Pan);
+    let pan = rig.at(Ctl::Pan);
     rig.kit.slots[1].params[1] = 0.75;
     // A second apart, so these two clicks are not the third and fourth of a run.
     rig.time += 1.0;
@@ -1198,12 +876,11 @@ fn the_aux_menu_is_default_the_send_channels_and_create_fx_channel() {
 
 #[test]
 fn the_aux_menu_sets_the_pads_send_target() {
-    let mut rig = Rig::new(View::Strips);
-    rig.state.page = StripPage::Options;
+    let mut rig = Rig::sound(1);
     rig.state.sends = vec![(4, "Effect 4".to_owned())];
     rig.frame(vec![]);
     let open = |rig: &mut Rig| {
-        rig.click(rig.at(1, Ctl::Aux));
+        rig.click(rig.at(Ctl::Aux));
         rig.frame(vec![]);
     };
     open(&mut rig);
@@ -1211,7 +888,8 @@ fn the_aux_menu_sets_the_pads_send_target() {
     assert_eq!(rig.actions, [DrumsAction::SendTarget(1)]);
     assert_eq!(rig.kit.slots[1].file.send_target, 4);
     rig.frame(vec![]);
-    assert_eq!(rig.count("Effect 4"), 0, "closed");
+    assert_eq!(rig.count("Create FX Channel"), 0, "closed");
+    assert_eq!(rig.count("Effect 4"), 1, "the key says it");
     open(&mut rig);
     rig.click(rig.text_at("Default"));
     assert_eq!(rig.actions, [DrumsAction::SendTarget(1)]);

@@ -120,7 +120,6 @@ const KEY: PointKey = PointKey::Automation;
 type Edit = (Vec<Point>, Vec<bool>);
 /// A point's radius (U) and the curve's width (device pixels).
 const POINT_R: f32 = 0.2;
-const LINE_PX: f32 = 1.5;
 /// Past the loop end: black at α 0.15.
 const PAST_END: u8 = 38;
 /// The animations' a ← 0.6·a per 60 Hz frame; while dragged it stops at 0.01.
@@ -680,7 +679,7 @@ impl AutomationEditor {
                     axis: ax,
                     key: KEY,
                     radius: m.u(POINT_R),
-                    line: LINE_PX / m.ppp(),
+                    line: 1.2 * m.t(),
                 },
                 (key.channel, key.lane, key.id),
             ),
@@ -1313,11 +1312,8 @@ impl AutomationEditor {
         }
         // 7.
         let at = |q: &Point| pos2(ax.x(q.tick.into()), f.point_y(q.value, KEY.max()));
-        let styled = crate::ui::sheet::styled(cx);
-        if styled {
-            curve_bed(&gp, cx, (grid, value), pts, at, color);
-        }
-        let line_w = if styled { 1.2 * m.t() } else { LINE_PX * px };
+        curve_bed(&gp, cx, (grid, value), pts, at, color);
+        let line_w = 1.2 * m.t();
         let stroke = |on: bool| Stroke::new(line_w, if on { text } else { color });
         for (i, w) in pts.windows(2).enumerate() {
             let (a, z, s) = (at(&w[0]), at(&w[1]), w[0].shape);
@@ -1345,18 +1341,13 @@ impl AutomationEditor {
                 (j.and_then(|j| pts.get(j))).map_or(f32::MAX, |n| at(n).distance(p))
             };
             let room = near(i.checked_sub(1)).min(near(Some(i + 1)));
-            let r = match styled && !s {
-                true => r * (room / (2.6 * r)).clamp(0.45, 1.0),
-                false => r,
+            let r = match s {
+                true => r,
+                false => r * (room / (2.6 * r)).clamp(0.45, 1.0),
             };
             if (grid.left() - r..=grid.right() + r).contains(&p.x) {
-                let (r, ink) = (r * self.scale(q, s, now), if s { text } else { color });
-                match styled {
-                    true => gear::grip(&gp, cx, p, r, s.then_some(color)),
-                    false => {
-                        gp.circle_filled(p, r, ink);
-                    }
-                }
+                let r = r * self.scale(q, s, now);
+                gear::grip(&gp, cx, p, r, s.then_some(color));
             }
         }
         if let Gesture::Drag(d) = &self.gesture {
@@ -1396,15 +1387,8 @@ impl AutomationEditor {
         // The value axis: `background`, ticks and labels in the channel colour.
         // In the app's look a dark strip, a little lighter than the grid and parted from it by an edge of the housing the
         // marks stand on (owner, 27.12.).
-        match styled {
-            true => {
-                painter.rect_filled(f.column, 0.0, gear::shade(cx, -0.34));
-                housing::post(&painter, cx, f.column.right(), f.column.y_range());
-            }
-            false => {
-                painter.rect_filled(f.axis, 0.0, bg);
-            }
-        }
+        painter.rect_filled(f.column, 0.0, gear::shade(cx, -0.34));
+        housing::post(&painter, cx, f.column.right(), f.column.y_range());
         let notch = |y: f32, w: f32, strong: bool| {
             let x = Rangef::new(f.column.right() - m.u(w), f.column.right() - m.u(0.06));
             let ink = gear::ink(cx, if strong { 0.85 } else { 0.4 });
@@ -1421,7 +1405,7 @@ impl AutomationEditor {
             _ if f.rows[1] < geom::ROWS => f.ruler_marks(m),
             _ => ticks.iter().map(|t| (t.frac, true)).collect(),
         };
-        if styled && f.rows[1] >= geom::ROWS && target.steps().is_none() {
+        if f.rows[1] >= geom::ROWS && target.steps().is_none() {
             (0..=20)
                 .filter(|i| i % 5 != 0)
                 .for_each(|i| notch(f.frac_y(i as f32 / 20.0), 0.2, false));
@@ -1432,39 +1416,19 @@ impl AutomationEditor {
             if !f.axis.y_range().expand(px).contains(t.y) {
                 continue;
             }
-            if styled {
-                notch(t.y, if labelled { 0.32 } else { 0.2 }, labelled);
-                if labelled && !shown.contains(&t.label) {
-                    let y =
-                        t.y.clamp(f.column.top() + m.u(0.3), f.column.bottom() - m.u(0.3));
-                    let room = Rect::from_x_y_ranges(
-                        f.column.left() + m.u(0.06)..=f.column.right() - m.u(0.4),
-                        y - m.u(0.3)..=y + m.u(0.3),
-                    );
-                    let ink = gear::ink(cx, 0.88);
-                    gear::label(&painter, cx, room, Align2::RIGHT_CENTER, &t.label, 8, ink);
-                    shown.push(t.label);
-                }
-                continue;
-            }
-            if !labelled {
-                let line = Rangef::new(t.line.max - t.line.span() / 3.0, t.line.max);
-                hline(&painter, line, t.y, 1.0, color, m);
-                continue;
-            }
-            hline(&painter, t.line, t.y, 2.0, color, m);
-            if !shown.contains(&t.label) {
-                widgets::shrink(
-                    &painter,
-                    m,
-                    t.text,
-                    Align2::CENTER_CENTER,
-                    &t.label,
-                    8,
-                    color,
+            notch(t.y, if labelled { 0.32 } else { 0.2 }, labelled);
+            if labelled && !shown.contains(&t.label) {
+                let y =
+                    t.y.clamp(f.column.top() + m.u(0.3), f.column.bottom() - m.u(0.3));
+                let room = Rect::from_x_y_ranges(
+                    f.column.left() + m.u(0.06)..=f.column.right() - m.u(0.4),
+                    y - m.u(0.3)..=y + m.u(0.3),
                 );
+                let ink = gear::ink(cx, 0.88);
+                gear::label(&painter, cx, room, Align2::RIGHT_CENTER, &t.label, 8, ink);
                 shown.push(t.label);
             }
+            continue;
         }
     }
 

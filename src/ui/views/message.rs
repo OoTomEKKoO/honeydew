@@ -71,7 +71,7 @@ pub fn show_wrapped(
     let (m, c) = (cx.m, &cx.theme.colors);
     // What the screen under it lifted shows over the classic panel's dim only.
     let lifts = ctx.graphics_mut(|g| g.entry(lift_layer()).all_entries().next().is_some());
-    if sheet::styled(cx) && share == TEXT_SHARE && !lifts {
+    if share == TEXT_SHARE && !lifts {
         let labels = confirm.map(|(yes, no)| (yes.as_str(), no.as_str()));
         if let Some(answer) = show_sheet(&ctx, cx, id, lines, labels, extra) {
             return answer.map(|answer| nav(tag, confirm.is_some(), answer));

@@ -1114,7 +1114,6 @@ impl MainScreen {
         // The loop goes down to the last row there is, not on through the empty room under it (owner).
         let last = (top_of(content.rows as f32).min(grid.bottom())).max(grid.top());
         self.paint_loop(ui, app, grid.with_max_y(last), axis);
-        crate::ui::sections::tint(ui, grid, &shown, row_h, axis, &app.song.sections, &cx);
         // Headers sense clicks only, so a drag starting on one still scrolls once it leaves the calm zone. A header keeps
         // its track row's id wherever it shows, so a hold follows its track; the held one is sensed off screen too.
         let mut lanes = Vec::new();
@@ -2384,7 +2383,7 @@ impl MainScreen {
         );
         let keys = keys_body(ui.ctx(), regions.keyboard);
         let shown = !below && wheels_shown(input, keys, cx.m);
-        keyboard::panel_backdrop(ui.painter(), panel, shown.then_some(keys), cx);
+        keyboard::panel_backdrop(ui.painter(), panel, cx);
         self.zone_and_tap(ui, cx.m, input, regions, shown, actions);
         let grabbed = std::mem::take(&mut self.grabbed);
         match self.housed {
@@ -2826,7 +2825,7 @@ impl MainScreen {
         let id = Id::new("track_menu");
         let result = match song.channels.get(channel) {
             // The app's look: a sheet from below under the track's name.
-            Some(ch) if sheet::styled(cx) && !items.is_empty() => {
+            Some(ch) if !items.is_empty() => {
                 let word = match ch.kind {
                     ChannelKind::Master => "Master".to_owned(),
                     _ => format!("Track {channel}"),
@@ -3932,18 +3931,13 @@ fn group_previews(
         let body = rect.shrink2(vec2(0.0, rect.height() * 0.14));
         let h = body.height() / stripes.len() as f32;
         for (k, (l, hue)) in stripes.iter().enumerate() {
-            let small = crate::ui::sheet::styled(&app.cx);
-            let ink = channel_color(*hue, app.cx.theme).to_color32();
             let (top, bottom) = (body.top() + h * k as f32, body.top() + h * (k + 1) as f32);
             let gap = (h * 0.18).min(2.0);
             for clip in &l.clips {
                 let r = crate::ui::clips::clip_rect(clip, rect, axis);
                 let bar = Rect::from_x_y_ranges(r.x_range(), top + gap..=bottom - gap);
-                if small {
-                    crate::ui::clips::paint_small(&painter, &app.cx, clip, *hue, bar);
-                    continue;
-                }
-                painter.rect_filled(bar, h * 0.25, ink.gamma_multiply(0.85));
+                crate::ui::clips::paint_small(&painter, &app.cx, clip, *hue, bar);
+                continue;
             }
         }
     }

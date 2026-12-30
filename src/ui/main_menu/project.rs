@@ -27,46 +27,16 @@
 mod desk;
 pub(super) use desk::{clock, day, share};
 
-use eframe::egui::{Align2, Id, Pos2, Rect, TextEdit, Ui, pos2, vec2};
+use eframe::egui::{Id, Pos2, Rect, Ui};
 
-use super::{
-    Circle, CircleStyle, MainMenuAction, PAD, circle_button, light_button, scroll, text_field,
-};
-use crate::metrics::FontSize;
+use super::{MainMenuAction, scroll, text_field};
 use crate::ui::UiCtx;
-use crate::ui::performance::{self, Performance};
+use crate::ui::performance::Performance;
 use crate::ui::popup::{self, PopupItem};
 use crate::ui::scroller::Scroller;
-use crate::ui::widgets::text_label as label;
 
 // Sizes in U.
-const BUTTON_H: f32 = 1.25;
-const GAP: f32 = 0.25;
-const HEADER_H: f32 = 1.25;
-const INFO_ROW_H: f32 = 1.0;
-/// Where the value column starts, as a share of the width.
-const VALUE_X: f32 = 0.4;
-/// `Open`'s circle; `-` / value / `+` tempo buttons (widths) and their height.
-const SMALL_D: f32 = 1.25;
-const TEMPO_W: [f32; 3] = [1.25, 3.5, 1.25];
-const TEMPO_H: f32 = 0.8;
-/// Metadata: the label line over each field, and the field.
-const FIELD_LABEL_H: f32 = 0.75;
-const FIELD_H: f32 = 1.0;
-/// `Write tags on export`'s row, as SETTINGS' toggles.
-const TOGGLE_H: f32 = 1.5;
-/// How far the column is in from the page's sides (on a page under [`WIDE_PAGE`], [`NARROW_INSET`]). Performance: the
-/// header row, the block under it, the `Hide` and `Reset` discs (diameter 2 × 0.7 U), and the margin the block is
-/// scrolled into view with.
-const COLUMN_INSET: f32 = 2.0;
-const WIDE_PAGE: f32 = 20.0;
-const NARROW_INSET: f32 = 0.5;
-const PERFORMANCE_HEADER_H: f32 = 1.3;
-const BLOCK_H: f32 = 5.0;
-const BUTTON_D: f32 = 1.4;
 const SCROLL_MARGIN: f32 = 1.5;
-/// The dividers' alpha (`text`).
-const DIVIDER_ALPHA: f32 = 0.18;
 
 /// The lowest and highest tempo the `-` / `+` buttons reach, in BPM: the tempo dial's range.
 pub const TEMPO_RANGE: (f64, f64) = (10.0, 999.0);
@@ -142,32 +112,6 @@ pub fn duration(secs: u64) -> String {
     } else {
         format!("{m}m {s}s")
     }
-}
-
-/// A time in seconds since 1970 as `10 October 2026 23:55:03` (`d MMMM yyyy HH:mm:ss`).
-pub fn date(secs: i64) -> String {
-    const MONTHS: [&str; 12] = [
-        "January",
-        "February",
-        "March",
-        "April",
-        "May",
-        "June",
-        "July",
-        "August",
-        "September",
-        "October",
-        "November",
-        "December",
-    ];
-    let ((year, month, day), time) = civil(secs);
-    format!(
-        "{day} {} {year} {:02}:{:02}:{:02}",
-        MONTHS[month as usize - 1],
-        time / 3600,
-        time / 60 % 60,
-        time % 60
-    )
 }
 
 /// A time in seconds since 1970 as `META` writes it: `2026-10-10 23:55:03`.
@@ -333,308 +277,7 @@ impl ProjectTab {
         area: Rect,
         info: &mut ProjectInfo,
     ) -> Option<MainMenuAction> {
-        let m = cx.m;
-        let c = &cx.theme.colors;
-        let text = c.text.to_color32();
-        let id = Id::new("main_menu_project");
-        if crate::ui::sheet::styled(cx) {
-            return self.show_desk(ui, cx, area, info);
-        }
-        let mut action = None;
-        let offset = scroll(
-            ui,
-            id.with("scroll"),
-            m.u(1.0),
-            &mut self.kinetic,
-            area,
-            self.content_h,
-            &mut self.scroll,
-        );
-        let outer_clip = ui.clip_rect();
-        ui.set_clip_rect(outer_clip.intersect(area));
-
-        // The page is the panel: the content, 0.5 U in from it.
-        let page_w = area.width() + m.u(2.0 * PAD);
-        let inset = match page_w < m.u(WIDE_PAGE) {
-            true => NARROW_INSET,
-            false => COLUMN_INSET,
-        };
-        let column = area.shrink2(vec2(m.u(inset - PAD), 0.0));
-        let top = area.top() - offset;
-        let mut y = top;
-        macro_rules! band {
-            ($h:expr) => {{
-                let r = Rect::from_x_y_ranges(column.x_range(), y..=y + m.u($h));
-                y = r.bottom();
-                r
-            }};
-        }
-        // Save, Save New, Quick Render.
-        let row = band!(BUTTON_H);
-        let w = (row.width() - 2.0 * m.u(GAP)) / 3.0;
-        for (i, (name, act)) in [
-            ("Save", Some(MainMenuAction::Save)),
-            ("Save New", Some(MainMenuAction::SaveNew)),
-            ("Quick Render", Some(MainMenuAction::QuickRender)),
-        ]
-        .into_iter()
-        .enumerate()
-        {
-            let left = row.left() + i as f32 * (w + m.u(GAP));
-            let rect = Rect::from_x_y_ranges(left..=left + w, row.y_range());
-            if light_button(ui, cx, id.with(name), rect, name, act.is_some()) {
-                action = act;
-            }
-        }
-        band!(GAP);
-
-        // Project info.
-        let header = band!(HEADER_H);
-        label(
-            ui,
-            cx,
-            header,
-            "Project info:",
-            FontSize::Pt12,
-            Align2::LEFT_CENTER,
-            text,
-        );
-        let value_x = column.left() + VALUE_X * column.width();
-        let locked = info.metadata_locked;
-        let (time, hidden) = (info.time_spent_secs, info.time_spent_secs < 0.0);
-        let shown = |v: Option<String>| match hidden {
-            true => "Hidden".into(),
-            false => v.unwrap_or_else(|| "-".into()),
-        };
-        let rows = [
-            (
-                "Project Length:",
-                duration(info.length_secs.max(0.0) as u64),
-            ),
-            ("Time spent on project:", shown(Some(duration(time as u64)))),
-            ("Project started on:", shown(info.started_on.map(date))),
-            (
-                "Project last saved on:",
-                shown(info.last_saved_on.map(date)),
-            ),
-            ("Tempo:", String::new()),
-            (
-                "Samplerate:",
-                info.sample_rate.map_or_else(|| "-".into(), rate_text),
-            ),
-        ];
-        // Hidden and locked: the three time rows go.
-        let time_row = |name: &str| {
-            [
-                "Time spent on project:",
-                "Project started on:",
-                "Project last saved on:",
-            ]
-            .contains(&name)
-        };
-        let rows = rows
-            .into_iter()
-            .filter(|(name, _)| !(locked && hidden && time_row(name)));
-        for (name, value) in rows {
-            let row = band!(INFO_ROW_H);
-            let (left, right) = row.split_left_right_at_x(value_x);
-            label(
-                ui,
-                cx,
-                left,
-                name,
-                FontSize::Pt10,
-                Align2::LEFT_CENTER,
-                text,
-            );
-            // PR #87: `Samplerate:` is a button that opens the project rate's dropdown.
-            if name != "Samplerate:" {
-                label(
-                    ui,
-                    cx,
-                    right,
-                    &value,
-                    FontSize::Pt10,
-                    Align2::LEFT_CENTER,
-                    text,
-                );
-            }
-            match name {
-                "Time spent on project:" => {
-                    let d = m.u(BUTTON_D);
-                    // `Hide` rightmost, `Reset` left of it; `Reset` shows only while `Hide` does.
-                    for (i, (button, act, visible)) in [
-                        ("Hide", MainMenuAction::HideTimeSpent, time >= 0.0),
-                        ("Reset", MainMenuAction::ResetTimeSpent, time > 0.0),
-                    ]
-                    .into_iter()
-                    .enumerate()
-                    {
-                        if locked || !visible {
-                            continue;
-                        }
-                        let at = pos2(
-                            row.right() - d / 2.0 - i as f32 * (d + m.u(GAP)),
-                            row.center().y,
-                        );
-                        let circle = Circle {
-                            style: CircleStyle::Rimmed,
-                            ..Circle::new(id.with(button), at, d, button)
-                        };
-                        if circle_button(ui, cx, &circle) {
-                            action = Some(act);
-                        }
-                    }
-                }
-                "Tempo:" => {
-                    let mut x = value_x;
-                    let h = m.u(TEMPO_H);
-                    for (i, w) in TEMPO_W.into_iter().enumerate() {
-                        let rect =
-                            Rect::from_min_size(pos2(x, row.center().y - h / 2.0), vec2(m.u(w), h));
-                        x += m.u(w + GAP);
-                        let caption = match i {
-                            0 => "-".to_owned(),
-                            1 => format!("{:.1} BPM", info.tempo_bpm),
-                            _ => "+".to_owned(),
-                        };
-                        // The value button opens the tempo dialog, which is not part of this tab: it only shows,
-                        // at full strength.
-                        let clicked =
-                            light_button(ui, cx, id.with(("tempo", i)), rect, &caption, true);
-                        if clicked && i != 1 {
-                            let step = if i == 0 { -1.0 } else { 1.0 };
-                            action =
-                                Some(MainMenuAction::SetTempo(tempo_step(info.tempo_bpm, step)));
-                        }
-                    }
-                }
-                "Samplerate:" => {
-                    let h = m.u(TEMPO_H);
-                    let at = pos2(value_x, row.center().y - h / 2.0);
-                    let rect = Rect::from_min_size(at, vec2(m.u(TEMPO_W[1]), h));
-                    let caption = match info.project_rate {
-                        0 => value,
-                        rate => rate_text(rate),
-                    };
-                    if light_button(ui, cx, id.with("sample_rate"), rect, &caption, true) {
-                        self.rate_popup = Some(rect.center());
-                    }
-                }
-                _ => {}
-            }
-        }
-        divider(ui, cx, band!(GAP));
-
-        // Metadata.
-        let header = band!(HEADER_H);
-        label(
-            ui,
-            cx,
-            header,
-            "Metadata:",
-            FontSize::Pt12,
-            Align2::LEFT_CENTER,
-            text,
-        );
-        for (name, value, limit) in [
-            ("Title:", &mut info.title, TEXT_LIMIT),
-            ("Author:", &mut info.author, TEXT_LIMIT),
-            ("Album:", &mut info.album, TEXT_LIMIT),
-            ("Genre:", &mut info.genre, TEXT_LIMIT),
-            ("Year:", &mut info.year, TEXT_LIMIT),
-            ("Comment:", &mut info.comment, TEXT_LIMIT),
-            ("Online link:", &mut info.link, LINK_LIMIT),
-        ] {
-            let link = limit == LINK_LIMIT;
-            // Locked, an empty field other than Title and Author goes.
-            if !matches!(name, "Title:" | "Author:") && locked && value.is_empty() {
-                continue;
-            }
-            let line = band!(FIELD_LABEL_H);
-            label(
-                ui,
-                cx,
-                line,
-                name,
-                FontSize::Pt10,
-                Align2::LEFT_CENTER,
-                text,
-            );
-            let mut field = band!(FIELD_H);
-            if link && !value.is_empty() {
-                // `Open` at the field's right end, as `Reset` / `Hide` end the time row.
-                let d = m.u(SMALL_D);
-                let at = pos2(field.right() - d / 2.0, field.center().y);
-                let circle = Circle {
-                    font: FontSize::Pt6,
-                    ..Circle::new(id.with("open"), at, d, "Open")
-                };
-                // A link that is no web address shows `Open` all the same, which then opens nothing.
-                if circle_button(ui, cx, &circle)
-                    && let Some(url) = link_url(value)
-                {
-                    action = Some(MainMenuAction::OpenLink(url));
-                }
-                field.set_right(field.right() - d - m.u(GAP));
-            }
-            let edit = TextEdit::singleline(&mut *value)
-                .id(id.with(name))
-                .char_limit(limit)
-                .interactive(!locked);
-            let mut response = text_field(ui, cx, field, "Click to edit", edit);
-            crate::android_text::edit(&mut response, value, limit);
-            // The field counts characters; the file counts bytes.
-            value.truncate(value.floor_char_boundary(limit));
-            band!(GAP);
-        }
-        let tags = band!(TOGGLE_H);
-        let name = "Write tags on export";
-        crate::ui::save_dialog::toggle(ui, cx, id, tags, name, &mut info.write_tags);
-        band!(GAP);
-        if !locked {
-            let lock = band!(BUTTON_H);
-            let name = "Lock metadata forever";
-            if light_button(ui, cx, id.with("lock"), lock, name, true) {
-                action = Some(MainMenuAction::LockMetadata);
-            }
-            band!(GAP);
-        }
-        let versions = band!(BUTTON_H);
-        let name = "View project versions";
-        if light_button(ui, cx, id.with("versions"), versions, name, true) {
-            action = Some(MainMenuAction::ViewVersions);
-        }
-        // The gap above `Performance:`, which holds its divider.
-        divider(ui, cx, band!(GAP));
-
-        // Performance: the header row, then the block.
-        let header = band!(PERFORMANCE_HEADER_H);
-        label(
-            ui,
-            cx,
-            header,
-            "Performance:",
-            FontSize::Pt12,
-            Align2::LEFT_CENTER,
-            text,
-        );
-        let block = band!(BLOCK_H);
-        // The block draws a copy: `Clear` goes to the app's own counters (#124).
-        if performance::show(ui, cx, block, &info.performance) {
-            action = Some(MainMenuAction::ClearPerformance);
-        }
-
-        self.content_h = y - top;
-        if std::mem::take(&mut self.scroll_to_performance) {
-            let span = (block.top() - top, block.bottom() - top);
-            let max = (self.content_h - area.height()).max(0.0);
-            let view = area.height();
-            self.scroll = scroll_to(self.scroll, view, span, m.u(SCROLL_MARGIN), max);
-            ui.ctx().request_repaint();
-        }
-        ui.set_clip_rect(outer_clip);
-        self.rate_menu(ui, cx, area, info).or(action)
+        self.show_desk(ui, cx, area, info)
     }
 
     /// PR #87: the `Samplerate:` dropdown over the page: the output's own rate (0), or one of the project rates.
@@ -690,20 +333,6 @@ fn rate_text(rate: u32) -> String {
     format!("{} Hz", thousands(rate.into()))
 }
 
-/// A divider centred in `band`: 1 px `text` α 0.18 across it.
-fn divider(ui: &Ui, cx: &UiCtx, band: Rect) {
-    let px = 1.0 / cx.m.ppp();
-    let y = cx.m.floor_px(band.center().y);
-    let line = Rect::from_x_y_ranges(band.x_range(), y..=y + px);
-    let ink = cx
-        .theme
-        .colors
-        .text
-        .to_color32()
-        .gamma_multiply(DIVIDER_ALPHA);
-    ui.painter().rect_filled(line, 0.0, ink);
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -716,16 +345,6 @@ mod tests {
         assert_eq!(duration(3599), "59m 59s");
         assert_eq!(duration(3600), "1h 0m 0s");
         assert_eq!(duration(3600 + 2 * 60 + 3), "1h 2m 3s");
-    }
-
-    #[test]
-    fn dates_are_day_month_year_and_time() {
-        assert_eq!(date(1_791_676_503), "10 October 2026 23:55:03");
-        assert_eq!(date(1_791_676_940), "11 October 2026 00:02:20");
-        assert_eq!(date(0), "1 January 1970 00:00:00");
-        // A leap day, and a time before 1970.
-        assert_eq!(date(951_825_600), "29 February 2000 12:00:00");
-        assert_eq!(date(-1), "31 December 1969 23:59:59");
     }
 
     #[test]

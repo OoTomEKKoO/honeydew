@@ -6,19 +6,9 @@
 //! while its knob shows it, shows and paints the selected row's hits ([`graph_lane`]). The knob's 2×2 U touch box wins
 //! over the list's first item and a cut-off bottom row header where they overlap (see [`graph_lane`]).
 //!
-//! The drum mixer's fold (the host draws the mixer in the room):
-//! - Tapping the current (selected) row's header toggles the drum mixer between collapsed and expanded; tapping any
-//!   other row's header only makes that row current. A long press keeps the row menu; dragging does not resize.
-//! - c ← c + 0.4·(t − c), snapping to t once |c − t| < 0.05 (t = 0 or 1); the header column is 3 U + c·12 U wide.
-//!   It is stepped by input time, the 0.4 counted per 60 Hz frame, 0.6^(60·dt) left after dt seconds.
-//! - Collapsed or animating, the meters are two thin vertical bars at the header's right edge; fully out they are
-//!   horizontal at the bottom of the page area. Each bar is 2 hairlines thick, 1 apart, in the 5 hairlines the
-//!   header's text leaves; L then R; the header's text colour on it, the channel colour under the page. At rest
-//!   (no level feed) they are empty.
-//! - The current row's header is filled with the channel colour (texts in `moduleFill`); on press it grows by up to
-//!   10 px and wobbles on release. Other headers have no fill and channel-coloured texts. The growth is the arc
-//!   slider's touch pulse applied to the fill, 10 px · f wider and taller about its centre; the texts stay.
-//! - The keyboard/gamepad `Show mixer` / `Hide mixer` are not wired: the app has no shortcut table for them.
+//! The row headers: a tap on another row's header makes that row current; one on the current row's opens the lower block's
+//! `SAMPLE` page ([`BlockDeck::header_tap`]). A long press keeps the row menu. The current row's header is a raised plate with
+//! a light in the lane's colour at its edge; on press it grows by up to 10 px and wobbles on release.
 //!
 //! `SWING` has the ruler row's top-left cell, 3 U × (ruler h − 1 px), to itself: this view is the step-sequencer mode
 //! (a step lane, `DrumGrid::Steps`), so the Snap button, which the free note-grid mode (a notes lane,
@@ -145,11 +135,6 @@ use ruler::BEAT;
 /// The row header column: the pad editor strip's 3 U header cell, which is the whole column while the drum mixer is
 /// collapsed.
 pub(crate) const HEADER_W: f32 = 3.0;
-/// The drum mixer's page layer, fully out: with the header cell it makes the 15 U header column.
-pub(crate) const MIXER_W: f32 = 12.0;
-/// The fold's step per 60 Hz frame, and how near its target it snaps.
-const FOLD_RATE: f32 = 0.4;
-const FOLD_SNAP: f32 = 0.05;
 /// The row pitch is the vertical zoom, clamped to 2 U … 100/24 U. A new clip asks for 1 U, so it opens at 2 U.
 const PITCH_MIN: f32 = 2.0;
 const PITCH_MAX: f32 = 100.0 / 24.0;
@@ -493,9 +478,6 @@ pub struct StepSeqView {
     pub clip: Option<u32>,
     /// The selected row (pad).
     pub selected: usize,
-    /// Room (points) between the row headers and the steps for the drum mixer's pages, which the host draws there (a
-    /// strip is the header cell, then the page layer): c·12 U, set by [`Self::show`] from [`Self::fold`] every frame.
-    pub mixer_w: f32,
     /// The pointer is over an overlay: the wheel, zoom and pinch are not the view's. The host sets it each frame.
     pub covered: bool,
     /// The transport's song tick, playing or stopped (every editor's playhead), 0 without an output; and whether it
@@ -562,8 +544,6 @@ pub struct StepSeqView {
     region: RangeSelect,
     /// The floating buttons over the step selection.
     row: FloatingRow,
-    /// The drum mixer's fold, toggled by a tap on the current row's header (module docs).
-    pub(crate) fold: Fold,
     /// The current row's header is held (its pulse: [`header_pulse`]).
     press: bool,
     /// What new hits take (module docs).
@@ -760,35 +740,6 @@ pub(crate) fn dashes(hit: Rect, repeat: u8, t: f32) -> impl Iterator<Item = Rect
     })
 }
 
-/// The drum mixer's expand/collapse: the target (`open`, t = 1) and the width fraction c, stepped once per frame at
-/// input time `at` ([`Self::step`]). In memory only: a new view starts collapsed.
-#[derive(Clone, Copy, Debug, Default, PartialEq)]
-pub(crate) struct Fold {
-    pub open: bool,
-    pub c: f32,
-    at: f64,
-}
-
-impl Fold {
-    /// Steps c towards its target for the frame at input time `now`, at most egui's stable `dt` after the last step:
-    /// a frame run again at the same time steps nothing, and the first frame after a pause one frame. Returns whether
-    /// c is still on its way.
-    pub(crate) fn step(&mut self, now: f64, dt: f32) -> bool {
-        let t = if self.open { 1.0 } else { 0.0 };
-        let dt = (now - self.at).clamp(0.0, f64::from(dt)) as f32;
-        self.at = now;
-        self.c = fold_step(self.c, t, dt);
-        self.c != t
-    }
-}
-
-/// One step of the fold after `dt` seconds: c ← c + 0.4·(t − c) per frame, counted at 60 frames a second
-/// (k = 1 − 0.6^(60·dt)), snapping to t once |c − t| < 0.05.
-fn fold_step(c: f32, t: f32, dt: f32) -> f32 {
-    let c = c + (1.0 - (1.0 - FOLD_RATE).powf(60.0 * dt)) * (t - c);
-    if (c - t).abs() < FOLD_SNAP { t } else { c }
-}
-
 /// The current row's header growth in device pixels, held (`down`) or let go: the knobs' touch pulse
 /// ([`pulse_growth`]), so the two wobble alike. One pulse per view (`id`): its header and, while held, its row's cells
 /// grow by it.
@@ -835,13 +786,11 @@ pub(crate) fn lane_rgba(pads: &dyn DrumPads, row: usize, color: Rgba) -> Rgba {
     own.map_or(color, Rgba::from)
 }
 
-/// The row headers in `l`, with ids from `id`: pad name over sample name. The current row's (`selected`) is filled with
-/// the channel colour `ink` and its texts are `moduleFill`; it grows while pressed (`press`), over the grid. The others
-/// have no fill and channel-coloured texts. The mixer's strip row right of each header is `moduleFill`. The level
-/// meters show `levels` (per row, its peaks L and R) and follow the drum mixer's `fold`. A tap on the current row's
-/// header folds the drum mixer in or out; on another's, makes it current. Returns the row whose menu a long press (or
-/// right click) asked for, and where.
-/// The step sequencer and the free note-grid ([`crate::ui::drum_grid`]) each keep their own row, press and fold.
+/// The row headers in `l`, with ids from `id`: pad name over sample name. The current row's (`selected`) is a raised
+/// plate, which grows while pressed (`press`), over the grid. The level lamps show `levels` (per row, its peaks L and R). A
+/// tap on another row's header makes it current; one on the current row's sets `again`. Returns the row whose menu a long
+/// press (or right click) asked for, and where.
+/// The step sequencer and the free note-grid ([`crate::ui::drum_grid`]) each keep their own row and press.
 #[allow(clippy::too_many_arguments)]
 pub(crate) fn row_headers(
     ui: &Ui,
@@ -852,10 +801,9 @@ pub(crate) fn row_headers(
     pads: &dyn DrumPads,
     levels: &[[f32; 2]],
     ink: egui::Color32,
-    (current, press, fold): (&mut usize, &mut bool, &mut Fold),
+    (current, press, again): (&mut usize, &mut bool, &mut bool),
 ) -> Option<(usize, Pos2)> {
-    let (colors, m) = (&cx.theme.colors, cx.m);
-    let module_fill = colors.module_fill.to_color32();
+    let m = cx.m;
     let mut menu = None;
     for row in l.visible_rows() {
         let header = l.header(row);
@@ -866,11 +814,6 @@ pub(crate) fn row_headers(
         // Held and pulled away it is dragged as a sound; the menu the hold opened goes ([`file_drag::Pull`]).
         if crate::ui::file_drag::row_dragged(ui, &response, m) {
             crate::ui::file_drag::pull(ui.ctx(), crate::ui::file_drag::Pull::Pad(row));
-        }
-        // The strip row right of the header, under the mixer's page: `moduleFill`, on which an off strip disc is unseen.
-        let page = Rect::from_x_y_ranges(l.header_right()..=l.column_right(), header.y_range());
-        if page.is_positive() {
-            painter.rect_filled(page, 0.0, module_fill);
         }
         if selected {
             *press = response.is_pointer_button_down_on();
@@ -904,38 +847,18 @@ pub(crate) fn row_headers(
             );
             painter.rect_filled(line, 0.35 * m.t(), color.gamma_multiply(0.75));
         }
-        // The running level in small lamps, as on every track: at the header's edge, or under the page of the mixer that is out.
-        let full = fold.c == 1.0;
+        // The running level in small lamps, as on every track: at the header's edge.
         let level = levels.get(row).map_or([0.0; 2], |p| p.map(meter_level));
-        let lamps = crate::ui::sheet::styled(cx);
         let mut room = header.with_min_x(header.left() + m.u(0.16));
-        if lamps {
-            let seat = match full {
-                true => page
-                    .with_min_y(page.bottom() - 0.1 * page.height())
-                    .shrink2(vec2(m.u(0.12), m.t() * 0.4)),
-                false => Rect::from_center_size(
-                    pos2(header.right() - m.u(0.27), header.center().y),
-                    vec2(m.u(0.2), 0.72 * header.height()),
-                ),
-            };
-            gear::lamps(painter, cx, seat, level, ink);
-            room.max.x -= m.u(0.42);
-        }
+        let seat = Rect::from_center_size(
+            pos2(header.right() - m.u(0.27), header.center().y),
+            vec2(m.u(0.2), 0.72 * header.height()),
+        );
+        gear::lamps(painter, cx, seat, level, ink);
+        room.max.x -= m.u(0.42);
         header_names(&clip, m, room, name, "", color);
-        // The level meters: vertical at the header's edge, horizontal under the page once the mixer is out (in the
-        // room the strip controls' 75 % high layer leaves at the bottom of the row).
-        for bar in meter_bars(header, page, full, level, m.t()) {
-            if bar.is_positive() && !lamps {
-                painter.rect_filled(bar, 0.0, ink);
-            }
-        }
-        // A tap on the current row's header folds the drum mixer in or out; on another's, makes it current.
         if response.clicked() {
-            if selected {
-                fold.open = !fold.open;
-                ui.ctx().request_repaint();
-            }
+            *again |= selected;
             *current = row;
         }
         if response.clicked_by(egui::PointerButton::Secondary) || long {
@@ -1011,37 +934,6 @@ pub(crate) fn add_drum(
     !full && response.clicked()
 }
 
-/// A row's two level-meter bars (L, R) at `levels`, `t` being the hairline (2 hairlines thick, 1 apart).
-/// `full` (the mixer fully out): horizontal along the bottom of the `page` area, filling from the left, within the
-/// eighth of the row the strip's centred 75 % page row leaves under it (a short row thins the hairline), so no strip
-/// control covers them (#85). Otherwise two thin vertical bars at the `header`'s right edge, in the 5 hairlines its
-/// text leaves, filling from the bottom.
-fn meter_bars(header: Rect, page: Rect, full: bool, levels: [f32; 2], t: f32) -> [Rect; 2] {
-    let level = |i: usize| levels[i].clamp(0.0, 1.0);
-    let t = if full {
-        t.min(page.height() / 8.0 / 5.0)
-    } else {
-        t
-    };
-    // Bar i's band: L 5 to 3 hairlines from the edge, R the last 2.
-    let band = |edge: f32, i: usize| {
-        let far = edge - if i == 0 { 3.0 * t } else { 0.0 };
-        Rangef::new(far - 2.0 * t, far)
-    };
-    std::array::from_fn(|i| {
-        if full {
-            let x = Rangef::new(page.left(), page.left() + level(i) * page.width());
-            Rect::from_x_y_ranges(x, band(page.bottom(), i))
-        } else {
-            let y = Rangef::new(
-                header.bottom() - level(i) * header.height(),
-                header.bottom(),
-            );
-            Rect::from_x_y_ranges(band(header.right(), i), y)
-        }
-    })
-}
-
 impl StepSeqView {
     /// Paints the view over `ui`'s rect from the drum lane [`Self::lane`] of `song.channels[channel]` and its clip
     /// [`Self::clip`] (a bar of empty steps without that clip, which the steps then never make). Draws nothing when there
@@ -1084,12 +976,6 @@ impl StepSeqView {
         self.deck.tick(ui.ctx(), ui.max_rect(), m);
         let split = self.deck.split(ui.max_rect(), m);
         let (rect, graph_rect) = self.split(ui.max_rect(), m);
-        // The drum mixer's fold: the header column is 3 U + c·12 U, and the layout follows it every frame.
-        let (now, dt) = ui.input(|i| (i.time, i.stable_dt));
-        if self.fold.step(now, dt) {
-            ui.ctx().request_repaint();
-        }
-        self.mixer_w = self.fold.c * m.u(MIXER_W);
 
         let body = rect.with_min_y(rect.top() + timeline::ruler_h(m));
         let key = self.key(index, lane);
@@ -1124,7 +1010,7 @@ impl StepSeqView {
         // beat U·d/(4k) wide with k in [0.1, 0.33]. Follow playhead keeps the folded playhead at a quarter of the view
         // while it plays a loop longer than the view; touch scroll x is off meanwhile.
         let beat_w = |k: f32| drum_grid::edit::beat_w(u, sig.subdivision, step_k(k));
-        let laid = Layout::new(rect, rows, 1, m, self.mixer_w, view.rows);
+        let laid = Layout::new(rect, rows, 1, m, view.rows);
         let k_zoom = |k: f32| 4.0 * f64::from(k) / f64::from(u * d as f32);
         let mut axes = [
             Axis {
@@ -1163,7 +1049,7 @@ impl StepSeqView {
         let grid = ui.interact(laid.grid(), id().with("grid"), Sense::click_and_drag());
         crate::ui::focus::register(ui, grid.id, grid.rect, crate::ui::focus::Kind::Container);
         let bw = beat_w(view.k);
-        let l = Layout::new(rect, rows, 1, m, self.mixer_w, view.rows)
+        let l = Layout::new(rect, rows, 1, m, view.rows)
             .scrolled(view.rows.scroll)
             .with_time(laid.grid_left() - view.x as f32 * bw, bw / d as f32);
         view.rows = l.view;
@@ -1255,6 +1141,7 @@ impl StepSeqView {
             self.remember_lone(clip.map_or(&[], |c| &c.events), sig);
         }
         let prop = (graph_lane::DRUM_PROPS.get(self.graph.item).copied()).unwrap_or(Prop::Velocity);
+        let now = ui.input(|i| i.time);
         self.pops
             .retain_mut(|(_, at)| pop_in(STEP_POP, now - *at.get_or_insert(now)) > 0.0);
         if !self.pops.is_empty() {
@@ -1341,7 +1228,7 @@ impl StepSeqView {
         // PR #87 (the rotation panic): a screen too short for the lane can leave its rect ending above where it
         // starts, and `clamp` panics when min is above max; on Android a panic leaves the last frame up, a freeze.
         let bottom = (l.row_top() + rows as f32 * l.pitch).clamp(l.top, l.rect.bottom().max(l.top));
-        let column = Rect::everything_right_of(l.column_right());
+        let column = Rect::everything_right_of(l.header_right());
         let line = painter.with_clip_rect(painter.clip_rect().intersect(column));
         let span = Rect::from_x_y_ranges(l.grid().x_range(), l.top..=bottom);
         timeline::playhead_line(&line, span, line_x, cx);
@@ -1357,8 +1244,8 @@ impl StepSeqView {
             crate::app::live::steps(ui, cx, song, (&l, sig), key, selection, self.covered);
         }
         // Row headers: pad name over sample name, and the long press's row menu.
-        let was = self.fold.open;
-        let heads = (&mut self.selected, &mut self.press, &mut self.fold);
+        let mut again = false;
+        let heads = (&mut self.selected, &mut self.press, &mut again);
         if let Some((row, at)) =
             row_headers(ui, &painter, cx, id(), &l, pads, &self.levels, ink, heads)
         {
@@ -1367,7 +1254,7 @@ impl StepSeqView {
         if crate::ui::file_drag::dragging(ui.ctx()) {
             self.overlay = None;
         }
-        self.deck.header_tap(was, &mut self.fold);
+        self.deck.header_tap(again);
 
         // The marquee: a square growing while a touch is held on an empty step, then the box.
         let marquee = match (self.boxing, self.touch) {
@@ -2877,8 +2764,6 @@ pub(crate) struct Layout {
     pub(crate) rect: Rect,
     pub(crate) ppp: f32,
     pub(crate) header_w: f32,
-    /// The drum mixer's room between the headers and the grid.
-    pub(crate) mixer_w: f32,
     /// The gap between the header column and the grid: t = ceil(U/16) px, in points.
     pub(crate) t: f32,
     /// The top of the rows' area, under the `SWING` strip.
@@ -2897,14 +2782,14 @@ pub(crate) struct Layout {
 
 /// The drum editor's input zones in layout `l`: touch scroll y below the ruler across the full width, header column
 /// included; touch scroll x over the grid columns from the ruler's top; the wheel zooms the rows over the header column
-/// (the drum mixer's room included) and the time over the ruler, and scrolls over the grid, where a trackpad pinch
+/// and the time over the ruler, and scrolls over the grid, where a trackpad pinch
 /// zooms the time. Both drum modes have a time axis. The grid's zones start at GL ([`Layout::grid_left`]). The rects
 /// are as laid out (no whole-pixel truncation), and the editor's bottom is the rows' (the graph lane takes its own
 /// touches).
 pub(crate) fn zones(l: &Layout) -> Zones {
     let (r, top, left) = (l.rect, l.top, l.grid_left());
     let rows = r.with_min_y(top);
-    let headers = rows.with_max_x(r.left() + l.header_w + l.mixer_w);
+    let headers = rows.with_max_x(r.left() + l.header_w);
     let grid = rows.with_min_x(left);
     let ruler = Rect::from_x_y_ranges(left..=r.right(), r.top()..=top);
     Zones {
@@ -2949,19 +2834,12 @@ pub(crate) fn take_rows(view: &mut RowView, was: Axis, y: Axis, u: f32) {
 }
 
 impl Layout {
-    pub(crate) fn new(
-        rect: Rect,
-        rows: usize,
-        steps: usize,
-        m: &Metrics,
-        mixer_w: f32,
-        view: RowView,
-    ) -> Self {
+    pub(crate) fn new(rect: Rect, rows: usize, steps: usize, m: &Metrics, view: RowView) -> Self {
         let (u, top) = (m.u(1.0), rect.top() + timeline::ruler_h(m));
         let header_w = m.u(HEADER_W);
         // GL = x + HW + ceil(U/16) px.
         let t = m.t();
-        let left = header_w + mixer_w + t;
+        let left = header_w + t;
         let pitch = clamp_pitch(view.pitch);
         let range = ((rows as f32 + ROOM_ROWS) * pitch - (rect.bottom() - top) / u).max(0.0);
         let view = RowView {
@@ -2972,7 +2850,6 @@ impl Layout {
             rect,
             ppp: m.ppp(),
             header_w,
-            mixer_w,
             t,
             top,
             view,
@@ -2996,7 +2873,6 @@ impl Layout {
         let k = (strip.right() - left) / (self.rect.right() - self.grid_left()).max(1.0);
         Self {
             rect: strip,
-            mixer_w: 0.0,
             x0: left + (self.x0 - self.grid_left()) * k,
             step_w: self.step_w * k,
             ..*self
@@ -3032,14 +2908,9 @@ impl Layout {
         self.rect.left() + self.header_w
     }
 
-    /// The header column's right edge, the drum mixer's room included: what lies left of it is the column's.
-    pub(crate) fn column_right(&self) -> f32 {
-        self.header_right() + self.mixer_w
-    }
-
     /// GL: the grid's left, a t gap right of the header column.
     pub(crate) fn grid_left(&self) -> f32 {
-        self.column_right() + self.t
+        self.header_right() + self.t
     }
 
     pub(crate) fn swing_strip(&self) -> Rect {

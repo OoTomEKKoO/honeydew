@@ -1,7 +1,0 @@
-app::tests::editor_wiring::a_folding_mixers_spacer_narrows_with_it
-app::tests::editor_wiring::a_new_song_keeps_the_drum_mixer_folded_out
-app::tests::editor_wiring::a_new_song_keeps_the_free_grids_drum_mixer_folded_out_too
-app::tests::editor_wiring::a_reversed_slots_spacer_waveform_is_mirrored
-app::tests::editor_wiring::the_drum_mixer_column_is_15_u_and_scrolls_with_the_rows
-app::tests::editor_wiring::the_drum_mixer_starts_folded_in_and_keeps_its_fold_across_closing_and_reopening
-app::tests::editor_wiring::the_expanded_column_is_15_u_in_a_narrow_editor_too

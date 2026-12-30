@@ -1550,7 +1550,8 @@ fn the_graph_tab_wins_over_a_cut_off_header() {
     // Row 8 shows only its top few points, under the closed tab (y 502..540 of 502..542).
     rig.click(seen(&rig, 8));
     assert!(rig.view.graph.open);
-    assert_eq!((rig.view.current, rig.view.fold.open), (0, false));
+    assert_eq!(rig.view.current, 0);
+    assert_ne!(rig.view.deck.open, Some(true));
     // The lane's top is at 270: the tab (y 232..272) covers row 3's cut-off header above it ...
     rig.frame(vec![]);
     let row_3 = seen(&rig, 3);
@@ -1908,26 +1909,25 @@ fn a_trackpad_pinch_over_the_free_grid_zooms_the_time_only() {
 
 #[test]
 fn the_drum_editors_zones_are_round_21s() {
-    // An 800 × 448 editor, the drum mixer half out (HW = 3 U + 0.5·12 U = 288 points, GL = 288 + ceil(U/16) = 290),
-    // the ruler TOP.
+    // An 800 × 448 editor (HW = 3 U = 96 points, GL = 96 + ceil(U/16) = 98), the ruler TOP.
     let m = Metrics::from_pixels_per_point(1.0, DEFAULT_UI_SCALE);
     let rect = Rect::from_min_max(pos2(0.0, 0.0), pos2(800.0, 448.0));
-    let l = Layout::new(rect, 4, 1, &m, 192.0, RowView::default());
+    let l = Layout::new(rect, 4, 1, &m, RowView::default());
     let r = |x0, y0, x1, y1| Rect::from_min_max(pos2(x0, y0), pos2(x1, y1));
     let z = step_seq::zones(&l);
     // Touch scroll y: the full width below the ruler; touch scroll x: the grid columns from the ruler's top.
     assert_eq!(
         z.touch,
-        [r(290.0, 0.0, 800.0, 448.0), r(0.0, TOP, 800.0, 448.0)]
+        [r(98.0, 0.0, 800.0, 448.0), r(0.0, TOP, 800.0, 448.0)]
     );
     // Wheel zoom x over the ruler band, zoom y over the header column; the grid scrolls and takes the pinch.
     assert_eq!(
         z.wheel_zoom,
-        [r(290.0, 0.0, 800.0, TOP), r(0.0, TOP, 288.0, 448.0)]
+        [r(98.0, 0.0, 800.0, TOP), r(0.0, TOP, 96.0, 448.0)]
     );
     assert_eq!(
         (z.wheel_scroll, z.pinch),
-        (r(290.0, TOP, 800.0, 448.0), r(290.0, TOP, 800.0, 448.0))
+        (r(98.0, TOP, 800.0, 448.0), r(98.0, TOP, 800.0, 448.0))
     );
 }
 

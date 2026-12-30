@@ -756,7 +756,7 @@ fn a_mixer_strips_link_names_the_channel_and_a_drum_pads_its_slot() {
         [0u8; 0],
         "the control's channel, not the selected one"
     );
-    // A drum pad strip's Level: instance −slot id.
+    // A drum's Level: instance −slot id.
     rig.app.add_default_drums(0);
     let drums = rig.app.song.channels.len() - 1;
     let slot = rig.app.song.channels[drums]
@@ -768,10 +768,7 @@ fn a_mixer_strips_link_names_the_channel_and_a_drum_pads_its_slot() {
         .id as i32;
     rig.edit(drums);
     rig.slide_split();
-    rig.fold_mixer();
-    let level = egui::Id::new(("drum_editor", drums))
-        .with("drum strips")
-        .with((1_usize, crate::ui::drums::Ctl::Level));
+    let level = rig.sound(1, crate::ui::drums::Ctl::Level);
     let at = rig.ctx.read_response(level).expect("drawn").rect.center();
     rig.secondary_click(at);
     rig.frame(vec![]);

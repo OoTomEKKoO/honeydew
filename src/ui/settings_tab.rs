@@ -95,20 +95,11 @@ use crate::ui::widgets::{
 use crate::ui::{UiCtx, primary_down_live};
 
 // Sizes in U (see the module docs).
-/// Every row takes this much of the list.
-const ROW_PITCH: f32 = 2.0;
 /// A control row's height, centred in its pitch.
 const ROW_H: f32 = 1.5;
-/// The column is this far in from each side of the page; on a page under [`WIDE_PAGE`], [`NARROW_INSET`].
-const COLUMN_INSET: f32 = 2.0;
-const WIDE_PAGE: f32 = 20.0;
-const NARROW_INSET: f32 = 0.5;
 /// A header's divider: centred in this strip at the top of its row, `text` at this alpha.
 const DIVIDER_STRIP: f32 = 0.5;
 const DIVIDER_ALPHA: f32 = 0.18;
-/// The scrollbar's distance from the page's right edge, and its `text` alpha.
-const SCROLLBAR_RIGHT: f32 = 0.25;
-const SCROLLBAR_ALPHA: f32 = 0.5;
 /// A toggle's rect starts this far left of the column.
 const TOGGLE_OUT: f32 = 0.5;
 /// The latency toggle is this much shorter, for `Calibrate`, which is this wide.
@@ -652,24 +643,6 @@ impl SettingsTab {
         rows
     }
 
-    /// The settings rows after removing the contents of collapsed sections. Headers stay visible so they can be
-    /// tapped again to reopen their section.
-    fn visible_rows(&self, rows: &[&'static Row]) -> Vec<(usize, &'static Row)> {
-        let mut expanded = true;
-        rows.iter()
-            .copied()
-            .enumerate()
-            .filter_map(|(index, row)| {
-                if matches!(row.kind, Kind::Header) {
-                    expanded = self.sections.is_open(row.label);
-                    Some((index, row))
-                } else {
-                    expanded.then_some((index, row))
-                }
-            })
-            .collect()
-    }
-
     /// Draws the tab in `page` (the menu panel's width, below its tab row) and applies the user's edits to `settings`;
     /// the app saves and applies what changed.
     pub fn show(&mut self, ui: &mut Ui, cx: &UiCtx, page: Rect, settings: &mut Settings) {
@@ -679,80 +652,7 @@ impl SettingsTab {
             self.menu = None;
         }
         self.shown_frame = frame;
-        if crate::ui::sheet::styled(cx) {
-            return self.show_pages(ui, cx, page, settings);
-        }
-        let m = cx.m;
-        let rows = self.visible_rows(&self.rows());
-        let pitch = m.u(ROW_PITCH);
-        // The scale note's row takes no room while the scale is not limited.
-        let limited = m.scale_limited_to().is_some();
-        let shown = |(_, row): &(usize, &Row)| limited || !matches!(row.kind, Kind::ScaleLimit);
-        let slots = rows.iter().filter(|r| shown(r)).count();
-        if std::mem::take(&mut self.reveal_scaling) {
-            // `Scaling:` back in view after the new scale, 1.5 U clear of the page's ends.
-            let at = rows
-                .iter()
-                .take_while(|(_, r)| r.label != "Scaling:")
-                .filter(|r| shown(r));
-            let y = at.count() as f32 * pitch;
-            let margin = m.u(1.5);
-            self.offset = (self.offset)
-                .min(y - margin)
-                .max(y + pitch + margin - page.height());
-        }
-        // Drags, flings and the wheel move the list by the pixel; widgets that sense clicks let drags through to it.
-        let content = slots as f32 * pitch;
-        let id = Id::new("settings_tab").with("scroll");
-        let scrolled = crate::ui::main_menu::scroll(
-            ui,
-            id,
-            m.u(1.0),
-            &mut self.kinetic,
-            page,
-            content,
-            &mut self.offset,
-        );
-        let top = page.top() - scrolled;
-        let inset = if page.width() < m.u(WIDE_PAGE) {
-            NARROW_INSET
-        } else {
-            COLUMN_INSET
-        };
-        let column = page.shrink2(vec2(m.u(inset), 0.0)).x_range();
-        let outer_clip = ui.clip_rect();
-        ui.set_clip_rect(outer_clip.intersect(page));
-        let mut y = top - pitch;
-        for (index, row) in rows.iter() {
-            if !shown(&(*index, *row)) {
-                continue;
-            }
-            y += pitch;
-            let slot = Rect::from_x_y_ranges(column, y..=y + pitch);
-            // The toggle's rect reaches out of the column: the page is what is visible.
-            if ui.is_rect_visible(slot.expand2(vec2(m.u(TOGGLE_OUT), 0.0))) {
-                self.row(ui, cx, *index, row, slot, settings);
-            }
-        }
-        if content > page.height() {
-            let t = m.t();
-            let h = (page.height() * page.height() / content).max(m.u(0.5));
-            let y =
-                page.top() + (page.height() - h) * scrolled / (content - page.height()).max(1.0);
-            let x = page.right() - m.u(SCROLLBAR_RIGHT) - t;
-            // Pulled past an end, the thumb stays at it.
-            let y = y.clamp(page.top(), page.bottom() - h);
-            let thumb = Rect::from_min_size(Pos2::new(x, y), vec2(t, h));
-            let ink = cx
-                .theme
-                .colors
-                .text
-                .to_color32()
-                .gamma_multiply(SCROLLBAR_ALPHA);
-            ui.painter().rect_filled(thumb, 0.0, ink);
-        }
-        ui.set_clip_rect(outer_clip);
-        self.popup(ui, cx, settings);
+        self.show_pages(ui, cx, page, settings)
     }
 
     /// Draws row `index` in its `slot` of the list (a pitch tall) and applies its edit.
@@ -1895,7 +1795,7 @@ mod tests {
             let u = Metrics::from_pixels_per_point(ppp, scale).u(1.0);
             let mut rig = Self::new();
             (rig.ppp, rig.scale, rig.width, rig.left) = (ppp, scale, tab_u * u, 0.0);
-            rig.height = ROWS.len() as f32 * ROW_PITCH * u;
+            rig.height = ROWS.len() as f32 * 2.0 * u;
             // The first frame at a new size settles egui's layout memory; the second reads it.
             rig.frame(vec![]);
             rig.frame(vec![]);

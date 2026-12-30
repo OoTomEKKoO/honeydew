@@ -1,15 +1,8 @@
-//! The Drums channel: the pads ([`pads`]) and the pad editor strips, one per drum row, over a channel's [`DrumKit`].
+//! The Drums channel: the pads ([`pads`]) and the sound of one drum row ([`show_sample`]), over a channel's [`DrumKit`].
 //!
 //! Both views are self-contained: the caller owns the kit and a [`DrumsState`], picks the rect, and acts on the
-//! returned [`DrumsAction`]s (play a pad, send a changed slot param to the audio side). The geometry is pure
-//! ([`strip_rect`], [`place_strip`]) and in device pixels, like the layout engine.
-//!
-//! Strips draw with the widget kits: Mute as the mixer's inverted no-label pill (dot up while audible) and the
-//! sliders, and their own strip looks: knobs captioned in a left column ([`widgets::strip_knob`]), `Solo`, `REV` and
-//! `Poly` as discs ([`widgets::disc_toggle`]) and the icon 21 button as a hidden disc under a `text` icon. Their header
-//! cells are left to the host: the step view's row headers fill them, two lines that follow the drum mixer strip's own
-//! rule ([`header_names`]). The names shown are [`row_lines`] on a row header. Text is plain,
-//! drawn in full and never clipped, except those header lines and the pad names, which shrink to fit.
+//! returned [`DrumsAction`]s (play a pad, send a changed slot param to the audio side). The names shown are
+//! [`row_lines`] on a row header ([`header_names`]).
 
 use std::collections::HashMap;
 
@@ -21,7 +14,6 @@ use eframe::egui::{
 use honeydew_audio::drums as engine;
 use honeydew_audio::sample_edit::speed_semitones;
 
-use crate::icons::IconId;
 use crate::metrics::{FontSize, Metrics};
 use crate::midi::{CcLink, links};
 use crate::params::{DRUM_SLOT_PARAMS, ParamKind};
@@ -29,11 +21,10 @@ use crate::song::{AutomationTarget, ChannelKind, DrumKit, SamplerSlot, Song};
 use crate::theme::{Tint, matte_swatch};
 use crate::ui::ctrl_menu::Touch;
 use crate::ui::fine_tune;
-use crate::ui::layout::{self, Node, Size};
 use crate::ui::modules_browser;
 use crate::ui::popup::{self, PopupItem};
 use crate::ui::sample_tags::{Tag, tag_of};
-use crate::ui::widgets::{self, Button, Control, ParamMenu, Pill};
+use crate::ui::widgets::{self, Control, ParamMenu};
 use crate::ui::{Finger, UiCtx, fingers, focus_lost};
 
 #[cfg(test)]
@@ -155,20 +146,6 @@ fn matte(color: Color32) -> Color32 {
     Color32::from_rgb(part(r), part(g), part(b))
 }
 
-/// The page every strip shows; the drum editor switches it for all of them at once.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
-pub enum StripPage {
-    #[default]
-    Mix,
-    Pitch,
-    Envelope,
-    Options,
-}
-
-impl StripPage {
-    pub const ALL: [Self; 4] = [Self::Mix, Self::Pitch, Self::Envelope, Self::Options];
-}
-
 /// A strip control, named after its caption or its slot param.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum Ctl {
@@ -195,130 +172,39 @@ pub enum Ctl {
 
 #[derive(Clone, Copy, Debug)]
 enum Kind {
-    /// Pill toggle without a label.
-    Pill,
-    /// A disc with a word ([`widgets::disc_toggle`]): k, and the word's size. Bound to its slot param, or (`REV`,
-    /// `Poly`) to a `MAIN` flag.
-    Disc(f32, FontSize),
-    HSlider,
-    /// The icon 21 button: a `moduleFill` disc, k = 0.9, under a `text` icon.
-    Icon,
-    /// Strip knob ([`widgets::strip_knob`]) with its value text law, `None` for no text.
+    /// A key with a word, lit while on. Bound to its slot param, or (`REV`, `POLY`) to a `MAIN` flag.
+    Key,
+    /// The key that asks for a sample.
+    Load,
+    /// A knob with its value text law, `None` for the param's own.
     Knob(Option<fn(f32) -> String>),
-    /// A text button that opens a menu.
+    /// A key that opens a menu.
     Menu,
 }
 
-/// One control of a page: what it is, its caption, its slot param, and its flex weight and right margin (U) in
-/// the page row.
+/// One control of the page: what it is, its caption and its slot param.
 struct Spec {
     ctl: Ctl,
     kind: Kind,
     label: &'static str,
     param: Option<usize>,
-    flex: f32,
-    mr: f32,
 }
 
-const fn spec(
-    ctl: Ctl,
-    kind: Kind,
-    label: &'static str,
-    param: Option<usize>,
-    flex: f32,
-    mr: f32,
-) -> Spec {
+const fn spec(ctl: Ctl, kind: Kind, label: &'static str, param: Option<usize>) -> Spec {
     Spec {
         ctl,
         kind,
         label,
         param,
-        flex,
-        mr,
     }
 }
 
-/// The knobs' right margin, in U.
-const KNOB_MR: f32 = 0.25;
-/// What a double click or `Reset` sets the strip's Level slider to.
+/// What a double click or `Reset` sets the Level knob to.
 const LEVEL_RESET: f32 = 0.90909;
-
-/// `Solo` and `REV`: k 0.9, 8 pt; `Poly`: k 0.8, 10 pt.
-const SOLO_REV: Kind = Kind::Disc(0.9, FontSize::Pt8);
-const POLY: Kind = Kind::Disc(0.8, FontSize::Pt10);
-
-const MIX: [Spec; 4] = [
-    spec(Ctl::Mute, Kind::Pill, "", Some(3), 1.0, 0.0),
-    spec(Ctl::Solo, SOLO_REV, "Solo", Some(4), 1.0, 0.0),
-    spec(Ctl::Pan, Kind::HSlider, "", Some(1), 2.0, 0.0),
-    spec(Ctl::Level, Kind::HSlider, "", Some(0), 4.0, 0.0),
-];
-const PITCH: [Spec; 5] = [
-    spec(Ctl::Sample, Kind::Icon, "", None, 1.0, 0.0),
-    spec(Ctl::Rev, SOLO_REV, "REV", None, 1.0, 0.0),
-    spec(
-        Ctl::Pitch,
-        Kind::Knob(Some(pitch_text)),
-        "Pitch",
-        Some(2),
-        2.0,
-        KNOB_MR,
-    ),
-    spec(
-        Ctl::Stretch,
-        Kind::Knob(Some(stretch_text)),
-        "Stretch",
-        None,
-        2.0,
-        KNOB_MR,
-    ),
-    spec(
-        Ctl::Start,
-        Kind::Knob(Some(start_text)),
-        "Start",
-        Some(10),
-        2.0,
-        KNOB_MR,
-    ),
-];
-const ENVELOPE: [Spec; 4] = [
-    spec(Ctl::Atk, Kind::Knob(None), "ATK", Some(6), 1.0, KNOB_MR),
-    spec(Ctl::Dec, Kind::Knob(None), "DEC", Some(7), 1.0, KNOB_MR),
-    spec(Ctl::Sus, Kind::Knob(None), "SUS", Some(8), 1.0, KNOB_MR),
-    spec(Ctl::Rel, Kind::Knob(None), "REL", Some(9), 1.0, KNOB_MR),
-];
-const OPTIONS: [Spec; 5] = [
-    spec(Ctl::Hold, Kind::HSlider, "Hold", Some(5), 2.0, 0.0),
-    spec(Ctl::Cut, Kind::Menu, "Cut...", None, 1.0, 0.0),
-    spec(Ctl::Poly, POLY, "Poly", None, 1.0, 0.0),
-    spec(
-        Ctl::Shift,
-        Kind::Knob(Some(shift_text)),
-        "Shift",
-        None,
-        2.0,
-        0.0,
-    ),
-    spec(Ctl::Aux, Kind::Menu, "AUX", None, 1.2, 0.0),
-];
-
-fn page_specs(page: StripPage) -> &'static [Spec] {
-    match page {
-        StripPage::Mix => &MIX,
-        StripPage::Pitch => &PITCH,
-        StripPage::Envelope => &ENVELOPE,
-        StripPage::Options => &OPTIONS,
-    }
-}
 
 /// `Pitch`'s text: the slot's Speed step trunc(48v − 24) by the audio's fused law, a plain integer.
 pub fn pitch_text(v: f32) -> String {
     speed_semitones(v).to_string()
-}
-
-/// `Start`'s text: the slot's own law.
-fn start_text(v: f32) -> String {
-    DRUM_SLOT_PARAMS[10].display_text(v)
 }
 
 /// `Stretch` at `v`: the `STR1` ratio 2^(2v − 1), 0.5 … 2.
@@ -350,48 +236,9 @@ pub fn shift_text(v: f32) -> String {
 /// The `Cut...` menu, by `SamplerSlot::cut_group`.
 pub const CUT_ITEMS: [&str; 4] = ["No cut group", "Cut group A", "Cut group B", "Cut group C"];
 
-/// Strip `row` of `rows` stacked in `area` (points): pitch = area height / rows, each strip one device pixel
-/// shorter.
-pub fn strip_rect(area: Rect, rows: usize, row: usize, ppp: f32) -> Rect {
-    let pitch = area.height() / rows.max(1) as f32;
-    Rect::from_min_size(
-        pos2(area.left(), area.top() + pitch * row as f32),
-        vec2(area.width(), pitch - 1.0 / ppp),
-    )
-}
-
-/// The leaf id of the strip's header cell; controls are numbered by their place on the page.
-const HEADER: u32 = u32::MAX;
-
-/// Lays a strip out (device pixels, `u` per U): a 3 U header cell, then a layer holding the four pages, of which
-/// only `page` shows, as a row 0.75 × the strip height. Returns the header's rect and each control's.
-pub fn place_strip(page: StripPage, strip: Rect, u: f32) -> (Rect, Vec<(Ctl, Rect)>) {
-    let pages = StripPage::ALL.map(|p| {
-        let leaves = page_specs(p)
-            .iter()
-            .enumerate()
-            .map(|(i, s)| Node::leaf(i as u32).w(Size::Flex(s.flex)).mr(s.mr));
-        Node::hstack(leaves)
-            .h(Size::Percent(75.0))
-            .visible(p == page)
-    });
-    let root = Node::hstack([Node::leaf(HEADER).w(Size::U(3.0)), Node::layer(pages)]);
-    let rects = layout::layout(&root, strip, u);
-    let header = layout::rect_of(&rects, HEADER).unwrap_or(Rect::NOTHING);
-    let specs = page_specs(page);
-    let controls = rects
-        .into_iter()
-        .filter(|&(id, _)| id != HEADER)
-        .map(|(id, r)| (specs[id as usize].ctl, r))
-        .collect();
-    (header, controls)
-}
-
 /// What the drums views keep between frames. The caller keeps one per Drums channel.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct DrumsState {
-    /// The page every strip shows.
-    pub page: StripPage,
     /// The fingers on the pads. A finger holds its pad until it lifts or picks the pad up. When the
     /// pad view stops being drawn while pads are held (the view is closed or switched mid-press), no `PadUp` comes:
     /// the caller sends `PadUp` for the pads held itself and clears them.
@@ -412,8 +259,6 @@ pub struct DrumsState {
     pub sends: Vec<(i32, String)>,
     /// The open `Cut...` or `AUX` popup: its slot, its control and its centre. The host closes it with the view.
     pub menu: Option<(usize, Ctl, Pos2)>,
-    /// The controls being drawn are the lower block's ([`show_sample`]), not a strip's.
-    gear: bool,
 }
 
 /// A peak `l` (linear) on the app's meter scale, −60 … +6 dB over 0 … 1: (20·log10 l + 60)/66, 0 below l = 0.001 (the
@@ -497,55 +342,11 @@ pub fn header_names(
     widgets::truncated(painter, below, Align2::LEFT_CENTER, sample, font, color, 5);
 }
 
-/// The pad editor strips in `rect` (points), one per slot of `kit`, all on `state.page`. Each keeps its header cell's
-/// room empty, for the host's row header. Controls bound to a slot param edit it in the kit and report it, and their
-/// press or parameter menu pick goes to [`DrumsState::touch`]; `links` are the channel's MIDI CC links (its `CCLK`),
-/// which enable a linked param's `Unlink from MIDI CC`.
-pub fn show_strips(
-    ui: &mut Ui,
-    cx: &UiCtx,
-    rect: Rect,
-    kit: &mut DrumKit,
-    state: &mut DrumsState,
-    channel: Color32,
-    links: &[CcLink],
-) -> Vec<DrumsAction> {
-    let m = cx.m;
-    let ppp = m.ppp();
-    let base = ui.id().with("drum strips");
-    let rows = kit.slots.len();
-    let mut actions = Vec::new();
-    for (row, slot) in kit.slots.iter_mut().enumerate() {
-        let strip = strip_rect(rect, rows, row, ppp);
-        let (_, controls) = place_strip(state.page, strip * ppp, m.u_px());
-        let instance_id = -(slot.file.id as i32);
-        for (spec, (_, r)) in page_specs(state.page).iter().zip(controls) {
-            let id = base.with((row, spec.ctl));
-            let rect = r / ppp;
-            let menu = match spec.param {
-                Some(p) => ParamMenu::bound(links::has(links, instance_id, p as i32)),
-                None => ParamMenu::Unbound,
-            };
-            if let Some(action) = control(ui, cx, spec, id, rect, menu, row, slot, state, channel) {
-                actions.push(action);
-            }
-            if let Some(param) = spec.param {
-                let target = AutomationTarget {
-                    instance_id,
-                    param: param as i32,
-                };
-                if let Some(touch) = Touch::new(target, widgets::signal(ui, id)) {
-                    state.touch = Some(touch);
-                }
-            }
-        }
-    }
-    actions
-}
-
 /// The selected row's sound on the drum editor's lower block: the sample with its envelope drawn over it, whose points are
-/// taken hold of (`START`, `ATK`, `DEC`, `SUS`, `REL`), the knobs, and the keys. The same controls as the strips' four
-/// pages have, for slot `row` of `kit` in `rect` (points); `draw_wave` paints the sample into its window.
+/// taken hold of (`START`, `ATK`, `DEC`, `SUS`, `REL`), the knobs, and the keys. For slot `row` of `kit` in `rect` (points);
+/// `draw_wave` paints the sample into its window. Controls bound to a slot param edit it in the kit and report it, and
+/// their press or parameter menu pick goes to [`DrumsState::touch`]; `links` are the channel's MIDI CC links (its `CCLK`),
+/// which enable a linked param's `Unlink from MIDI CC`.
 #[allow(clippy::too_many_arguments)]
 pub fn show_sample(
     ui: &mut Ui,
@@ -593,74 +394,29 @@ pub fn show_sample(
     }
 
     const KNOBS: [Spec; 6] = [
-        spec(Ctl::Level, Kind::Knob(None), "LEVEL", Some(0), 1.0, 0.0),
-        spec(Ctl::Pan, Kind::Knob(None), "PAN", Some(1), 1.0, 0.0),
-        spec(
-            Ctl::Pitch,
-            Kind::Knob(Some(pitch_text)),
-            "PITCH",
-            Some(2),
-            1.0,
-            0.0,
-        ),
+        spec(Ctl::Level, Kind::Knob(None), "LEVEL", Some(0)),
+        spec(Ctl::Pan, Kind::Knob(None), "PAN", Some(1)),
+        spec(Ctl::Pitch, Kind::Knob(Some(pitch_text)), "PITCH", Some(2)),
         spec(
             Ctl::Stretch,
             Kind::Knob(Some(stretch_text)),
             "STRETCH",
             None,
-            1.0,
-            0.0,
         ),
-        spec(
-            Ctl::Shift,
-            Kind::Knob(Some(shift_text)),
-            "SHIFT",
-            None,
-            1.0,
-            0.0,
-        ),
-        spec(Ctl::Hold, Kind::Knob(None), "HOLD", Some(5), 1.0, 0.0),
+        spec(Ctl::Shift, Kind::Knob(Some(shift_text)), "SHIFT", None),
+        spec(Ctl::Hold, Kind::Knob(None), "HOLD", Some(5)),
     ];
     const KEYS: [Spec; 7] = [
-        spec(Ctl::Sample, Kind::Icon, "LOAD", None, 1.0, 0.0),
-        spec(
-            Ctl::Mute,
-            Kind::Disc(1.0, FontSize::Pt10),
-            "M",
-            Some(3),
-            1.0,
-            0.0,
-        ),
-        spec(
-            Ctl::Solo,
-            Kind::Disc(1.0, FontSize::Pt10),
-            "S",
-            Some(4),
-            1.0,
-            0.0,
-        ),
-        spec(
-            Ctl::Poly,
-            Kind::Disc(1.0, FontSize::Pt10),
-            "POLY",
-            None,
-            1.0,
-            0.0,
-        ),
-        spec(
-            Ctl::Rev,
-            Kind::Disc(1.0, FontSize::Pt10),
-            "REV",
-            None,
-            1.0,
-            0.0,
-        ),
-        spec(Ctl::Cut, Kind::Menu, "CUT", None, 1.0, 0.0),
-        spec(Ctl::Aux, Kind::Menu, "AUX", None, 1.0, 0.0),
+        spec(Ctl::Sample, Kind::Load, "LOAD", None),
+        spec(Ctl::Mute, Kind::Key, "M", Some(3)),
+        spec(Ctl::Solo, Kind::Key, "S", Some(4)),
+        spec(Ctl::Poly, Kind::Key, "POLY", None),
+        spec(Ctl::Rev, Kind::Key, "REV", None),
+        spec(Ctl::Cut, Kind::Menu, "CUT", None),
+        spec(Ctl::Aux, Kind::Menu, "AUX", None),
     ];
     let knob_cells = widgets::gear::key_rects(knobs, &[1.0; 6]);
     let key_cells = widgets::gear::key_rects(keys, &[1.0; 7]);
-    state.gear = true;
     let specs = KNOBS
         .iter()
         .zip(knob_cells)
@@ -689,7 +445,6 @@ pub fn show_sample(
             }
         }
     }
-    state.gear = false;
     actions
 }
 
@@ -1181,7 +936,7 @@ fn bend_knob(
     )
 }
 
-/// Draws one strip control of slot `row`, with its parameter menu `menu`, and returns what it did.
+/// Draws one control of slot `row`, with its parameter menu `menu`, and returns what it did.
 #[allow(clippy::too_many_arguments)]
 fn control(
     ui: &mut Ui,
@@ -1195,35 +950,23 @@ fn control(
     state: &mut DrumsState,
     channel: Color32,
 ) -> Option<DrumsAction> {
-    let colors = &cx.theme.colors;
     let pspec = spec.param.map(|p| DRUM_SLOT_PARAMS[p]);
     // Unbound knobs rest at the middle: both are ± adjustments.
     let default = pspec.map_or(0.5, |p| p.default);
-    // The strip's own resets: Level 0.90909, not the 0.8531 a new slot stores; `REL` 0, not its default 1.
+    // Level resets to 0.90909, not to the 0.8531 a new slot stores.
     let reset = match spec.ctl {
         Ctl::Level => LEVEL_RESET,
-        Ctl::Rel => 0.0,
         _ => default,
     };
     let c = Control {
         menu,
         fine_tune: spec.param.is_some_and(|p| fine_tune::pad_param(p as i32)),
-        gear: state.gear,
-        label_color: state.gear.then(|| widgets::gear::ink(cx, 0.75)),
+        gear: true,
+        label_color: Some(widgets::gear::ink(cx, 0.75)),
         ..Control::new(id, rect, spec.label, channel, reset)
     };
     let changed = match (spec.kind, spec.param) {
-        // Mute, the only pill: inverted as the mixer's, dot up while audible.
-        (Kind::Pill, Some(p)) => {
-            let pill = Pill {
-                label_right: true,
-                inverted: true,
-                ..Pill::default()
-            };
-            let value = &mut slot.params[p];
-            widgets::pill_toggle(ui, cx, &c, pill, value, |_| String::new()).changed()
-        }
-        (Kind::Disc(_, _), param) if state.gear => {
+        (Kind::Key, param) => {
             let value = match (param, spec.ctl) {
                 (Some(p), _) => slot.params[p],
                 (None, Ctl::Rev) => f32::from(u8::from(slot.file.reverse)),
@@ -1245,22 +988,6 @@ fn control(
             }
             true
         }
-        (Kind::Disc(k, font), param) => {
-            let c = Control {
-                label_font: font,
-                ..c
-            };
-            let Some(p) = param else {
-                return flag(ui, cx, &c, k, row, slot, spec.ctl);
-            };
-            widgets::disc_toggle(ui, cx, &c, k, &mut slot.params[p]).changed()
-        }
-        (Kind::HSlider, Some(p)) => {
-            let value = &mut slot.params[p];
-            // Honeydew change (#171): its value text, for the drag bubble.
-            let text = |v| pspec.map_or_else(String::new, |s| s.display_text(v));
-            widgets::h_slider(ui, cx, &c, value, text).changed()
-        }
         (Kind::Knob(text), Some(p)) => {
             let steps = match pspec.map(|p| p.kind) {
                 Some(ParamKind::Continuous { display }) => display.step_count(),
@@ -1273,56 +1000,31 @@ fn control(
                 ring_text,
                 ..c
             };
-            // `Start` drags at half the knob law.
-            let s = if spec.ctl == Ctl::Start { 0.5 } else { 1.0 };
             let param = |v| pspec.map_or_else(String::new, |s| s.display_text(v));
             let text = |v| text.map_or_else(|| param(v), |text| text(v));
-            if state.gear {
-                widgets::knob(ui, cx, &shown_below(c), &mut slot.params[p], text).changed()
-            } else {
-                widgets::strip_knob(ui, cx, &c, &mut slot.params[p], s, text).changed()
-            }
+
+            widgets::knob(ui, cx, &shown_below(c), &mut slot.params[p], text).changed()
         }
         (Kind::Knob(_), None) => return held_knob(ui, cx, &c, spec.ctl, row, slot, state),
-        (Kind::Icon, _) if state.gear => {
+        (Kind::Load, _) => {
             let clicked = widgets::text_button(ui, cx, &c).clicked();
-            return clicked.then_some(DrumsAction::LoadSample(row));
-        }
-        (Kind::Icon, _) => {
-            let b = Button {
-                icon: Some(IconId::AudioClip),
-                shape: 0.9,
-                fill_off: colors.module_fill.to_color32(),
-                ..Button::new(id, rect, "", true, colors)
-            };
-            // No on state: every tap acts.
-            let clicked = widgets::button(ui, cx, &b, false).clicked();
             return clicked.then_some(DrumsAction::LoadSample(row));
         }
         // Not the menu button (used once, by 3x Osc): a text button with a fixed caption that opens a list.
         (Kind::Menu, _) => {
-            // Text buttons are 10 pt.
-            let text = Control {
-                label_font: match state.gear {
-                    true => c.label_font,
-                    false => FontSize::Pt10,
-                },
-                ..c
-            };
-            // The lower block's say what is picked.
-            let picked = match (state.gear, spec.ctl) {
-                (false, _) => None,
-                (true, Ctl::Cut) => Some(match slot.cut_group {
+            // It says what is picked.
+            let picked = match spec.ctl {
+                Ctl::Cut => Some(match slot.cut_group {
                     0 => "CUT -".to_owned(),
                     g => format!("CUT {}", char::from(b'@' + g.min(26))),
                 }),
-                (true, _) => (state.sends.iter())
+                _ => (state.sends.iter())
                     .find(|s| s.0 == slot.file.send_target)
                     .map(|s| s.1.clone()),
             };
             let text = match &picked {
-                Some(label) => Control { label, ..text },
-                None => text,
+                Some(label) => Control { label, ..c },
+                None => c,
             };
             let clicked = widgets::text_button(ui, cx, &text).clicked();
             if clicked {
@@ -1342,7 +1044,6 @@ fn control(
             }
             return picked;
         }
-        (Kind::Pill | Kind::HSlider, None) => false,
     };
     changed
         .then_some(spec.param)
@@ -1357,29 +1058,6 @@ fn shown_below(c: Control) -> Control {
         bipolar: c.default == 0.5,
         ..c
     }
-}
-
-/// `REV` or `Poly` (`ctl`): a disc over the slot's `MAIN` reverse or overlap flag. A flip is reported for the
-/// host to send on.
-fn flag(
-    ui: &mut Ui,
-    cx: &UiCtx,
-    c: &Control,
-    k: f32,
-    row: usize,
-    slot: &mut SamplerSlot,
-    ctl: Ctl,
-) -> Option<DrumsAction> {
-    let (flag, action) = match ctl {
-        Ctl::Rev => (&mut slot.file.reverse, DrumsAction::Reverse(row)),
-        _ => (&mut slot.file.overlapping_voices, DrumsAction::Poly(row)),
-    };
-    let mut v = f32::from(u8::from(*flag));
-    if !widgets::disc_toggle(ui, cx, c, k, &mut v).changed() {
-        return None;
-    }
-    *flag = v > 0.0;
-    Some(action)
 }
 
 /// `Stretch` or `Shift` (`ctl`, on slot `row`): a knob over a slot field. While a finger holds it, only the knob and
@@ -1405,10 +1083,7 @@ fn held_knob(
     } else {
         file.beat_offset_control
     });
-    let response = match state.gear {
-        true => widgets::knob(ui, cx, &shown_below(*c), &mut v, text),
-        false => widgets::strip_knob(ui, cx, c, &mut v, 1.0, text),
-    };
+    let response = widgets::knob(ui, cx, &shown_below(*c), &mut v, text);
     if held.is_none() && !response.changed() {
         return None;
     }

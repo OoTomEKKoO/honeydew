@@ -420,8 +420,7 @@ pub fn keyboard_at(
     // Clipped to R's sides only (a key partly shown never draws over the wheels); below, overflow is not clipped.
     let sides = Rect::from_x_y_ranges(piano.rect.x_range(), Rangef::EVERYTHING);
     let painter = ui.painter().with_clip_rect(ui.clip_rect().intersect(sides));
-    let lit = held | input.sounding;
-    paint(&painter, &rows, cx, channel, settings, input, &press, lit);
+    paint(&painter, &rows, cx, channel, settings, input, &press);
     played
 }
 
@@ -461,34 +460,8 @@ fn paint(
     settings: &Settings,
     input: KeyInput,
     press: &[f32; 128],
-    sounding: u128,
 ) {
-    let (colors, m) = (&cx.theme.colors, cx.m);
-    let (ppp, u) = (m.ppp(), m.u_px());
-    let [white, white_off, black, black_off, bg] = [
-        colors.white_key,
-        colors.white_key_disabled,
-        colors.black_key,
-        colors.black_key_disabled,
-        colors.background,
-    ]
-    .map(|c| c.to_color32());
-    let fill = |r: Rect, color: Color32| painter.rect_filled(r / ppp, 0.0, color);
-    let shaded = cx.theme.options.key_shadow;
-    let text_ink = colors.text.to_color32();
-    // A shaded keyboard's gap between two keys (0.09 U) and its keys' rounded lower corners (0.14 U), in points.
-    let gap = 0.09 * u / ppp;
-    let foot = {
-        let r = (0.14 * u / ppp).round().clamp(2.0, 14.0) as u8;
-        CornerRadius {
-            nw: 0,
-            ne: 0,
-            sw: r,
-            se: r,
-        }
-    };
     let p = |midi: u8| press[usize::from(midi)].clamp(0.0, 1.0);
-    let mix = |c: Color32, midi: u8| c.lerp_to_gamma(channel, p(midi));
     let is_root = |midi: u8| input.enabled && midi % 12 == input.lock.map_or(0, |l| l.0);
     let in_range = |midi: u8| {
         input
@@ -498,263 +471,26 @@ fn paint(
                 .range
                 .is_none_or(|(low, high)| (low..=high).contains(&midi))
     };
-    if crate::ui::sheet::styled(cx) {
-        return paint_housed(
-            painter,
-            rows,
-            cx,
-            channel,
-            settings,
-            input,
-            (&p, &is_root, &in_range),
-        );
-    }
-    if settings.piano_keys {
-        return paint_piano(
-            painter,
-            rows,
-            cx,
-            channel,
-            settings,
-            input,
-            (&p, &is_root, &in_range),
-        );
-    }
-    for row in rows {
-        painter.rect_filled(row.rect, 0.0, colors.control_fill.to_color32());
-        if row.rect.height() < m.u(0.5) {
-            continue;
-        }
-        let rect = row.rect * ppp;
-        let x =
-            |k: &KeyboardKey| Rangef::new(rect.left() + k.x.min * ppp, rect.left() + k.x.max * ppp);
-        let y = rect.y_range();
-        for key in row.keys.iter().filter(|k| !k.black) {
-            let (midi, r) = (key.midi, white_px(x(key), y, u));
-            let a = match (is_root(midi), in_range(midi)) {
-                (true, _) => channel,
-                (false, true) => white,
-                (false, false) => white_off,
-            };
-            // Always `whiteKey` while key-lock is on in `Scale` mode.
-            let b = if input.all_white || in_range(midi) {
-                white
-            } else {
-                white_off
-            };
-            if shaded {
-                // The raised look: a small gap between the keys, rounded lower corners, a faint shade; no hard separators.
-                let (body, upper) = (apart(r.body / ppp, gap), apart(r.upper / ppp, gap));
-                painter.rect_filled(body, foot, mix(a, midi));
-                painter.rect_filled(upper, 0.0, mix(b, midi));
-                shade::key(painter, upper);
-                continue;
-            }
-            fill(r.body, mix(a, midi));
-            fill(r.upper, mix(b, midi));
-            for sep in r.seps {
-                fill(sep, bg);
-            }
-        }
-        for key in &row.keys {
-            let (midi, root, range) = (key.midi, is_root(key.midi), in_range(key.midi));
-            let (label, color) = if key.black {
-                let r = black_px(x(key), y, u, p(midi));
-                let b = if range { black } else { black_off };
-                if shaded {
-                    // One rounded key with the gap round it: no border and no lip of another colour at its foot.
-                    let body = apart(r.body / ppp, gap);
-                    painter.rect_filled(body, foot, mix(if root { channel } else { b }, midi));
-                    shade::key(painter, body.with_max_y(body.bottom() - f32::from(foot.sw)));
-                } else {
-                    fill(r.body, mix(if root { channel } else { b }, midi));
-                    if range || sounding >> midi & 1 == 1 {
-                        fill(r.border, bg);
-                        fill(r.inner, mix(b, midi));
-                    }
-                }
-                let fill = if root { channel } else { b };
-                (r.label, (if root { white_off } else { black_off }, fill))
-            } else {
-                let label = white_px(x(key), y, u).label;
-                let fill = match (root, range) {
-                    (true, _) => channel,
-                    (false, true) => white,
-                    (false, false) => white_off,
-                };
-                (label, (if root { black_off } else { white_off }, fill))
-            };
-            // The keys of an inverted keyboard (dark long keys) would hide labels drawn in their own light and dark: a
-            // label that does not read on its key takes the theme's text or background colour, whichever reads better.
-            let color = if shaded {
-                readable(color.0, color.1, [text_ink, bg])
-            } else {
-                color.0
-            };
-            let named = settings.key_names && range && !(key.black && input.lock.is_none());
-            // Every C carries its octave label in the channel's colour (darkened until it reads on the key), so that the
-            // octaves can be told apart whatever the scale or the key names settings are.
-            let c_key = midi % 12 == 0 && !key.black && input.lock.is_some();
-            if root || named || c_key {
-                let text = key_name(midi, root || c_key, settings.middle_c_is_c4);
-                let at = label / ppp;
-                // A root's label sits on the key's light upper part: the channel colour (darkened until it reads) there too.
-                let color = if (c_key || root) && !key.black {
-                    channel_ink(channel, if range { white } else { white_off })
-                } else {
-                    color
-                };
-                widgets::shrink(painter, m, at, Align2::CENTER_BOTTOM, &text, 12, color);
-            }
-        }
-        // One soft shadow from the panel's top edge over the keys (a theme's `keyShadow`).
-        if shaded {
-            shade::from_above(painter, row.rect, 0.7 * u / ppp);
-        }
-    }
+    paint_housed(
+        painter,
+        rows,
+        cx,
+        channel,
+        settings,
+        input,
+        (&p, &is_root, &in_range),
+    )
 }
 
 /// The metal round the keys' trough in the housing, in U.
 const BED_RIM: f32 = 0.16;
 
-/// What [`paint_piano`] asks of a MIDI key: how far it is pressed, whether it is a root and whether it is in range.
+/// What [`paint_housed`] asks of a MIDI key: how far it is pressed, whether it is a root and whether it is in range.
 type Asks<'a> = (
     &'a dyn Fn(u8) -> f32,
     &'a dyn Fn(u8) -> bool,
     &'a dyn Fn(u8) -> bool,
 );
-
-/// The keyboard in a piano's colours ([`Settings::piano_keys`]), like [`paint`] with the same roots, range and labels: white
-/// keys are light and black keys dark whatever the theme's order of them; a key out of range is dimmed; a root carries a
-/// light in the channel's colour, and a key that sounds glows in it from its foot up.
-fn paint_piano(
-    painter: &egui::Painter,
-    rows: &[Row],
-    cx: &UiCtx,
-    channel: Color32,
-    settings: &Settings,
-    input: KeyInput,
-    (press, is_root, in_range): Asks,
-) {
-    let (colors, m) = (&cx.theme.colors, cx.m);
-    let (ppp, u, px) = (m.ppp(), m.u_px(), 1.0 / m.ppp());
-    let bed = gear::floor(cx);
-    // The theme's own key colours where they are light and dark enough, else a piano's.
-    let sum = |c: Color32| u32::from(c.r()) + u32::from(c.g()) + u32::from(c.b());
-    let (a, b) = (colors.white_key.to_color32(), colors.black_key.to_color32());
-    let (light, dark) = if sum(a) >= sum(b) { (a, b) } else { (b, a) };
-    let ivory = if sum(light) > 540 {
-        light
-    } else {
-        Color32::from_rgb(226, 227, 230)
-    };
-    let ebony = if sum(dark) < 210 {
-        dark
-    } else {
-        Color32::from_rgb(34, 35, 40)
-    };
-    let ink = channel_ink(channel, ivory);
-    let foot = |r: f32| {
-        let r = (r * u / ppp).round().clamp(1.0, 14.0) as u8;
-        CornerRadius {
-            nw: 0,
-            ne: 0,
-            sw: r,
-            se: r,
-        }
-    };
-    let lit = |c: Color32, midi: u8, k: f32| gear::mix(c, channel, k * press(midi));
-    for row in rows {
-        painter.rect_filled(row.rect, 0.0, bed);
-        if row.rect.height() < m.u(0.5) {
-            continue;
-        }
-        let rect = row.rect * ppp;
-        let x =
-            |k: &KeyboardKey| Rangef::new(rect.left() + k.x.min * ppp, rect.left() + k.x.max * ppp);
-        let y = rect.y_range();
-        // The keys come from under the panel's top edge: only their feet are round.
-        let keys = painter.with_clip_rect(painter.clip_rect().intersect(row.rect));
-        let tall = |r: Rect| r.with_min_y(r.top() - m.u(0.3));
-        // A root's light, and a key's label over it.
-        let mark = |midi: u8, face: Rect, label: Rect, text_ink: Color32, light: Color32| {
-            let root = is_root(midi);
-            let mut label = label / ppp;
-            if root {
-                let w = (face.width() * 0.42).min(m.u(0.6));
-                let c = pos2(face.center().x, face.bottom() - m.u(0.17));
-                let bar = Rect::from_center_size(c, vec2(w, m.u(0.1)));
-                painter.rect_filled(bar, m.u(0.05), light);
-                label = label.translate(vec2(0.0, -m.u(0.14)));
-            }
-            let c_key = midi.is_multiple_of(12) && input.lock.is_some();
-            let black = is_black(midi) && !input.all_white;
-            let named = settings.key_names && in_range(midi) && !(black && input.lock.is_none());
-            if root || named || c_key {
-                let text = key_name(midi, root || c_key, settings.middle_c_is_c4);
-                widgets::shrink(
-                    painter,
-                    m,
-                    label,
-                    Align2::CENTER_BOTTOM,
-                    &text,
-                    11,
-                    text_ink,
-                );
-            }
-        };
-        for key in row.keys.iter().filter(|k| !k.black) {
-            let (midi, r) = (key.midi, white_px(x(key), y, u));
-            let face = apart((r.body / ppp).union(r.upper / ppp), 1.5 * px);
-            let on = in_range(midi) || input.all_white;
-            let base = if on {
-                ivory
-            } else {
-                gear::mix(ivory, bed, 0.52)
-            };
-            let top = lit(gear::mix(base, Color32::BLACK, 0.12), midi, 0.45);
-            gear::slab(&keys, tall(face), m.u(0.12), top, lit(base, midi, 0.85));
-            // The key's front edge.
-            let edge = face.with_min_y(face.bottom() - m.u(0.05));
-            painter.rect_filled(edge, foot(0.05), Color32::from_black_alpha(46));
-            let text_ink = if on && (is_root(midi) || midi % 12 == 0) {
-                ink
-            } else {
-                gear::mix(base, Color32::BLACK, 0.6)
-            };
-            mark(midi, face, r.label, text_ink, ink);
-        }
-        for key in row.keys.iter().filter(|k| k.black) {
-            let midi = key.midi;
-            let r = black_px(x(key), y, u, press(midi).clamp(0.0, 1.0));
-            let body = apart(r.body / ppp, 1.5 * px);
-            let on = in_range(midi);
-            let base = if on {
-                ebony
-            } else {
-                gear::mix(ebony, bed, 0.55)
-            };
-            let shadow = body
-                .expand2(vec2(1.5 * px, 0.0))
-                .translate(vec2(0.0, 2.0 * px));
-            painter.rect_filled(shadow, foot(0.1), Color32::from_black_alpha(120));
-            let top = lit(gear::mix(base, Color32::WHITE, 0.05), midi, 0.5);
-            gear::slab(&keys, tall(body), m.u(0.1), top, lit(base, midi, 0.8));
-            // The light on its front.
-            let front = Rect::from_min_max(
-                pos2(body.left() + m.u(0.06), body.bottom() - m.u(0.16)),
-                pos2(body.right() - m.u(0.06), body.bottom() - m.u(0.12)),
-            );
-            if !is_root(midi) {
-                let shine = Color32::from_white_alpha(if on { 44 } else { 18 });
-                painter.rect_filled(front, m.u(0.02), shine);
-            }
-            let text_ink = gear::mix(base, Color32::WHITE, if on { 0.75 } else { 0.4 });
-            mark(midi, body, r.label, text_ink, channel);
-        }
-        shade::from_above(painter, row.rect, 0.45 * u / ppp);
-    }
-}
 
 /// The keys in the housing: they lie in a trough of its metal, each a body with a front of its own that goes down as it is
 /// played. Their colours are a piano's ([`Settings::piano_keys`]) or the theme's; roots, range and labels as in [`paint`].
@@ -960,56 +696,6 @@ fn paint_housed(
     }
 }
 
-/// The channel's `colour` as an ink on `fill`: itself, or darkened step by step (or lightened on a dark key) until it reads
-/// (a lightness contrast of at least 2.5).
-fn channel_ink(colour: Color32, fill: Color32) -> Color32 {
-    let lightness = |c: Color32| {
-        let [r, g, b, _] = c.to_array();
-        (f32::from(r.max(g).max(b)) + f32::from(r.min(g).min(b))) / 510.0 + 0.05
-    };
-    let ratio = |c: Color32| {
-        let (a, b) = (lightness(c), lightness(fill));
-        a.max(b) / a.min(b)
-    };
-    let dark_key = lightness(fill) < 0.5;
-    let mut ink = colour;
-    for _ in 0..8 {
-        if ratio(ink) >= 2.5 {
-            break;
-        }
-        let [r, g, b, a] = ink.to_array();
-        let step = |v: u8| {
-            if dark_key {
-                v + (255 - v) / 3
-            } else {
-                (f32::from(v) * 0.72) as u8
-            }
-        };
-        ink = Color32::from_rgba_unmultiplied(step(r), step(g), step(b), a);
-    }
-    ink
-}
-
-/// `ink` where it reads on `fill` (a lightness contrast of at least 2), else whichever of `others` reads best.
-fn readable(ink: Color32, fill: Color32, others: [Color32; 2]) -> Color32 {
-    let lightness = |c: Color32| {
-        let [r, g, b, _] = c.to_array();
-        (f32::from(r.max(g).max(b)) + f32::from(r.min(g).min(b))) / 510.0 + 0.05
-    };
-    let ratio = |c: Color32| {
-        let (a, b) = (lightness(c), lightness(fill));
-        a.max(b) / a.min(b)
-    };
-    if ratio(ink) >= 2.0 {
-        return ink;
-    }
-    if ratio(others[0]) >= ratio(others[1]) {
-        others[0]
-    } else {
-        others[1]
-    }
-}
-
 /// `rect` narrowed by `gap` in all (half on each side): the room between two neighbouring keys of the shaded keyboard.
 fn apart(rect: Rect, gap: f32) -> Rect {
     rect.shrink2(vec2(gap / 2.0, 0.0))
@@ -1036,16 +722,6 @@ fn gradient(painter: &egui::Painter, rect: Rect, top: Color32, bottom: Color32) 
 mod shade {
     use super::{Color32, Rect, gradient};
     use eframe::egui::{Painter, vec2};
-
-    /// A key `body` (points): a little light at its top, shaded towards the foot.
-    pub fn key(painter: &Painter, body: Rect) {
-        gradient(
-            painter,
-            body,
-            Color32::from_white_alpha(8),
-            Color32::from_black_alpha(48),
-        );
-    }
 
     /// The shadow the bar above throws on the key panel `row`: from its top edge, `depth` points deep, dark to nothing.
     pub fn from_above(painter: &Painter, row: Rect, depth: f32) {
@@ -1134,21 +810,9 @@ pub fn key_name(midi: u8, root: bool, middle_c_is_c4: bool) -> String {
     format!("{name}{}", n.div_euclid(12))
 }
 
-/// The bottom keyboard panel's backdrop: `controlFill` over the whole `panel` (the bar, the keys and the pads alike);
-/// while the wheels show over the keys area `wheels`, `moduleFill` behind them over (panel x, keys top, 4 U, K); and a
-/// 1 px `background` line across the panel's top edge (inside it).
-pub fn panel_backdrop(painter: &egui::Painter, panel: Rect, wheels: Option<Rect>, cx: &UiCtx) {
-    let (colors, m) = (&cx.theme.colors, cx.m);
-    if crate::ui::sheet::styled(cx) {
-        return gear::metal(painter, cx, panel, (0.03, -0.03));
-    }
-    painter.rect_filled(panel, 0.0, colors.control_fill.to_color32());
-    if let Some(keys) = wheels {
-        let column = keys.with_max_x(keys.left() + m.u(4.0));
-        painter.rect_filled(column, 0.0, colors.module_fill.to_color32());
-    }
-    let line = panel.with_max_y(panel.top() + 1.0 / m.ppp());
-    painter.rect_filled(line, 0.0, colors.background.to_color32());
+/// The bottom keyboard panel's backdrop: one sheet of the housing's metal under the bar, the keys and the pads alike.
+pub fn panel_backdrop(painter: &egui::Painter, panel: Rect, cx: &UiCtx) {
+    gear::metal(painter, cx, panel, (0.03, -0.03));
 }
 
 #[cfg(test)]
@@ -2533,9 +2197,8 @@ mod tests {
         assert_eq!(key_fill(&shapes, pos2(288.0, 500.0)), off);
     }
 
-    /// [`paint`] alone over [`KEYBOARD`] in the channel colour [`Color32::WHITE`]: every key at press amount `p`, the
-    /// notes of `sounding` (bit k = MIDI k) sounding.
-    fn painted(input: KeyInput, p: f32, sounding: u128) -> Vec<egui::Shape> {
+    /// [`paint`] alone over [`KEYBOARD`] in the channel colour [`Color32::WHITE`]: every key at press amount `p`.
+    fn painted(input: KeyInput, p: f32) -> Vec<egui::Shape> {
         let ctx = egui::Context::default();
         let theme = theme_by_id(0);
         let m = Metrics::from_pixels_per_point(1.0, DEFAULT_UI_SCALE);
@@ -2558,7 +2221,6 @@ mod tests {
                         &settings,
                         input,
                         &press,
-                        sounding,
                     );
                 });
         });
@@ -2573,18 +2235,18 @@ mod tests {
             ..PLAY
         };
         let at = pos2(128.0, 420.0);
-        for (p, sounding) in [(0.0, 0), (0.5, 0), (0.5, 1 << 51)] {
-            let shapes = painted(d_major, p, sounding);
+        for p in [0.0, 0.5] {
+            let shapes = painted(d_major, p);
             assert_eq!(key_fill(&shapes, at), Some(short_key(false, p)), "{p}");
         }
         assert_eq!(
-            key_fill(&painted(d_major, 0.0, 0), pos2(64.0, 420.0)),
+            key_fill(&painted(d_major, 0.0), pos2(64.0, 420.0)),
             Some(short_key(true, 0.0))
         );
     }
 
     #[test]
-    fn the_panel_is_one_plate_of_metal_with_and_without_the_wheels() {
+    fn the_panel_is_one_plate_of_metal() {
         let panel = Rect::from_min_max(pos2(0.0, 380.0), pos2(1170.0, 540.0));
         for ppp in [1.0, 2.0] {
             let m = Metrics::from_pixels_per_point(ppp, DEFAULT_UI_SCALE);
@@ -2593,15 +2255,12 @@ mod tests {
                 theme: &theme,
                 m: &m,
             };
-            let shapes = |wheels: bool| {
+            let plate = {
                 let ctx = egui::Context::default();
                 let out = ctx.run(RawInput::default(), |ctx| {
                     egui::CentralPanel::default()
                         .frame(egui::Frame::NONE)
-                        .show(ctx, |ui| {
-                            let keys = panel.with_min_y(380.0 + m.u(1.75));
-                            panel_backdrop(ui.painter(), panel, wheels.then_some(keys), &cx)
-                        });
+                        .show(ctx, |ui| panel_backdrop(ui.painter(), panel, &cx));
                 });
                 // (The egui panel paints a transparent rect of its own.)
                 (out.shapes.into_iter().map(|s| s.shape))
@@ -2610,8 +2269,6 @@ mod tests {
                     )
                     .collect::<Vec<_>>()
             };
-            // One plate of the housing's metal, whether the wheels stand on it or not.
-            let plate = shapes(false);
             let bounds = |s: &egui::Shape| s.visual_bounding_rect();
             assert!(
                 plate.iter().any(|s| bounds(s).contains_rect(panel)),
@@ -2622,8 +2279,6 @@ mod tests {
                     .iter()
                     .all(|s| panel.expand(1.0).contains_rect(bounds(s)))
             );
-            let with: Vec<Rect> = shapes(true).iter().map(bounds).collect();
-            assert_eq!(with, plate.iter().map(bounds).collect::<Vec<_>>());
         }
     }
 
@@ -2674,30 +2329,6 @@ mod tests {
         let [plain, shaded] = [false, true].map(meshes);
         assert_eq!(plain, shaded);
         assert!(plain.1 > 20 && plain.2 > 20, "{plain:?}");
-    }
-
-    /// A label that reads on its key stays; one that does not takes the better of the theme's text and background colour.
-    #[test]
-    fn labels_that_do_not_read_on_their_key_take_a_readable_colour() {
-        let (dark, light) = (
-            Color32::from_rgb(27, 29, 33),
-            Color32::from_rgb(210, 214, 219),
-        );
-        let (text, bg) = (
-            Color32::from_rgb(201, 205, 211),
-            Color32::from_rgb(23, 24, 27),
-        );
-        assert_eq!(readable(light, dark, [text, bg]), light, "reads: kept");
-        assert_eq!(
-            readable(dark, dark, [text, bg]),
-            text,
-            "dark on dark: the text colour"
-        );
-        assert_eq!(
-            readable(light, light, [text, bg]),
-            bg,
-            "light on light: the background"
-        );
     }
 
     /// Graphite's keyboard is inverted: the long (white) keys are the dark ones, the short (black) keys the light ones.

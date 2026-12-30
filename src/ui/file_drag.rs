@@ -316,11 +316,10 @@ pub fn playlist(
     let Some(pos) = pos.filter(|p| area.contains(*p)) else {
         return;
     };
-    let styled = crate::ui::sheet::styled(cx);
     // In the app's look all of the empty song under the last track takes a sound, as a track of its own.
     let last = rows.iter().map(|r| r.2 + r.3).reduce(f32::max);
     let at = match last {
-        Some(last) if styled => pos2(pos.x, pos.y.min(last + 0.25 * row_h)),
+        Some(last) => pos2(pos.x, pos.y.min(last + 0.25 * row_h)),
         _ => pos,
     };
     let Some((place, y)) = self::place(song, (rows, row_h), at, grid.left(), axis, unit) else {
@@ -330,8 +329,7 @@ pub fn playlist(
     let t = ui.input(|i| i.time);
     let k = 1.0 - PULSE_DEPTH + PULSE_DEPTH * (std::f64::consts::TAU * PULSE_HZ * t).sin() as f32;
     let line = Stroke::new(2.0 * m.t(), accent.gamma_multiply(k));
-    let mut pointer = None;
-    let shapes = match place {
+    let (pointer, shapes) = match place {
         Place::Track {
             channel,
             lane,
@@ -345,11 +343,11 @@ pub fn playlist(
             }
             let x = axis.x(f64::from(tick)).clamp(row.left(), row.right());
             let [edge, peak] = HIGHLIGHT_ALPHA.map(|a| accent.gamma_multiply(a * k));
-            pointer = styled.then_some(pos2(x, row.top()));
-            vec![
+            let shapes = vec![
                 highlight(row, pos.x.clamp(row.left(), row.right()), edge, peak),
                 Shape::line_segment([pos2(x, row.top()), pos2(x, row.bottom())], line),
-            ]
+            ];
+            (pos2(x, row.top()), shapes)
         }
         // A pad's row is the drum editor's ([`drum_rows`]), a Slicer's card the rack's ([`slicer_card`]): never found
         // over the playlist.
@@ -363,32 +361,12 @@ pub fn playlist(
             let x = axis
                 .x(f64::from(tick))
                 .clamp(area.left(), area.right().max(area.left()));
-            if styled {
-                pointer = Some(pos2(x, y));
-                s.target = Some((
-                    ctx.cumulative_frame_nr(),
-                    place,
-                    slot(area, pos2(x, y), accent.gamma_multiply(k), cx),
-                ));
-                s.pointer = pointer;
-                keep(ctx, s);
-                ctx.request_repaint();
-                return;
-            }
-            let size = m.u(0.5);
-            let arrow = vec![
-                pos2(x - size, y - size * 1.6),
-                pos2(x + size, y - size * 1.6),
-                pos2(x, y),
-            ];
-            vec![
-                Shape::line_segment([pos2(area.left(), y), pos2(area.right(), y)], line),
-                Shape::convex_polygon(arrow, accent.gamma_multiply(k), Stroke::NONE),
-            ]
+            let at = pos2(x, y);
+            (at, slot(area, at, accent.gamma_multiply(k), cx))
         }
     };
     s.target = Some((ctx.cumulative_frame_nr(), place, shapes));
-    s.pointer = pointer;
+    s.pointer = Some(pointer);
     keep(ctx, s);
     // The pulse runs.
     ctx.request_repaint();
@@ -872,7 +850,7 @@ pub fn end_frame(ctx: &Context, cx: &UiCtx) -> Option<Dropped> {
     }
     if let (Some((_, name)), Some(at)) = (&s.dragged, pointer) {
         let font = m.font_id(FontSize::Pt10);
-        let ink = match crate::ui::sheet::styled(cx) && crate::ui::contrast::on_light() {
+        let ink = match crate::ui::contrast::on_light() {
             true => widgets::gear::shade(cx, -0.7),
             false => c.text.to_color32(),
         };
@@ -885,19 +863,13 @@ pub fn end_frame(ctx: &Context, cx: &UiCtx) -> Option<Dropped> {
             false => -(m.u(LABEL_GAP) + size.x / 2.0),
         };
         let rect = Rect::from_center_size(at + vec2(dx, 0.0), size);
-        if crate::ui::sheet::styled(cx) {
-            // A small plate of the housing's metal under its shadow.
-            let round = m.u(0.16);
-            for (d, alpha) in [(1.6, 30), (0.8, 60)] {
-                let shadow = Color32::from_black_alpha(alpha);
-                painter.rect_filled(rect.expand(d * m.t()), round + d * m.t(), shadow);
-            }
-            widgets::gear::front(&painter, cx, rect, round);
-        } else {
-            let fill = c.menu_fill.to_color32();
-            let edge = Stroke::new(m.t(), ink);
-            painter.rect(rect, m.u(0.15), fill, edge, StrokeKind::Inside);
+        // A small plate of the housing's metal under its shadow.
+        let round = m.u(0.16);
+        for (d, alpha) in [(1.6, 30), (0.8, 60)] {
+            let shadow = Color32::from_black_alpha(alpha);
+            painter.rect_filled(rect.expand(d * m.t()), round + d * m.t(), shadow);
         }
+        widgets::gear::front(&painter, cx, rect, round);
         painter.galley(rect.center() - galley.size() / 2.0, galley, ink);
     }
     let place = place.map(|t| t.1);

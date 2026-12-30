@@ -75,11 +75,6 @@
 //! `Import folder`, where a folder can be imported ([`IMPORT_FOLDER`]);
 //! on the web it picks a file at once.
 //!
-//! `Save` is a swipe button: a tap asks for the name ([`MainMenuAction::SaveNew`]), and a swipe left of [`SWIPE_SAVE`]
-//! or more quick-saves ([`MainMenuAction::Save`], Ctrl+S's). The circle follows the pointer left, at most
-//! [`SWIPE_MAX`], and springs back when let go; out of the calm zone a mostly vertical drag does neither. Its tooltip is
-//! `Swipe for quick save`, with Ctrl+S, the keyboard's quick save.
-//!
 //! With imported content in the content folder the root also lists its demo songs as the read-only folder
 //! [`super::library::DEMO_SONGS`] (the library refuses any change in it).
 
@@ -90,64 +85,25 @@ use std::path::{Path, PathBuf};
 
 use eframe::egui::text::{CCursor, CCursorRange};
 use eframe::egui::text_edit::TextEditState;
-use eframe::egui::{
-    Align2, Context, Id, Key, PointerButton, Pos2, Rect, Sense, TextEdit, Ui, pos2, vec2,
-};
+use eframe::egui::{Context, Id, Pos2, Rect, Ui};
 
+use super::MainMenuAction;
 use super::file_ops::{FILE_MANAGER, FileActions, MenuState, Moved, Opt, Step, options_menu};
 use super::library::{BIN_DAYS, RECENTLY_DELETED, SONGS_FOLDER, SongEntry, SongLibrary};
-use super::{Circle, CircleStyle, MainMenuAction, circle_button, scroll, text_field};
 use crate::content::{self, Factory};
-use crate::icons::IconId;
-use crate::metrics::FontSize;
 use crate::project_files::is_audio;
 use crate::sample_cache::Waveform;
 use crate::ui::UiCtx;
-use crate::ui::picker_preview::{Play, STRIP_H, SampleStrip};
+use crate::ui::focus;
+use crate::ui::picker_preview::{Play, SampleStrip};
 use crate::ui::popup::{self, PopupItem};
-use crate::ui::scroller::{self, Scroller};
-use crate::ui::search_bar::{self, Found, ROW_H, RowLook, SearchBar, Walk, matching};
+use crate::ui::scroller::Scroller;
+use crate::ui::search_bar::{Found, SearchBar, Walk};
 use crate::ui::song_options::{SongOptionsAction, SongOptionsDialog};
-use crate::ui::widgets::{Button, button, text_label, truncated, truncated_bold};
-use crate::ui::{anim, focus, gesture};
 
 // Sizes in U.
-/// The left column (outline circles) and the right column (big light circles): width, diameter and step.
-const SIDE_COL_W: f32 = 2.0;
-const SIDE_D: f32 = 1.5;
-const SIDE_STEP: f32 = 1.75;
-const BIG_COL_W: f32 = 2.5;
-const BIG_D: f32 = 2.0;
-const BIG_STEP: f32 = 2.5;
-/// Breadcrumb line, folder title line, name field (with the gap under it) and list row heights. The title's line is
-/// the left column's step, so at the root its text is level with `Back`.
-const CRUMB_H: f32 = 0.75;
-const TITLE_H: f32 = SIDE_STEP;
-const SEARCH_H: f32 = 1.0;
-/// The gap under the name field.
-const FIELD_GAP: f32 = 0.25;
-/// A song's row font, and a folder's: a third of the way to the title's (#79).
-const ROW_FONT: FontSize = FontSize::Pt12;
-const FOLDER_FONT: FontSize = FontSize::Pt14;
-/// The folder title's font, set apart from the rows (#73).
-const TITLE_FONT: FontSize = FontSize::Pt18;
-/// The characters a too-long breadcrumb keeps after its middle ellipsis, at most: far more than the modules browser's
-/// 5, as the nearest parent folder is what the trail is for. The middle ellipsis then settles at about half the line
-/// for the end.
-const CRUMB_TAIL_K: usize = 40;
-/// The tail a too-long folder title keeps after its middle ellipsis: the browsers' titles' 5.
-const NAME_TAIL_K: usize = 5;
 /// The longest name, in characters.
 const TEXT_LIMIT: usize = 255;
-/// `Save`'s swipe: let go pulled this far left, it quick-saves; the circle follows the pointer at most `SWIPE_MAX`.
-const SWIPE_SAVE: f32 = 0.75;
-const SWIPE_MAX: f32 = 1.0;
-/// Select mode's bar under the list: its buttons' height, its lines' step, the gap after the count and between buttons,
-/// and a button's padding each side of its label.
-const BAR_H: f32 = 1.0;
-const BAR_STEP: f32 = 1.25;
-const BAR_GAP: f32 = 0.25;
-const BAR_PAD: f32 = 0.25;
 
 /// `Import` has a menu with `Import folder`: everywhere but the web, which picks no folders to copy.
 const IMPORT_FOLDER: bool = cfg!(not(target_arch = "wasm32"));
@@ -417,52 +373,10 @@ pub(super) struct SongsTab {
     new_song: Option<SongOptionsDialog>,
     /// The song last opened from the list: the current row, or the folder holding it.
     current: Option<PathBuf>,
-    /// `Save`'s swipe.
-    swipe: Swipe,
     /// `Delete` of several items, waiting for its question's answer.
     deleting: Option<Vec<SongEntry>>,
     /// The preview of a tapped audio file (#106).
     pub(super) preview: SongsPreview,
-}
-
-/// `Save`'s swipe (a swipe button, `Swipe for quick save`): how far the circle is pulled left, in points, and the
-/// press's direction once it left the calm zone (`true`: sideways).
-#[derive(Default)]
-struct Swipe {
-    dx: f32,
-    sideways: Option<bool>,
-}
-
-impl Swipe {
-    /// This frame of a drag on control `id`, `u` points a U. Out of the calm zone the dominant axis decides: sideways,
-    /// the circle follows the pointer left, at most [`SWIPE_MAX`]; up or down, nothing. Let go, it springs back (the
-    /// panels' ease). Returns whether it was let go pulled [`SWIPE_SAVE`] or more.
-    fn update(&mut self, ctx: &Context, id: Id, u: f32) -> bool {
-        let (origin, pos, released) = ctx.input(|i| {
-            let p = &i.pointer;
-            (p.press_origin(), p.latest_pos(), p.primary_released())
-        });
-        if ctx.dragged_id() == Some(id)
-            && let Some((o, p)) = origin.zip(pos)
-        {
-            let d = p - o;
-            if self.sideways.is_none() && gesture::left_calm(o, Some(p), u) {
-                self.sideways = Some(d.x.abs() > d.y.abs());
-            }
-            if self.sideways == Some(true) {
-                self.dx = (-d.x).clamp(0.0, u * SWIPE_MAX);
-            }
-            return false;
-        }
-        let swiped = self.sideways.take() == Some(true) && self.dx >= u * SWIPE_SAVE;
-        self.dx -= self.dx * anim::step(ctx, anim::PANEL_KEEP);
-        if self.dx < 0.5 / ctx.pixels_per_point() {
-            self.dx = 0.0;
-        } else {
-            ctx.request_repaint();
-        }
-        released && swiped
-    }
 }
 
 impl SongsTab {
@@ -492,9 +406,6 @@ impl SongsTab {
         area: Rect,
         library: &mut dyn SongLibrary,
     ) -> Option<MainMenuAction> {
-        let m = cx.m;
-        let c = &cx.theme.colors;
-        let text = c.text.to_color32();
         let id = Id::new("main_menu_songs");
         let ctx = ui.ctx().clone();
         // Each showing of the page (the menu opening on it, or its tab coming back) resets the search and moves the
@@ -527,7 +438,6 @@ impl SongsTab {
             // The field is always there and takes the keyboard itself.
             ctx.memory_mut(|mem| mem.request_focus(field));
         }
-        let mut action = None;
         if self.listing.is_none() {
             self.preview.end();
             let folder = self.folder();
@@ -537,360 +447,14 @@ impl SongsTab {
         }
         // `Recently Deleted` and `Unzipped songs`: places, never selected; the menu changes inside the bin.
         let places = library.places();
-        let is_place = |path: &Path| places.iter().any(|p| p == path);
         let trash = library.trash();
         let in_trash = self
             .folders
             .first()
             .is_some_and(|f| trash.as_ref() == Some(&f.path));
 
-        if crate::ui::sheet::styled(cx) {
-            let seen = desk::Seen { places, in_trash };
-            return self.show_desk(ui, cx, area, library, &seen);
-        }
-
-        // The browser: everything left of the big circles' column.
-        let browser = area.with_max_x(area.right() - m.u(BIG_COL_W));
-        focus::open(ui, browser_id, browser);
-        // Left column.
-        let x = area.left() + m.u(SIDE_COL_W) / 2.0;
-        let side = |i: usize| pos2(x, area.top() + m.u(SIDE_STEP) * (i as f32 + 0.5));
-        let toggles = [
-            (
-                "Back",
-                None,
-                false,
-                !self.folders.is_empty() || self.up.is_none() && library.user_folder().is_some(),
-            ),
-            ("Search", None, self.search.shown(), true),
-            ("Sort", None, false, true),
-            ("Select", None, self.selection.is_some(), true),
-            ("", Some(IconId::Menu), false, true),
-        ];
-        for (i, (name, icon, on, enabled)) in toggles.into_iter().enumerate() {
-            let style = if on {
-                CircleStyle::Light
-            } else {
-                CircleStyle::Outline
-            };
-            let at = side(i);
-            let circle = Circle {
-                icon,
-                font: FontSize::Pt6,
-                style,
-                enabled,
-                on,
-                ..Circle::new(id.with(("side", i)), at, m.u(SIDE_D), name)
-            };
-            // `leaveFolder` (`Go back`) is Back's step.
-            // Not while a field (the search, a rename) has the keyboard.
-            let back = i == 0
-                && enabled
-                && !ui.ctx().wants_keyboard_input()
-                && crate::keymap::pressed(ui.ctx(), "leaveFolder");
-            if !circle_button(ui, cx, &circle) && !back {
-                continue;
-            }
-            match i {
-                0 => self.go_back(library),
-                1 => {
-                    match self.search.shown() {
-                        true => self.search.end(),
-                        false => self.search.start(),
-                    }
-                    self.searched();
-                }
-                2 => self.popup = Some((Popup::Sort, at)),
-                3 => self.selection = self.selection.is_none().then(Vec::new),
-                _ => self.popup = Some((Popup::Options, at)),
-            }
-        }
-
-        // Right column. `Save` is a swipe button: a tap asks for the name, a swipe quick-saves ([`Swipe`]).
-        let x = area.right() - m.u(BIG_COL_W) / 2.0;
-        for (i, (name, act)) in [
-            ("New", None),
-            ("Save", Some(MainMenuAction::SaveNew)),
-            ("Import", Some(MainMenuAction::Import)),
-        ]
-        .into_iter()
-        .enumerate()
-        {
-            let big = id.with(("big", i));
-            let mut at = pos2(x, area.top() + m.u(BIG_STEP) * (i as f32 + 0.5));
-            if i == 1 {
-                if self.swipe.update(&ctx, big, m.u(1.0)) {
-                    action = Some(MainMenuAction::Save);
-                }
-                let rest = Rect::from_center_size(at, vec2(m.u(BIG_D), m.u(BIG_D)));
-                crate::ui::tooltip::tip(ui, rest, "Swipe for quick save", Some("saveProject"));
-                at.x -= self.swipe.dx;
-            }
-            if circle_button(ui, cx, &Circle::new(big, at, m.u(BIG_D), name)) {
-                match act {
-                    Some(MainMenuAction::Import) if IMPORT_FOLDER => {
-                        self.popup = Some((Popup::Import, at))
-                    }
-                    Some(act) => action = Some(act),
-                    None => self.ask_new(at, library),
-                }
-            }
-        }
-
-        // The search bar, then the breadcrumb and the title under it.
-        let mid = Rect::from_x_y_ranges(
-            area.left() + m.u(SIDE_COL_W)..=area.right() - m.u(BIG_COL_W),
-            area.y_range(),
-        );
-        let mut y = mid.top();
-        if self.search.shown() {
-            y += m.u(search_bar::DROP);
-            if self.search.show(ui, cx, field, browser) {
-                self.scroll_home();
-            }
-        }
-        let mut line = |h: f32| {
-            let r = Rect::from_x_y_ranges(mid.x_range(), y..=y + m.u(h));
-            y += m.u(h);
-            r
-        };
-        // No gap above the title. The breadcrumb's line is there only when it has a trail
-        // (inside a folder), so at the root the title starts at the top.
-        let trail = self.breadcrumb(in_trash);
-        if !trail.is_empty() {
-            // A trail too long for the line (the bin's note is long) is shortened in the middle, as a browser's is.
-            truncated(
-                ui.painter(),
-                line(CRUMB_H),
-                Align2::LEFT_CENTER,
-                &trail,
-                m.font_id(FontSize::Pt8),
-                text,
-                CRUMB_TAIL_K,
-            );
-        }
-        // So is the title, which would run under the big circles.
-        truncated_bold(
-            ui.painter(),
-            line(TITLE_H),
-            Align2::LEFT_CENTER,
-            self.title(),
-            m.font_id(TITLE_FONT),
-            text,
-            NAME_TAIL_K,
-        );
-        // `Enter` in the name field does the action; anything else that takes the focus away drops it.
-        let mut commit = None;
-        if let Some(prompt) = &mut self.prompt {
-            let label = line(CRUMB_H);
-            let field = line(SEARCH_H);
-            line(FIELD_GAP);
-            if self.popup.is_none() && crate::ui::close_pressed(ui.ctx()) {
-                commit = Some(false);
-            }
-            let title = prompt.title();
-            let field_id = id.with("prompt");
-            prompt.caret(ui.ctx(), field_id);
-            text_label(
-                ui,
-                cx,
-                label,
-                title,
-                FontSize::Pt8,
-                Align2::LEFT_CENTER,
-                text,
-            );
-            let edit = TextEdit::singleline(&mut prompt.text)
-                .id(field_id)
-                .char_limit(TEXT_LIMIT);
-            let mut response = text_field(ui, cx, field, title, edit);
-            crate::android_text::edit(&mut response, &mut prompt.text, TEXT_LIMIT);
-            if std::mem::take(&mut prompt.focus) {
-                response.request_focus();
-            }
-            if response.lost_focus() {
-                commit = commit.or(Some(ui.input(|i| i.key_pressed(Key::Enter))));
-            }
-        }
-        // The list: the open folder's rows, or the search's songs below it, each with its folder's path.
-        let query = self.search.query();
-        if !query.is_empty() && self.found.is_none() {
-            self.found = Some(self.walk(library));
-        }
-        let listing = self.listing.as_deref().unwrap_or_default();
-        let rows: Vec<(&SongEntry, Option<&Found>)> =
-            match self.found.as_deref().filter(|_| !query.is_empty()) {
-                Some(found) => (matching(found, query).into_iter())
-                    .map(|f| (&f.entry, Some(f)))
-                    .collect(),
-                None => (visible(listing, self.sort, query).into_iter())
-                    .map(|e| (e, None))
-                    .collect(),
-            };
-        // Select mode's bar under the list: `N selected`, then the ≡ menu's enabled actions, each placed at its left,
-        // line and width, a line holding what fits.
-        let bar = (self.selection.as_ref()).map(|s| {
-            let items = options_menu(self.menu_state(library, in_trash));
-            let enabled: Vec<_> = items.into_iter().filter(|i| !i.disabled).collect();
-            (format!("{} selected", s.len()), enabled)
-        });
-        let (gap, pad, step) = (m.u(BAR_GAP), m.u(BAR_PAD), m.u(BAR_STEP));
-        let width = |label: &str| {
-            let font = m.font_id(FontSize::Pt8);
-            ui.painter()
-                .layout_no_wrap(label.to_owned(), font, text)
-                .size()
-                .x
-        };
-        let (mut placed, mut lines) = (Vec::new(), 0);
-        if let Some((count, items)) = &bar {
-            let mut x = mid.left() + width(count) + gap;
-            for item in items {
-                let w = width(&item.label) + 2.0 * pad;
-                if x + w > mid.right() && x > mid.left() {
-                    (lines, x) = (lines + 1, mid.left());
-                }
-                placed.push((x, lines, w));
-                x += w + gap;
-            }
-            lines += 1;
-        }
-        // The preview's strip at the bottom; the list and the bar above it.
-        let strip_h = self.preview.strip.as_ref().map_or(0.0, |_| m.u(STRIP_H));
-        let bar_top = (mid.bottom() - strip_h - lines as f32 * step).max(y);
-        let list = Rect::from_x_y_ranges(mid.x_range(), y..=bar_top);
-        let row_h = m.u(ROW_H);
-        // Select mode's checkboxes grow in.
-        let checks = (self.selection.as_ref()).map(|_| {
-            crate::ui::anim::browser_slide(crate::ui::anim::elapsed(&ctx, id.with("select")))
-        });
-        // Under the Song options dialog the list keeps still: the wheel is the dialog's.
-        let offset = match self.new_song {
-            Some(_) => self.scroll,
-            None => scroll(
-                ui,
-                id.with("scroll"),
-                m.u(1.0),
-                &mut self.kinetic,
-                list,
-                rows.len() as f32 * row_h,
-                &mut self.scroll,
-            ),
-        };
-        let painter = ui.painter_at(list);
-        // The names are truncated drawing, which stops before the big circles (not clipped): the list clips its
-        // scrolled rows itself.
-        let outer_clip = ui.clip_rect();
-        ui.set_clip_rect(outer_clip.intersect(list));
-        focus::open(ui, Id::new(focus::SONGS), list);
-        let (mut clicked, mut context) = (None, None);
-        for (i, &(entry, found)) in rows.iter().enumerate() {
-            let rect = Rect::from_min_size(
-                pos2(list.left(), list.top() - offset + i as f32 * row_h),
-                vec2(list.width(), row_h),
-            );
-            if !rect.intersects(list) {
-                continue;
-            }
-            let mut response = crate::ui::focus::interact(
-                ui,
-                rect.intersect(list),
-                id.with(("row", &entry.path)),
-                Sense::click(),
-            );
-            let long = gesture::long_press(ui, &mut response, m);
-            let selected = (self.selection.as_ref()).is_some_and(|s| s.contains(&entry.path));
-            let current = self
-                .current
-                .as_ref()
-                .is_some_and(|c| match entry.is_folder {
-                    true => c.starts_with(&entry.path),
-                    false => *c == entry.path,
-                });
-            // Centred in the whole row: the clip cuts a half-scrolled one. One row height for songs and folders.
-            let look = RowLook {
-                name: &entry.name,
-                place: found.map(|f| f.place.as_str()),
-                font: if entry.is_folder {
-                    FOLDER_FONT
-                } else {
-                    ROW_FONT
-                },
-                ink: text,
-                current,
-                pressed: response.is_pointer_button_down_on(),
-                hovered: crate::ui::widgets::hovered(ui, &response),
-                select: checks
-                    .filter(|_| !is_place(&entry.path))
-                    .map(|t| (t, selected)),
-                bold: entry.is_folder,
-                mark: None,
-                gear: false,
-                lead: 0.0,
-                trail: 0.0,
-                light: None,
-            };
-            search_bar::paint_row(&painter, cx, rect, &look);
-            // A right click, not egui's long touch (`secondary_clicked`): a touch's long press only selects.
-            let right = response.clicked_by(PointerButton::Secondary);
-            if (right || long) && !is_place(&entry.path) {
-                let at = response.interact_pointer_pos().unwrap_or(rect.center());
-                context = Some((entry.path.clone(), (!long).then_some(at)));
-            }
-            if response.clicked() {
-                // A found folder opens through the folders above it.
-                let folders = found.map_or_else(|| vec![entry.clone()], Found::folders);
-                clicked = Some((entry.clone(), folders, found.is_some()));
-            }
-        }
-        focus::close(&ctx, Id::new(focus::SONGS));
-        ui.set_clip_rect(outer_clip);
-        // Over the rows: a finger on the thumb drags it (#111).
-        let (thumb, content_h) = (id.with("scrollbar"), rows.len() as f32 * row_h);
-        scroller::list_scrollbar(ui, thumb, list, m.u(1.0), content_h, &mut self.scroll, text);
-        let mut bar_pick = None;
-        if let Some((count, items)) = &bar {
-            let line = |i: usize| bar_top + (i as f32 + 0.5) * step;
-            let first = Rect::from_x_y_ranges(mid.x_range(), bar_top..=bar_top + step);
-            text_label(
-                ui,
-                cx,
-                first,
-                count,
-                FontSize::Pt8,
-                Align2::LEFT_CENTER,
-                text,
-            );
-            for (item, &(x, i, w)) in items.iter().zip(&placed) {
-                let at = pos2(x, line(i) - m.u(BAR_H) / 2.0);
-                let rect = Rect::from_min_size(at, vec2(w, m.u(BAR_H)));
-                let b = Button {
-                    font: FontSize::Pt8,
-                    ..Button::new(id.with(("bar", item.row)), rect, &item.label, false, c)
-                };
-                if button(ui, cx, &b, true).clicked() {
-                    bar_pick = item.id;
-                }
-            }
-        }
-        if let Some((_, strip)) = &mut self.preview.strip {
-            strip.show(ui, cx, mid, id.with("preview"));
-        }
-        focus::close(&ctx, browser_id);
-        let all: Vec<PathBuf> = rows
-            .iter()
-            .filter(|(e, _)| !is_place(&e.path))
-            .map(|(e, _)| e.path.clone())
-            .collect();
-        let tail = Tail {
-            all,
-            clicked,
-            context,
-            bar_pick,
-            commit,
-        };
         let seen = desk::Seen { places, in_trash };
-        self.settle(ui, cx, area, library, &seen, tail, action)
+        self.show_desk(ui, cx, area, library, &seen)
     }
 
     /// The step back out of the open folder; above `My Songs` the user folder.

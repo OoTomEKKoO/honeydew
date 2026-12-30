@@ -2263,21 +2263,6 @@ fn the_preset_name_is_truncated_with_an_end_ellipsis() {
     assert!(rect.right() > button.right() - 1.5 * U, "{rect:?}");
 }
 
-#[test]
-fn the_dialog_title_is_truncated_keeping_5_tail_characters_on_its_rows_bottom() {
-    let full = "A dialog title far too long";
-    let row = Rect::from_min_size(pos2(100.0, 100.0), vec2(5.0 * U, 0.5 * U));
-    let texts = one_frame(|ui, cx| dialog_title(ui.painter(), cx, row, full, Color32::RED));
-    let (shown, rect, size) = texts[0].clone();
-    let (head, tail) = ellipsis(&shown, full);
-    assert!(head.len() > 5 && tail == " long", "{shown}");
-    assert_eq!(size, 24.0);
-    // Centred, its bottom on the row's bottom.
-    assert!((rect.center().x - row.center().x).abs() < 1e-3, "{rect:?}");
-    assert!((rect.bottom() - row.bottom()).abs() < 1e-3, "{rect:?}");
-    assert!(rect.width() <= row.width(), "{rect:?}");
-}
-
 // ---- more edge cases ----
 
 #[test]

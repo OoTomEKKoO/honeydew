@@ -13,23 +13,19 @@
 //! the Help menu.
 
 use eframe::egui::{
-    Align, Align2, Color32, Id, Painter, Pos2, Rect, Response, RichText, Sense, Stroke, TextEdit,
-    Ui, emath::TSTransform, pos2, vec2,
+    Align, Align2, Color32, Id, Pos2, Rect, Response, RichText, Sense, TextEdit, Ui,
+    emath::TSTransform, pos2, vec2,
 };
 
 use crate::APP_NAME;
 use crate::icons::{IconId, draw_icon};
 use crate::metrics::{FontSize, Metrics};
 use crate::settings::Settings;
-use crate::theme::DISABLED_ALPHA;
-use crate::ui::buttons::{
-    boxed_circle_button, close_x, filled_circle_button, outline_circle_button,
-};
+use crate::ui::buttons::close_x;
 use crate::ui::popup::{PopupItem, PopupResult};
 use crate::ui::scroller::{Axis, Scroller, Y, Zones};
 use crate::ui::settings_tab::SettingsTab;
-use crate::ui::sheet;
-use crate::ui::widgets::{Button, button, gear, text_label, truncated};
+use crate::ui::widgets::{gear, text_label, truncated};
 use crate::ui::{UiCtx, anim};
 
 mod file_ops;
@@ -71,8 +67,6 @@ const CLOSE_ICON: f32 = 0.6;
 const TAB_HOVER_ALPHA: f32 = 0.05;
 /// A tab label too wide for its cell keeps this many characters after its middle ellipsis.
 const TAB_TAIL_K: usize = 5;
-/// The pressed tab's (and row's) lighter box: `text` at this alpha over the panel.
-const PRESSED_ALPHA: f32 = 0.15;
 /// A text field's empty-field hint and selection fill: `text` at this alpha. Not a disabled state (that is
 /// [`DISABLED_ALPHA`]), though the same value.
 const HINT_ALPHA: f32 = 0.3;
@@ -357,7 +351,7 @@ impl MainMenu {
         let screen = ui.max_rect();
         let id = Id::new("main_menu");
         // Lying on its side a phone has everything come from below (owner).
-        let wide = sheet::styled(cx) && !crate::metrics::is_portrait(screen);
+        let wide = !crate::metrics::is_portrait(screen);
         let l = match wide {
             true => shell_wide(screen, m),
             false => shell_layout(screen, m),
@@ -378,7 +372,7 @@ impl MainMenu {
         if dx > 0.0 || page_dx > 0.0 || ease(n) > 0.0 {
             ctx.request_repaint();
         }
-        if self.tab == Tab::ThemeCreator && self.desk_open && crate::ui::sheet::styled(cx) {
+        if self.tab == Tab::ThemeCreator && self.desk_open {
             // THEMES lies over the song down to the transport, which goes on working.
             let bottom =
                 crate::ui::main_screen::deck::free(&ctx).map_or(screen.bottom(), |f| f.bottom());
@@ -456,12 +450,10 @@ impl MainMenu {
         let header = Rect::from_x_y_ranges(l.panel.x_range(), l.header.y_range());
         ui.painter()
             .rect_filled(header, 0.0, c.module_fill.to_color32());
-        if crate::ui::sheet::styled(cx) {
-            // One piece of the app's metal, from the head to where the tab's own page begins.
-            let head = header.with_max_y(l.tabs.bottom().max(header.bottom()));
-            crate::ui::widgets::gear::metal(ui.painter(), cx, l.panel, (0.03, -0.1));
-            crate::ui::widgets::gear::metal(ui.painter(), cx, head, (0.11, 0.05));
-        }
+        // One piece of the app's metal, from the head to where the tab's own page begins.
+        let head = header.with_max_y(l.tabs.bottom().max(header.bottom()));
+        crate::ui::widgets::gear::metal(ui.painter(), cx, l.panel, (0.03, -0.1));
+        crate::ui::widgets::gear::metal(ui.painter(), cx, head, (0.11, 0.05));
 
         // Header: `Help` in a 2 U cell at the left, the close X in one at the right, and between them, centred as a
         // group, the logo, our name and the version. The header itself is no button.
@@ -511,14 +503,8 @@ impl MainMenu {
         // cell lights (`text` α 0.05).
         let font = m.font_id(FontSize::Pt10);
         // In the app's look the tabs are the keys of a rail.
-        let rail = crate::ui::sheet::styled(cx);
-        let tabs = match rail {
-            true => l.tabs.shrink2(vec2(m.u(0.3), m.u(0.06))),
-            false => l.tabs,
-        };
-        if rail {
-            crate::ui::widgets::gear::glass(ui.painter(), cx, tabs, m.u(0.24));
-        }
+        let tabs = l.tabs.shrink2(vec2(m.u(0.3), m.u(0.06)));
+        crate::ui::widgets::gear::glass(ui.painter(), cx, tabs, m.u(0.24));
         let cell_w = tabs.width() / Tab::ALL.len() as f32;
         for (i, tab) in Tab::ALL.into_iter().enumerate() {
             let left = tabs.left() + i as f32 * cell_w;
@@ -530,13 +516,11 @@ impl MainMenu {
                 painter.rect_filled(cell, 0.0, text.gamma_multiply(TAB_HOVER_ALPHA));
             }
             let current = tab == self.tab || (tab, self.tab) == (Tab::Settings, Tab::ThemeCreator);
-            if rail {
+            {
                 let light = current.then_some(crate::ui::widgets::gear::light(cx));
                 let key = cell.shrink(m.u(0.07));
                 let down = response.is_pointer_button_down_on();
                 crate::ui::widgets::gear::key_cap(painter, cx, key, light, down);
-            } else if response.is_pointer_button_down_on() {
-                pressed_box(painter, cell, cx);
             }
             let label = cell.shrink2(vec2(m.u(GAP), 0.0));
             let center = Align2::CENTER_CENTER;
@@ -546,7 +530,7 @@ impl MainMenu {
                 center,
                 tab.label(),
                 font.clone(),
-                match rail && current {
+                match current {
                     true => crate::ui::widgets::gear::key_ink(
                         cx,
                         Some(crate::ui::widgets::gear::light(cx)),
@@ -556,10 +540,6 @@ impl MainMenu {
                 },
                 TAB_TAIL_K,
             );
-            if current && !rail {
-                let line = cell.with_min_y(cell.bottom() - 2.0 * m.t());
-                painter.rect_filled(line, 0.0, text);
-            }
             if response.clicked() {
                 self.tab = tab;
             }
@@ -591,7 +571,7 @@ impl MainMenu {
                     let (gallery, creator) = (tab.take_gallery(), tab.take_creator());
                     if gallery || creator {
                         self.creator.open(cx.theme, settings);
-                        self.desk_open = crate::ui::sheet::styled(cx);
+                        self.desk_open = true;
                         if gallery || !self.desk.edit(cx.theme, settings) {
                             self.desk.gallery();
                         }
@@ -660,161 +640,6 @@ impl MainMenu {
     }
 }
 
-/// How a circle button is drawn.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-enum CircleStyle {
-    /// A `text` disc with `menuFill` ink.
-    Light,
-    /// A `text` ring with `text` ink.
-    Outline,
-    /// A `text` disc with a 2 px `moduleFill` rim and `moduleFill` ink: PROJECT's `Detach`, `Hide` and `Reset`.
-    Rimmed,
-}
-
-/// A round button with a short label or an icon.
-struct Circle<'a> {
-    id: Id,
-    center: Pos2,
-    diameter: f32,
-    label: &'a str,
-    /// Drawn instead of the label.
-    icon: Option<IconId>,
-    font: FontSize,
-    style: CircleStyle,
-    /// Disabled: no input, drawn at [`DISABLED_ALPHA`] (only the ink, on a light disc).
-    enabled: bool,
-    /// It is on: in the app's look its cap is lit.
-    on: bool,
-    /// The touch area, a square this many points across (a [`CircleStyle::Rimmed`] button's box), instead of the
-    /// disc's own.
-    hit: Option<f32>,
-}
-
-impl<'a> Circle<'a> {
-    /// A light circle with a `FontSize::Pt8` label.
-    fn new(id: Id, center: Pos2, diameter: f32, label: &'a str) -> Self {
-        Self {
-            id,
-            center,
-            diameter,
-            label,
-            icon: None,
-            font: FontSize::Pt8,
-            style: CircleStyle::Light,
-            enabled: true,
-            on: false,
-            hit: None,
-        }
-    }
-}
-
-/// Draws `c` and returns whether it was clicked (on the disc).
-fn circle_button(ui: &mut Ui, cx: &UiCtx, c: &Circle) -> bool {
-    if sheet::styled(cx) {
-        return cap_button(ui, cx, c);
-    }
-    let m = cx.m;
-    let colors = &cx.theme.colors;
-    let text = colors.text.to_color32();
-    let dim = |color: Color32| {
-        if c.enabled {
-            color
-        } else {
-            color.gamma_multiply(DISABLED_ALPHA)
-        }
-    };
-    let (response, ink) = match c.style {
-        CircleStyle::Light => (
-            filled_circle_button(ui, c.id, c.center, c.diameter, text),
-            dim(colors.menu_fill.to_color32()),
-        ),
-        CircleStyle::Rimmed => {
-            let module_fill = colors.module_fill.to_color32();
-            let px = 1.0 / m.ppp();
-            let radius = c.diameter / 2.0 - px;
-            let rim = Stroke::new(2.0 * px, module_fill);
-            if let Some(hit) = c.hit {
-                let response = boxed_circle_button(ui, c.id, c.center, c.diameter, hit, text);
-                ui.painter().circle_stroke(c.center, radius, rim);
-                let rect = Rect::from_center_size(c.center, vec2(c.diameter, c.diameter));
-                text_label(
-                    ui,
-                    cx,
-                    rect,
-                    c.label,
-                    c.font,
-                    Align2::CENTER_CENTER,
-                    dim(module_fill),
-                );
-                return c.enabled && response.clicked();
-            }
-            let response = filled_circle_button(ui, c.id, c.center, c.diameter, text);
-            ui.painter().circle_stroke(c.center, radius, rim);
-            (response, dim(module_fill))
-        }
-        CircleStyle::Outline => {
-            let ink = dim(text);
-            (
-                outline_circle_button(ui, c.id, c.center, c.diameter, ink, m),
-                ink,
-            )
-        }
-    };
-    let rect = response.rect();
-    match c.icon {
-        Some(icon) => draw_icon(ui.painter(), rect, icon, ink, 0.6, m),
-        None => text_label(ui, cx, rect, c.label, c.font, Align2::CENTER_CENTER, ink),
-    }
-    c.enabled && response.clicked()
-}
-
-/// [`circle_button`] in the app's look: a square metal cap with its word or sign, which stands in a trough. One that is
-/// off is a blank plate, its word engraved.
-fn cap_button(ui: &mut Ui, cx: &UiCtx, c: &Circle) -> bool {
-    let m = cx.m;
-    let side = |d: f32| Rect::from_center_size(c.center, vec2(d, d));
-    let response = crate::ui::focus::interact(
-        ui,
-        side(c.hit.unwrap_or(c.diameter)),
-        c.id,
-        Sense::click_and_drag(),
-    );
-    response.widget_info(|| {
-        eframe::egui::WidgetInfo::labeled(eframe::egui::WidgetType::Button, c.enabled, c.label)
-    });
-    if c.enabled {
-        crate::haptics::pressed(ui.ctx(), &response, crate::haptics::Kind::Detent);
-    }
-    let down = c.enabled && response.is_pointer_button_down_on();
-    let light = c.on.then_some(gear::light(cx));
-    let face = side(c.diameter);
-    match light {
-        Some(_) => gear::raised(ui.painter(), cx, face, light),
-        None => gear::seated(ui.painter(), cx, face, down),
-    }
-    let ink = match c.enabled {
-        true => gear::key_ink(cx, light, 0.92),
-        false => gear::ink(cx, 0.3),
-    };
-    match c.icon {
-        Some(icon) => draw_icon(ui.painter(), face, icon, ink, 0.6, m),
-        None => {
-            let pts = if c.diameter < m.u(1.7) { 7 } else { 9 };
-            let room = face.shrink2(vec2(m.u(0.06), 0.0));
-            gear::label(
-                ui.painter(),
-                cx,
-                room,
-                Align2::CENTER_CENTER,
-                c.label,
-                pts,
-                ink,
-            );
-        }
-    }
-    c.enabled && response.clicked()
-}
-
 /// A light rectangular button: a `text` rect with a `menuFill` `FontSize::Pt10` label, dimmed and inert when
 /// disabled. Returns whether it was clicked.
 pub(crate) fn light_button(
@@ -825,33 +650,13 @@ pub(crate) fn light_button(
     label: &str,
     enabled: bool,
 ) -> bool {
-    if sheet::styled(cx) {
-        if enabled {
-            return crate::ui::settings_tab::text_key(ui, cx, id, rect, label, false);
-        }
-        let ink = gear::ink(cx, 0.3);
-        let word = label.to_uppercase();
-        gear::label(ui.painter(), cx, rect, Align2::CENTER_CENTER, &word, 9, ink);
-        return false;
+    if enabled {
+        return crate::ui::settings_tab::text_key(ui, cx, id, rect, label, false);
     }
-    let colors = &cx.theme.colors;
-    let mut b = Button::new(id, rect, label, false, colors);
-    if !enabled {
-        b.text_on = b.text_on.gamma_multiply(DISABLED_ALPHA);
-        b.disabled = true;
-    }
-    button(ui, cx, &b, true).clicked()
-}
-
-/// The lighter box behind a pressed tab or row.
-fn pressed_box(painter: &Painter, rect: Rect, cx: &UiCtx) {
-    let box_color = cx
-        .theme
-        .colors
-        .text
-        .to_color32()
-        .gamma_multiply(PRESSED_ALPHA);
-    painter.rect_filled(rect, 0.0, box_color);
+    let ink = gear::ink(cx, 0.3);
+    let word = label.to_uppercase();
+    gear::label(ui.painter(), cx, rect, Align2::CENTER_CENTER, &word, 9, ink);
+    false
 }
 
 /// A dark (`background`) one-line text field filling `rect`, in `text` at `FontSize::Pt10`, with `hint` dimmed while
@@ -866,12 +671,7 @@ pub(crate) fn text_field(
     let m = cx.m;
     let colors = &cx.theme.colors;
     let text = colors.text.to_color32();
-    match sheet::styled(cx) {
-        true => gear::glass(ui.painter(), cx, rect, m.u(0.2)),
-        false => {
-            (ui.painter()).rect_filled(rect, 0.0, colors.background.to_color32());
-        }
-    }
+    gear::glass(ui.painter(), cx, rect, m.u(0.2));
     let edit = edit
         .frame(false)
         .font(m.font_id(FontSize::Pt10))

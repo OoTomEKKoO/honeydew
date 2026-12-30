@@ -149,36 +149,7 @@ fn pad_name(painter: &Painter, cx: &UiCtx, room: Rect, name: &str, color: Color3
 
 /// One pad's plate: raised, tinted by `lit` (0 … 1), its edge in the lane's colour while it is the `chosen` one.
 fn plate(painter: &Painter, cx: &UiCtx, r: Rect, ink: Color32, lit: f32, chosen: bool, name: &str) {
-    let m = cx.m;
-    if crate::ui::sheet::styled(cx) {
-        return metal_plate(painter, cx, r, ink, lit, chosen, name);
-    }
-    let round = m.u(0.2).min(r.height() * 0.2);
-    let tint = |t: f32| gear::mix(gear::shade(cx, t), ink, 0.5 * lit);
-    gear::slab(painter, r, round, tint(0.11), tint(-0.03));
-    let (width, color) = match chosen {
-        true => (m.t() * 0.8, ink),
-        false => (m.t() * 0.4, Color32::from_white_alpha(28)),
-    };
-    painter.rect_stroke(r, round, Stroke::new(width, color), StrokeKind::Inside);
-    let thick = m.u(0.08);
-    let bar = Rect::from_center_size(
-        pos2(
-            r.center().x,
-            r.bottom() - (r.height() * 0.12).clamp(m.u(0.16), m.u(0.4)),
-        ),
-        vec2((r.width() * 0.36).min(m.u(1.1)), thick),
-    );
-    painter.rect_filled(
-        bar,
-        thick / 2.0,
-        gear::mix(gear::floor(cx), ink, 0.75 + 0.25 * lit),
-    );
-    let strong = if chosen || lit > 0.3 { 1.0 } else { 0.78 };
-    let room = r
-        .shrink2(vec2(m.u(0.1), m.u(0.1)))
-        .with_max_y(bar.top() - m.u(0.05));
-    pad_name(painter, cx, room, name, gear::ink(cx, strong));
+    metal_plate(painter, cx, r, ink, lit, chosen, name)
 }
 
 /// A pad as a cap of the housing's metal, its name in its lane's colour. Struck, it is pressed in
@@ -368,8 +339,7 @@ pub fn show_pads(
 
     let painter = ui.painter_at(rect);
     let slide = vec2(-state.pad_slide * rect.width(), 0.0);
-    let styled = crate::ui::sheet::styled(cx);
-    if styled {
+    {
         // They lie in one trough in the housing's metal, with a frame all round it as the keys have.
         // Over them it is as it was: they come from under the transport.
         let plate = ui.painter_at(rect);
@@ -385,15 +355,11 @@ pub fn show_pads(
     for seat in &grid.empty {
         let seat = seat.translate(slide);
         if seat.intersects(rect) {
-            if styled {
-                // A blank plate closes a place without a sound.
-                let mut blank = painter.clone();
-                blank.multiply_opacity(0.4);
-                gear::front(&blank, cx, seat, m.u(0.16).min(seat.height() * 0.2));
-                continue;
-            }
-            let color = gear::shade(cx, -0.34);
-            painter.rect_filled(seat, m.u(0.2).min(seat.height() * 0.2), color);
+            // A blank plate closes a place without a sound.
+            let mut blank = painter.clone();
+            blank.multiply_opacity(0.4);
+            gear::front(&blank, cx, seat, m.u(0.16).min(seat.height() * 0.2));
+            continue;
         }
     }
     let look = |pad: usize| {

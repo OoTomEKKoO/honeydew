@@ -38,8 +38,8 @@
 use std::collections::HashMap;
 
 use eframe::egui::{
-    Align2, Area, Color32, Event, FontId, Id, Mesh, Order, Painter, Pos2, Rangef, Rect, Sense,
-    Shape, Stroke, Ui, Vec2, pos2, vec2,
+    Align2, Color32, Event, FontId, Id, Mesh, Pos2, Rangef, Rect, Sense, Shape, Stroke, Ui, Vec2,
+    pos2, vec2,
 };
 use honeydew_audio::MeterSnapshot;
 use honeydew_audio::device::{AudioCommand, ModuleKey, ModuleMeter};
@@ -130,7 +130,6 @@ const HEADER_ICON: f32 = 0.6;
 const SEND_ICON: f32 = 0.75;
 /// The Mix / Post Gain / Wet Pan dialog: its size and content inset.
 const DIALOG: Vec2 = vec2(10.0, 8.0);
-const DIALOG_INSET: f32 = 0.25;
 /// A send level's default: unity.
 const SEND_UNITY: f32 = 0.85312;
 
@@ -2101,8 +2100,6 @@ pub struct RackPanel {
     card_menu: Option<(i32, Pos2)>,
     /// The open rack menu's centre.
     rack_menu: Option<Pos2>,
-    /// The open Mix / Post Gain / Wet Pan dialog: its card and the icon centre it hangs from.
-    dialog: Option<(i32, Pos2)>,
     /// The open `INPUT` menu's centre.
     input_menu: Option<Pos2>,
     /// The input devices for the open `INPUT` menu, and the channel's input among them: the host lists them when
@@ -2976,7 +2973,6 @@ impl RackPanel {
         let taken = ui.ctx().dragged_id().is_some_and(|id| id != scroll_id);
         let popup = self.card_menu.is_some()
             || self.rack_menu.is_some()
-            || self.dialog.is_some()
             || self.send_menu.is_some()
             || self.midi_menu.is_some()
             || self.key_menu.is_some()
@@ -3703,7 +3699,7 @@ impl RackPanel {
             icon: None,
             ..icon_button(base.with("icon"), icon, module_icon(module.type_id))
         };
-        let mut r = widgets::button(ui, cx, &b, true);
+        widgets::button(ui, cx, &b, true);
         glyph::paint(
             ui.painter(),
             cx,
@@ -3711,14 +3707,7 @@ impl RackPanel {
             glyph::of(module),
             running,
         );
-        // The dialog opens on a tap, a long press (mouse or touch) or a secondary click. Issue #68: an
-        // instrument's level popup on a tap too, as an effect's.
-        let long = gesture::long_press(ui, &mut r, m);
-        // In the app's look the levels are in the ≡ menu, and the name and its picture do nothing (owner, 29.12.).
-        if crate::ui::sheet::styled(cx) {
-        } else if r.clicked_by(eframe::egui::PointerButton::Secondary) || long || r.clicked() {
-            self.dialog = Some((id, icon.center()));
-        }
+        // The levels are in the ≡ menu; the name and its picture do nothing (owner, 29.12.).
         // Truncated, keeping 5 tail characters.
         let label = if plugin {
             module.title()
@@ -4634,7 +4623,7 @@ impl RackPanel {
                 items.push(PopupItem::new(CardAction::TogglePages, 1, 5, label));
             }
             let menu_id = ui.id().with(("rack card menu", id));
-            let r = if crate::ui::sheet::styled(cx) {
+            let r = {
                 let module = channel.rack.get_mut(id).expect("it was there above");
                 let bottom = ui.clip_rect().bottom().min(screen.bottom());
                 let (r, changed, touch) = card_sheet(ui, cx, menu_id, module, items, bottom);
@@ -4646,8 +4635,6 @@ impl RackPanel {
                     ctx.request_repaint();
                 }
                 r
-            } else {
-                popup::show(ctx, menu_id, at, screen, &items, cx)
             };
             if r.close {
                 self.card_menu = None;
@@ -4785,23 +4772,6 @@ impl RackPanel {
                 _ => {}
             }
         }
-        if let Some((id, at)) = self.dialog {
-            let Some(module) = channel.rack.get_mut(id) else {
-                self.dialog = None;
-                return;
-            };
-            let (changed, close, touch) =
-                common_dialog(ui, cx, ui.id().with(("rack dialog", id)), at, module);
-            actions.touch = touch.or(actions.touch);
-            self.report(actions, index, module, changed);
-            // A slider's `Fine tune control` hands over to the fine tune dialog, which opens over the screen: this one
-            // closes, or it would stay live above that dialog's dim.
-            let fine_tune = touch.is_some_and(|t| t.pick == Some(CtrlAction::FineTune));
-            if close || fine_tune {
-                self.dialog = None;
-                ctx.request_repaint();
-            }
-        }
     }
 }
 
@@ -4898,13 +4868,6 @@ fn preset_button(ui: &Ui, cx: &UiCtx, rect: Rect, name: &str, color: Color32) {
         color,
         0,
     );
-}
-
-/// The module settings dialog's title in its row: 12 pt, centred, its bottom on the row's, truncated keeping 5 tail
-/// characters.
-fn dialog_title(painter: &Painter, cx: &UiCtx, row: Rect, title: &str, color: Color32) {
-    let font = cx.m.font_id(FontSize::Pt12);
-    widgets::truncated(painter, row, Align2::CENTER_BOTTOM, title, font, color, 5);
 }
 
 // The input row's imports, kept next to its code.
@@ -5140,82 +5103,4 @@ pub fn level_popup_rect(at: Pos2, screen: Rect, m: &Metrics) -> Rect {
         m.round_px(at.y.min(screen.bottom() - size.y)),
     );
     Rect::from_min_size(min, size)
-}
-
-/// The Mix / Post Gain / Wet Pan dialog: 10 U × 8 U with its top-left corner at `at`, moved up to stay on screen. Inset
-/// 0.25 U, rows weighted 1 : 5 : 5 : 5: the module name (12 pt), then the `Wet Pan`, `Mix` and `Post Gain` sliders with
-/// value text, all in `text`. The fill is `menuFill`. Modal like the popups: a click outside it or Escape closes it,
-/// drawing no dialog (and on Escape no backdrop) in that frame. Returns the common params changed, whether to close and
-/// a slider's touch.
-fn common_dialog(
-    ui: &Ui,
-    cx: &UiCtx,
-    id: Id,
-    at: Pos2,
-    module: &mut ModuleInstance,
-) -> (Vec<i32>, bool, Option<Touch>) {
-    let (m, colors) = (cx.m, &cx.theme.colors);
-    let (ppp, u) = (m.ppp(), m.u_px());
-    let ctx = ui.ctx();
-    let screen = ctx.content_rect();
-    let rect = level_popup_rect(at, screen, m);
-
-    // Closing draws nothing. Escape returns before the backdrop: egui hit-tests a frame against the last one's
-    // widgets, so a backdrop drawn now would take a press in the next frame.
-    if crate::ui::close_pressed(ctx) {
-        return (Vec::new(), true, None);
-    }
-    // Below the dialog, above the screens: it takes every click outside the dialog.
-    let backdrop = crate::ui::backdrop(ctx, id);
-    if backdrop.clicked() || backdrop.secondary_clicked() {
-        return (Vec::new(), true, None);
-    }
-
-    let instance_id = module.instance_id;
-    let (changed, touch) = Area::new(id)
-        .order(Order::Foreground)
-        .fixed_pos(rect.min)
-        .constrain(false)
-        .fade_in(false)
-        .show(ctx, |ui| {
-            // As large as the dialog, so it swallows the clicks between the sliders.
-            ui.allocate_exact_size(rect.size(), Sense::hover());
-            ui.painter()
-                .rect_filled(rect, 0.0, colors.menu_fill.to_color32());
-            let text = colors.text.to_color32();
-            let column = Node::vstack(
-                [1.0, 5.0, 5.0, 5.0]
-                    .into_iter()
-                    .zip(0..)
-                    .map(|(w, i)| Node::leaf(i).h(Size::Flex(w))),
-            );
-            let content = (rect * ppp).shrink((DIALOG_INSET * u).round());
-            let rows = layout::layout(&column, content, u);
-            let row = |i: u32| layout::rect_of(&rows, i).expect("shown") / ppp;
-            // The 12 pt title is taller than its row; it may spill over the dialog's padding, not out of it.
-            // A plugin module by its plugin's name, as its card.
-            dialog_title(&ui.painter_at(rect), cx, row(0), module.title(), text);
-            let (mut changed, mut touch) = (Vec::new(), None);
-            let linked = panels::cc_links(ui);
-            for (&(index, spec), i) in COMMON.iter().zip(1..) {
-                let value = module.param_mut(index).expect("a common param");
-                let c = Control {
-                    value_text: true,
-                    menu: ParamMenu::bound(links::has(&linked, instance_id, index)),
-                    fine_tune: crate::ui::fine_tune::module_param(&spec),
-                    ..Control::new(id.with(index), row(i), spec.name, text, spec.default)
-                };
-                if widgets::h_slider(ui, cx, &c, value, |v| spec.display_text(v)).changed() {
-                    changed.push(index);
-                }
-                let target = AutomationTarget {
-                    instance_id,
-                    param: index,
-                };
-                touch = Touch::new(target, widgets::signal(ui, c.id)).or(touch);
-            }
-            (changed, touch)
-        })
-        .inner;
-    (changed, false, touch)
 }

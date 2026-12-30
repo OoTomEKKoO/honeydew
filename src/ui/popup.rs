@@ -1,134 +1,15 @@
-//! The popup menu: a grid of text items on a `menuFill` panel (a Honeydew change: FL Studio Mobile's is inverted, a
-//! `text` fill with `background` ink, which is glaring over a dark UI). The item the menu stands for is a `background`
-//! bar under a full `text` label. No border or shadow, and no rounding, unless the theme asks for its `roomyMenus` look
-//! (Honeydew change): rounded corners, taller rows, larger labels, and rounded bands inset a little for the current and the
-//! touched item.
+//! What a menu offers ([`PopupItem`]) and [`show`], which brings it up as a sheet of the housing ([`super::sheet`]).
 
 use std::borrow::Cow;
 
-use eframe::egui::{
-    self, Align2, Area, Color32, Context, Id, LayerId, Order, Pos2, Rect, ScrollArea, Sense, Vec2,
-    pos2, scroll_area::ScrollBarVisibility, vec2,
-};
+use eframe::egui::{self, Area, Color32, Context, Id, LayerId, Order, Pos2, Rect, Sense};
 
-use crate::metrics::{FontSize, Metrics};
-use crate::theme::DISABLED_ALPHA;
-use crate::ui::widgets::gear;
-use crate::ui::{UiCtx, anim, sheet};
+use crate::ui::{UiCtx, sheet};
 
 // Sizes in U.
-const ROW_H: f32 = 1.25;
-/// Rows shrink to fit a popup into its bounds (the 14-row Project Scale picker in a 16.9 U high window), down to
-/// this; below it the popup scrolls.
-const MIN_ROW_H: f32 = 1.0;
-pub(crate) const PAD_X: f32 = 0.5;
-/// The `roomyMenus` look: taller rows and more room at the sides, in U, and the rounded corners of the panel and of the bands
-/// (inset [`BAND_INSET`] from their cell).
-const ROOMY_ROW_H: f32 = 1.6;
-const ROOMY_PAD_X: f32 = 0.7;
-const CORNER: f32 = 0.35;
-const BAND_CORNER: f32 = 0.25;
-const BAND_INSET: f32 = 0.08;
-
-/// A popup's look: the original's, or the theme's roomy one.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-struct Look {
-    roomy: bool,
-}
-
-impl Look {
-    fn row_h(self) -> f32 {
-        if self.roomy { ROOMY_ROW_H } else { ROW_H }
-    }
-
-    fn pad_x(self) -> f32 {
-        if self.roomy { ROOMY_PAD_X } else { PAD_X }
-    }
-
-    /// Labels: 10 pt and headers 12 pt, or 12 pt under small headers of 10 pt.
-    fn font<T>(self, item: &PopupItem<T>, m: &Metrics) -> egui::FontId {
-        if item.is_note() {
-            return m.font_id(FontSize::Pt8);
-        }
-        m.font_id(match (self.roomy, item.is_header()) {
-            (false, false) => FontSize::Pt10,
-            (false, true) => FontSize::Pt12,
-            (true, false) => FontSize::Pt12,
-            (true, true) => FontSize::Pt10,
-        })
-    }
-
-    /// The corner radius of a fill of `radius` U, in points: none in the original look.
-    fn round(self, radius: f32, m: &Metrics) -> u8 {
-        if self.roomy {
-            m.u(radius).round().min(255.0) as u8
-        } else {
-            0
-        }
-    }
-
-    /// The band of a hovered or current item: its `cell`, inset a little in the roomy look so that it floats inside the
-    /// panel's rounded corners.
-    fn band(self, cell: Rect, m: &Metrics) -> Rect {
-        if self.roomy {
-            cell.shrink(m.u(BAND_INSET))
-        } else {
-            cell
-        }
-    }
-}
-/// The `dot` flag: a filled circle at the item's right edge, with a gap between it and the text.
-const DOT_R: f32 = 0.1;
-const DOT_GAP: f32 = 0.25;
-/// The opening sweep's bar width (device px).
-const BAR_PX: f32 = 2.0;
-/// A message box's hovered or pressed item: a `text` band at this alpha (as the side browser's rows).
-const BOX_BAND_ALPHA: f32 = 0.15;
-/// The popup's hovered or pressed item: a band of the label ink at this alpha, lighter than the panel.
-const POPUP_BAND_ALPHA: f32 = 0.12;
-/// How far the popup labels' ink is mixed from `text` towards the panel: a little dimmed, so that the current item in
-/// full `text` stands out.
-const LABEL_MIX: f32 = 0.2;
-
-/// The popup panel's fill: the theme's menu colour.
-pub(crate) fn panel_fill(c: &crate::theme::ThemeColors) -> Color32 {
-    c.menu_fill.to_color32()
-}
-
-/// The ink of a popup's labels: `text` mixed [`LABEL_MIX`] of the way to the panel, opaque.
-pub(crate) fn label_ink(c: &crate::theme::ThemeColors) -> Color32 {
-    let (text, fill) = (c.text.to_color32(), panel_fill(c));
-    let mix =
-        |a: u8, b: u8| (f32::from(a) * (1.0 - LABEL_MIX) + f32::from(b) * LABEL_MIX).round() as u8;
-    Color32::from_rgb(
-        mix(text.r(), fill.r()),
-        mix(text.g(), fill.g()),
-        mix(text.b(), fill.b()),
-    )
-}
 
 /// The mark of a note ([`PopupItem::is_note`]); not drawn.
 pub const NOTE: char = '\u{1}';
-
-/// How high a row of notes is, of an item row.
-const NOTE_ROW: f32 = 0.55;
-
-/// A note's ink alpha.
-const NOTE_ALPHA: f32 = 0.5;
-
-/// A destructive item's label colour.
-/// A section heading's band, line and label strength (shares of the menu ink).
-const SECTION_LINE: f32 = 0.35;
-const SECTION_INK: f32 = 0.65;
-const DANGER_INK: Color32 = crate::ui::sheet::DANGER;
-
-/// The font of an item's few small words ([`PopupItem::says`]).
-fn says_font(m: &Metrics) -> egui::FontId {
-    m.font_id(FontSize::Pt8)
-}
-
-/// How wide an item's picture is, in U.
-const PICTURE: f32 = 3.2;
 
 /// One cell of a popup. Cells sit at (`col`, `row`); the grid is as large as the highest column and row.
 #[derive(Clone, Debug, PartialEq)]
@@ -240,248 +121,15 @@ pub(crate) fn just_opened(ctx: &Context, id: Id) -> bool {
 pub fn show<T: Copy>(
     ctx: &Context,
     id: Id,
-    center: Pos2,
-    bounds: Rect,
+    _center: Pos2,
+    _bounds: Rect,
     items: &[PopupItem<T>],
     cx: &UiCtx,
 ) -> PopupResult<T> {
-    if sheet::styled(cx) {
-        return match sheet::Kind::of(items) {
-            sheet::Kind::List => sheet::list(ctx, id, items, sheet::Head::default(), cx),
-            sheet::Kind::Question => sheet::question(ctx, id, items, cx),
-        };
+    match sheet::Kind::of(items) {
+        sheet::Kind::List => sheet::list(ctx, id, items, sheet::Head::default(), cx),
+        sheet::Kind::Question => sheet::question(ctx, id, items, cx),
     }
-    let (phase, a) = anim::sweep(anim::elapsed(ctx, id));
-    if phase < 3 {
-        ctx.request_repaint();
-    }
-    // The dim goes into the popup's own layer before the popup: under it, over everything else.
-    let (key, pass) = (Id::new("popup dim pass"), Some(ctx.cumulative_pass_nr()));
-    if ctx.data_mut(|d| std::mem::replace(d.get_temp_mut_or_default(key), pass) != pass) {
-        let ink = cx.theme.colors.background.to_color32();
-        ctx.layer_painter(LayerId::new(Order::Foreground, id))
-            .rect_filled(ctx.content_rect(), 0.0, anim::dim(ink, anim::DIM_ALPHA));
-    }
-    show_as(
-        ctx,
-        id,
-        center,
-        bounds,
-        items,
-        cx,
-        Sweep { phase, a },
-        false,
-    )
-}
-
-/// [`show`] at sweep step `sweep`, or a message box's items when `on_box` ([`show_on_box`]; phase 0 while hidden).
-#[allow(clippy::too_many_arguments)]
-fn show_as<T: Copy>(
-    ctx: &Context,
-    id: Id,
-    center: Pos2,
-    bounds: Rect,
-    items: &[PopupItem<T>],
-    cx: &UiCtx,
-    sweep: Sweep,
-    on_box: bool,
-) -> PopupResult<T> {
-    let m = cx.m;
-    // Every theme gets the roomy look in the app (owner's wish): rounded corners and larger labels in all popups. The
-    // many layout tests of the menus measure the classic grid; a theme that asks for the roomy look still gets it.
-    let look = Look {
-        roomy: sheet::styled(cx),
-    };
-    let (rect, cells) = geometry_in(ctx, items, center, bounds, m, look);
-    let c = &cx.theme.colors;
-    // A message box's items are light on its dark box, which takes the place of the popup's fill.
-    let (fill, ink) = match on_box {
-        false => (panel_fill(c), label_ink(c)),
-        true => (c.background.to_color32(), c.text.to_color32()),
-    };
-    let band = match on_box {
-        false => ink.gamma_multiply(POPUP_BAND_ALPHA),
-        true => ink.gamma_multiply(BOX_BAND_ALPHA),
-    };
-    // The item the menu stands for: a bar under its label. A message box's is light with a dark label; the popup's is
-    // the darkest colour under a full `text` label.
-    let (current_bar, current_label) = match on_box {
-        false => (c.background.to_color32(), c.text.to_color32()),
-        true => (ink, fill),
-    };
-    let mut result = PopupResult {
-        selected: None,
-        close: false,
-    };
-
-    let backdrop = backdrop(ctx, id);
-    let escape = crate::ui::close_pressed(ctx);
-    result.close |=
-        escape || backdrop.clicked() || backdrop.secondary_clicked() || backdrop.middle_clicked();
-
-    // Taller than its bounds even at the smallest rows, or wider (a long list in columns, the SoundFont Player's patch
-    // menu): it scrolls that way (drag, wheel, or its visible scrollbar).
-    let scrolls = [
-        rect.width() > bounds.width(),
-        rect.height() > bounds.height(),
-    ];
-    // egui keeps a scroll area's offset, so a popup is moved to its current item (the first one) as it opens, centred in
-    // the view, and left to the user's scrolling after that.
-    let opened = just_opened(ctx, id);
-    let current = items.iter().position(|i| i.current).map(|i| cells[i]);
-    let mut contents = |ui: &mut egui::Ui| {
-        // Inside a scroll area the contents move with the scroll offset.
-        let offset = ui.max_rect().min - rect.min;
-        let rect = rect.translate(offset);
-        // Makes the area as large as the popup, so it also swallows clicks on its disabled cells.
-        ui.allocate_exact_size(rect.size(), Sense::hover());
-        let painter = ui.painter();
-        let gear_look = look.roomy && !on_box;
-        if let Some(shape) = sweep.fill(rect, m).filter(|_| !on_box) {
-            let round = look.round(CORNER, m);
-            if gear_look {
-                painter.rect_filled(shape, round, gear::shade(cx, 0.03));
-                let line = egui::Stroke::new(m.t() * 0.5, gear::ink(cx, 0.18));
-                painter.rect_stroke(shape, round, line, egui::StrokeKind::Inside);
-            } else {
-                painter.rect_filled(shape, round, fill);
-            }
-        }
-        // Until the sweep is done (or while a message box opens) the items take input but are not drawn.
-        let mut painter = painter.clone();
-        if sweep.phase < 3 {
-            painter.set_invisible();
-        }
-        for (item, &cell) in items.iter().zip(&cells) {
-            let cell = cell.translate(offset);
-            if let (Some(value), false) = (item.id, item.disabled) {
-                let row_id = id.with((item.col, item.row));
-                let response = crate::ui::focus::interact(ui, cell, row_id, Sense::click());
-                response.widget_info(|| {
-                    egui::WidgetInfo::labeled(egui::WidgetType::Button, true, &item.label)
-                });
-                if response.hovered() || response.is_pointer_button_down_on() {
-                    painter.rect_filled(look.band(cell, m), look.round(BAND_CORNER, m), band);
-                }
-                if response.clicked() {
-                    result.selected = Some(value);
-                    result.close |= !item.keep_open;
-                }
-            }
-            // The current item inverts: a `background` bar under a `text` label. Only `disabled` dims: the item is
-            // drawn at 30 % alpha as a whole, so over the `text` fill an ink label lands at 30 % and a current item's
-            // bar at 30 %, with its `text` label unchanged on top. A header is drawn in the full ink.
-            let dim = |c: Color32| {
-                if item.disabled {
-                    c.gamma_multiply(DISABLED_ALPHA)
-                } else {
-                    c
-                }
-            };
-            let color = if item.current {
-                current_label
-            } else if item.is_note() {
-                ink.gamma_multiply(NOTE_ALPHA)
-            } else if item.section || gear_look && item.is_header() {
-                dim(ink.gamma_multiply(SECTION_INK))
-            } else if item.red() {
-                dim(DANGER_INK)
-            } else {
-                dim(ink)
-            };
-            if item.section {
-                // A fine line under the heading, inside the cell's padding.
-                let y = cell.bottom() - m.t();
-                let inset = m.u(look.pad_x());
-                painter.line_segment(
-                    [pos2(cell.left() + inset, y), pos2(cell.right() - inset, y)],
-                    egui::Stroke::new(m.t() * 0.5, ink.gamma_multiply(SECTION_LINE)),
-                );
-            }
-            if item.current && gear_look {
-                let mut key = painter.clone();
-                if item.disabled {
-                    key.multiply_opacity(DISABLED_ALPHA);
-                }
-                gear::raised(
-                    &key,
-                    cx,
-                    look.band(cell, m),
-                    Some(crate::ui::widgets::gear::light(cx)),
-                );
-            } else if item.current {
-                painter.rect_filled(
-                    look.band(cell, m),
-                    look.round(BAND_CORNER, m),
-                    dim(current_bar),
-                );
-            }
-            let up = if item.says.is_empty() { 0.0 } else { m.u(0.2) };
-            if up > 0.0 {
-                painter.text(
-                    pos2(cell.left() + m.u(look.pad_x()), cell.center().y + m.u(0.34)),
-                    Align2::LEFT_CENTER,
-                    item.says,
-                    says_font(m),
-                    color.gamma_multiply(0.65),
-                );
-            }
-            painter.text(
-                pos2(cell.left() + m.u(look.pad_x()), cell.center().y - up),
-                Align2::LEFT_CENTER,
-                item.label.trim_start_matches(NOTE),
-                look.font(item, m),
-                color,
-            );
-            if let Some((picture, ink)) = &item.picture {
-                let right = cell.right() - m.u(look.pad_x() * 0.6);
-                let at = Rect::from_x_y_ranges(right - m.u(PICTURE)..=right, cell.y_range());
-                let at = at.shrink2(vec2(0.0, m.u(0.12)));
-                super::widgets::picture::paint(&painter, cx, at, picture, *ink);
-            }
-            if item.dot {
-                let dot = pos2(cell.right() - m.u(look.pad_x() + DOT_R), cell.center().y);
-                painter.circle_filled(dot, m.u(DOT_R), color);
-            }
-        }
-    };
-    Area::new(id)
-        .order(Order::Foreground)
-        .fixed_pos(rect.min)
-        .constrain(false)
-        .fade_in(false)
-        .show(ctx, |ui| {
-            if scrolls.contains(&true) {
-                // A plain wheel scrolls a popup that scrolls one way only, as shift + wheel would sideways.
-                ui.style_mut().always_scroll_the_only_direction = true;
-                let mut area = ScrollArea::new(scrolls)
-                    .id_salt(id.with("scroll"))
-                    .max_width(bounds.width())
-                    .max_height(bounds.height())
-                    .min_scrolled_width(bounds.width())
-                    .min_scrolled_height(bounds.height())
-                    .scroll_bar_visibility(ScrollBarVisibility::AlwaysVisible);
-                if let (true, Some(cell)) = (opened, current) {
-                    let to = |center: f32, content: f32, view: f32| {
-                        (center - view / 2.0).clamp(0.0, (content - view).max(0.0))
-                    };
-                    let center = cell.center() - rect.min;
-                    if scrolls[0] {
-                        let x = to(center.x, rect.width(), bounds.width());
-                        area = area.horizontal_scroll_offset(x);
-                    }
-                    if scrolls[1] {
-                        let y = to(center.y, rect.height(), bounds.height());
-                        area = area.vertical_scroll_offset(y);
-                    }
-                }
-                area.show(ui, contents);
-            } else {
-                contents(ui);
-            }
-        });
-    raise(ctx, id, backdrop.layer_id);
-    result
 }
 
 /// The backdrop of popup `id` ([`crate::ui::backdrop`], which marks the pass): a full-screen area `id.with("backdrop")`
@@ -524,291 +172,24 @@ pub(crate) fn raise(ctx: &Context, id: Id, backdrop: LayerId) {
     }
 }
 
-/// Where a popup list's opening sweep is in the frame it draws ([`anim::sweep`]): phase 1 (the bar), 2 (the fill) or
-/// 3 (done), and a.
-#[derive(Clone, Copy, Debug, PartialEq)]
-struct Sweep {
-    phase: u8,
-    a: f32,
-}
-
-impl Sweep {
-    /// The part of the popup's `rect` filled this frame, on whole device pixels: the bar, the growing fill or all.
-    fn fill(&self, rect: Rect, m: &Metrics) -> Option<Rect> {
-        let bar = BAR_PX / m.ppp();
-        let shape = match self.phase {
-            1 => Rect::from_center_size(
-                pos2(rect.left() + bar / 2.0, rect.center().y),
-                vec2(bar, m.round_px((1.0 - self.a) * rect.height())),
-            ),
-            2 => rect
-                .with_max_x(rect.left() + m.round_px(bar + (1.0 - self.a) * (rect.width() - bar))),
-            _ => rect,
-        };
-        (shape.height() > 0.0).then_some(shape)
-    }
-}
-
-/// [`geometry`] in `look`.
-fn geometry_in<T>(
-    ctx: &Context,
-    items: &[PopupItem<T>],
-    center: Pos2,
-    bounds: Rect,
-    m: &Metrics,
-    look: Look,
-) -> (Rect, Vec<Rect>) {
-    let text_w: Vec<f32> = items
-        .iter()
-        .map(|item| {
-            ctx.fonts_mut(|f| {
-                let mut wide = |text: String, font| {
-                    let galley = f.layout_no_wrap(text, font, Color32::PLACEHOLDER);
-                    galley.size().x
-                };
-                let label = wide(item.label.to_string(), look.font(item, m));
-                match item.says {
-                    "" => label,
-                    says => label.max(wide(says.to_owned(), says_font(m))),
-                }
-            })
-        })
-        .collect();
-    let (size, cells) = grid_in(items, &text_w, bounds.height(), m, look);
-    let rect = place(size, center, bounds, m);
-    (
-        rect,
-        cells
-            .iter()
-            .map(|c| c.translate(rect.min.to_vec2()))
-            .collect(),
-    )
-}
-
-/// Lays the items out given the width of each label (`text_w`, in `items` order). Returns the popup's size
-/// and each item's cell relative to the popup's top-left. Columns are as wide as their widest item, so all
-/// items of a column share one width. Rows are 1.25 U, or less when that is taller than `max_h`, the height of the
-/// bounds (never below 1 U).
-#[cfg(test)]
-fn grid<T>(items: &[PopupItem<T>], text_w: &[f32], max_h: f32, m: &Metrics) -> (Vec2, Vec<Rect>) {
-    grid_in(items, text_w, max_h, m, Look { roomy: false })
-}
-
-/// [`grid`] in `look`.
-fn grid_in<T>(
-    items: &[PopupItem<T>],
-    text_w: &[f32],
-    max_h: f32,
-    m: &Metrics,
-    look: Look,
-) -> (Vec2, Vec<Rect>) {
-    let cols = items.iter().map(|i| i.col + 1).max().unwrap_or(0);
-    let rows = items.iter().map(|i| i.row + 1).max().unwrap_or(0);
-    let mut col_w = vec![0.0f32; cols];
-    for (item, &w) in items.iter().zip(text_w) {
-        let dot = if item.dot {
-            m.u(DOT_GAP + 2.0 * DOT_R)
-        } else {
-            0.0
-        };
-        let dot = match item.picture {
-            Some(_) => dot + m.u(PICTURE + DOT_GAP),
-            None => dot,
-        };
-        col_w[item.col] = col_w[item.col].max(m.round_px(w + dot + 2.0 * m.u(look.pad_x())));
-    }
-    // Whole device pixels, rounded down when shrinking so that the rows fit.
-    let fit = m.floor_px(max_h / rows.max(1) as f32);
-    let row_h = m
-        .round_px(m.u(look.row_h()))
-        .min(fit)
-        .max(m.round_px(m.u(MIN_ROW_H)));
-    let mut col_x = vec![0.0f32; cols];
-    for c in 1..cols {
-        col_x[c] = col_x[c - 1] + col_w[c - 1];
-    }
-    // A row with nothing but notes is lower.
-    let heights: Vec<f32> = (0..rows)
-        .map(|r| {
-            let mut in_row = items.iter().filter(|i| i.row == r).peekable();
-            if in_row.peek().is_some() && in_row.all(PopupItem::is_note) {
-                m.round_px(row_h * NOTE_ROW)
-            } else {
-                row_h
-            }
-        })
-        .collect();
-    let top = |r: usize| heights[..r].iter().sum::<f32>();
-    let cells = items
-        .iter()
-        .map(|item| {
-            Rect::from_min_size(
-                pos2(col_x[item.col], top(item.row)),
-                vec2(col_w[item.col], heights[item.row]),
-            )
-        })
-        .collect();
-    (vec2(col_w.iter().sum(), heights.iter().sum()), cells)
-}
-
-/// A rect of `size` centred on `center`, moved to lie inside `bounds` (pinned to its top-left if too large).
-fn place(size: Vec2, center: Pos2, bounds: Rect, m: &Metrics) -> Rect {
-    let fit = |c: f32, s: f32, lo: f32, hi: f32| m.round_px(c - s / 2.0).min(hi - s).max(lo);
-    let min = pos2(
-        fit(center.x, size.x, bounds.min.x, bounds.max.x),
-        fit(center.y, size.y, bounds.min.y, bounds.max.y),
-    );
-    Rect::from_min_size(min, size)
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
     use crate::metrics::DEFAULT_UI_SCALE;
+    use crate::metrics::Metrics;
     use crate::theme::theme_by_id;
+    use crate::ui::anim;
     use crate::ui::offscreen::key_tap;
     use eframe::egui::{Event, PointerButton, RawInput};
+    use eframe::egui::{pos2, vec2};
 
     /// `U` = 32 points at ppp 1.
     fn metrics() -> Metrics {
         Metrics::from_pixels_per_point(1.0, DEFAULT_UI_SCALE)
     }
 
-    #[test]
-    fn a_row_of_notes_is_lower_and_its_label_is_smaller() {
-        let m = metrics();
-        let note = PopupItem::<usize>::header(0, 0, format!("{NOTE}help"));
-        let items = [note, item(0, 1, "Reset")];
-        let widths: Vec<f32> = items.iter().map(|_| 100.0).collect();
-        let (size, cells) = grid(&items, &widths, 1000.0, &m);
-        assert!(cells[0].height() < 0.6 * cells[1].height(), "{cells:?}");
-        assert_eq!(size.y, cells[0].height() + cells[1].height());
-        assert!(items[0].is_note() && !items[1].is_note());
-    }
-
     fn item(col: usize, row: usize, label: &'static str) -> PopupItem<usize> {
         PopupItem::new(col * 10 + row, col, row, label)
-    }
-
-    /// The roomy look (a theme's `roomyMenus`): taller rows and wider padding than the original's, rounded corners only there.
-    #[test]
-    fn the_roomy_look_has_taller_rows_more_padding_and_rounding_and_the_original_has_none() {
-        let m = metrics();
-        let items = [item(0, 0, "Alpha"), item(0, 1, "Beta")];
-        let classic = grid_in(&items, &[100.0, 80.0], TALL, &m, Look { roomy: false });
-        let roomy = grid_in(&items, &[100.0, 80.0], TALL, &m, Look { roomy: true });
-        // U is 32 points: 1.25 U rows are 40, 1.6 U rows 51; padding 0.5 U a side against 0.7 U.
-        assert_eq!((classic.0.y, roomy.0.y), (80.0, 102.0));
-        assert_eq!((classic.0.x, roomy.0.x), (132.0, 145.0));
-        assert!(roomy.1[0].height() > classic.1[0].height());
-        assert_eq!(Look { roomy: false }.round(CORNER, &m), 0);
-        assert_eq!(Look { roomy: true }.round(CORNER, &m), 11);
-        // A band floats inside its cell in the roomy look only.
-        let cell = Rect::from_min_size(pos2(0.0, 0.0), vec2(100.0, 50.0));
-        assert_eq!(Look { roomy: false }.band(cell, &m), cell);
-        assert!(cell.contains_rect(Look { roomy: true }.band(cell, &m)));
-        assert_ne!(Look { roomy: true }.band(cell, &m), cell);
-        // The labels are a size larger.
-        let item = item(0, 0, "x");
-        let (a, b) = (
-            Look { roomy: false }.font(&item, &m),
-            Look { roomy: true }.font(&item, &m),
-        );
-        assert!(b.size > a.size);
-    }
-
-    #[test]
-    fn a_column_shares_one_width_and_columns_sit_side_by_side() {
-        let m = metrics();
-        let items = [item(0, 0, "a"), item(0, 1, "b"), item(1, 0, "c")];
-        let (size, cells) = grid(&items, &[90.0, 40.0, 20.0], TALL, &m);
-        // Padding is 0.5 U on both sides: 32 points in all. Column 0 follows its widest item (90), listed first.
-        assert_eq!(
-            cells[0],
-            Rect::from_min_size(pos2(0.0, 0.0), vec2(122.0, 40.0))
-        );
-        assert_eq!(
-            cells[1],
-            Rect::from_min_size(pos2(0.0, 40.0), vec2(122.0, 40.0))
-        );
-        assert_eq!(
-            cells[2],
-            Rect::from_min_size(pos2(122.0, 0.0), vec2(52.0, 40.0))
-        );
-        assert_eq!(size, vec2(122.0 + 52.0, 80.0));
-    }
-
-    #[test]
-    fn the_grid_spans_to_the_highest_row_of_any_column() {
-        let m = metrics();
-        let items = [item(0, 0, "a"), item(1, 3, "b")];
-        let (size, _) = grid(&items, &[10.0, 10.0], TALL, &m);
-        assert_eq!(size.y, 4.0 * 40.0);
-    }
-
-    /// Bounds tall enough for every popup of these tests.
-    const TALL: f32 = 600.0;
-
-    /// One column of `rows` items.
-    fn column(rows: usize) -> Vec<PopupItem<usize>> {
-        (0..rows).map(|r| item(0, r, "x")).collect()
-    }
-
-    #[test]
-    fn a_popup_too_tall_for_its_bounds_shrinks_its_rows_to_fit() {
-        let m = metrics();
-        let rows = column(14);
-        let w = [10.0; 14];
-        // Fits: 1.25 U rows, as always.
-        assert_eq!(grid(&rows, &w, 14.0 * 40.0, &m).0.y, 14.0 * 40.0);
-        assert_eq!(grid(&rows, &w, TALL, &m).0.y, 14.0 * 40.0);
-        // The Project Scale picker's 14 rows in a 540-point window: whole-pixel rows that fit.
-        let (size, cells) = grid(&rows, &w, 540.0, &m);
-        assert_eq!(cells[1].top(), 38.0);
-        assert!(size.y <= 540.0, "{size:?}");
-        // At ppp 2 too.
-        let m2 = Metrics::from_pixels_per_point(2.0, DEFAULT_UI_SCALE);
-        let (size, cells) = grid(&rows, &w, 540.0, &m2);
-        assert_eq!(cells[1].top(), 38.5);
-        assert!(size.y <= 540.0, "{size:?}");
-    }
-
-    #[test]
-    fn rows_never_shrink_below_one_u() {
-        let m = metrics();
-        let (size, cells) = grid(&column(30), &[10.0; 30], 540.0, &m);
-        assert_eq!(cells[1].top(), 32.0);
-        assert_eq!(size.y, 30.0 * 32.0);
-    }
-
-    #[test]
-    fn a_dot_widens_its_column() {
-        let m = metrics();
-        let plain = [item(0, 0, "a")];
-        let dotted = [PopupItem {
-            dot: true,
-            ..item(0, 0, "a")
-        }];
-        let width = |items: &[PopupItem<usize>]| grid(items, &[50.0], TALL, &m).0.x;
-        // Gap 0.25 U + diameter 0.2 U = 14.4 points.
-        assert!((width(&dotted) - width(&plain) - 14.0).abs() <= 1.0);
-    }
-
-    #[test]
-    fn placement_centres_then_clamps_inside_the_bounds() {
-        let bounds = Rect::from_min_size(pos2(0.0, 0.0), vec2(1000.0, 500.0));
-        let size = vec2(200.0, 100.0);
-        let at = |c: Pos2| place(size, c, bounds, &metrics());
-        assert_eq!(at(pos2(500.0, 250.0)).center(), pos2(500.0, 250.0));
-        assert_eq!(at(pos2(10.0, 250.0)).min, pos2(0.0, 200.0));
-        assert_eq!(at(pos2(990.0, 250.0)).max, pos2(1000.0, 300.0));
-        assert_eq!(at(pos2(500.0, 0.0)).min, pos2(400.0, 0.0));
-        assert_eq!(at(pos2(500.0, 499.0)).max, pos2(600.0, 500.0));
-        // Too large for the bounds: pinned to the top-left.
-        assert_eq!(
-            place(vec2(2000.0, 900.0), pos2(500.0, 250.0), bounds, &metrics()).min,
-            pos2(0.0, 0.0)
-        );
     }
 
     // Offscreen egui: the popup in a real context, driven by synthetic pointer events.
@@ -1269,6 +650,11 @@ mod tests {
         assert_eq!(lamps(rig.cell_rect(0, 0)), 0);
     }
 
+    /// One column of `rows` items.
+    fn column(rows: usize) -> Vec<PopupItem<usize>> {
+        (0..rows).map(|r| item(0, r, "x")).collect()
+    }
+
     #[test]
     fn a_popup_taller_than_the_screen_scrolls() {
         // Far more rows than the sheet has room for.
@@ -1422,7 +808,10 @@ mod sweep_tests {
     //! How a popup's list comes up, frame by frame.
     use super::*;
     use crate::metrics::DEFAULT_UI_SCALE;
+    use crate::metrics::Metrics;
     use crate::theme::theme_by_id;
+    use crate::ui::anim;
+    use eframe::egui::pos2;
     use eframe::egui::{Event, PointerButton, RawInput, Shape, epaint::ClippedShape};
 
     const SCREEN: Rect = Rect {

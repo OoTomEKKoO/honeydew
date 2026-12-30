@@ -1,24 +1,18 @@
-//! The drum editor view. The step sequencer fills the editor area. The pad editor strips are its drum mixer: a column
-//! between the step view's row headers (which are the strips' header cells) and the steps, with the page tabs above it.
+//! The drum editor view. The step sequencer fills the editor area. A row's
+//! sound is set in the lower block's `SAMPLE` page.
 //!
 //! The hexagon pads ([`Pads`]) are the bottom panel's, not the editor's: they take the keyboard's place in every
 //! view while the current channel's first lane is a drum lane ([`pads_channel`]), and play that channel.
 //!
-//! The mixer folds: tapping the header of the current (selected) row toggles the drum mixer between collapsed and
-//! expanded; the step view keeps that fold ([`StepSeqView::fold`]) and its header column of 3 U + c·12 U. The strips
-//! fill the column's room past the header cells while it has any; the page tabs show only when fully expanded (c = 1).
-//! The fold is in memory only: each app run starts collapsed, and this one step-sequencer editor keeps it across
-//! closing, reopening, other channels and new songs (the app carries it over its reset of the views).
-//!
 //! The editor follows its current lane: kind 3 with flag 0 (`DESc`@1) → the step sequencer above; kind 3 with flag 1 →
 //! the free note-grid. Neither editor has a mode toggle. [`State::mode`] is that lane's [`crate::song::DrumGrid`]: the
-//! step view, or the free note-grid ([`DrumGridView`]), fills the editor area, and the drum mixer, its page tabs and
-//! the graph lane's knob follow whichever shows. Both edit the current lane and clip ([`StepSeqView::lane`] /
-//! [`StepSeqView::clip`]); each keeps its own fold, current row, graph lane and per-clip views, which the editor keeps
+//! step view, or the free note-grid ([`DrumGridView`]), fills the editor area, and
+//! the graph lane's knob follows whichever shows. Both edit the current lane and clip ([`StepSeqView::lane`] /
+//! [`StepSeqView::clip`]); each keeps its own current row, graph lane and per-clip views, which the editor keeps
 //! across channels and across closing and reopening. The pads and `Lock` are the same in both modes.
 //!
 //! The rows are the kit's pads, through [`DrumKit::slot_on_pad`]. Steps, swing and the row menu edit the song through
-//! the funnel; the strips write their slot fields and send them live, or have the engine rebuilt, with no undo step
+//! the funnel; the sound's page writes its slot fields and send them live, or have the engine rebuilt, with no undo step
 //! (pad params are rack state); the pads play their slots' effective notes ([`DrumKit::pad_note`]), a tap for at least
 //! [`TAP_GATE`]. The editor sounds a pad the same way (GitHub #71, after the piano roll's new note)
 //! when a gesture in it makes the pad's row current (a header's tap, its row menu) or a tap adds the pad's hit;
@@ -26,7 +20,7 @@
 
 use std::sync::mpsc::{Receiver, TryRecvError};
 
-use eframe::egui::{self, Rect, UiBuilder, pos2, vec2};
+use eframe::egui::{self, Rect, UiBuilder};
 use honeydew_audio::device::{AudioCommand, ModuleMeter, OutputSnapshot};
 
 use super::preset_picker::spawn;
@@ -34,22 +28,18 @@ use super::{AppCtx, Nav, Overlay, View};
 use crate::app::TAP_GATE;
 use crate::audio_engine::settings::{SLOT_CURVE, SLOT_CUT_GROUP, SLOT_OVERLAP, SLOT_REVERSE};
 use crate::audio_link::AudioLink;
-use crate::metrics::Metrics;
 use crate::project_files::PresetSource;
 use crate::sample_cache::{self, StretchJob};
 use crate::song::{DrumGrid, DrumKit, LaneKind, SamplerSlot, Song};
 use crate::theme::channel_color;
 use crate::ui::drum_grid::DrumGridView;
-use crate::ui::drums::{self, DrumsAction, DrumsState, PAD_COUNT, StripPage};
+use crate::ui::drums::{self, DrumsAction, DrumsState, PAD_COUNT};
 use crate::ui::focus_lost;
 use crate::ui::graph_lane;
 use crate::ui::keyboard_settings::pads_rect;
 use crate::ui::rack::PresetTarget;
 use crate::ui::step_seq::{self, DrumPads, StepAction, StepSeqView};
-use crate::ui::widgets::{Bar, ItemList, item_list_index};
 
-/// The page tabs, in `StripPage::ALL` order.
-const PAGES: [&str; 4] = ["Mixer", "Sample", "Envelope", "Seq"];
 /// A pad's note-on velocity: always full, with no position velocity.
 const PAD_VELOCITY: f32 = 1.0;
 
@@ -323,7 +313,7 @@ pub fn show(state: &mut State, ui: &mut egui::Ui, app: &mut AppCtx, channel: usi
     switch(state, channel);
     let steps = state.mode(app.song) != Some(DrumGrid::Notes);
     let (editor, m) = (app.regions.editor, app.cx.m);
-    let color = channel_color(ch.hue, app.cx.theme).to_color32();
+    let _color = channel_color(ch.hue, app.cx.theme).to_color32();
 
     // The step view paints the whole editor area; the mixer goes on top, in the room it leaves.
     // Its own ids per channel for the strips (and the pads, [`show_pads`]): a press held across a switch to another
@@ -397,13 +387,10 @@ pub fn show(state: &mut State, ui: &mut egui::Ui, app: &mut AppCtx, channel: usi
             now,
         );
     }
-    // The mixer as the shown view laid it out this frame: its room, and the tabs once it is fully out.
-    let (mixer_w, c, band, (above, lane)) = if steps {
-        let s = &state.step;
-        (s.mixer_w, s.fold.c, s.row_band(), s.split(editor, m))
-    } else {
-        let g = &state.grid;
-        (g.mixer_w, g.fold.c, g.row_band(), g.split(editor, m))
+    // The rows as the shown view laid them out this frame.
+    let (band, (above, _)) = match steps {
+        true => (state.step.row_band(), state.step.split(editor, m)),
+        false => (state.grid.row_band(), state.grid.split(editor, m)),
     };
     let deck = if steps {
         &state.step.deck
@@ -411,33 +398,14 @@ pub fn show(state: &mut State, ui: &mut egui::Ui, app: &mut AppCtx, channel: usi
         &state.grid.deck
     };
     state.pads_at = deck.split(editor, m).and_then(|split| split.pads);
-    // Beside the block the values have no column for the mixer.
-    let lane = lane.filter(|_| !state.side);
-    let (screen, shift) = (app.regions.screen.right(), app.settings.editor_ribbon_shift);
-    let room = crate::ui::split::ribbon_room(editor, screen, shift, m);
-    if let Some(tabs) = tabs(editor, c, m, room) {
-        let mut page = StripPage::ALL
-            .iter()
-            .position(|&p| p == state.drums.page)
-            .unwrap_or(0);
-        let list = ItemList::new(ui.id().with("pages"), tabs, &PAGES, Bar::Bottom, color);
-        item_list_index(&mut ui, &app.cx, &list, &mut page);
-        state.drums.page = StripPage::ALL[page];
-    }
     state.drums.sends = drums::send_channels(app.song);
     let links = crate::midi::links::links(&app.song.channels[channel].file.cc_links);
     let kit = app.song.channels[channel]
         .drum_kit
         .as_mut()
         .expect("checked above");
-    // The strips sit on the step rows and scroll with them, clipped to the rows' area.
     let mut actions = Vec::new();
     if let Some((top, pitch)) = band {
-        let right = editor.left() + m.u(step_seq::HEADER_W) + mixer_w;
-        let strips = Rect::from_min_max(
-            pos2(editor.left(), top),
-            pos2(right, top + pitch * kit.slots.len() as f32),
-        );
         let body = above.with_min_y(editor.top() + crate::ui::timeline::ruler_h(m));
         // A file dragged over the rows: the row under it takes it as its sample (Tag 4).
         let room = kit.slots.len() < crate::ui::drums::PAD_COUNT;
@@ -460,37 +428,6 @@ pub fn show(state: &mut State, ui: &mut egui::Ui, app: &mut AppCtx, channel: usi
             if let Some(view) = views {
                 view.rows.scroll = (view.rows.scroll + scroll).max(0.0);
                 ui.ctx().request_repaint();
-            }
-        }
-        // Collapsed, the column has no room for a page.
-        if mixer_w > 0.0 {
-            let outer = ui.clip_rect();
-            ui.set_clip_rect(outer.intersect(body));
-            let drums = &mut state.drums;
-            actions = drums::show_strips(&mut ui, &app.cx, strips, kit, drums, color, &links);
-            ui.set_clip_rect(outer);
-            if let Some(touch) = state.drums.touch.take() {
-                state.touch = Some((channel, touch));
-            }
-            // The graph lane's spacer, the mixer's room in the lane: the current row's sample.
-            if let Some(lane) = lane {
-                let left = editor.left() + m.u(step_seq::HEADER_W);
-                let rows = graph_lane::content(lane, m).y_range();
-                let spacer = Rect::from_x_y_ranges(left..=left + mixer_w, rows);
-                let row = if steps {
-                    state.step.selected
-                } else {
-                    state.grid.current
-                };
-                let read = sample_cache::reader(app.files);
-                if let Some(slot) = kit.slot_on_pad(row)
-                    && let Some(wave) = app.audio.samples.waveform(slot, &read)
-                {
-                    let painter = ui.painter_at(spacer);
-                    let colors = &app.cx.theme.colors;
-                    let color = drums::lane_color(kit, row);
-                    graph_lane::spacer_wave(&painter, spacer, (&wave, slot), (color, colors), m);
-                }
             }
         }
     }
@@ -731,13 +668,12 @@ pub(crate) fn open(state: &mut State, channel: usize, lane: usize, clip: u32) {
     (state.step.lane, state.step.clip) = (lane, Some(clip));
 }
 
-/// Another channel's editor: a fresh view, keeping every clip's zoom and scroll, the mixer's fold, and the pads.
+/// Another channel's editor: a fresh view, keeping every clip's zoom and scroll, and the pads.
 fn switch(state: &mut State, channel: usize) {
     if state.channel == Some(channel) {
         return;
     }
     let views = std::mem::take(&mut state.step.views);
-    let fold = state.step.fold;
     let grid = std::mem::take(&mut state.grid).kept();
     *state = State {
         channel: Some(channel),
@@ -752,12 +688,11 @@ fn switch(state: &mut State, channel: usize) {
         ..State::default()
     };
     state.step.views = views;
-    state.step.fold = fold;
 }
 
 /// Follows the editor's channel to `channel(index)`, and its lane, every clip's view and the step selection to
 /// `track(channel, lane)`, after channels or tracks moved; the pads' channel and tapped note follow too. A gone
-/// channel's view starts afresh (keeping the transport's `Lock` and the mixer's fold); a gone channel's held and
+/// channel's view starts afresh (keeping the transport's `Lock`); a gone channel's held and
 /// tapped pads' notes stop; a gone lane's view goes back to the channel's lane 0.
 pub(crate) fn rekey(
     state: &mut State,
@@ -797,7 +732,6 @@ pub(crate) fn rekey(
         }
         (None, _) => {
             let views = std::mem::take(&mut state.step.views);
-            let fold = state.step.fold;
             let grid = std::mem::take(&mut state.grid).kept();
             *state = State {
                 grid,
@@ -810,7 +744,7 @@ pub(crate) fn rekey(
                 beside: state.beside,
                 ..State::default()
             };
-            (state.step.views, state.step.fold) = (views, fold);
+            state.step.views = views;
         }
     }
 }
@@ -1114,19 +1048,6 @@ fn send_slot_setting(audio: &mut AudioLink, channel: usize, slot: u32, key: u32,
     });
 }
 
-/// The page tabs for the mixer folded out to `c`, in `editor`'s ruler row: (x + 3 U, top, column width − 3 U,
-/// 1.5 U − 1 px), only when it is fully out (c = 1). They end at `room`, where the close ribbon's touch area starts: on
-/// an editor narrower than about 19.4 U (portrait, or beside the rack) the ribbon would cover `Seq` (GitHub
-/// #71). None without room.
-fn tabs(editor: Rect, c: f32, m: &Metrics, room: f32) -> Option<Rect> {
-    let at = editor.min + vec2(m.u(step_seq::HEADER_W), 0.0);
-    let size = vec2(
-        m.u(step_seq::MIXER_W).min(room - at.x),
-        crate::ui::timeline::ruler_h(m) - 1.0 / m.ppp(),
-    );
-    (c == 1.0 && size.x > 0.0).then(|| Rect::from_min_size(at, size))
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -1342,43 +1263,6 @@ mod tests {
     }
 
     #[test]
-    fn page_tabs_show_only_with_the_mixer_fully_out() {
-        // (x + 3 U, top, column width − 3 U, ruler h − 1 px), at c = 1 only.
-        for (ppp, px) in [(1.0, 1.0), (2.0, 0.5)] {
-            let m = Metrics::from_pixels_per_point(ppp, crate::metrics::DEFAULT_UI_SCALE);
-            let editor = Rect::from_min_size(pos2(10.0, 20.0), egui::vec2(1170.0, 349.0));
-            for c in [0.0, 0.4, 0.99] {
-                assert_eq!(tabs(editor, c, &m, f32::INFINITY), None, "c = {c}");
-            }
-            let h = crate::ui::timeline::ruler_h(&m);
-            let want = Rect::from_min_size(pos2(10.0 + 96.0, 20.0), egui::vec2(384.0, h - px));
-            assert_eq!(tabs(editor, 1.0, &m, f32::INFINITY), Some(want));
-            // They end where the close ribbon's touch area starts (GitHub #71), and need some room.
-            let short = tabs(editor, 1.0, &m, want.left() + 300.0);
-            assert_eq!(short, Some(want.with_max_x(want.left() + 300.0)));
-            assert_eq!(tabs(editor, 1.0, &m, want.left()), None);
-        }
-    }
-
-    #[test]
-    fn the_mixer_fold_is_kept_across_channels() {
-        let (mut audio, _rec) = link();
-        let mut state = State::default();
-        // A new run starts collapsed.
-        assert!(!state.step.fold.open && state.step.fold.c == 0.0);
-        switch(&mut state, 1);
-        state.step.fold.open = true;
-        state.step.fold.c = 0.5;
-        let fold = state.step.fold;
-        // Another channel's editor keeps it (one step-sequencer editor), and so does a gone channel's fresh view.
-        switch(&mut state, 2);
-        assert_eq!(state.step.fold, fold);
-        state.channel = Some(3);
-        rekey(&mut state, &mut audio, &channel, &track);
-        assert_eq!((state.channel, state.step.fold), (None, fold));
-    }
-
-    #[test]
     fn the_mode_is_the_current_lanes_grid() {
         // Kind 3 with flag 0 → the step sequencer; with flag 1 → the free note-grid.
         let mut song = Song::default();
@@ -1401,12 +1285,11 @@ mod tests {
     }
 
     #[test]
-    fn the_free_grid_keeps_its_own_fold_views_and_snap_across_channels_and_follows_moves() {
+    fn the_free_grid_keeps_its_own_views_and_snap_across_channels_and_follows_moves() {
         // The step-sequencer and free-grid editors each keep their own state.
         let (mut audio, _rec) = link();
         let mut state = State::default();
         switch(&mut state, 4);
-        state.grid.fold.open = true;
         state.grid.snap.on = false;
         let view = crate::ui::drum_grid::ClipView {
             rows: view(3.0),
@@ -1415,11 +1298,10 @@ mod tests {
             fitted: false,
         };
         state.grid.views.insert((4, 0, Some(1)), view);
-        assert!(!state.step.fold.open, "the step view's fold is its own");
         // Another channel's editor keeps them.
         switch(&mut state, 2);
         switch(&mut state, 4);
-        assert!(state.grid.fold.open && !state.grid.snap.on);
+        assert!(!state.grid.snap.on);
         // Channel 3 removed: the view follows channel 4 to 3.
         rekey(&mut state, &mut audio, &channel, &track);
         let views: Vec<_> = state.grid.views.into_iter().collect();

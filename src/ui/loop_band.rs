@@ -150,13 +150,7 @@ impl LoopBand {
     fn paint(&self, ui: &Ui, row: &BandRow, range: Option<TimeRange>, cx: &UiCtx) {
         let m = cx.m;
         let painter = ui.painter_at(row.rect);
-        let trough = match crate::ui::sheet::styled(cx) {
-            true => gear::milled_row(&painter, cx, row.rect),
-            false => {
-                painter.rect_filled(row.rect, 0.0, gear::shade(cx, -0.5));
-                row.rect
-            }
-        };
+        let trough = gear::milled_row(&painter, cx, row.rect);
         let painter = painter.with_clip_rect(painter.clip_rect().intersect(trough));
         let Some(r) = range else {
             if !row.named {

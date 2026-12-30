@@ -4,12 +4,12 @@
 //! The drum editor follows the current lane: kind 3 with flag 0 (`DESc`@1) is the step sequencer above, kind 3 with
 //! flag 1 this free note-grid. Neither editor has a mode toggle.
 //!
-//! Shared with the step sequencer ([`step_seq`]): one row per pad with the same header column, drum mixer and
-//! expand/collapse, row pitch, vertical zoom/scroll and `+` button; the row long-press menu with `Rotate left/right`
+//! Shared with the step sequencer ([`step_seq`]): one row per pad with the same header column,
+//! row pitch, vertical zoom/scroll and `+` button; the row long-press menu with `Rotate left/right`
 //! hidden; the time ruler and region menu; the graph-lane knob and layout; floating-button placement; the current-row
 //! header fill. The Snap icon button replaces `SWING` in the ruler cell. The pieces are the step view's own
 //! ([`step_seq::row_headers`], [`step_seq::overlays`], its layout, [`graph_lane`], [`FloatingRow`]); this view keeps
-//! its own fold, current row, graph lane and views (the step-sequencer and free-grid editors each keep their own
+//! its own current row, graph lane and views (the step-sequencer and free-grid editors each keep their own
 //! state).
 //!
 //! The rest:
@@ -112,8 +112,8 @@ use crate::ui::region::{self, TimeRange};
 use crate::ui::scroller::{self, Axis, Scroller, X, Y};
 use crate::ui::step_seq::edit as steps;
 use crate::ui::step_seq::{
-    self, DrumPads, Fold, GRAPH_KNOB_X, Layout, MIXER_W, Overlay, Remembered, RowView, StepAction,
-    deck, hit_color, hit_tints, lane_split, lit_hit, pop_in,
+    self, DrumPads, GRAPH_KNOB_X, Layout, Overlay, Remembered, RowView, StepAction, deck,
+    hit_color, hit_tints, lane_split, lit_hit, pop_in,
 };
 use crate::ui::timeline::{self, KnobGesture, PlayheadKnob, RangeRuler, RangeSelect};
 use crate::ui::widgets::{self, SnapTouch, gear};
@@ -216,8 +216,6 @@ enum Target {
 /// State of the free note-grid.
 #[derive(Default)]
 pub struct DrumGridView {
-    /// The drum mixer's room between the headers and the grid, c·12 U, set by [`Self::show`] every frame.
-    pub mixer_w: f32,
     /// The pointer is over an overlay; the transport's song tick, whether it plays, and whether Preview plays the
     /// shown clip. The host sets them each frame, as the step view's.
     pub covered: bool,
@@ -235,8 +233,6 @@ pub struct DrumGridView {
     pub graph: GraphLane,
     /// The lower block: `SAMPLE` and `VALUES` ([`deck`]).
     pub deck: deck::Deck,
-    /// The drum mixer's fold, this editor's own.
-    pub(crate) fold: Fold,
     /// The current row (pad).
     pub(crate) current: usize,
     /// Each clip's zoom and scroll.
@@ -332,11 +328,6 @@ impl DrumGridView {
         self.deck.tick(ui.ctx(), ui.max_rect(), m);
         let split = self.deck.split(ui.max_rect(), m);
         let (rect, graph_rect) = self.split(ui.max_rect(), m);
-        let (now, dt) = ui.input(|i| (i.time, i.stable_dt));
-        if self.fold.step(now, dt) {
-            ui.ctx().request_repaint();
-        }
-        self.mixer_w = self.fold.c * m.u(MIXER_W);
 
         // The selection follows the clip; an outside change drops it.
         let key = (channel, lane_index, clip.map(|c| c.id));
@@ -354,6 +345,7 @@ impl DrumGridView {
             self.hits_from = None;
         }
 
+        let now = ui.input(|i| i.time);
         // The pops: one starts when its hit first shows; one whose hit never came is dropped.
         self.pops.retain_mut(|(e, at)| match at {
             None if events.contains(e) => {
@@ -374,7 +366,7 @@ impl DrumGridView {
         let u = m.u(1.0);
         let body = rect.with_min_y(rect.top() + timeline::ruler_h(m));
         let mut view = (self.views.get(&key).copied()).unwrap_or_else(|| ClipView::new(d));
-        let laid = Layout::new(rect, rows, 1, m, self.mixer_w, view.rows);
+        let laid = Layout::new(rect, rows, 1, m, view.rows);
         let k_zoom = |k: f32| 4.0 * f64::from(k) / f64::from(u * f32::from(d.max(1)));
         let mut axes = [
             Axis {
@@ -465,8 +457,8 @@ impl DrumGridView {
             },
             self.covered,
         );
-        let was = self.fold.open;
-        let heads = (&mut self.current, &mut self.press, &mut self.fold);
+        let mut again = false;
+        let heads = (&mut self.current, &mut self.press, &mut again);
         if let Some((row, at)) =
             step_seq::row_headers(ui, &painter, cx, id(), &l, pads, &self.levels, ink, heads)
         {
@@ -475,7 +467,7 @@ impl DrumGridView {
         if crate::ui::file_drag::dragging(ui.ctx()) {
             self.overlay = None;
         }
-        self.deck.header_tap(was, &mut self.fold);
+        self.deck.header_tap(again);
         // The marquee: a square growing while a touch is held on empty grid, then the box.
         let marquee = match self.gesture {
             Gesture::Press { origin, since, .. } => {
@@ -637,7 +629,7 @@ impl DrumGridView {
         let line = painter.with_clip_rect(
             painter
                 .clip_rect()
-                .intersect(Rect::everything_right_of(l.column_right())),
+                .intersect(Rect::everything_right_of(l.header_right())),
         );
         let drawn = region::playhead_tick(clip, self.playhead.saturating_add_signed(self.lead));
         let end = loop_beats * BEAT;
@@ -753,7 +745,7 @@ impl DrumGridView {
         d: u8,
         view: &ClipView,
     ) -> (Layout, Place) {
-        let l = Layout::new(rect, rows, 1, m, self.mixer_w, view.rows).scrolled(view.rows.scroll);
+        let l = Layout::new(rect, rows, 1, m, view.rows).scrolled(view.rows.scroll);
         let bw = edit::beat_w(m.u(1.0), d, view.k);
         let grid = l.grid();
         let axis = TimeAxis {
@@ -1227,8 +1219,7 @@ impl DrumGridView {
         Some((events, sel))
     }
 
-    /// The graph lane in `strip` (the step view's frame and laws): `Velocity`, `Panning`, `Pitch` in the header column,
-    /// the mixer's room left to the host (the spacer), and under the grid a column per step (alternating per beat, all
+    /// The graph lane in `strip` (the step view's frame and laws): `Velocity`, `Panning`, `Pitch` in the header column, and under the grid a column per step (alternating per beat, all
     /// `controlFill` past the loop's `loop_ticks`) and the current row's hits, each bar over the hit's length, which a
     /// drag paints.
     #[allow(clippy::too_many_arguments)]
@@ -1397,10 +1388,9 @@ impl DrumGridView {
             }
     }
 
-    /// This editor as another channel's starts it: a fresh view keeping the fold, every clip's view and the snap.
+    /// This editor as another channel's starts it: a fresh view keeping every clip's view and the snap.
     pub(crate) fn kept(self) -> Self {
         Self {
-            fold: self.fold,
             views: self.views,
             snap: self.snap,
             ..Self::default()

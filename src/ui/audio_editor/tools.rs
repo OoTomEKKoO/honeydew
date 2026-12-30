@@ -997,7 +997,6 @@ impl Tools {
             _ => None,
         };
         let places = plan.places();
-        let gear = crate::ui::sheet::styled(cx);
         // Numbered as they lie on the screen.
         let n = places.len();
         let shown = places.iter().zip(&plan.slices).enumerate();
@@ -1013,7 +1012,7 @@ impl Tools {
                 painter.rect_filled(r, 0.0, back);
                 continue;
             }
-            if gear {
+            {
                 // Plates in the sound's own tone, parted by a dark joint as clips in the song are: the picked one lit, with
                 // a light rim.
                 let air = (0.06 * u).min(r.width() * 0.2);
@@ -1034,14 +1033,8 @@ impl Tools {
                 painter.rect_filled(plate, round, fill);
                 let rim = Stroke::new(m.u(if picked { 0.06 } else { 0.04 }).max(1.0), rim);
                 painter.rect_stroke(plate, round, rim, egui::StrokeKind::Inside);
-            } else if picked {
-                painter.rect_filled(r, 0.0, ink.gamma_multiply(0.28));
-            } else if number % 2 == 1 {
-                painter.rect_filled(r, 0.0, text.gamma_multiply(0.05));
             }
-            if gear {
-                self.paint_slice_fades(painter, cx, (s, whole), (*place, slice), picked, ink);
-            }
+            self.paint_slice_fades(painter, cx, (s, whole), (*place, slice), picked, ink);
             // A repeat's restarts.
             for k in 1..slice.repeat {
                 let x = x0 + (x1 - x0) * f32::from(k) / f32::from(slice.repeat);
@@ -1049,14 +1042,7 @@ impl Tools {
                 let stroke = Stroke::new(m.u(0.04).max(1.0), ink);
                 painter.extend(Shape::dashed_line(&line, stroke, 0.2 * u, 0.2 * u));
             }
-            let (fill, on) = if picked {
-                (ink, on_ink(ink))
-            } else if slice.mute {
-                (text.gamma_multiply(0.35), back)
-            } else {
-                (text, back)
-            };
-            if gear {
+            {
                 // Its number in a small plate, where it has the room.
                 let tag = Rect::from_min_size(
                     pos2(x0 + 0.2 * u, g.top() + 0.3 * u),
@@ -1070,7 +1056,7 @@ impl Tools {
                     painter.rect_filled(tag, 0.14 * u, plate);
                     let strong = if slice.mute { 0.35 } else { 0.9 };
                     let color = if picked {
-                        on
+                        on_ink(ink)
                     } else {
                         text.gamma_multiply(strong)
                     };
@@ -1078,24 +1064,9 @@ impl Tools {
                     let center = egui::Align2::CENTER_CENTER;
                     painter.text(tag.center(), center, number, font, color);
                 }
-            } else {
-                painter.vline(x0, g.y_range(), Stroke::new(m.u(0.06).max(1.0), fill));
-            }
-            // A flag no wider than its slice, its number only where it has the room.
-            let flag = Rect::from_min_size(
-                pos2(x0, g.top()),
-                egui::vec2(FLAG.x * u, FLAG.y * u).min(egui::vec2(x1 - x0, f32::INFINITY)),
-            );
-            if !gear {
-                painter.rect_filled(flag, 0.12 * u, fill);
-            }
-            if !gear && flag.width() > 0.55 * u {
-                let font = m.font_id_pt(if number > 99 { 6.0 } else { 8.0 });
-                let center = egui::Align2::CENTER_CENTER;
-                painter.text(flag.center(), center, number, font, on);
             }
             let wide = x1 - x0 >= m.u(PART_LEAST);
-            let sliding = gear && picked && slice.repeat > 1 && s.cuts > 0.0 && wide;
+            let sliding = picked && slice.repeat > 1 && s.cuts > 0.0 && wide;
             if sliding {
                 paint_part_bar(painter, cx, (x0, x1), g.bottom(), (slice, s.rev), ink);
             }
@@ -1186,58 +1157,7 @@ impl Tools {
         (s, f): (Scale, &Frame),
         ink: Color32,
     ) {
-        let (m, colors) = (cx.m, &cx.theme.colors);
-        let (u, g) = (m.u(1.0), f.grid);
-        let text = colors.text.to_color32();
-        let band = g.with_max_y(g.top() + BAND * u);
-        let gear = crate::ui::sheet::styled(cx);
-        if gear {
-            return self.paint_pegs(painter, cx, plan, (s, g), ink);
-        }
-        painter.rect_filled(band, 0.0, Color32::from_black_alpha(110));
-        let y = band.center().y;
-        let seen = |x: f32| x > g.left() - u && x < g.right() + u;
-        let dim = text.gamma_multiply(0.6);
-        for &hit in &plan.hits {
-            let x = s.x(plan.warped(hit));
-            if seen(x) {
-                painter.circle_filled(pos2(x, y), 0.17 * u, dim);
-                let tick = band.bottom()..=band.bottom() + 0.5 * u;
-                painter.vline(x, tick, Stroke::new(m.u(0.05).max(1.0), dim));
-            }
-        }
-        // How much each part is stretched, where there is room to say so.
-        if !plan.pins.is_empty() {
-            let ends = [(1.0, 1.0)];
-            let mut last = (0.0, 0.0);
-            for (src, dst) in plan.pins.iter().map(|p| (p.src, p.dst)).chain(ends) {
-                let (x0, x1) = s.span((last.1, dst));
-                let percent = (dst - last.1) / (src - last.0) * 100.0;
-                let visible = (x0.max(g.left()), x1.min(g.right()));
-                if visible.1 - visible.0 > 2.4 * u && (percent - 100.0).abs() >= 0.5 {
-                    let at = pos2((visible.0 + visible.1) / 2.0, band.bottom() + 0.9 * u);
-                    let font = m.font_id(FontSize::Pt8);
-                    let center = egui::Align2::CENTER_CENTER;
-                    painter.text(at, center, format!("{percent:.0} %"), font, text);
-                }
-                last = (src, dst);
-            }
-        }
-        for (i, pin) in plan.pins.iter().enumerate() {
-            let x = s.x(pin.dst);
-            if !seen(x) {
-                continue;
-            }
-            let picked = self.picked == Some(i);
-            // A marker of `TIGHTEN`'s is smaller and paler than the hand's.
-            let (color, r, w) = match (picked, pin.hand) {
-                (true, _) => (ink, 0.55, 0.09),
-                (_, true) => (text, 0.42, 0.07),
-                _ => (text.gamma_multiply(0.75), 0.28, 0.04),
-            };
-            painter.vline(x, y..=g.bottom(), Stroke::new(m.u(w).max(1.0), color));
-            painter.circle_filled(pos2(x, y), r * u, color);
-        }
+        self.paint_pegs(painter, cx, plan, (s, f.grid), ink);
     }
 }
 

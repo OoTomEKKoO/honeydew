@@ -37,15 +37,13 @@
 
 use std::sync::Arc;
 
-use eframe::egui::{Align2, Color32, Id, Painter, Pos2, Rect, Sense, Ui, pos2, vec2};
+use eframe::egui::{Align2, Color32, Id, Painter, Pos2, Rect, Sense, Ui, vec2};
 
 use crate::icons::{IconId, draw_icon};
 use crate::metrics::{FontSize, Metrics};
 use crate::sample_cache::Waveform;
 use crate::settings::Settings;
 use crate::theme::{Rgba, Theme};
-use crate::ui::audio_editor::{Wave, pixel_columns, wave_rows};
-use crate::ui::clips::wave_mesh;
 use crate::ui::gesture::CALM_U;
 use crate::ui::keyboard::{self, KeyInput, KeyView, Piano};
 use crate::ui::panel_resize::{PanelGrab, Zone};
@@ -384,14 +382,7 @@ impl KeyStrip {
 
 // Sample strip sizes, in U.
 pub const STRIP_H: f32 = 1.75;
-const COLUMN_W: f32 = 2.0;
-const PLAY: f32 = 1.2;
-const WAVE_X: f32 = 2.0;
-const WAVE_MARGIN: f32 = 2.4;
-const WAVE_H: f32 = 1.0;
 const WAVE_ALPHA: f32 = 0.85;
-/// The waveform's top below the strip's, and the name's share of the label row (5 : 1).
-const WAVE_TOP: f32 = 0.125;
 const NAME_SHARE: f32 = 5.0 / 6.0;
 
 /// What the sample strip asks of the preview player.
@@ -498,32 +489,15 @@ impl SampleStrip {
     /// name and the progress.
     pub fn layout(panel: Rect, cx: &UiCtx) -> [Rect; 5] {
         let m = cx.m;
-        if crate::ui::sheet::styled(cx) {
-            // The waveform's window with the name and the time in it, and a big play key.
-            let strip = panel.with_min_y(panel.bottom() - m.u(GEAR_STRIP_H));
-            let room = strip.with_max_y(strip.bottom() - m.u(0.3));
-            let room = (room.with_min_y(room.top() + m.u(0.3))).shrink2(vec2(m.u(0.3), 0.0));
-            let play = room.with_min_x(room.right() - m.u(3.1));
-            let window = room.with_max_x(play.left() - m.u(0.25));
-            let inner = window.shrink2(vec2(m.u(0.35), m.u(0.12)));
-            let (labels, wave) = inner.split_top_bottom_at_y(inner.top() + m.u(0.6));
-            let (name, progress) = labels.split_left_right_at_fraction(NAME_SHARE);
-            return [strip, play, wave, name, progress];
-        }
-        let strip = panel.with_min_y(panel.bottom() - m.u(STRIP_H));
-        let play = Rect::from_center_size(
-            pos2(strip.left() + m.u(COLUMN_W / 2.0), strip.center().y),
-            vec2(m.u(PLAY), m.u(PLAY)),
-        );
-        let wave_w = (strip.width() - m.u(WAVE_MARGIN)).max(0.0);
-        let wave = Rect::from_min_size(
-            pos2(strip.left() + m.u(WAVE_X), strip.top() + m.u(WAVE_TOP)),
-            vec2(wave_w, m.u(WAVE_H)),
-        );
-        let labels = Rect::from_x_y_ranges(wave.x_range(), wave.bottom()..=strip.bottom());
-        let split = labels.left() + labels.width() * NAME_SHARE;
-        let name = labels.with_max_x(split);
-        let progress = labels.with_min_x(split);
+        // The waveform's window with the name and the time in it, and a big play key.
+        let strip = panel.with_min_y(panel.bottom() - m.u(GEAR_STRIP_H));
+        let room = strip.with_max_y(strip.bottom() - m.u(0.3));
+        let room = (room.with_min_y(room.top() + m.u(0.3))).shrink2(vec2(m.u(0.3), 0.0));
+        let play = room.with_min_x(room.right() - m.u(3.1));
+        let window = room.with_max_x(play.left() - m.u(0.25));
+        let inner = window.shrink2(vec2(m.u(0.35), m.u(0.12)));
+        let (labels, wave) = inner.split_top_bottom_at_y(inner.top() + m.u(0.6));
+        let (name, progress) = labels.split_left_right_at_fraction(NAME_SHARE);
         [strip, play, wave, name, progress]
     }
 
@@ -551,29 +525,24 @@ impl SampleStrip {
         let painter = ui.painter().clone();
         // The whole strip, so it swallows the touches that hit no control.
         ui.interact(strip, id.with("sample strip"), Sense::click_and_drag());
-        let look = crate::ui::sheet::styled(cx);
         // A sample's own light: its category's.
         let by_name = || {
             crate::ui::sample_tags::tag_of(&self.name).map(crate::ui::modules_browser::tag_color)
         };
         let light = (self.light.unwrap_or_else(by_name))
             .unwrap_or_else(|| crate::ui::widgets::gear::light(cx));
-        if look {
-            // Its plate is the panel's ([`SidePanel`](crate::ui::modules_browser::SidePanel)).
-            let window = Rect::from_min_max(name.min, wave_rect.max);
-            let window = window.expand2(vec2(m.u(0.35), m.u(0.12)));
-            gear::glass(&painter, cx, window, m.u(0.24));
-            // A cap as every other; while it plays it is on: pressed in, its sign lit.
-            let on = self.playing.is_some().then_some(light);
-            let down = ui
-                .ctx()
-                .read_response(id.with("sample play"))
-                .is_some_and(|r| r.is_pointer_button_down_on());
-            gear::trough(&painter, cx, play.expand(m.u(0.12)));
-            gear::key_cap(&painter, cx, play, on, down);
-        } else {
-            painter.rect_filled(strip, 0.0, c.menu_fill.to_color32());
-        }
+        // Its plate is the panel's ([`SidePanel`](crate::ui::modules_browser::SidePanel)).
+        let window = Rect::from_min_max(name.min, wave_rect.max);
+        let window = window.expand2(vec2(m.u(0.35), m.u(0.12)));
+        gear::glass(&painter, cx, window, m.u(0.24));
+        // A cap as every other; while it plays it is on: pressed in, its sign lit.
+        let on = self.playing.is_some().then_some(light);
+        let down = ui
+            .ctx()
+            .read_response(id.with("sample play"))
+            .is_some_and(|r| r.is_pointer_button_down_on());
+        gear::trough(&painter, cx, play.expand(m.u(0.12)));
+        gear::key_cap(&painter, cx, play, on, down);
         let font = m.font_id(FontSize::Pt8);
         truncated(
             &painter,
@@ -617,7 +586,7 @@ impl SampleStrip {
             IconId::Play
         };
         let green = crate::ui::widgets::gear::light(cx);
-        let sign = if look { green } else { text };
+        let sign = green;
         draw_icon(&painter, play, icon, sign, 1.0, m);
 
         let wave_id = id.with("sample wave");
@@ -640,40 +609,36 @@ impl SampleStrip {
             }
         }
 
-        if look {
-            // Bars as in the rows over it, which light up where the sound is.
-            let rate = f64::from(wave.data.sample_rate.max(1));
-            let age = self.position(now).map_or(0.0, |at| (at / rate).max(1e-4)) as f32;
-            let place = |age: f32| {
-                let share = f64::from(age) * rate / whole.max(1) as f64;
-                wave_rect.left() + wave_rect.width() * share as f32
-            };
-            let played = crate::ui::drums::Played::now(ui, wave_id, age, place);
-            let known = wave_rect.width() * frames as f32 / whole.max(1) as f32;
-            let span = eframe::egui::Rangef::new(wave_rect.left(), wave_rect.left() + known);
-            let shine = |share: f32| {
-                let x = wave_rect.left() + share * wave_rect.width();
-                [1.0, played.map_or(0.0, |p| p.light(x, m))]
-            };
-            let ink = light.gamma_multiply(WAVE_ALPHA);
-            if let Some(table) = &self.table {
-                // The lit wave drives through the table with the sound.
-                let share = (self.position(now)).map_or(0.0, |at| at / whole.max(1) as f64);
-                let at = crate::ui::ridges::place(share as f32);
-                crate::ui::ridges::paint(&painter, cx, wave_rect, table, light, at);
-            } else {
-                crate::ui::graph_lane::gear_wave(
-                    &painter,
-                    wave_rect,
-                    span,
-                    (&wave, false),
-                    ink,
-                    &shine,
-                    m,
-                );
-            }
+        // Bars as in the rows over it, which light up where the sound is.
+        let rate = f64::from(wave.data.sample_rate.max(1));
+        let age = self.position(now).map_or(0.0, |at| (at / rate).max(1e-4)) as f32;
+        let place = |age: f32| {
+            let share = f64::from(age) * rate / whole.max(1) as f64;
+            wave_rect.left() + wave_rect.width() * share as f32
+        };
+        let played = crate::ui::drums::Played::now(ui, wave_id, age, place);
+        let known = wave_rect.width() * frames as f32 / whole.max(1) as f32;
+        let span = eframe::egui::Rangef::new(wave_rect.left(), wave_rect.left() + known);
+        let shine = |share: f32| {
+            let x = wave_rect.left() + share * wave_rect.width();
+            [1.0, played.map_or(0.0, |p| p.light(x, m))]
+        };
+        let ink = light.gamma_multiply(WAVE_ALPHA);
+        if let Some(table) = &self.table {
+            // The lit wave drives through the table with the sound.
+            let share = (self.position(now)).map_or(0.0, |at| at / whole.max(1) as f64);
+            let at = crate::ui::ridges::place(share as f32);
+            crate::ui::ridges::paint(&painter, cx, wave_rect, table, light, at);
         } else {
-            self.classic_wave(&painter, cx, (wave_rect, &wave, whole), now);
+            crate::ui::graph_lane::gear_wave(
+                &painter,
+                wave_rect,
+                span,
+                (&wave, false),
+                ink,
+                &shine,
+                m,
+            );
         }
 
         let seconds = self.position(now).unwrap_or(0.0) / f64::from(wave.data.sample_rate);
@@ -690,38 +655,7 @@ impl SampleStrip {
     }
 }
 
-impl SampleStrip {
-    /// The classic look's waveform in `rect`, `whole` frames long: the playlist's audio clip's of the whole file, a frame
-    /// a content beat (Honeydew change, #124), with the playhead line.
-    fn classic_wave(
-        &self,
-        painter: &Painter,
-        cx: &UiCtx,
-        (rect, wave, whole): (Rect, &Waveform, usize),
-        now: f64,
-    ) {
-        let m = cx.m;
-        let frames = wave.data.frames();
-        let ink = cx.theme.colors.text.to_color32().gamma_multiply(WAVE_ALPHA);
-        let (x0, width) = pixel_columns(rect, m);
-        let rows = wave_rows(rect, wave.summary.len() > 1);
-        let all = Wave {
-            frames,
-            per_beat: 1.0,
-            reversed: false,
-        };
-        // The columns of what is known, at the whole's scale.
-        let per_px = whole as f64 / width.max(1) as f64;
-        let known = ((frames as f64 / per_px).ceil() as usize).min(width);
-        let span = ((0.0, per_px), (x0, known));
-        let px = 1.0 / m.ppp();
-        painter.add(wave_mesh(wave, (all, None), &rows, span, px, ink));
-        if let Some(at) = self.position(now) {
-            let x = rect.left() + rect.width() * (at / whole.max(1) as f64) as f32;
-            crate::ui::timeline::playhead_line(painter, rect, x, cx);
-        }
-    }
-}
+impl SampleStrip {}
 
 /// The strip's height in the app's look, in U.
 pub const GEAR_STRIP_H: f32 = 2.85;

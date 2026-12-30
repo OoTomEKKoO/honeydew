@@ -44,7 +44,6 @@ impl SidePanel {
             panel,
             header,
             close: pos2(panel.right() - m.u(EDGE + 0.6), header.bottom() - m.u(0.85)),
-            back: Rect::NOTHING,
             list: Rect::from_min_max(
                 pos2(panel.left(), header.bottom()),
                 panel.max - vec2(0.0, foot),

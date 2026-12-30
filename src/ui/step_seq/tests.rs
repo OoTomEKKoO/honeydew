@@ -482,7 +482,7 @@ fn rows_take_the_zoom_pitch_and_steps_share_the_width() {
     // U = 32: the strip is the ruler's height, the headers 96 wide, a new clip's rows 64 apart from the pixel nearest
     // the strip's bottom.
     let rect = Rect::from_min_size(pos2(0.0, 0.0), vec2(800.0, 448.0));
-    let l = Layout::new(rect, 4, 16, &metrics(), 0.0, RowView::default());
+    let l = Layout::new(rect, 4, 16, &metrics(), RowView::default());
     assert_eq!(
         l.swing_strip(),
         Rect::from_min_size(pos2(0.0, 0.0), vec2(800.0, TOP))
@@ -501,14 +501,9 @@ fn rows_take_the_zoom_pitch_and_steps_share_the_width() {
     assert_eq!(l.hit(pos2(799.0, Y0 + 257.0)), None, "below the last row");
     assert_eq!(l.hit(pos2(50.0, Y0 + 65.0)), None, "a header");
     assert_eq!(l.hit(pos2(185.0, 20.0)), None, "the strip");
-    let l = Layout::new(rect, 4, 32, &metrics(), 0.0, RowView::default());
+    let l = Layout::new(rect, 4, 32, &metrics(), RowView::default());
     assert_eq!(l.cell(0, 31).x_range(), Rangef::new(778.0, 799.0));
     assert_eq!(l.hit(pos2(780.0, 60.0)), Some((0, 31)));
-    // The drum mixer's room sits between the headers, which keep their 3 U, and the steps.
-    let l = Layout::new(rect, 4, 16, &metrics(), 256.0, RowView::default());
-    assert_eq!(l.header(0).x_range(), Rangef::new(0.0, 96.0));
-    assert_eq!(l.cell(0, 0).left(), 354.0);
-    assert_eq!(l.hit(pos2(200.0, 60.0)), None, "the mixer");
 }
 
 #[test]
@@ -516,16 +511,7 @@ fn the_scroll_range_is_the_rows_and_one_and_a_half_more() {
     // 12 rows of 64 and 96 of room in the body under the strip: 864 less its height to scroll.
     let rect = Rect::from_min_size(pos2(0.0, 0.0), vec2(800.0, 448.0));
     let range = (864.0 - (448.0 - TOP)) / 32.0;
-    let at = |scroll| {
-        Layout::new(
-            rect,
-            12,
-            16,
-            &metrics(),
-            0.0,
-            RowView { pitch: 2.0, scroll },
-        )
-    };
+    let at = |scroll| Layout::new(rect, 12, 16, &metrics(), RowView { pitch: 2.0, scroll });
     assert!((at(100.0).view.scroll - range).abs() < 1e-4);
     assert_eq!(at(-3.0).view.scroll, 0.0);
     // Header i spans gridTop + i pitch - scroll, one pixel short of the pitch; the cells follow.
@@ -548,7 +534,6 @@ fn the_scroll_range_is_the_rows_and_one_and_a_half_more() {
         4,
         16,
         &metrics(),
-        0.0,
         RowView {
             pitch: 2.0,
             scroll: 1.0,
@@ -565,7 +550,6 @@ fn edges_fall_on_device_pixels() {
         12,
         16,
         &Metrics::from_pixels_per_point(2.0, DEFAULT_UI_SCALE),
-        0.0,
         RowView {
             pitch: 2.3,
             scroll: 0.37,
@@ -943,102 +927,47 @@ fn a_tap_on_a_row_header_selects_the_row() {
     assert_eq!(rig.view.overlay, None);
 }
 
-// The drum mixer's fold.
-
 #[test]
-fn the_fold_moves_0_4_of_the_way_per_60_hz_frame_and_snaps_within_0_05() {
-    let frame = 1.0 / 60.0;
-    let run = |from: f32, to: f32| {
-        let (mut c, mut seen) = (from, Vec::new());
-        while c != to {
-            c = fold_step(c, to, frame);
-            seen.push(c);
-        }
-        seen
-    };
-    let near = |a: &[f32], b: &[f32]| {
-        a.len() == b.len() && a.iter().zip(b).all(|(a, b)| (a - b).abs() < 1e-5)
-    };
-    let out = run(0.0, 1.0);
-    assert!(
-        near(&out, &[0.4, 0.64, 0.784, 0.8704, 0.92224, 1.0]),
-        "{out:?}"
-    );
-    let back = run(1.0, 0.0);
-    assert!(
-        near(&back, &[0.6, 0.36, 0.216, 0.1296, 0.07776, 0.0]),
-        "{back:?}"
-    );
-    // By time, not by frame: two frames' time is two steps, none is none.
-    assert!((fold_step(0.0, 1.0, 2.0 * frame) - 0.64).abs() < 1e-5);
-    assert_eq!(fold_step(0.3, 1.0, 0.0), 0.3);
-    // Stepped by input time: a frame run again at the same time steps nothing, and the first frame after a pause
-    // steps one (egui's stable dt) rather than jumping to the end.
-    let mut fold = Fold {
-        open: true,
-        at: 10.0,
-        ..Fold::default()
-    };
-    assert!(fold.step(10.0 + f64::from(frame), frame));
-    assert!((fold.c - 0.4).abs() < 1e-5);
-    fold.step(10.0 + f64::from(frame), frame);
-    assert!((fold.c - 0.4).abs() < 1e-5, "a re-run");
-    fold.step(100.0, frame);
-    assert!((fold.c - 0.64).abs() < 1e-5, "after a pause");
-    for _ in 0..4 {
-        fold.step(fold.at + f64::from(frame), frame);
-    }
-    assert_eq!(fold.c, 1.0);
-    assert!(!fold.step(fold.at + f64::from(frame), frame), "at rest");
-}
-
-#[test]
-fn a_tap_on_the_current_rows_header_toggles_the_mixer_and_on_another_only_selects() {
+fn a_tap_on_the_current_rows_header_opens_its_sound_and_on_another_only_selects() {
     let mut rig = Rig::new(pattern());
-    // Each run starts collapsed: the header column is 3 U.
-    assert_eq!(
-        (rig.view.fold.open, rig.view.fold.c, rig.view.mixer_w),
-        (false, 0.0, 0.0)
-    );
-    assert_eq!(rig.layout().grid_left(), 3.0 * 32.0 + 2.0);
-    // Another row's header: it only becomes current.
+    rig.view.deck.on = true;
+    // Another row's header: it only becomes current. The column of the headers is 3 U and stays so.
     let at = rig.header(2);
     rig.click(at);
-    assert_eq!((rig.view.selected, rig.view.fold.open), (2, false));
-    // The current row's: the mixer folds out, the column following every frame to 3 U + 12 U.
+    assert_eq!(rig.view.selected, 2);
+    assert_ne!(rig.view.deck.open, Some(true));
+    assert_eq!(rig.layout().grid_left(), 3.0 * 32.0 + 2.0);
+    // The current row's: its sound, on the lower block's `SAMPLE` page.
+    rig.view.deck.page = deck::Page::Groove;
     rig.click(at);
-    assert!(rig.view.fold.open);
-    rig.frame(vec![]);
-    assert_eq!(rig.view.fold.c, 1.0);
-    assert_eq!(rig.view.mixer_w, 12.0 * 32.0);
-    assert_eq!(rig.layout().grid_left(), 15.0 * 32.0 + 2.0);
-    let at = rig.header(0);
-    rig.click(at);
-    assert_eq!((rig.view.selected, rig.view.fold.open), (0, true));
-    rig.click(at);
-    assert!(!rig.view.fold.open);
-    rig.frame(vec![]);
-    assert_eq!((rig.view.fold.c, rig.view.mixer_w), (0.0, 0.0));
-    // A long press keeps the row menu, and toggles nothing.
+    assert_eq!(rig.view.selected, 2);
+    assert_eq!(
+        (rig.view.deck.page, rig.view.deck.open),
+        (deck::Page::Sample, Some(true))
+    );
+    assert_eq!(rig.layout().grid_left(), 3.0 * 32.0 + 2.0);
+    // A long press keeps the row menu, and opens nothing.
+    rig.view.deck.open = Some(false);
     rig.click_with(at, PointerButton::Secondary);
     assert!(matches!(
         rig.view.overlay,
-        Some(Overlay::Menu { row: 0, .. })
+        Some(Overlay::Menu { row: 2, .. })
     ));
-    assert!(!rig.view.fold.open);
+    assert_eq!(rig.view.deck.open, Some(false));
     assert!(rig.actions.is_empty());
 }
 
 #[test]
-fn a_drag_from_the_current_rows_header_scrolls_and_does_not_fold_the_mixer() {
+fn a_drag_from_the_current_rows_header_scrolls_and_opens_nothing() {
     // "Dragging does not resize": a drag that starts on the current header is the rows' scroll.
     let mut rig = Rig::new(pattern());
+    rig.view.deck.on = true;
     rig.kit = twelve();
     rig.frame(vec![]);
     let at = rig.header(0);
     rig.drag(at, -200.0);
     assert_eq!(rig.row_view().scroll, 200.0 / 32.0);
-    assert_eq!((rig.view.fold.open, rig.view.fold.c), (false, 0.0));
+    assert_ne!(rig.view.deck.open, Some(true));
     assert!(rig.actions.is_empty());
 }
 
@@ -1056,30 +985,6 @@ fn the_current_header_is_a_lit_plate_with_bright_texts_the_others_are_dim() {
             _ => in_gear(|cx| ink.lerp_to_gamma(gear::floor(cx), 0.25)),
         };
         assert_eq!(color(pad), want, "row {row}");
-    }
-}
-
-#[test]
-fn with_the_mixer_out_each_rows_strip_is_module_fill() {
-    // The strip row is `moduleFill`, so an off strip disc is unseen on it.
-    let mut rig = Rig::new(pattern());
-    let module = theme_by_id(0).colors.module_fill.to_color32();
-    let strip = |rig: &Rig, row: usize| {
-        let (l, header) = (rig.layout(), rig.layout().header(row));
-        Rect::from_x_y_ranges(l.header_right()..=l.column_right(), header.y_range())
-    };
-    assert!(
-        !rig.rects(module).contains(&strip(&rig, 0)),
-        "folded in: none"
-    );
-    let at = rig.header(0);
-    rig.click(at);
-    rig.frame(vec![]);
-    assert_eq!(rig.view.fold.c, 1.0);
-    for row in 0..kit().0.len() {
-        let want = strip(&rig, row);
-        assert_eq!(want.width(), 12.0 * 32.0);
-        assert!(rig.rects(module).contains(&want), "row {row}: {want:?}");
     }
 }
 
@@ -1108,7 +1013,7 @@ fn the_current_header_grows_up_to_10_px_while_held_and_wobbles_back() {
     );
     assert!(at(&|r| r == key) < at(&|r| r == light));
     // Let go, it wobbles (over and under its size) and settles back. Held past 300 ms it was a long press (the row
-    // menu), no tap: the mixer stays in.
+    // menu), no tap: the row's sound does not open.
     rig.press(h.center(), PointerButton::Primary, false);
     let mut wobble = vec![growth(&rig)];
     for _ in 0..8 {
@@ -1121,45 +1026,7 @@ fn the_current_header_grows_up_to_10_px_while_held_and_wobbles_back() {
     );
     rig.frame_after(0.5, vec![]);
     assert!(growth(&rig).abs() < 1e-2);
-    assert!(!rig.view.fold.open);
-}
-
-#[test]
-fn level_meters_stand_at_the_headers_right_edge_until_the_mixer_is_fully_out() {
-    let t = 2.0;
-    let header = Rect::from_min_max(pos2(0.0, 48.0), pos2(96.0, 111.0));
-    let page = Rect::from_min_max(pos2(96.0, 48.0), pos2(480.0, 111.0));
-    // Collapsed or folding: two thin vertical bars at the header's right edge, in the 5 hairlines its text leaves,
-    // filling from the bottom.
-    let [l, r] = meter_bars(header, page, false, [1.0, 0.5], t);
-    assert_eq!(l, Rect::from_min_max(pos2(86.0, 48.0), pos2(90.0, 111.0)));
-    assert_eq!(r, Rect::from_min_max(pos2(92.0, 79.5), pos2(96.0, 111.0)));
-    // Fully out: horizontal bars at the bottom of the page area, filling from the left, in the room the strip's 75 %
-    // page row leaves under it: no control of any page covers them (#85). This 2 U row (U = 32 px) has 7.875 px there.
-    let [l, r] = meter_bars(header, page, true, [1.0, 0.5], t);
-    assert_eq!(
-        (l.x_range(), r.x_range()),
-        (page.x_range(), (96.0..=288.0).into())
-    );
-    assert_eq!(r.bottom(), page.bottom());
-    assert!(l.bottom() < r.top() && l.height() == r.height() && l.height() > 0.0);
-    let strip = header.union(page);
-    for p in crate::ui::drums::StripPage::ALL {
-        for (ctl, c) in crate::ui::drums::place_strip(p, strip, 32.0).1 {
-            for bar in [l, r] {
-                let under = bar.intersect(c);
-                assert!(!under.is_positive(), "{p:?} {ctl:?} {c:?} covers {bar:?}");
-            }
-        }
-    }
-    // At rest (silence: no meter feed yet) both are empty, either way.
-    for full in [false, true] {
-        assert!(
-            meter_bars(header, page, full, [0.0; 2], t)
-                .iter()
-                .all(|b| !b.is_positive())
-        );
-    }
+    assert_ne!(rig.view.deck.open, Some(true));
 }
 
 #[test]
@@ -3731,7 +3598,8 @@ fn the_graph_tab_wins_over_a_cut_off_header() {
     // Row 9 shows only its top few points, under the closed tab (y 562..600 of 562..602).
     rig.click(seen(&rig, 9));
     assert!(rig.view.graph.open);
-    assert_eq!((rig.view.selected, rig.view.fold.open), (0, false));
+    assert_eq!(rig.view.selected, 0);
+    assert_ne!(rig.view.deck.open, Some(true));
     // The lane's top is at 300: the tab (y 262..302) covers row 4's cut-off header above it ...
     rig.frame(vec![]);
     let row_4 = seen(&rig, 4);
@@ -3935,7 +3803,7 @@ fn cells_run_from_content_beat_0_with_1_px_gaps_at_ppp_1_and_2() {
         let px = 1.0 / ppp;
         let rect = Rect::from_min_size(pos2(0.0, 0.0), vec2(800.0, 448.0));
         // A step 24.3 points wide, content beat 0 a third of a beat left of the grid (x 96).
-        let l = Layout::new(rect, 4, 1, &m, 0.0, RowView::default()).with_time(63.6, 24.3);
+        let l = Layout::new(rect, 4, 1, &m, RowView::default()).with_time(63.6, 24.3);
         // Content beat 0 is off the grid's left: its first visible step is the one under x 96.
         assert_eq!(l.visible_steps(), 1..31, "ppp {ppp}");
         for step in 1..29 {
@@ -4572,7 +4440,7 @@ fn scrolled_off_a_step_boundary_nothing_paints_into_the_header_column() {
             .collect()
     };
     assert_eq!(
-        spill(&[&cells[..], &line[..]].concat(), l.column_right()),
+        spill(&[&cells[..], &line[..]].concat(), l.header_right()),
         [],
         "painted into the header column"
     );
@@ -4586,12 +4454,12 @@ fn scrolled_off_a_step_boundary_nothing_paints_into_the_header_column() {
     assert!(cut(key_in(l.cell(3, 0)), l.grid_left()));
     let x = (l.x0 + 13.0 / 128.0 * 4.0 * l.step_w).round();
     assert!(
-        x - 2.0 >= l.column_right() && x - 3.0 < l.column_right(),
+        x - 2.0 >= l.header_right() && x - 3.0 < l.header_right(),
         "{x}"
     );
     // The shadow: the 3 px line and 1 px each side, about the pixel edge at x.
     let line = Rect::from_x_y_ranges(x - 2.0..=x + 3.0, l.top..=rows_bottom);
-    assert!(cut(line, l.column_right()));
+    assert!(cut(line, l.header_right()));
 }
 
 #[test]
@@ -4601,8 +4469,8 @@ fn the_grid_starts_a_t_gap_right_of_the_header_column_where_its_zones_start() {
     for ppp in [1.0, 1.5, 2.0] {
         let m = Metrics::from_pixels_per_point(ppp, DEFAULT_UI_SCALE);
         let rect = Rect::from_min_max(pos2(0.0, 0.0), pos2(800.0, 448.0));
-        let l = Layout::new(rect, 4, 16, &m, 192.0, RowView::default());
-        let gl = m.u(HEADER_W) + 192.0 + m.t();
+        let l = Layout::new(rect, 4, 16, &m, RowView::default());
+        let gl = m.u(HEADER_W) + m.t();
         assert_eq!(
             (l.grid_left(), l.x0, l.grid().left()),
             (gl, gl, gl),

@@ -1,5 +1,4 @@
-//! The playlist's song sections (#80, a Honeydew addition): each tints the track rows' cells over its range in its colour
-//! at α [`TINT_ALPHA`], under the clips, and lies as a named band in the row of parts over the loop ([`PartsRow`]), where a
+//! The playlist's song sections (#80, a Honeydew addition): each lies as a named band in the row of parts over the loop ([`PartsRow`]), where a
 //! tap on it opens its dialog ([`crate::ui::views::section_settings`]) and a tap beside them makes a new one. The ruler's
 //! region menu ends with `Section…`, which makes the range's section ([`crate::song::Song::section_at`]).
 
@@ -11,14 +10,10 @@ use crate::theme::channel_color;
 use crate::ui::UiCtx;
 use crate::ui::clips::TimeAxis;
 use crate::ui::gesture;
-use crate::ui::main_screen::TrackRow;
 use crate::ui::piano_roll::notes::snap_round;
 use crate::ui::popup::PopupItem;
 use crate::ui::region::{self, RegionOp, TimeRange};
 use crate::ui::widgets::gear;
-
-/// The tint's alpha over the rows: only a breath, the parts' row names them.
-const TINT_ALPHA: f32 = 0.05;
 
 /// The playlist's region menu: the editors' items ([`region::items`]), then `Section…`.
 pub fn region_items(range: TimeRange, playhead: Option<f64>) -> Vec<PopupItem<RegionOp>> {
@@ -30,34 +25,6 @@ pub fn region_items(range: TimeRange, playhead: Option<f64>) -> Vec<PopupItem<Re
         "Section…",
     ));
     items
-}
-
-/// Tints the cells of the track `rows` (each with its top, `row_h` tall, the last device pixel the gap) in the clip
-/// `grid` over each section's range on `axis`, in its colour at α [`TINT_ALPHA`]: the rows only, not the background
-/// below the last one.
-pub fn tint(
-    ui: &Ui,
-    grid: Rect,
-    rows: &[(TrackRow, f32)],
-    row_h: f32,
-    axis: TimeAxis,
-    sections: &[Section],
-    cx: &UiCtx,
-) {
-    // In the app's look the parts sit in their own row alone.
-    if crate::ui::sheet::styled(cx) {
-        return;
-    }
-    let (painter, px) = (ui.painter_at(grid), 1.0 / cx.m.ppp());
-    for s in sections {
-        let color = channel_color(s.hue, cx.theme).to_color32();
-        let color = color.gamma_multiply(TINT_ALPHA);
-        let x = axis.x(s.start.into())..=axis.x(s.end.into());
-        for &(t, top) in rows {
-            let cells = Rect::from_x_y_ranges(x.clone(), top..=top + row_h * t.rows() - px);
-            painter.rect_filled(cells, 0.0, color);
-        }
-    }
 }
 
 /// What a tap on the song parts' row was on.
@@ -229,13 +196,7 @@ impl PartsRow {
     ) {
         let m = cx.m;
         let painter = ui.painter_at(strip);
-        let trough = match crate::ui::sheet::styled(cx) {
-            true => gear::milled_row(&painter, cx, strip),
-            false => {
-                painter.rect_filled(strip, 0.0, gear::shade(cx, -0.5));
-                strip
-            }
-        };
+        let trough = gear::milled_row(&painter, cx, strip);
         let painter = painter.with_clip_rect(painter.clip_rect().intersect(trough));
         if sections.is_empty() && !self.named {
             let room = strip.shrink2(vec2(m.u(0.25), 0.0));

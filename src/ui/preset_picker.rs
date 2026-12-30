@@ -1196,10 +1196,10 @@ impl PresetPicker {
         if !self.tags {
             panel.stand("Search");
         }
-        self.in_drawer &= sheet::styled(cx) && self.tags;
+        self.in_drawer &= self.tags;
         let header = self.header();
         // The start page: the places, and the favourites.
-        let home = sheet::styled(cx) && self.tags && self.folders.is_empty();
+        let home = self.tags && self.folders.is_empty();
         let back = !self.folders.is_empty() || self.nested || home && self.in_drawer;
         let mut buttons = vec![SideButton::Search];
         // The user's presets only: a factory folder, the second root and the library folders are read-only.
@@ -1222,7 +1222,7 @@ impl PresetPicker {
             buttons.push(SideButton::Plain(IMPORT, true));
         }
         // The app's look has room for two more: the order of the files, and a new folder.
-        let look = sheet::styled(cx) && self.tags && actions;
+        let look = self.tags && actions;
         let sort = look.then_some(buttons.len());
         if look {
             let label = if self.newest {
@@ -1243,7 +1243,7 @@ impl PresetPicker {
             false => self.starred.iter().any(|e| !e.is_folder),
         };
         let bare = start && panel.query().is_empty() && !sounds;
-        panel.player = sheet::styled(cx) && self.tags && !bare;
+        panel.player = self.tags && !bare;
         if start
             && !panel.player
             && let Some(strip) = &mut panel.sample

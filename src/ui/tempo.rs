@@ -220,7 +220,7 @@ impl TempoEditor {
             };
         }
         self.shown = Some(frame);
-        if let Some(bottom) = self.bottom.filter(|_| crate::ui::sheet::styled(cx)) {
+        if let Some(bottom) = self.bottom {
             return self.plate(ui.ctx(), cx, bottom, (bpm, time_sig, metronome));
         }
         let center = screen.center();

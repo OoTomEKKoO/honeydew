@@ -43,14 +43,13 @@ use crate::metrics::{FontSize, Metrics};
 use crate::params::{self, Role};
 use crate::song::{ModuleInstance, Rack, SynthKind};
 use crate::theme::DISABLED_ALPHA;
-use crate::ui::buttons::{close_x, outline_circle_button};
-use crate::ui::picker_preview::{Audition, GEAR_STRIP_H, KEYS_H, KeyStrip, STRIP_H, SampleStrip};
+use crate::ui::picker_preview::{Audition, GEAR_STRIP_H, KEYS_H, KeyStrip, SampleStrip};
 use crate::ui::popup::{PopupItem, PopupResult};
 use crate::ui::preset_picker::{modal, natural};
 use crate::ui::rack::glyph::{self, Sign};
 use crate::ui::search_bar::{self, Mark, RowLook, SearchBar};
-use crate::ui::widgets::{gear, shrink, truncated, truncated_bold};
-use crate::ui::{Finger, UiCtx, anim, fingers, focus, focus_lost, scroller, sheet};
+use crate::ui::widgets::{gear, truncated};
+use crate::ui::{Finger, UiCtx, anim, fingers, focus, focus_lost, scroller};
 use honeydew_audio::lemon;
 
 use Entry::Module as M;
@@ -183,18 +182,9 @@ fn sections() -> Vec<(Option<&'static str>, Vec<Entry>)> {
         .collect()
 }
 
-/// The alpha of a chip that is not lit.
-const CHIP_OFF_ALPHA: f32 = 0.55;
-
-/// The height of the line of filter chips.
-/// A chip's height (U), its font a size up from before.
-const CHIP_H: f32 = 1.6;
-
 /// A tile's height in rows, its gap, the tint of its fill and the alpha of its examples line.
 const TILE_H: f32 = 1.7;
 const TILE_GAP: f32 = 0.3;
-const TILE_RADIUS: f32 = 0.45;
-const TILE_SUB_ALPHA: f32 = 0.7;
 /// The text size of a coloured row (smaller than a plain row's).
 const COLOR_ROW_FONT: FontSize = FontSize::Pt14;
 
@@ -596,7 +586,6 @@ const WIDTH: f32 = 18.0;
 const HEADER_H: f32 = 2.0;
 const CLOSE_W: f32 = 1.5;
 const CLOSE_RIGHT: f32 = 0.25;
-const BACK_W: f32 = 1.5;
 /// The name field's title line.
 const CRUMB_H: f32 = 0.7;
 /// The left column of round buttons, and the list right of it.
@@ -606,27 +595,13 @@ const BUTTON_D: f32 = 1.5;
 const BUTTON_GAP: f32 = 0.5;
 /// Between one button and the next; the gap under the header stays [`BUTTON_GAP`].
 const BUTTON_APART: f32 = 0.25;
-/// The buttons' labels: 8 pt, shrunk to fit the button.
-const BUTTON_LABEL_PT: u8 = 8;
 /// Left padding of the title and the name field's text (a row's own is [`search_bar::paint_row`]'s).
 const PAD_X: f32 = 0.5;
-/// Icon size factor of the close X (as the transport's), and of the ≡ button's icon (as SONGS').
-const CLOSE_ICON: f32 = 0.7;
-const MENU_ICON: f32 = 0.6;
 /// The longest name the name field takes, in characters (as SONGS').
 const NAME_LIMIT: usize = 255;
-/// The tail a too-long title keeps after its middle ellipsis.
-const TAIL_K: usize = 5;
-/// The Back arrow's icon size factor.
-const BACK_ICON: f32 = 0.7;
-/// `text` alpha of a section header's band (disabled rows: [`DISABLED_ALPHA`]).
-const SECTION_ALPHA: f32 = 0.05;
 /// Every row's name: folders and items alike, one size in every side browser (the folder rows' FontSize 4); a found
 /// row with a path is the exception ([`search_bar::paint_row`]). A section header's label is FontSize 3.
 const ROW_FONT: FontSize = FontSize::Pt18;
-const SECTION_FONT: FontSize = FontSize::Pt12;
-/// A section header's label inset from the row's left.
-const SECTION_PAD: f32 = 0.25;
 /// Row flash on pick: a tapped item row is lit with `text` at this alpha, fading out linearly over [`FLASH_S`]
 /// seconds.
 const FLASH_ALPHA: f32 = 0.6;
@@ -760,7 +735,7 @@ impl ModulesBrowser {
         let crumb = self
             .open
             .map(|label| crumb_text(["Modules", section_name(label)]));
-        let stands = self.panel.stands(cx);
+        let stands = self.panel.stands();
         let chrome = Chrome {
             id,
             title: crumb.as_deref().unwrap_or("Modules"),
@@ -1123,8 +1098,8 @@ pub(crate) struct SidePanel {
 }
 
 /// The sample strip's height in U; the app's look gives it a taller waveform and a play key.
-fn strip_h(gear: bool) -> f32 {
-    if gear { GEAR_STRIP_H } else { STRIP_H }
+fn strip_h() -> f32 {
+    GEAR_STRIP_H
 }
 
 /// How long (seconds) the rows glide in after a category opens or closes.
@@ -1161,8 +1136,6 @@ pub(crate) struct Layout {
     pub panel: Rect,
     pub header: Rect,
     pub close: Pos2,
-    /// The Back arrow's touch area, inside a folder.
-    pub back: Rect,
     /// Below the header, right of the button column. An open search bar moves its top down 1.75 U.
     pub list: Rect,
     /// The centre of the first left button.
@@ -1193,7 +1166,6 @@ pub(crate) fn layout(screen: Rect, p: f32, m: &Metrics) -> Layout {
             panel.right() - m.u(CLOSE_RIGHT + CLOSE_W / 2.0),
             header.center().y,
         ),
-        back: header.with_max_x(left + m.u(BACK_W)),
         list: Rect::from_min_max(pos2(left + m.u(COLUMN_W), header.bottom()), panel.max),
         first_button: pos2(
             left + m.u(COLUMN_W) / 2.0,
@@ -1280,7 +1252,7 @@ impl SidePanel {
         let (text, ink) = (c.text.to_color32(), c.background.to_color32());
         let screen = ctx.content_rect();
         let id = chrome.id;
-        if sheet::styled(cx) && self.deck.on {
+        if self.deck.on {
             self.search.put_away();
         }
         // The slide-in: p ← (p + 1)/2 a drawn frame, the screen dimmed to α 0.6·p. The panel's touch areas move with it
@@ -1292,21 +1264,19 @@ impl SidePanel {
         if p < 1.0 {
             ctx.request_repaint();
         }
-        let gear = sheet::styled(cx);
         // Laid out at rest: the touch handlers never check the animation. Only the drawing slides (below).
-        let at = match gear {
-            true if self.deck.on => self.deck_layout(ctx, screen, m),
-            true => self.gear_layout(screen, chrome, m),
-            false => layout(screen, 1.0, m),
+        let at = match self.deck.on {
+            true => self.deck_layout(ctx, screen, m),
+            false => self.gear_layout(screen, chrome, m),
         };
         // In the housing it stands on the transport plate, which stays in reach under it.
-        let decked = gear && self.deck.on;
+        let decked = self.deck.on;
         let shown = match decked {
             true => self.deck_shown(at.panel),
             false => at.panel,
         };
         // From the left; in the housing from below, as everything there comes, on a phone on its side too (owner).
-        let half = gear && (self.is_half(screen) || !crate::metrics::is_portrait(screen));
+        let half = self.is_half(screen) || !crate::metrics::is_portrait(screen);
         let slide = match half {
             true => vec2(0.0, m.round_px((1.0 - p) * at.panel.height())),
             false => vec2(m.round_px((p - 1.0) * at.panel.width()), 0.0),
@@ -1316,7 +1286,7 @@ impl SidePanel {
         // The dim, straight into the backdrop's layer: egui shows it even in the frame it first lays the area out.
         ctx.layer_painter(LayerId::new(Order::Middle, id.with("backdrop")))
             .rect_filled(screen, 0.0, anim::dim(ink, dim * p));
-        if gear {
+        {
             let layer = LayerId::new(Order::Foreground, id);
             let at = match half {
                 // Its way down ends behind the transport.
@@ -1405,7 +1375,7 @@ impl SidePanel {
         let search = (chrome.buttons.iter())
             .any(|b| matches!(b, SideButton::Search | SideButton::SearchLine));
         // The app's look has the search line always in sight.
-        if gear && search && !decked {
+        if search && !decked {
             self.search.show_idle();
         }
         let free = self.prompt.is_none() && !chrome.popup;
@@ -1432,10 +1402,8 @@ impl SidePanel {
                     ui.set_clip_rect(ui.clip_rect().intersect(shown.with_min_y(screen.top())));
                 }
                 let painter = ui.painter().clone();
-                if gear {
-                    // Its head's keys are part of the browser: the focus on one keeps the browser's own keys.
-                    focus::open(ui, browser_id, at.panel);
-                }
+                // Its head's keys are part of the browser: the focus on one keeps the browser's own keys.
+                focus::open(ui, browser_id, at.panel);
                 if decked {
                     match self.deck_head(ui, cx, &at, chrome, self.is_half(screen)) {
                         Some(deck::Tapped::Close) => click = Some(PanelClick::Close),
@@ -1454,140 +1422,36 @@ impl SidePanel {
                         },
                         None => {}
                     }
-                } else if gear {
+                } else {
                     if self.head(ui, cx, &at, chrome) {
                         click = Some(PanelClick::Close);
-                    }
-                } else {
-                    painter.rect_filled(at.panel, 0.0, c.menu_fill.to_color32());
-                    // The header's text runs up to the close X: the title at the root, the breadcrumb in a folder (its
-                    // leading spaces clear the Back arrow).
-                    let close_left = at.close.x - m.u(CLOSE_W / 2.0);
-                    let title = Rect::from_x_y_ranges(
-                        at.panel.left() + m.u(PAD_X)..=close_left - m.u(PAD_X),
-                        at.header.y_range(),
-                    );
-                    let (font, left) = (m.font_id(FontSize::Pt18), Align2::LEFT_CENTER);
-                    if chrome.back {
-                        if let Some(part) =
-                            self.crumbs(ui, &painter, title, chrome, text, (id, false), m)
-                        {
-                            crate::haptics::fine(ui.ctx());
-                            click = Some(PanelClick::Crumb(part));
-                        }
-                    } else {
-                        truncated(&painter, title, left, chrome.title, font, text, TAIL_K);
-                    }
-                    let px = 1.0 / m.ppp();
-                    let line = at.header.with_min_y(at.header.bottom() - px);
-                    painter.rect_filled(line, 0.0, text);
-                    // The shared close X on the panel's `menuFill`.
-                    let cell = Rect::from_center_size(at.close, vec2(m.u(CLOSE_W), m.u(CLOSE_W)));
-                    let surface = (c.menu_fill.to_color32(), 0.5);
-                    let close = close_x(ui, cx, id.with("close"), cell, surface, CLOSE_ICON);
-                    if close.clicked() {
-                        crate::haptics::strong(ui.ctx());
-                        click = Some(PanelClick::Close);
-                    }
-                    if chrome.back {
-                        let back = ui.interact(at.back, id.with("back"), Sense::click());
-                        draw_icon(&painter, at.back, IconId::Previous, text, BACK_ICON, m);
-                        if back.clicked() {
-                            crate::haptics::strong(ui.ctx());
-                            click = Some(PanelClick::Back);
-                        }
                     }
                 }
 
                 // The browser: the left buttons, the search bar and the list.
-                let browser = at.panel.with_min_y(at.header.bottom());
-                if !gear {
-                    focus::open(ui, browser_id, browser);
-                }
                 // Search toggles the bar; the others are the caller's.
-                let d = m.u(BUTTON_D);
-                // The `Search` button is not drawn where the line is always in sight; the buttons below it move up.
-                let mut slot = 0;
                 // The player and the keys under it are one plate before the list.
                 let plate = (self.sample.is_some() || self.player).then(|| {
-                    let top = at.list.bottom() - m.u(strip_h(gear));
+                    let top = at.list.bottom() - m.u(strip_h());
                     at.panel.with_min_y(top)
                 });
                 match plate {
                     Some(_) if decked => deck::player_joint(&painter, cx, at.panel),
-                    Some(plate) if gear => look::plate(&painter, cx, plate),
+                    Some(plate) => look::plate(&painter, cx, plate),
                     _ => {}
                 }
-                if gear
-                    && !decked
-                    && let Some(i) = self.foot(ui, cx, &at, chrome)
-                {
+                if !decked && let Some(i) = self.foot(ui, cx, &at, chrome) {
                     click = Some(PanelClick::Button(i));
                 }
-                let round = if gear { &[] } else { chrome.buttons };
-                for (i, &button) in round.iter().enumerate() {
-                    let (label, icon, enabled) = match button {
-                        SideButton::SearchLine => continue,
-                        SideButton::Search if self.search.always() => continue,
-                        SideButton::Search => ("Search", None, true),
-                        SideButton::Plain(label, enabled)
-                        | SideButton::Toggle(label, _, enabled) => (label, None, enabled),
-                        SideButton::Menu(enabled) => ("options", Some(IconId::Menu), enabled),
-                    };
-                    let center = at.button(slot);
-                    slot += 1;
-                    let mut color = text;
-                    if !enabled {
-                        color = text.gamma_multiply(DISABLED_ALPHA);
-                    }
-                    // By label: `modules_browser` / `search` is the Search button's id.
-                    let button_id = id.with(label.to_lowercase());
-                    let response = outline_circle_button(ui, button_id, center, d, color, m);
-                    if response.clicked() && enabled {
-                        crate::haptics::fine(ui.ctx());
-                        match button {
-                            SideButton::Search => {
-                                // The line that is only in sight takes the keyboard; a started one hides.
-                                match self.search.shown() && !self.search.idle() {
-                                    true => self.search.end(),
-                                    false => self.search.start(),
-                                }
-                                self.refreshed();
-                                click = click.or(selecting);
-                            }
-                            _ => click = Some(PanelClick::Button(i)),
-                        }
-                    }
-                    let on = match button {
-                        // Lit while a search is going on, not while the line is only in sight.
-                        SideButton::Search => self.search.shown() && !self.search.idle(),
-                        SideButton::Toggle(_, on, _) => on,
-                        _ => false,
-                    };
-                    if on {
-                        painter.circle_filled(center, d / 2.0, text);
-                        color = ink;
-                    }
-                    match icon {
-                        Some(icon) => {
-                            draw_icon(&painter, response.rect(), icon, color, MENU_ICON, m)
-                        }
-                        None => {
-                            let (rect, align) = (response.rect(), Align2::CENTER_CENTER);
-                            shrink(&painter, m, rect, align, label, BUTTON_LABEL_PT, color);
-                        }
-                    }
-                }
-
                 let row_h = m.round_px(m.u(search_bar::ROW_H));
                 let mut list = at.list;
                 // The sample strip takes the panel's bottom; the list shrinks by its height.
                 if let Some(strip) = &mut self.sample {
                     let over = at.panel.with_max_y(at.list.bottom());
-                    list.max.y -= m.u(strip_h(gear));
+                    list.max.y -= m.u(strip_h());
                     strip.show(ui, cx, over, id);
-                } else if self.player && gear {
-                    list.max.y -= m.u(strip_h(gear));
+                } else if self.player {
+                    list.max.y -= m.u(strip_h());
                     let over = at.panel.with_max_y(at.list.bottom());
                     SampleStrip::blank(&painter, cx, over);
                 }
@@ -1597,14 +1461,11 @@ impl SidePanel {
                     keys.show(ui, cx, at.panel.with_max_y(at.list.bottom()), id);
                 }
                 if self.search.shown() {
-                    let edited = if gear {
+                    let edited = {
                         let line = list.with_max_y(list.top() + m.u(1.45));
                         list.min.y = line.bottom() + m.u(0.15);
                         let line = line.shrink2(vec2(m.u(look::EDGE), 0.0));
                         self.search.show_in(ui, cx, field, line)
-                    } else {
-                        list.min.y += m.u(search_bar::DROP);
-                        self.search.show(ui, cx, field, browser)
                     };
                     if edited {
                         self.refreshed();
@@ -1618,21 +1479,12 @@ impl SidePanel {
                 } else if !chrome.chips.is_empty() {
                     // One line of chips, each as wide as its word needs. They come in pages: as many as fit whole;
                     // a swipe sideways turns to the next page with one haptic click, sliding (owner, 12.12.).
-                    let (chip_h, gap) = match gear {
-                        true => (m.u(1.3), m.u(0.16)),
-                        false => (m.u(CHIP_H), m.u(0.3)),
-                    };
+                    let (chip_h, gap) = (m.u(1.3), m.u(0.16));
                     let strip = list.with_max_y(list.top() + chip_h + 2.0 * gap);
                     list.min.y = strip.bottom();
                     let mut strip_painter = ui.painter_at(strip);
-                    let font = match gear {
-                        true => m.font_id_pt(9.0),
-                        false => m.font_id(FontSize::Pt10),
-                    };
-                    let (pad, side) = match gear {
-                        true => (m.u(0.5), m.u(look::EDGE)),
-                        false => (m.u(0.7), m.u(search_bar::ROW_PAD_U)),
-                    };
+                    let font = m.font_id_pt(9.0);
+                    let (pad, side) = (m.u(0.5), m.u(look::EDGE));
                     let widths: Vec<f32> = (chrome.chips.iter())
                         .map(|chip| {
                             let galley =
@@ -1691,26 +1543,24 @@ impl SidePanel {
                         }
                     }
                     let origin = strip.left() - self.chip_pos;
-                    let matte = |c: Color32| if gear { crate::ui::drums::calm(c) } else { c };
-                    if gear {
-                        let trough = Rect::from_min_max(
-                            pos2(strip.left() + side, strip.top() + gap),
-                            pos2(strip.right() - side, strip.bottom() - gap),
-                        );
-                        gear::glass(&strip_painter, cx, trough, m.u(0.24));
-                        // What moves in the trough does not leave it.
-                        strip_painter.set_clip_rect(trough.intersect(strip));
-                        // The room a page has left over goes between its chips.
-                        for p in 0..pages {
-                            let of: Vec<usize> =
-                                (0..places.len()).filter(|&k| places[k].0 == p).collect();
-                            let Some(&end) = of.last() else { continue };
-                            let left = page_w - side - (places[end].1 + widths[end]);
-                            if of.len() > 1 && (p + 1 < pages || pages == 1) {
-                                let more = left.max(0.0) / (of.len() - 1) as f32;
-                                for (n, &k) in of.iter().enumerate() {
-                                    places[k].1 += more * n as f32;
-                                }
+                    let matte = |c: Color32| crate::ui::drums::calm(c);
+                    let trough = Rect::from_min_max(
+                        pos2(strip.left() + side, strip.top() + gap),
+                        pos2(strip.right() - side, strip.bottom() - gap),
+                    );
+                    gear::glass(&strip_painter, cx, trough, m.u(0.24));
+                    // What moves in the trough does not leave it.
+                    strip_painter.set_clip_rect(trough.intersect(strip));
+                    // The room a page has left over goes between its chips.
+                    for p in 0..pages {
+                        let of: Vec<usize> =
+                            (0..places.len()).filter(|&k| places[k].0 == p).collect();
+                        let Some(&end) = of.last() else { continue };
+                        let left = page_w - side - (places[end].1 + widths[end]);
+                        if of.len() > 1 && (p + 1 < pages || pages == 1) {
+                            let more = left.max(0.0) / (of.len() - 1) as f32;
+                            for (n, &k) in of.iter().enumerate() {
+                                places[k].1 += more * n as f32;
                             }
                         }
                     }
@@ -1723,52 +1573,25 @@ impl SidePanel {
                         if pill.right() < strip.left() || pill.left() > strip.right() {
                             continue;
                         }
-                        if gear {
-                            // A word over its category's colour; on, a key lit in it.
-                            if chip.on {
-                                let key = pill.shrink(m.u(0.07));
-                                gear::raised(&strip_painter, cx, key, Some(matte(chip.color)));
-                            } else {
-                                let bar = Rect::from_center_size(
-                                    pos2(pill.center().x, pill.bottom() - m.u(0.15)),
-                                    vec2(pill.width() - m.u(0.6), m.u(0.07)),
-                                );
-                                let light = matte(chip.color).gamma_multiply(0.85);
-                                strip_painter.rect_filled(bar, bar.height() / 2.0, light);
-                            }
-                            strip_painter.text(
-                                pill.center() - vec2(0.0, m.u(0.05)),
-                                Align2::CENTER_CENTER,
-                                chip.label,
-                                font.clone(),
-                                gear::key_ink(cx, chip.on.then_some(matte(chip.color)), 0.8),
-                            );
+                        // A word over its category's colour; on, a key lit in it.
+                        if chip.on {
+                            let key = pill.shrink(m.u(0.07));
+                            gear::raised(&strip_painter, cx, key, Some(matte(chip.color)));
                         } else {
-                            let radius = search_bar::corner(m);
-                            // Every chip is filled with its colour; a lit one is full and ringed, the others softer.
-                            let ink_color = search_bar::ink_on(chip.color);
-                            let fill = match chip.on {
-                                true => chip.color,
-                                false => chip.color.gamma_multiply(CHIP_OFF_ALPHA),
-                            };
-                            strip_painter.rect_filled(pill, radius, fill);
-                            if chip.on {
-                                let ring = eframe::egui::Stroke::new(3.0_f32, text);
-                                strip_painter.rect_stroke(
-                                    pill,
-                                    radius,
-                                    ring,
-                                    eframe::egui::StrokeKind::Inside,
-                                );
-                            }
-                            strip_painter.text(
-                                pill.center(),
-                                Align2::CENTER_CENTER,
-                                chip.label,
-                                font.clone(),
-                                ink_color,
+                            let bar = Rect::from_center_size(
+                                pos2(pill.center().x, pill.bottom() - m.u(0.15)),
+                                vec2(pill.width() - m.u(0.6), m.u(0.07)),
                             );
+                            let light = matte(chip.color).gamma_multiply(0.85);
+                            strip_painter.rect_filled(bar, bar.height() / 2.0, light);
                         }
+                        strip_painter.text(
+                            pill.center() - vec2(0.0, m.u(0.05)),
+                            Align2::CENTER_CENTER,
+                            chip.label,
+                            font.clone(),
+                            gear::key_ink(cx, chip.on.then_some(matte(chip.color)), 0.8),
+                        );
                         let response = crate::ui::focus::interact(
                             ui,
                             pill.intersect(strip),
@@ -1782,7 +1605,7 @@ impl SidePanel {
                     }
                 }
 
-                if gear && chrome.back && !decked {
+                if chrome.back && !decked {
                     // The path on a line of its own, after the key that leads one folder up.
                     let line = list.with_max_y(list.top() + m.u(look::PATH));
                     list.min.y = line.bottom();
@@ -1867,8 +1690,7 @@ impl SidePanel {
                 let mut heights = Vec::with_capacity(rows.len());
                 let mut content_h = 0.0_f32;
                 // Over the player as many rows as fit whole, each a little higher or lower for it.
-                let even = gear
-                    && self.player
+                let even = self.player
                     && !rows.iter().any(|r| {
                         let plain = matches!(r.kind, RowKind::Enabled(_) | RowKind::Selected(_));
                         !plain && !matches!(r.kind, RowKind::Disabled)
@@ -1919,7 +1741,7 @@ impl SidePanel {
                             let h = match row.kind {
                                 RowKind::Section if decked => m.round_px(m.u(deck::HEADING)),
                                 RowKind::Note if decked => m.round_px(m.u(deck::SHELF)),
-                                RowKind::Section if gear => m.round_px(row_h * look::HEADING),
+                                RowKind::Section => m.round_px(row_h * look::HEADING),
                                 RowKind::Shelf(..) => m.round_px(m.u(deck::SHELF)),
                                 _ => row_h,
                             };
@@ -1992,9 +1814,7 @@ impl SidePanel {
                 }
                 self.scroll_y = (self.scroll_y - moved).clamp(0.0, most);
                 let scroll = m.round_px(self.scroll_y);
-                if gear {
-                    crate::haptics::notch(ctx, id, self.scroll_y, row_h);
-                }
+                crate::haptics::notch(ctx, id, self.scroll_y, row_h);
 
                 let mut painter = ui.painter_at(list);
                 focus::open(ui, rows_id, list);
@@ -2096,7 +1916,7 @@ impl SidePanel {
                         select: None,
                         bold: false,
                         mark: row.mark,
-                        gear,
+                        gear: true,
                         lead: 0.0,
                         trail: 0.0,
                         light: row.accent,
@@ -2116,26 +1936,11 @@ impl SidePanel {
                             );
                             continue;
                         }
-                        RowKind::Section if gear => {
+                        RowKind::Section => {
                             let label = rect.with_min_x(rect.left() + m.u(look::EDGE + 0.1));
                             let left = Align2::LEFT_CENTER;
                             let (name, ink) = (row.name.to_uppercase(), gear::ink(cx, 0.55));
                             gear::label(&painter, cx, label, left, &name, 8, ink);
-                            continue;
-                        }
-                        RowKind::Section => {
-                            painter.rect_filled(rect, 0.0, text.gamma_multiply(SECTION_ALPHA));
-                            let label = rect.with_min_x(rect.left() + m.u(SECTION_PAD));
-                            let font = m.font_id(SECTION_FONT);
-                            truncated(
-                                &painter,
-                                label,
-                                Align2::LEFT_CENTER,
-                                row.name,
-                                font,
-                                text,
-                                0,
-                            );
                             continue;
                         }
                         RowKind::Note => {
@@ -2213,13 +2018,7 @@ impl SidePanel {
                         RowKind::Tile(pick, right) => {
                             // A category tile: tinted in the category's colour, its title, the examples, the count.
                             let gap = m.u(TILE_GAP);
-                            let w = (rect.width() - 3.0 * gap) / 2.0;
-                            let x = rect.left() + gap + if right { w + gap } else { 0.0 };
-                            let tile = Rect::from_min_size(
-                                pos2(x, rect.top() + gap / 2.0),
-                                vec2(w, rect.height() - gap),
-                            );
-                            let color = row.accent.unwrap_or(text);
+                            let _w = (rect.width() - 3.0 * gap) / 2.0;
                             if decked {
                                 let w = rect.width() / cols as f32;
                                 let x = rect.left() + (places[i] % cols) as f32 * w;
@@ -2244,84 +2043,34 @@ impl SidePanel {
                                 }
                                 continue;
                             }
-                            if gear {
-                                let gap = m.u(0.2);
-                                let edge = m.u(look::EDGE);
-                                let w = (rect.width() - 2.0 * edge - gap) / 2.0;
-                                let x = rect.left() + edge + if right { w + gap } else { 0.0 };
-                                let tile = Rect::from_min_size(
-                                    pos2(x, rect.top() + gap / 2.0),
-                                    vec2(w, rect.height() - gap),
-                                );
-                                let response = crate::ui::focus::interact(
-                                    ui,
-                                    tile.intersect(list),
-                                    id.with(("tile", i)),
-                                    Sense::click(),
-                                );
-                                let count = match row.mark {
-                                    Some(Mark::Ext(count)) => Some(count),
-                                    _ => None,
-                                };
-                                let shown = look::Tile {
-                                    sign: row.sign,
-                                    name: row.name,
-                                    sub: row.sub,
-                                    count,
-                                    folder: row.folder,
-                                    color: row.accent.unwrap_or(look::STAR),
-                                    down: response.is_pointer_button_down_on(),
-                                };
-                                look::tile(&painter, cx, tile, &shown);
-                                if response.clicked() {
-                                    crate::haptics::fine(ui.ctx());
-                                    click = Some(PanelClick::Row(pick));
-                                }
-                                continue;
-                            }
-                            painter.rect_filled(tile, m.u(TILE_RADIUS), color);
-                            let pad = m.u(0.7);
-                            let title = Rect::from_x_y_ranges(
-                                tile.left() + pad..=tile.right() - m.u(1.6),
-                                tile.top() + m.u(0.2)..=tile.center().y + m.u(0.1),
+                            let gap = m.u(0.2);
+                            let edge = m.u(look::EDGE);
+                            let w = (rect.width() - 2.0 * edge - gap) / 2.0;
+                            let x = rect.left() + edge + if right { w + gap } else { 0.0 };
+                            let tile = Rect::from_min_size(
+                                pos2(x, rect.top() + gap / 2.0),
+                                vec2(w, rect.height() - gap),
                             );
-                            let font = m.font_id(FontSize::Pt12);
-                            let ink = search_bar::ink_on(color);
-                            truncated_bold(
-                                &painter,
-                                title,
-                                Align2::LEFT_CENTER,
-                                row.name,
-                                font,
-                                ink,
-                                0,
-                            );
-                            if let Some(sub) = row.sub {
-                                let line = Rect::from_x_y_ranges(
-                                    tile.left() + pad..=tile.right() - m.u(0.4),
-                                    tile.center().y..=tile.bottom() - m.u(0.2),
-                                );
-                                let dim = ink.gamma_multiply(TILE_SUB_ALPHA);
-                                let font = m.font_id(FontSize::Pt8);
-                                truncated(&painter, line, Align2::LEFT_CENTER, sub, font, dim, 0);
-                            }
-                            if let Some(Mark::Ext(count)) = row.mark {
-                                let at = pos2(tile.right() - m.u(0.5), tile.top() + m.u(0.5));
-                                let font = m.font_id(FontSize::Pt8);
-                                painter.text(
-                                    at,
-                                    Align2::RIGHT_TOP,
-                                    count,
-                                    font,
-                                    ink.gamma_multiply(0.7),
-                                );
-                            }
                             let response = crate::ui::focus::interact(
                                 ui,
                                 tile.intersect(list),
                                 id.with(("tile", i)),
                                 Sense::click(),
                             );
+                            let count = match row.mark {
+                                Some(Mark::Ext(count)) => Some(count),
+                                _ => None,
+                            };
+                            let shown = look::Tile {
+                                sign: row.sign,
+                                name: row.name,
+                                sub: row.sub,
+                                count,
+                                folder: row.folder,
+                                color: row.accent.unwrap_or(look::STAR),
+                                down: response.is_pointer_button_down_on(),
+                            };
+                            look::tile(&painter, cx, tile, &shown);
                             if response.clicked() {
                                 crate::haptics::fine(ui.ctx());
                                 click = Some(PanelClick::Row(pick));
@@ -2504,7 +2253,7 @@ impl SidePanel {
                         look.font = COLOR_ROW_FONT;
                     }
                     // The app's look: a picture before the name, and a sample's length after it.
-                    let pictured = gear && (row.folder || row.file.is_some());
+                    let pictured = row.folder || row.file.is_some();
                     let playing = look.current && row.file.is_some();
                     if pictured {
                         look.lead = match row.folder {
@@ -2520,7 +2269,7 @@ impl SidePanel {
                     if row.star {
                         look.trail = 0.9;
                     }
-                    let sign = row.sign.filter(|_| gear);
+                    let sign = row.sign;
                     if sign.is_some() {
                         look.lead = 1.75;
                     }

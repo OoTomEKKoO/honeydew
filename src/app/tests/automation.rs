@@ -142,7 +142,7 @@ fn the_recent_control_follows_presses_on_rack_mixer_and_drum_strip_controls() {
     rig.frame(vec![]);
     rig.touch_at(pos2(192.0, 100.0));
     assert_eq!(rig.recent(), Some((1, target(0, 0))));
-    // A drum slot strip: instance −slot id.
+    // A drum's knob: instance −slot id.
     rig.app.add_channel(ChannelKind::Drums, 0);
     let drums = rig.app.song.channels.len() - 1;
     let kit = crate::song::DrumKit::default_kit();
@@ -151,10 +151,7 @@ fn the_recent_control_follows_presses_on_rack_mixer_and_drum_strip_controls() {
     rig.app.song_edited(SongEdit::Final, 0);
     rig.edit(drums);
     rig.slide_split();
-    rig.fold_mixer();
-    let level = egui::Id::new(("drum_editor", drums))
-        .with("drum strips")
-        .with((1_usize, Ctl::Level));
+    let level = rig.sound(1, Ctl::Level);
     rig.click_id(level);
     assert_eq!(rig.recent(), Some((drums, target(-(slot as i32), 0))));
     // Held in memory: a new song clears it.
@@ -1108,16 +1105,13 @@ fn a_drum_pad_strips_dialog_names_the_pad_and_resets_to_the_spec_value() {
     rig.app.song_edited(SongEdit::Final, 0);
     rig.edit(drums);
     rig.slide_split();
-    rig.fold_mixer();
-    let level = egui::Id::new(("drum_editor", drums))
-        .with("drum strips")
-        .with((1_usize, Ctl::Level));
+    let level = rig.sound(1, Ctl::Level);
     let at = rig.ctx.read_response(level).expect("drawn").rect.center();
     assert!(pick_fine_tune(&mut rig, at));
     assert_eq!(fine_tuning(&rig), Some((drums, target(id, 0))));
     let name = rig.app.song.channels[drums].name.clone();
     assert!(rig.painted(&format!("{name} | Snare | Level")));
-    // The double tap: 0.85312, not the strip slider's own 0.90909.
+    // The double tap: 0.85312, not the page's own 0.90909.
     rig.take();
     let at = pos2(tune_x(0.9), TUNE_Y);
     rig.click(at);

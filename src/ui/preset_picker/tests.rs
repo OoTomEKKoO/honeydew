@@ -374,14 +374,11 @@ impl Rig {
     fn head_key(&self, label: &str) -> Option<Pos2> {
         let id = Id::new("preset_picker").with(label.to_lowercase());
         let key = self.ctx.read_response(id)?;
-        crate::ui::sheet::housed(&theme_by_id(0)).then_some(key.rect.center())
+        Some(key.rect.center())
     }
 
     /// Whether the head's key `label` can be tapped, `None` if there is none.
     fn ready(&self, label: &str) -> Option<bool> {
-        if !crate::ui::sheet::housed(&theme_by_id(0)) {
-            return (self.shows(label)).then(|| self.color(label) == text());
-        }
         let id = Id::new("preset_picker").with(label.to_lowercase());
         crate::ui::spoken::enabled(self.access.as_ref()?, id)
     }
@@ -415,10 +412,8 @@ impl Rig {
 
     /// A click on the header's Back arrow (where it shows inside a folder).
     fn back(&mut self) -> Option<PickerAction> {
-        if let Some(at) = self.head_key("back") {
-            return self.click(at);
-        }
-        self.click(layout(SCREEN, 1.0, &metrics()).back.center())
+        let at = self.head_key("back").expect("the Back key");
+        self.click(at)
     }
 
     /// Whether something other than text is drawn inside `rect` alone (an icon there).

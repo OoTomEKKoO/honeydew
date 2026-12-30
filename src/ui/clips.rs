@@ -31,8 +31,8 @@
 //!   space shows the menu there too.
 
 use eframe::egui::{
-    self, Align2, Color32, CornerRadius, FontId, Id, Mesh, Painter, Pos2, Rect, Sense, Stroke,
-    StrokeKind, Vec2, pos2, vec2,
+    self, Align2, Color32, CornerRadius, Id, Mesh, Painter, Pos2, Rect, Sense, Stroke, StrokeKind,
+    Vec2, pos2, vec2,
 };
 use honeydew_audio::clip_edit::ClipEdit;
 use honeydew_audio::drums::SPEED;
@@ -160,12 +160,7 @@ pub(crate) fn paint_marquee(painter: &Painter, rect: Rect, cx: &UiCtx) {
 /// its width).
 const HANDLE: [f32; 2] = [0.42, 1.41];
 const ZONE: f32 = 1.0;
-/// The start handle's right edge is this far inside the selection box's left edge; the end handle's left edge this far
-/// right of its right edge.
-const START_IN: f32 = 0.5;
 const END_OFF: f32 = 0.15;
-/// The height of the loop and end capsules while both show (U).
-const LOOP_H: f32 = 0.9;
 /// The third (audio scale) handle: a bar this wide and tall (plus 2 px), centred on the selection box's right edge, its
 /// top this far below the box.
 const SCALE_BAR: [f32; 2] = [1.0, 0.56];
@@ -194,18 +189,7 @@ const HANDLE_RATE: f32 = 0.6;
 /// The floating row's card height and slot width (U): big enough for a thumb (feedback on package 8: the buttons were too small).
 pub(crate) const ROW_B: f32 = 1.55;
 pub(crate) const ROW_SLOT: f32 = 2.0;
-/// The disc the row's label font is fitted to (U).
-const ROW_LABEL_D: f32 = 2.25;
-/// The sizes (pt) the floating row's labels may take, the largest that fits first.
-const ROW_FONTS: [f32; 5] = [12.0, 11.0, 10.0, 9.0, 8.0];
 const ROW_M: f32 = 0.2;
-/// The floating row's card (Tag 4): its corner radius and the touched band's inset (U), and the alphas of its rim and its band.
-const ROW_CORNER: f32 = 0.3;
-const ROW_BAND_INSET: f32 = 0.08;
-const ROW_RIM: f32 = 0.22;
-const ROW_BAND: f32 = 0.14;
-/// Labels shrink until each fits this share of a button's diameter.
-const LABEL_FIT: f32 = 0.85;
 // The clip drawing.
 /// The name's strip, the top of the body, in U: the miniature starts this far below the clip box's top.
 const NAME_H: f32 = 0.7;
@@ -727,7 +711,7 @@ impl Clips {
                         .is_some_and(|t| t >= f64::from(clip.start_tick) && t < end_tick(clip)),
                 };
                 if look.current {
-                    outline = Some((clip_box(rect, m), look.dimmed));
+                    outline = Some(clip_box(rect, m));
                 }
                 let draw = |painter: &Painter| {
                     let wave = wave.as_ref().map(|(source, wave)| (source, *wave));
@@ -807,10 +791,10 @@ impl Clips {
         }
         #[cfg(test)]
         {
-            self.rim = outline.map(|(b, _)| b);
+            self.rim = outline;
         }
-        if let Some((b, dimmed)) = outline {
-            paint_outline(&painter, &app.cx, b, dimmed);
+        if let Some(b) = outline {
+            paint_outline(&painter, &app.cx, b);
         }
         self.line_slot = Some(painter.add(egui::Shape::Noop));
         // The selection overlay: one pulsing `text` box over every selected clip, gaps included, no outline. While a
@@ -854,11 +838,7 @@ impl Clips {
                 Some(lane.kind != LaneKind::Audio && clip.file.source_len_beats <= 0.0)
             })
             .unwrap_or(false);
-        let styled = crate::ui::sheet::styled(&app.cx);
-        let parts = shown_box.map_or(Vec::new(), |b| match styled {
-            true => grips(b, scale, split, m),
-            false => handle_rects(b, scale, split, m),
-        });
+        let parts = shown_box.map_or(Vec::new(), |b| grips(b, scale, split, m));
         #[cfg(test)]
         self.grips.clear();
         for (part, rect) in parts {
@@ -876,19 +856,10 @@ impl Clips {
                     let drawn = Rect::from_center_size(rect.center(), size);
                     self.grips.push((part, drawn));
                 }
-                match styled {
-                    true => paint_grip(&painter, &app.cx, (part, rect), anim),
-                    false => paint_handle(&painter, &app.cx, rect, anim, part == Part::Scale),
-                }
+                paint_grip(&painter, &app.cx, (part, rect), anim);
                 handles.push(rect);
             }
-            let zone = match (part, split) {
-                _ if styled => grip_zone(part, rect, shown_box.unwrap_or(rect), split, m),
-                (Part::Loop | Part::End, true) => {
-                    split_zone(part, rect, shown_box.unwrap_or(rect), m)
-                }
-                _ => handle_zone(part, rect, shown_box.unwrap_or(rect), m),
-            };
+            let zone = grip_zone(part, rect, shown_box.unwrap_or(rect), split, m);
             let response = ui.interact(
                 zone.intersect(grid),
                 Id::new(("clip_handle", part)),
@@ -1044,7 +1015,7 @@ impl Clips {
             });
         let labels = OPS.map(|(_, label)| label);
         self.row.covered = app.covered;
-        self.row.second_tap = crate::ui::sheet::styled(&app.cx);
+        self.row.second_tap = true;
         let clicked = self
             .row
             .show(ui, "clip_button", sel, view, &labels, &app.cx);
@@ -2040,39 +2011,6 @@ fn selection_box(
         .filter(|_| !rows.is_empty())
 }
 
-/// The selection box `b`'s handles as drawn: the start capsule ending 0.5 U inside its left edge (none when it would
-/// touch the end one), the end capsule from 0.15 U right of its right edge, both centred on it vertically; with
-/// `scale`, the third handle's bar centred on its right edge, 0.12 U below it.
-fn handle_rects(b: Rect, scale: bool, split: bool, m: &Metrics) -> Vec<(Part, Rect)> {
-    let end = end_handle(b, m);
-    let size = capsule(m);
-    let start = Rect::from_min_size(pos2(b.left() + m.u(START_IN) - size.x, end.top()), size);
-    let mut handles = Vec::new();
-    if start.right() < end.left() {
-        handles.push((Part::Start, start));
-    }
-    match split {
-        // With the loop handle (Tag 4) the right edge holds two short capsules, both on the clip's end: the loop's at the top
-        // (it repeats the clip), the end's at the bottom (it only lengthens).
-        true => {
-            let short = vec2(size.x, m.u(LOOP_H) + 2.0 / m.ppp());
-            let top = Rect::from_min_size(pos2(b.right() + m.u(END_OFF), b.top()), short);
-            let bottom =
-                Rect::from_min_size(pos2(b.right() + m.u(END_OFF), b.bottom() - short.y), short);
-            handles.push((Part::Loop, top));
-            handles.push((Part::End, bottom));
-        }
-        false => handles.push((Part::End, end)),
-    }
-    if scale {
-        let bar = vec2(m.u(SCALE_BAR[0]), m.u(SCALE_BAR[1]) + 2.0 / m.ppp());
-        let top = b.bottom() + m.u(SCALE_OFF);
-        let bar = Rect::from_min_size(pos2(b.right() - bar.x / 2.0, top), bar);
-        handles.push((Part::Scale, bar));
-    }
-    handles
-}
-
 /// The app's own grips on the selection box `b` (owner): the metal rim itself is a
 /// little thicker where it is pulled, in the middle of its left and right edge, and under an audio clip that can be
 /// stretched near its lower right corner. Repeating is a small key at the right end of the clip's title.
@@ -2196,20 +2134,6 @@ fn handle_zone(part: Part, rect: Rect, b: Rect, m: &Metrics) -> Rect {
         Part::Loop => vec2(m.u(ZONE), rect.height()),
     };
     Rect::from_center_size(rect.center(), size)
-}
-
-/// The touch zones of the loop handle and the end handle when both show (one clip): the right edge's upper half grabs the
-/// loop, its lower half the end, each at least a U tall, so that the two capsules (0.9 U each) are easy to tell apart.
-fn split_zone(part: Part, rect: Rect, b: Rect, m: &Metrics) -> Rect {
-    let h = (b.height() / 2.0).max(m.u(ZONE));
-    let y = match part {
-        Part::Loop => b.top()..=b.top() + h,
-        _ => b.bottom() - h..=b.bottom(),
-    };
-    Rect::from_x_y_ranges(
-        rect.center().x - m.u(ZONE) / 2.0..=rect.center().x + m.u(ZONE) / 2.0,
-        y,
-    )
 }
 
 /// Fills the selection box `b` (corners `corner`) with `text`, its light breathing ([`PULSE`]) since `pulse`, when the box
@@ -2505,17 +2429,13 @@ fn paint_overlay(
         b.x_range(),
         b.top() + m.u(NAME_H)..=b.bottom() - CONTENT_END_T * m.t(),
     );
-    let housed = crate::ui::sheet::styled(cx);
-    let ink = Color32::from_white_alpha(if housed { 190 } else { 70 });
+    let ink = Color32::from_white_alpha(190);
     for lane in &channel.lanes {
         if lane.kind != LaneKind::Automation || lane.target != Some(target) {
             continue;
         }
         for clip in &lane.clips {
-            match housed {
-                true => curve(&inside, cx, clip, area, axis, ink),
-                false => automation(&inside, clip, area, axis, ink, m),
-            }
+            curve(&inside, cx, clip, area, axis, ink)
         }
     }
 }
@@ -2547,16 +2467,10 @@ fn paint_clip(
 ) {
     let UiCtx { theme, m } = *cx;
     let (px, t) = (1.0 / m.ppp(), m.t());
-    let (bg, text) = (theme.colors.background, theme.colors.text);
+    let bg = theme.colors.background;
     let a = theme.options.playlist_track_background_transparency;
     let alpha = |c: Rgba, a: f32| Rgba { a, ..c }.to_color32();
     let r = m.u(CORNER);
-    if look.current && !crate::ui::sheet::styled(cx) {
-        let (lit, lit_r, lit_a) = current_frame(cx, b, look.dimmed);
-        let lit = beside_heads(painter, lit, b, cx);
-        painter.rect_filled(lit, lit_r, bg.to_color32());
-        painter.rect_filled(lit, lit_r, alpha(text, lit_a));
-    }
     let color = channel_color(channel.hue, theme);
     let ink = color.to_color32();
     if look.live && !look.dimmed {
@@ -2613,7 +2527,7 @@ fn paint_clip(
     let shine = Rect::from_min_max(head.min, pos2(head.right(), head.top() + 1.5 * px));
     body.rect_filled(shine, corners, Color32::from_white_alpha(46));
     // At the song's start the current clip's rim lies on its left edge.
-    let rim = match look.current && crate::ui::sheet::styled(cx) {
+    let rim = match look.current {
         true => m.u(RIM),
         false => 0.0,
     };
@@ -2684,7 +2598,6 @@ fn paint_clip(
         let span = Rect::from_x_y_ranges(x(run.start)..=x(run.end), seen.y_range());
         let painter = body.with_clip_rect(seen.intersect(span));
         let dim = look.dims(run.start);
-        let bars = crate::ui::sheet::styled(cx);
         let ink = |velocity: u8| {
             let t = if dim {
                 0.0
@@ -2696,12 +2609,9 @@ fn paint_clip(
         notes(&painter, clip, steps, area, axis, ink, m);
         let tone = if automation_lane { 1.0 } else { CURVE_TINT };
         let ink = sample(&stops, if dim { 0.0 } else { tone }).to_color32();
-        match bars {
-            true => curve(&painter, cx, clip, area, axis, ink),
-            false => automation(&painter, clip, area, axis, ink, m),
-        }
+        curve(&painter, cx, clip, area, axis, ink);
         if let Some(wave) = wave {
-            waveform(&painter, clip, wave, area, axis, ink, (m, bars));
+            waveform(&painter, clip, wave, area, axis, ink, (m, true));
         }
     }
 }
@@ -2739,48 +2649,15 @@ pub(crate) fn paint_small(painter: &Painter, cx: &UiCtx, clip: &Clip, hue: f32, 
     painter.rect_filled(top, corners, color.lerp_to_gamma(ground, strip));
 }
 
-/// The current clip's frame F around its clip box `b`: grown 1.5t on every side, its corners r + 1.5t, and its α a
-/// (a = playlistTrackBackgroundTransparency, × 0.25 when `dimmed`, clamped to 0–1).
-fn current_frame(cx: &UiCtx, b: Rect, dimmed: bool) -> (Rect, f32, f32) {
-    let g = 1.5 * cx.m.t();
-    let a = cx.theme.options.playlist_track_background_transparency;
-    let a = if dimmed { 0.25 * a } else { a }.clamp(0.0, 1.0);
-    (b.expand(g), cx.m.u(CORNER) + g, a)
-}
-
-/// The frame `f` of a clip box `b` that starts at the view's left edge (the song's start) keeps its left side in view: it
-/// closes at the track heads and does not slip under them.
-fn beside_heads(painter: &Painter, f: Rect, b: Rect, cx: &UiCtx) -> Rect {
-    let (left, px) = (painter.clip_rect().left(), 1.0 / cx.m.ppp());
-    let inside = left + (cx.m.t() + px) / 2.0;
-    match b.left() >= left - 1.5 * px {
-        true => f.with_min_x(f.left().max(inside)),
-        false => f,
-    }
-}
-
-/// The current clip's outline, drawn after every row and clip so it lies over its neighbours: F's rounded edge
-/// ([`current_frame`]) in `text` at α 1 − a² while a² < 0.9, else a, a band t + 1 px wide centred on the edge.
-fn paint_outline(painter: &Painter, cx: &UiCtx, b: Rect, dimmed: bool) {
-    if crate::ui::sheet::styled(cx) {
-        // A rim of metal right at the clip's edge (owner, 27.12.); at the song's start its left side stays in view.
-        let (left, w) = (painter.clip_rect().left(), cx.m.u(RIM));
-        let clip = match b.left() >= left - 1.5 / cx.m.ppp() {
-            true => b.with_min_x(b.left().max(left + w)),
-            false => b,
-        };
-        gear::rim(painter, cx, clip, cx.m.u(CORNER), w);
-        return;
-    }
-    let (f, r, a) = current_frame(cx, b, dimmed);
-    let f = beside_heads(painter, f, b, cx);
-    let edge = if a * a < 0.9 { 1.0 - a * a } else { a };
-    let color = Rgba {
-        a: edge,
-        ..cx.theme.colors.text
+/// The current clip's outline, drawn after every row and clip so it lies over its neighbours.
+fn paint_outline(painter: &Painter, cx: &UiCtx, b: Rect) {
+    // A rim of metal right at the clip's edge (owner, 27.12.); at the song's start its left side stays in view.
+    let (left, w) = (painter.clip_rect().left(), cx.m.u(RIM));
+    let clip = match b.left() >= left - 1.5 / cx.m.ppp() {
+        true => b.with_min_x(b.left().max(left + w)),
+        false => b,
     };
-    let stroke = Stroke::new(cx.m.t() + 1.0 / cx.m.ppp(), color.to_color32());
-    painter.rect_stroke(f, r, stroke, StrokeKind::Middle);
+    gear::rim(painter, cx, clip, cx.m.u(CORNER), w);
 }
 
 /// A clip's loop repeats that reach song ticks `from..to`: with L the loop and o the offset wrapped into [0, L),
@@ -3149,69 +3026,6 @@ fn notes(
     }
 }
 
-/// An automation clip's points where the painter's clip rect reaches, every loop pass, as a stepped area in `area` in
-/// `ink`: from each point (every stored event: the control points and the steps between them) to the next, the last
-/// one a pixel wide, a box from y = bottom − 1 px − value·height down to the bottom; before a pass's first point the
-/// previous point (the pass before's last) holds from the pass start. A pass narrower than a pixel per
-/// [`MAX_PLAYS_A_PIXEL`] points draws nothing, as for the notes.
-fn automation(
-    painter: &Painter,
-    clip: &Clip,
-    area: Rect,
-    axis: TimeAxis,
-    ink: Color32,
-    m: &Metrics,
-) {
-    let pts: Vec<(f64, f32)> = (clip.events.iter())
-        .filter_map(|e| match *e {
-            Event::Automation { pos, value, .. } => Some((f64::from(pos), value)),
-            _ => None,
-        })
-        .collect();
-    let (Some(lp), Some(&(_, last))) = (clip.loop_ticks(), pts.last()) else {
-        return;
-    };
-    let px = 1.0 / m.ppp();
-    let px_ticks = f64::from(px / axis.beat_w) * f64::from(PPQ);
-    if lp < px_ticks * (pts.len() as f64 / MAX_PLAYS_A_PIXEL).max(1.0) {
-        return;
-    }
-    // Pass k's content starts at base + k·loop; pass 0 is the one the clip starts in (at its offset).
-    let start = f64::from(clip.start_tick);
-    let base = start - (clip.offset_beats * f64::from(PPQ)).rem_euclid(lp);
-    let seen = painter.clip_rect();
-    let from = axis.tick(seen.left()).max(start);
-    let to = axis.tick(seen.right()).min(end_tick(clip));
-    let x = |tick: f64| m.floor_px(axis.x(tick));
-    let fill = |x0: f32, x1: f32, v: f32| {
-        let top = area.bottom() - px - m.floor_px(v.clamp(0.0, 1.0) * area.height());
-        if x1 > x0 {
-            painter.rect_filled(
-                Rect::from_x_y_ranges(x0..=x1, top..=area.bottom()),
-                0.0,
-                ink,
-            );
-        }
-    };
-    let passes =
-        ((from - base) / lp).floor().max(0.0) as u64..((to - base) / lp).ceil().max(0.0) as u64;
-    for k in passes {
-        let at = base + k as f64 * lp;
-        // The points from the last one at or before the view's left edge.
-        let before = pts.partition_point(|p| at + p.0 <= from);
-        if before == 0 {
-            fill(x(at), x(at + pts[0].0), last);
-        }
-        for (j, &(pos, v)) in pts.iter().enumerate().skip(before.saturating_sub(1)) {
-            let x0 = x(at + pos);
-            if x0 > seen.right() {
-                break;
-            }
-            fill(x0, pts.get(j + 1).map_or(x0 + px, |p| x(at + p.0)), v);
-        }
-    }
-}
-
 /// The app's look for an automation clip (owner, 27.12.), next to the sound of an audio clip: the same bars, standing on
 /// the content's time, up to the value they have there, and along their tops the curve itself, a fine lit line in a dark
 /// groove; its points show in the editor alone. A value holds up to the next point, as it
@@ -3299,39 +3113,6 @@ fn curve(painter: &Painter, cx: &UiCtx, clip: &Clip, area: Rect, axis: TimeAxis,
     let groove = Stroke::new(2.4 * t, Color32::from_black_alpha(90));
     painter.add(egui::Shape::line(line.clone(), groove));
     painter.add(egui::Shape::line(line, Stroke::new(1.1 * t, ink)));
-}
-
-/// The light bubbles' label font (the floating buttons', `Undo` and `Redo`): the largest of 8, 7 and 6 pt at which
-/// every one of `labels` fits [`LABEL_FIT`] of the diameter `d` (6 pt if none does).
-pub(crate) fn label_font(ctx: &egui::Context, m: &Metrics, d: f32, labels: &[&str]) -> FontId {
-    label_font_of(ctx, m, d, labels, &[8.0, 7.0])
-}
-
-/// [`label_font`] from the sizes `points` (largest first): the floating row's buttons take bigger text than the bubbles
-/// (feedback on package 9: the text was too small).
-fn label_font_of(
-    ctx: &egui::Context,
-    m: &Metrics,
-    d: f32,
-    labels: &[&str],
-    points: &[f32],
-) -> FontId {
-    let width = |label: &str, font: &FontId| {
-        ctx.fonts_mut(|f| {
-            f.layout_no_wrap(label.to_owned(), font.clone(), Color32::PLACEHOLDER)
-                .size()
-                .x
-        })
-    };
-    points
-        .iter()
-        .map(|&pt| m.font_id_pt(pt))
-        .find(|font| {
-            labels
-                .iter()
-                .all(|label| width(label, font) <= LABEL_FIT * d)
-        })
-        .unwrap_or_else(|| m.font_id_pt(6.0))
 }
 
 /// The song tick where the clip ends.
@@ -4199,7 +3980,7 @@ impl FloatingRow {
         let hand = ui.input(|i| {
             i.pointer.any_down() || i.smooth_scroll_delta != Vec2::ZERO || i.zoom_delta() != 1.0
         });
-        if crate::ui::sheet::styled(cx) && !hand && self.view.is_some() {
+        if !hand && self.view.is_some() {
             self.view = Some(view);
         }
         self.track(view, sel.as_ref().map(|s| s.rect), press, release);
@@ -4207,16 +3988,12 @@ impl FloatingRow {
         let mut size = vec2(m.u(ROW_SLOT) * labels.len() as f32, m.u(ROW_B));
         let px = 1.0 / m.ppp();
         // The metal frame round the keys keeps off the grid's edge too.
-        let frame = if crate::ui::sheet::styled(cx) {
-            0.2
-        } else {
-            0.0
-        };
+        let frame = 0.2;
         let margin = m.u(ROW_M + frame);
         let mut room = view.grid.shrink2(vec2(m.u(1.4 * frame), 0.0));
         // Beside open track heads the grid can be too narrow for the row: then it lies over the heads too, in a layer of
         // its own above them.
-        let over = crate::ui::sheet::styled(cx) && room.width() < size.x + 2.0 * margin;
+        let over = room.width() < size.x + 2.0 * margin;
         if over {
             let screen = ui.ctx().content_rect().shrink2(vec2(m.u(1.4 * frame), 0.0));
             room = room.with_min_x(screen.left()).with_max_x(screen.right());
@@ -4258,8 +4035,7 @@ impl FloatingRow {
         labels: &[&str],
         cx: &UiCtx,
     ) -> Option<(usize, Pos2)> {
-        let (c, m) = (&cx.theme.colors, cx.m);
-        let px = 1.0 / m.ppp();
+        let m = cx.m;
         // The pop-in: shown from hidden, every circle's radius is scaled by 1.0515·sin(1.885·(1 − a)), a ← 0.6·a per
         // frame (per 60 Hz frame of input time, as the editors' pops), 0 below 0.01. Input never waits for it.
         let now = ui.input(|i| i.time);
@@ -4271,19 +4047,10 @@ impl FloatingRow {
             ui.ctx().request_repaint();
         }
         let scale = row_pop_scale(a).max(0.0);
-        let font = label_font_of(ui.ctx(), m, m.u(ROW_LABEL_D), labels, &ROW_FONTS);
-        let text = c.text.to_color32();
         // One rounded card (the look of the insert menu, Tag 4) over the row, popping in about its centre; each slot is a
         // band in it. The touch takes the whole slot while it pops in.
         let card = Rect::from_center_size(row.center(), row.size() * scale);
-        let geared = crate::ui::sheet::styled(cx);
-        if geared {
-            gear::pod(ui.painter(), cx, card);
-        } else {
-            let fill = c.menu_fill.to_color32();
-            ui.painter()
-                .rect_filled(card, m.u(ROW_CORNER) * scale, fill);
-        }
+        gear::pod(ui.painter(), cx, card);
         let mut clicked = None;
         let wide = row.width() / labels.len() as f32;
         for (i, &label) in labels.iter().enumerate() {
@@ -4293,48 +4060,23 @@ impl FloatingRow {
             );
             let center = slot.center();
             let response = ui.interact(slot, Id::new((id, i)), Sense::click_and_drag());
-            if geared {
-                crate::haptics::pressed(ui.ctx(), &response, crate::haptics::Kind::Key);
-                let down = response.is_pointer_button_down_on();
-                let cap = Rect::from_center_size(
-                    card.center() + (center - row.center()) * scale,
-                    slot.shrink(m.u(0.035)).size() * scale,
-                );
-                gear::seated(ui.painter(), cx, cap, down);
-                let ink = match crate::ui::sheet::takes_away(label) {
-                    true => crate::ui::sheet::DANGER,
-                    false => gear::engraved(cx, 0.95),
-                };
-                let room = cap.shrink2(vec2(m.u(0.1), 0.0));
-                gear::label(ui.painter(), cx, room, Align2::CENTER_CENTER, label, 9, ink);
-                if response.clicked() {
-                    clicked = Some((i, center));
-                }
-                continue;
-            }
-            let lit =
-                response.is_pointer_button_down_on() || crate::ui::widgets::hovered(ui, &response);
-            if lit {
-                let band = slot.shrink(m.u(ROW_BAND_INSET));
-                ui.painter().rect_filled(
-                    band,
-                    m.u(ROW_CORNER - ROW_BAND_INSET),
-                    text.gamma_multiply(ROW_BAND),
-                );
-            }
-            if i > 0 {
-                let line = Rect::from_x_y_ranges(
-                    slot.left()..=slot.left() + m.t().max(px),
-                    slot.top() + m.u(0.3)..=slot.bottom() - m.u(0.3),
-                );
-                ui.painter()
-                    .rect_filled(line, 0.0, text.gamma_multiply(ROW_RIM));
-            }
-            ui.painter()
-                .text(center, Align2::CENTER_CENTER, label, font.clone(), text);
+            crate::haptics::pressed(ui.ctx(), &response, crate::haptics::Kind::Key);
+            let down = response.is_pointer_button_down_on();
+            let cap = Rect::from_center_size(
+                card.center() + (center - row.center()) * scale,
+                slot.shrink(m.u(0.035)).size() * scale,
+            );
+            gear::seated(ui.painter(), cx, cap, down);
+            let ink = match crate::ui::sheet::takes_away(label) {
+                true => crate::ui::sheet::DANGER,
+                false => gear::engraved(cx, 0.95),
+            };
+            let room = cap.shrink2(vec2(m.u(0.1), 0.0));
+            gear::label(ui.painter(), cx, room, Align2::CENTER_CENTER, label, 9, ink);
             if response.clicked() {
                 clicked = Some((i, center));
             }
+            continue;
         }
         clicked
     }
@@ -5541,7 +5283,7 @@ mod tests {
                 let channel = &song.channels[1];
                 paint_clip(&painter, &cx, channel, lane, clip, wave, look, b, axis);
                 if look.current {
-                    paint_outline(&painter, &cx, b, look.dimmed);
+                    paint_outline(&painter, &cx, b);
                 }
             });
         });
@@ -5749,7 +5491,7 @@ mod tests {
 
     /// The name [`paint_clip`] writes on an automation clip labelled `label`, shown `visible` beats on a grid from x
     /// `left`: its text, where its galley sits, its colour and font.
-    fn name(label: &str, visible: f64, left: f32) -> Option<(String, Rect, Color32, FontId)> {
+    fn name(label: &str, visible: f64, left: f32) -> Option<(String, Rect, Color32, egui::FontId)> {
         name_at(label, visible, left, &m1())
     }
 
@@ -5759,7 +5501,7 @@ mod tests {
         visible: f64,
         left: f32,
         m: &Metrics,
-    ) -> Option<(String, Rect, Color32, FontId)> {
+    ) -> Option<(String, Rect, Color32, egui::FontId)> {
         let mut lane = automation_lane(label, "");
         lane.clips[0].visible_len_beats = visible;
         let grid = Rect::from_x_y_ranges(left..=2000.0, 0.0..=2000.0);
@@ -6297,25 +6039,49 @@ mod tests {
         }
     }
 
-    /// The boxes [`automation`] fills of `clip` in red as (left, right, top), `view` the painter's clip rect, at 32
-    /// points a beat from x = 100, values over y 0 ..= 49 (a box from 48 − ⌊48·v⌋), ppp 1.
-    fn automation_boxes(clip: &Clip, view: Rect) -> Vec<(f32, f32, f32)> {
-        let m = Metrics::from_pixels_per_point(1.0, DEFAULT_UI_SCALE);
+    /// What [`curve`] draws of `clip` in `view`, at 32 points a beat from x = 100, ppp 1: the middle of each bar with the
+    /// value it stands at, and whether there is a line.
+    fn bars(clip: &Clip, view: Rect) -> (Vec<(f32, f32)>, bool) {
+        let m = m1();
+        let theme = theme_by_id(0);
+        let cx = UiCtx {
+            theme: &theme,
+            m: &m,
+        };
         let area = Rect::from_x_y_ranges(0.0..=10_000.0, 1.0..=49.0);
         let out = egui::Context::default().run(egui::RawInput::default(), |ctx| {
-            egui::CentralPanel::default().show(ctx, |ui| {
-                let painter = ui.painter().with_clip_rect(view);
-                automation(&painter, clip, area, AXIS, Color32::RED, &m);
-            });
+            let painter = ctx.debug_painter().with_clip_rect(view);
+            curve(&painter, &cx, clip, area, AXIS, Color32::RED);
         });
-        (out.shapes.into_iter())
+        let t = m.t();
+        let foot = area.bottom() + (CONTENT_END_T - 2.0) * t;
+        let (zero, one) = (foot - 2.0 * t, area.top() + 3.0 * t);
+        let mut line = false;
+        let bars = (out.shapes.into_iter())
             .filter_map(|c| match c.shape {
-                egui::Shape::Rect(r) if r.fill == Color32::RED => {
-                    Some((r.rect.left(), r.rect.right(), r.rect.top()))
+                egui::Shape::Rect(r) => {
+                    Some((r.rect.center().x, (zero - r.rect.top()) / (zero - one)))
                 }
-                _ => None,
+                _ => {
+                    line = true;
+                    None
+                }
             })
-            .collect()
+            .collect();
+        (bars, line)
+    }
+
+    /// Every bar of `clip` between the grid's `from` and `to` stands at `value`, and there are some.
+    #[track_caller]
+    fn stands(clip: &Clip, view: Rect, (from, to): (f32, f32), value: f32) {
+        let mut some = false;
+        for (x, v) in bars(clip, view).0 {
+            if x > from && x < to {
+                some = true;
+                assert!((v - value).abs() < 1e-3, "{v} at {x}, not {value}");
+            }
+        }
+        assert!(some, "no bar from {from} to {to}");
     }
 
     #[test]
@@ -6324,8 +6090,22 @@ mod tests {
         let mut clip = automation_lane("Level", "").clips[0].clone();
         clip.offset_beats = 1.0;
         let view = Rect::from_x_y_ranges(100.0..=356.0, 0.0..=49.0);
-        let lefts: Vec<f32> = automation_boxes(&clip, view).iter().map(|b| b.0).collect();
-        assert_eq!(lefts, [68.0, 132.0, 164.0, 196.0, 260.0, 292.0, 324.0]);
+        // Only the bar the clip's edge cuts through may start before it.
+        let first = bars(&clip, view)
+            .0
+            .iter()
+            .map(|b| b.0)
+            .fold(f32::MAX, f32::min);
+        assert!(first > 96.0, "{first}");
+        for (x, value) in [
+            (100.0, 0.0),
+            (132.0, 1.0),
+            (164.0, 0.5),
+            (196.0, 0.0),
+            (260.0, 1.0),
+        ] {
+            stands(&clip, view, (x, x + 32.0), value);
+        }
     }
 
     #[test]
@@ -6335,15 +6115,12 @@ mod tests {
         let mut clip = automation_lane("Level", "").clips[0].clone();
         clip.visible_len_beats = 16.0;
         clip.events.remove(0);
-        let view = Rect::from_x_y_ranges(100.0 + 4.5 * 32.0..=100.0 + 6.0 * 32.0, 0.0..=49.0);
-        assert_eq!(
-            automation_boxes(&clip, view),
-            [(228.0, 292.0, 24.0), (292.0, 324.0, 0.0)]
-        );
+        let view = Rect::from_x_y_ranges(244.0..=324.0, 0.0..=49.0);
+        stands(&clip, view, (244.0, 292.0), 0.5);
+        stands(&clip, view, (292.0, 324.0), 1.0);
         // From the clip start: pass 0 too.
         let view = Rect::from_x_y_ranges(100.0..=228.0, 0.0..=49.0);
-        let first = automation_boxes(&clip, view)[0];
-        assert_eq!(first, (100.0, 164.0, 24.0));
+        stands(&clip, view, (100.0, 164.0), 0.5);
     }
 
     #[test]
@@ -6360,8 +6137,7 @@ mod tests {
                     control: true,
                 })
                 .collect();
-            let boxes = automation_boxes(&clip, view);
-            assert_eq!(!boxes.is_empty(), drawn, "{n} points");
+            assert_eq!(bars(&clip, view).1, drawn, "{n} points");
         }
     }
 
@@ -6378,15 +6154,9 @@ mod tests {
             },
         );
         let view = Rect::from_x_y_ranges(100.0..=228.0, 0.0..=49.0);
-        assert_eq!(
-            automation_boxes(&clip, view),
-            [
-                (100.0, 132.0, 48.0),
-                (132.0, 164.0, 24.0),
-                (164.0, 196.0, 0.0),
-                (196.0, 197.0, 24.0)
-            ]
-        );
+        for (x, value) in [(100.0, 0.0), (132.0, 0.5), (164.0, 1.0), (196.0, 0.5)] {
+            stands(&clip, view, (x, x + 32.0), value);
+        }
     }
 
     #[test]
@@ -6470,34 +6240,6 @@ mod tests {
             Some(Rect::from_min_max(pos2(292.0, 176.0), pos2(420.0, 240.0)))
         );
         assert_eq!(selection_box(&song, &[], &rows, AXIS, 1.0, false), None);
-    }
-
-    #[test]
-    fn the_capsules_end_0_5_u_inside_and_start_0_15_u_outside_and_the_start_one_hides_when_they_would_touch()
-     {
-        // U = 32: a capsule is 15.44 × 47.12 (0.42 U + 2 px by 1.41 U + 2 px), centred on the box vertically.
-        let m = m1();
-        let b = Rect::from_min_max(pos2(164.0, 48.0), pos2(420.0, 240.0));
-        let near =
-            |a: Rect, b: Rect| (a.min - b.min).length() < 1e-3 && (a.max - b.max).length() < 1e-3;
-        let capsule = |x: f32| Rect::from_min_size(pos2(x, 144.0 - 23.56), vec2(15.44, 47.12));
-        let (start, end) = (capsule(164.0 + 16.0 - 15.44), capsule(420.0 + 4.8));
-        // The audio bar: 1 U × (0.56 U + 2 px), centred on the right edge, 0.12 U below the box.
-        let bar = Rect::from_min_size(pos2(404.0, 243.84), vec2(32.0, 19.92));
-        let parts = |b: Rect, scale| handle_rects(b, scale, false, &m);
-        let got = parts(b, true);
-        let want = [(Part::Start, start), (Part::End, end), (Part::Scale, bar)];
-        assert_eq!(got.len(), 3);
-        for ((p, r), (q, w)) in got.into_iter().zip(want) {
-            assert!(p == q && near(r, w), "{p:?} {r:?} vs {w:?}");
-        }
-        // 0.35 U wide, the start capsule's right edge would meet the end one's left: it hides. Any wider, it shows.
-        let narrow = |w: f32| parts(Rect::from_min_size(b.min, vec2(w, 192.0)), false);
-        assert_eq!(
-            narrow(11.2).iter().map(|h| h.0).collect::<Vec<_>>(),
-            [Part::End]
-        );
-        assert_eq!(narrow(11.3).len(), 2);
     }
 
     #[test]

@@ -64,7 +64,7 @@ pub fn show(state: &mut State, ui: &mut egui::Ui, app: &mut AppCtx, channel: usi
     let screen = app.regions.screen.right();
     let shift = app.settings.editor_ribbon_shift;
     let opts = RollOptions {
-        block: crate::ui::sheet::styled(&app.cx),
+        block: true,
         side: state.side,
         room: crate::ui::split::ribbon_room(app.regions.editor, screen, shift, app.cx.m),
         ghost_notes: app.ghost_notes,

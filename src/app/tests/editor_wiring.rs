@@ -9,18 +9,12 @@ use crate::ui::drums::{self, Ctl};
 use crate::ui::step_seq::deck::Page;
 use honeydew_audio::drums::PadSample;
 
-/// A widget of the piano roll, of the step sequencer, of channel 1's drum editor, or of its strip `row`.
+/// A widget of the piano roll or of the step sequencer.
 fn roll(name: &str) -> egui::Id {
     egui::Id::new("piano_roll").with(name)
 }
 fn steps(name: &str) -> egui::Id {
     egui::Id::new("step_seq").with(name)
-}
-fn drum_editor(name: &str) -> egui::Id {
-    egui::Id::new(("drum_editor", 1_usize)).with(name)
-}
-fn strip(row: usize, ctl: Ctl) -> egui::Id {
-    drum_editor("drum strips").with((row, ctl))
 }
 
 /// The keyboard band at the default panel height, where the drum view has its pads, and the centre of pad `index`
@@ -43,9 +37,6 @@ pub(super) fn pad_in(panel_u: f32, n: usize, index: usize) -> Pos2 {
 pub(super) const EDITOR_CLOSE: &str = "editor_close";
 /// The top of a clip editor: the area's top, as it opens fully expanded (`ui::split`).
 pub(super) const EDITOR_TOP: f32 = 0.0;
-
-/// The gap between a drum editor's header column and its grid: t = ceil(U/16) px.
-const T: f32 = 2.0;
 
 impl Rig {
     /// The rects the last frame filled with `color`.
@@ -252,20 +243,40 @@ fn drum_rig() -> Rig {
     rig.click(OUTSIDE);
     rig.edit(1);
     rig.slide_split();
-    rig.fold_mixer();
     rig.take();
     rig
 }
 
 impl Rig {
-    /// Folds the step view's drum mixer in or out and lets the fold finish. No tap does so any more (a header opens the
-    /// lower block's `SAMPLE` page), but the strips are still drawn when it is out.
-    pub(super) fn fold_mixer(&mut self) {
-        let fold = &mut self.app.slots.drum_editor.step.fold;
-        fold.open = !fold.open;
-        for _ in 0..4 {
-            self.frame(vec![]);
+    /// The control `ctl` of drum `row` of the drum editor showing: its row is made current (as a header's tap does, with
+    /// no sound) and the lower block shows its `SAMPLE` page.
+    pub(super) fn sound(&mut self, row: usize, ctl: Ctl) -> egui::Id {
+        let editor = &mut self.app.slots.drum_editor;
+        (editor.step.selected, editor.grid.current) = (row, row);
+        let deck = &editor.step.deck;
+        if (deck.page, deck.open) != (Page::Sample, Some(true)) {
+            unfold(self, Page::Sample);
         }
+        (0..2).for_each(|_| self.frame(vec![]));
+        let View::DrumEditor(channel) = self.app.nav.view else {
+            panic!("no drum editor");
+        };
+        let kit = self.app.song.channels[channel].drum_kit.as_ref().unwrap();
+        egui::Id::new(("drum_editor", channel))
+            .with(("drum sample", kit.slots[row].file.id))
+            .with(ctl)
+    }
+
+    /// Where [`Rig::sound`]'s control is.
+    pub(super) fn sound_rect(&mut self, row: usize, ctl: Ctl) -> Rect {
+        let id = self.sound(row, ctl);
+        self.rect_of(id)
+    }
+
+    /// Taps [`Rig::sound`]'s control.
+    fn click_sound(&mut self, row: usize, ctl: Ctl) {
+        let id = self.sound(row, ctl);
+        self.click_id(id);
     }
 }
 
@@ -273,7 +284,6 @@ impl Rig {
 #[test]
 fn a_tap_on_a_drum_rows_header_selects_it_and_the_next_shows_its_sound_below() {
     let mut rig = drum_rig();
-    rig.fold_mixer();
     let left = rig.rect_of(steps("grid")).left();
     let row = egui::Id::new("step_seq").with(("row", 2_usize));
     rig.click_id(row);
@@ -285,42 +295,7 @@ fn a_tap_on_a_drum_rows_header_selects_it_and_the_next_shows_its_sound_below() {
     rig.frame(vec![]);
     let step = &rig.app.slots.drum_editor.step;
     assert_eq!((step.deck.page, step.deck.open), (Page::Sample, Some(true)));
-    assert!(!step.fold.open);
     assert_eq!(rig.rect_of(steps("grid")).left(), left);
-}
-
-#[test]
-fn the_drum_mixer_starts_folded_in_and_keeps_its_fold_across_closing_and_reopening() {
-    let mut rig = drum_rig();
-    rig.fold_mixer();
-    // Collapsed: a 3 U header column, no strips and no page tabs.
-    let grid = rig.rect_of(steps("grid"));
-    assert_eq!(grid.left(), 3.0 * U + T);
-    assert!(rig.ctx.read_response(strip(0, Ctl::Level)).is_none());
-    assert!(rig.ctx.read_response(drum_editor("pages")).is_none());
-    // A tap on another row's header only selects it.
-    rig.click_id(egui::Id::new("step_seq").with(("row", 2_usize)));
-    rig.frame(vec![]);
-    assert_eq!(rig.rect_of(steps("grid")).left(), 3.0 * U + T);
-    // Its second tap shows the row's sound in the lower block, not the mixer over the grid.
-    rig.click_id(egui::Id::new("step_seq").with(("row", 2_usize)));
-    rig.frame(vec![]);
-    let step = &rig.app.slots.drum_editor.step;
-    assert_eq!((step.deck.page, step.deck.open), (Page::Sample, Some(true)));
-    assert!(!step.fold.open);
-    assert_eq!(rig.rect_of(steps("grid")).left(), 3.0 * U + T);
-    // Folded out, there are strips and tabs. Closing and reopening the editor keeps it out.
-    rig.app.slots.drum_editor.step.deck.open = None;
-    rig.fold_mixer();
-    assert_eq!(rig.rect_of(steps("grid")).left(), 15.0 * U + T);
-    rig.app.navigate(Nav::Show(View::Playlist));
-    rig.frame(vec![]);
-    rig.edit(1);
-    rig.slide_split();
-    rig.frame(vec![]);
-    assert_eq!(rig.rect_of(steps("grid")).left(), 15.0 * U + T);
-    assert!(rig.ctx.read_response(drum_editor("pages")).is_some());
-    assert!(rig.ctx.read_response(strip(0, Ctl::Level)).is_some());
 }
 
 #[test]
@@ -389,8 +364,9 @@ fn the_drum_editor_toggles_and_swings_steps_through_the_funnel() {
     rig.click_id(egui::Id::new("step_seq").with(("row", 2_usize)));
     rig.frame(vec![]);
     assert_eq!(rig.take(), ["NoteOn 1 50 127", "NoteOff 1 50"]);
-    // And every further tap on it sounds it again.
+    // And every further tap on it sounds it again; its sound, which the tap opened over the low rows, is shut between.
     for _ in 0..2 {
+        rig.app.slots.drum_editor.step.deck.open = None;
         (0..20).for_each(|_| rig.frame(vec![]));
         rig.take();
         rig.click_id(egui::Id::new("step_seq").with(("row", 2_usize)));
@@ -446,17 +422,14 @@ fn the_row_menu_cut_and_region_popups_close_with_the_editor() {
     away_and_back(&mut rig);
     assert!(!shown(&rig, menu), "the row menu came back");
 
-    unfold(&mut rig, Page::Groove);
-    rig.app.slots.drum_editor.drums.page = drums::StripPage::Options;
-    rig.frame(vec![]);
-    let cut = strip(0, Ctl::Cut).with("menu").with((0_usize, 0_usize));
-    rig.click_id(strip(0, Ctl::Cut));
+    let cut = rig.sound(0, Ctl::Cut).with("menu").with((0_usize, 0_usize));
+    rig.click_sound(0, Ctl::Cut);
     rig.frame(vec![]);
     assert!(shown(&rig, cut), "the cut menu opened");
     away_and_back(&mut rig);
     assert!(!shown(&rig, cut), "the cut menu came back");
-    let aux = strip(0, Ctl::Aux).with("menu").with((0_usize, 0_usize));
-    rig.click_id(strip(0, Ctl::Aux));
+    let aux = rig.sound(0, Ctl::Aux).with("menu").with((0_usize, 0_usize));
+    rig.click_sound(0, Ctl::Aux);
     rig.frame(vec![]);
     assert!(shown(&rig, aux), "the AUX menu opened");
     away_and_back(&mut rig);
@@ -492,80 +465,6 @@ fn the_row_menu_cut_and_region_popups_close_with_the_editor() {
     assert_eq!(count(&rig, "Insert space"), 1, "the region menu opened");
     away_and_back(&mut rig);
     assert_eq!(count(&rig, "Insert space"), 0, "the region menu came back");
-}
-
-#[test]
-fn the_expanded_column_is_15_u_in_a_narrow_editor_too() {
-    // At 125 % the 1170-point editor is about 29 U wide.
-    let mut rig = drum_rig();
-    let scale = 125;
-    rig.app.settings.ui_scale = scale;
-    rig.frame(vec![]);
-    rig.frame(vec![]);
-    let m = crate::metrics::Metrics::from_pixels_per_point(1.0, scale);
-    let u = m.u(1.0);
-    let grid = rig.rect_of(steps("grid"));
-    assert!(
-        grid.right() < 30.0 * u,
-        "a narrow editor: {grid:?} at U = {u}"
-    );
-    assert_eq!(grid.left(), 15.0 * u + m.t());
-    let level = rig.rect_of(strip(0, Ctl::Level));
-    assert!((level.right() - 15.0 * u).abs() < 1.0, "{level:?}");
-}
-
-#[test]
-fn the_drum_mixer_column_is_15_u_and_scrolls_with_the_rows() {
-    let mut rig = drum_rig();
-    let header = |rig: &Rig, row: usize| rig.rect_of(egui::Id::new("step_seq").with(("row", row)));
-    // The header column with the mixer expanded: the 3 U header cells, then the strips' page layer, to 15 U.
-    let grid = rig.rect_of(steps("grid"));
-    assert_eq!(grid.left(), 15.0 * U + T);
-    let level = rig.rect_of(strip(0, Ctl::Level));
-    assert!((level.right() - 15.0 * U).abs() < 1.0, "{level:?}");
-    // A new clip's rows are 2 U apart, each strip on its row.
-    for row in 0..4 {
-        let (h, level) = (header(&rig, row), rig.rect_of(strip(row, Ctl::Level)));
-        // On whole pixels.
-        assert_eq!(
-            h.top(),
-            (grid.top() + row as f32 * 2.0 * U).round(),
-            "row {row}"
-        );
-        assert!(
-            h.y_range().contains(level.center().y),
-            "row {row}: {level:?}"
-        );
-    }
-    // A drag up on the grid scrolls the headers and the strips together, to the end of the range: the four rows
-    // and 1.5 rows of room.
-    let range = 5.5 * 2.0 * U - grid.height();
-    assert!(range > 0.0, "the rows fit: {grid:?}");
-    // Row 3: under the playlist (`ui::split`) the range scrolls row 0 out of the editor.
-    let before = (header(&rig, 3), rig.rect_of(strip(3, Ctl::Level)));
-    rig.press(grid.center());
-    for dy in [-40.0, -80.0, -120.0, -160.0] {
-        rig.drag_to(grid.center() + vec2(0.0, dy));
-    }
-    rig.release(grid.center() + vec2(0.0, -160.0));
-    // Pulled past the end (the rubber band), it springs back there.
-    for _ in 0..80 {
-        rig.frame(vec![]);
-    }
-    let after = (header(&rig, 3), rig.rect_of(strip(3, Ctl::Level)));
-    // The rows lie on whole pixels, the grid's top need not.
-    assert!((before.0.top() - after.0.top() - range).abs() <= 0.5);
-    assert!((before.1.top() - after.1.top() - range).abs() <= 0.5);
-    assert!(rig.hits().is_empty(), "a drag is no tap");
-    // The scroll is the clip's: another drum channel's editor opens unscrolled, and coming back finds it.
-    rig.app.add_default_drums(0);
-    rig.app.song.channels[2].drum_kit = rig.app.song.channels[1].drum_kit.clone();
-    for (channel, top) in [(2, before.0.top()), (1, after.0.top())] {
-        rig.edit(channel);
-        rig.slide_split();
-        rig.frame(vec![]);
-        assert_eq!(header(&rig, 3).top(), top, "channel {channel}");
-    }
 }
 
 /// Removing a drum row clears the undo history, the removal's own step included.
@@ -684,15 +583,15 @@ fn the_row_menu_edits_the_pattern_and_the_kit_through_the_funnel() {
 }
 
 #[test]
-fn the_strips_edit_the_slot_params_live_and_their_tabs_switch_the_page() {
+fn the_sample_page_edits_the_slot_params_live_and_the_cut_group_as_a_setting() {
     let mut rig = drum_rig();
-    // The Kick's Level, dragged past its right end.
-    let level = rig.rect_of(strip(0, Ctl::Level));
-    rig.press(level.center());
-    for dx in [10.0, 40.0, level.width()] {
-        rig.drag_to(level.center() + vec2(dx, 0.0));
+    // The Kick's Level, turned past its top.
+    let level = rig.sound_rect(0, Ctl::Level).center();
+    rig.press(level);
+    for dy in [-10.0, -40.0, -800.0] {
+        rig.drag_to(level + vec2(0.0, dy));
     }
-    rig.release(level.center() + vec2(level.width(), 0.0));
+    rig.release(level + vec2(0.0, -800.0));
     let value = rig.kit().slots[0].params[0];
     assert!(value > 0.8531, "{value}");
     let log = rig.take();
@@ -701,31 +600,17 @@ fn the_strips_edit_the_slot_params_live_and_their_tabs_switch_the_page() {
         "{log:?}"
     );
     assert_eq!(log.last(), Some(&format!("SetParam 1 -1 0 {value:.3}")));
-    // The tabs `Mixer`, `Sample`, `Envelope`, `Seq` switch every strip's page.
-    let tabs = rig.rect_of(drum_editor("pages"));
-    let tab = |i: f32| {
-        pos2(
-            tabs.left() + tabs.width() * (i + 0.5) / 4.0,
-            tabs.center().y,
-        )
-    };
-    rig.click(tab(2.0));
+    // `CUT` sets the cut group.
+    rig.click_sound(0, Ctl::Cut);
     rig.frame(vec![]);
-    rig.frame(vec![]);
-    assert!(rig.ctx.read_response(strip(3, Ctl::Atk)).is_some());
-    assert!(rig.ctx.read_response(strip(3, Ctl::Level)).is_none());
-    // `Cut...` on the Seq page sets the cut group: a song edit.
-    rig.click(tab(3.0));
-    rig.frame(vec![]);
-    rig.click_id(strip(0, Ctl::Cut));
-    rig.frame(vec![]);
-    rig.click_id(strip(0, Ctl::Cut).with("menu").with((0_usize, 1_usize)));
+    let item = rig.sound(0, Ctl::Cut).with("menu").with((0_usize, 1_usize));
+    rig.click_id(item);
     assert_eq!(rig.kit().slots[0].cut_group, 1);
     assert_eq!(rig.take(), ["SetSetting 1 -1 1049 1.000"]);
 }
 
 #[test]
-fn strip_params_address_their_slot_by_its_id_through_clone_and_delete() {
+fn slot_params_address_their_slot_by_its_id_through_clone_and_delete() {
     // Instance −id is the drum slot with that id, wherever it sits.
     let mut rig = drum_rig();
     // Clone the Snare (its copy is pad 2, id 5), then delete the Kick (yes): the others keep their ids.
@@ -738,10 +623,10 @@ fn strip_params_address_their_slot_by_its_id_through_clone_and_delete() {
     rig.take();
     // The copy's Level, on pad 1 now.
     rig.frame(vec![]);
-    let level = rig.rect_of(strip(1, Ctl::Level));
+    let level = rig.sound_rect(1, Ctl::Level);
     rig.press(level.center());
-    rig.drag_to(level.center() + vec2(40.0, 0.0));
-    rig.release(level.center() + vec2(40.0, 0.0));
+    rig.drag_to(level.center() + vec2(0.0, -40.0));
+    rig.release(level.center() + vec2(0.0, -40.0));
     let value = rig.kit().slots[1].params[0];
     let log = rig.take();
     assert_eq!(
@@ -764,12 +649,10 @@ fn the_owners_kit_addresses_each_slot_by_its_id_not_its_pad() {
     assert_eq!(ids, [1, 2, 8, 3, 4, 5, 6, 7, 9, 10, 11]);
     rig.edit(2);
     rig.slide_split();
-    rig.fold_mixer();
-    let strip = egui::Id::new(("drum_editor", 2_usize)).with("drum strips");
-    let level = rig.rect_of(strip.with((2_usize, Ctl::Level)));
+    let level = rig.sound_rect(2, Ctl::Level);
     rig.press(level.center());
-    rig.drag_to(level.center() + vec2(40.0, 0.0));
-    rig.release(level.center() + vec2(40.0, 0.0));
+    rig.drag_to(level.center() + vec2(0.0, -40.0));
+    rig.release(level.center() + vec2(0.0, -40.0));
     let value = slots(&rig)[2].params[0];
     let log = rig.take();
     assert_eq!(
@@ -780,20 +663,20 @@ fn the_owners_kit_addresses_each_slot_by_its_id_not_its_pad() {
 }
 
 #[test]
-fn a_strip_knob_drag_makes_no_undo_step_and_no_rebuild() {
-    // No strip control makes an undo step, the bound knobs included (pad params are rack state). The song has changed,
+fn a_drum_knobs_drag_makes_no_undo_step_and_no_rebuild() {
+    // No control of a drum's sound makes an undo step, the bound knobs included (pad params are rack state). The song has changed,
     // and a later edit's undo keeps the drag.
     let mut rig = drum_rig();
     rig.app.files.saved();
     let level = |rig: &Rig| rig.kit().slots[0].params[0];
     let before = level(&rig);
     let steps = rig.app.history.steps();
-    let knob = rig.rect_of(strip(0, Ctl::Level));
+    let knob = rig.sound_rect(0, Ctl::Level);
     rig.press(knob.center());
-    for dx in [10.0, 40.0] {
-        rig.drag_to(knob.center() + vec2(dx, 0.0));
+    for dy in [10.0, 40.0] {
+        rig.drag_to(knob.center() + vec2(0.0, -dy));
     }
-    rig.release(knob.center() + vec2(40.0, 0.0));
+    rig.release(knob.center() + vec2(0.0, -40.0));
     rig.frame(vec![]);
     let dragged = level(&rig);
     assert!(dragged > before, "{dragged}");
@@ -813,22 +696,21 @@ fn a_strip_knob_drag_makes_no_undo_step_and_no_rebuild() {
 }
 
 #[test]
-fn an_undone_create_fx_channel_takes_the_pads_target_with_it_after_a_strip_change() {
+fn an_undone_create_fx_channel_takes_the_pads_target_with_it_after_a_level_change() {
     // `Create FX Channel`, a Level drag, then its undo: the pad kept the deleted send's id, which the next new channel
-    // reuses. Only what a strip change moved goes into the steps before it.
+    // reuses. Only what the knob moved goes into the steps before it.
     let mut rig = drum_rig();
-    strip_page(&mut rig, drums::StripPage::Options);
-    rig.click_id(strip(0, Ctl::Aux));
+    rig.click_sound(0, Ctl::Aux);
     rig.frame(vec![]);
-    rig.click_id(strip(0, Ctl::Aux).with("menu").with((0_usize, 1_usize)));
+    let item = rig.sound(0, Ctl::Aux).with("menu").with((0_usize, 1_usize));
+    rig.click_id(item);
     rig.frame(vec![]);
     let send = rig.app.song.channels.last().unwrap().id;
     assert_eq!(rig.kit().slots[0].file.send_target, send, "created");
-    strip_page(&mut rig, drums::StripPage::Mix);
-    let knob = rig.rect_of(strip(0, Ctl::Level));
+    let knob = rig.sound_rect(0, Ctl::Level);
     rig.press(knob.center());
-    rig.drag_to(knob.center() + vec2(400.0, 0.0));
-    rig.release(knob.center() + vec2(400.0, 0.0));
+    rig.drag_to(knob.center() + vec2(0.0, -400.0));
+    rig.release(knob.center() + vec2(0.0, -400.0));
     rig.frame(vec![]);
     let level = rig.kit().slots[0].params[0];
     rig.frame(z(egui::Modifiers::NONE));
@@ -855,8 +737,8 @@ fn an_undone_create_fx_channel_takes_the_pads_target_with_it_after_a_strip_chang
 }
 
 #[test]
-fn the_strips_rack_state_stays_through_an_undo_of_an_earlier_edit_of_its_channel() {
-    // Tap a step, drag the strip's Level to 1.0, undo the tap: the Level once came back as 0.8531 (the step before the
+fn a_drums_rack_state_stays_through_an_undo_of_an_earlier_edit_of_its_channel() {
+    // Tap a step, turn the Kick's Level to 1.0, undo the tap: the Level once came back as 0.8531 (the step before the
     // tap held the channel as it was). Pad params are rack state, with no undo; `Shift` and `AUX` too.
     let mut rig = drum_rig();
     let end = rig.app.song.channels.len();
@@ -866,33 +748,33 @@ fn the_strips_rack_state_stays_through_an_undo_of_an_earlier_edit_of_its_channel
     rig.frame(vec![]);
     rig.click(rig.step(1, 0));
     assert_eq!(rig.hits(), [(1, 0)]);
-    let knob = rig.rect_of(strip(0, Ctl::Level));
+    let knob = rig.sound_rect(0, Ctl::Level);
     rig.press(knob.center());
-    rig.drag_to(knob.center() + vec2(400.0, 0.0));
-    rig.drag_to(knob.center() + vec2(800.0, 0.0));
-    rig.release(knob.center() + vec2(800.0, 0.0));
+    rig.drag_to(knob.center() + vec2(0.0, -400.0));
+    rig.drag_to(knob.center() + vec2(0.0, -800.0));
+    rig.release(knob.center() + vec2(0.0, -800.0));
     rig.frame(vec![]);
-    strip_page(&mut rig, drums::StripPage::Options);
-    let knob = rig.rect_of(strip(0, Ctl::Shift)).center();
+    let knob = rig.sound_rect(0, Ctl::Shift).center();
     rig.press(knob);
     rig.drag_to(knob - vec2(0.0, 100.0));
     rig.drag_to(knob - vec2(0.0, 216.0));
     rig.release(knob - vec2(0.0, 216.0));
     rig.frame(vec![]);
-    rig.click_id(strip(0, Ctl::Aux));
+    rig.click_sound(0, Ctl::Aux);
     rig.frame(vec![]);
-    rig.click_id(strip(0, Ctl::Aux).with("menu").with((0_usize, 1_usize)));
+    let item = rig.sound(0, Ctl::Aux).with("menu").with((0_usize, 1_usize));
+    rig.click_id(item);
     rig.frame(vec![]);
-    let strip_state = |rig: &Rig| {
+    let state = |rig: &Rig| {
         let slot = &rig.kit().slots[0];
         (slot.params[0], slot.file.beat_offset, slot.file.send_target)
     };
-    let set = strip_state(&rig);
+    let set = state(&rig);
     assert!(set.0 == 1.0 && set.1 > 0.0 && set.2 == send, "{set:?}");
     rig.frame(z(egui::Modifiers::NONE));
-    assert_eq!((rig.hits(), strip_state(&rig)), (vec![], set));
+    assert_eq!((rig.hits(), state(&rig)), (vec![], set));
     rig.frame(z(egui::Modifiers::SHIFT));
-    assert_eq!((rig.hits(), strip_state(&rig)), (vec![(1, 0)], set));
+    assert_eq!((rig.hits(), state(&rig)), (vec![(1, 0)], set));
 }
 
 #[test]
@@ -1012,22 +894,22 @@ fn a_song_loads_stretch_streams_in_and_lands_with_no_drum_editor_shown() {
 }
 
 #[test]
-fn a_strip_drag_tells_the_history_once_at_its_release_or_a_focus_loss() {
+fn a_drum_knobs_drag_tells_the_history_once_at_its_release_or_a_focus_loss() {
     let mut rig = drum_rig();
     let calls = crate::history::rack_state_calls;
     let before = calls();
-    let knob = rig.rect_of(strip(0, Ctl::Level));
+    let knob = rig.sound_rect(0, Ctl::Level);
     rig.press(knob.center());
-    for dx in [10.0, 20.0, 30.0, 40.0] {
-        rig.drag_to(knob.center() + vec2(dx, 0.0));
+    for dy in [10.0, 20.0, 30.0, 40.0] {
+        rig.drag_to(knob.center() + vec2(0.0, -dy));
     }
     assert_eq!(calls(), before, "not while held");
-    rig.release(knob.center() + vec2(40.0, 0.0));
+    rig.release(knob.center() + vec2(0.0, -40.0));
     rig.frame(vec![]);
     assert_eq!(calls(), before + 1);
     // Held over a focus loss (the release may never come): told on that frame.
     rig.press(knob.center());
-    rig.drag_to(knob.center() + vec2(-30.0, 0.0));
+    rig.drag_to(knob.center() + vec2(0.0, 30.0));
     assert_eq!(calls(), before + 1);
     rig.frame(vec![egui::Event::WindowFocused(false)]);
     assert_eq!(calls(), before + 2);
@@ -1061,20 +943,19 @@ fn a_second_pad_on_the_same_file_and_ratio_shares_the_render_and_rebuilds_at_onc
     assert_eq!(rig.take(), ["ReplaceSong adopting no-resync"]);
 }
 
-/// [`drum_rig`] with the Kick and Snare on built-in one-shots, decoded by a rebuild, on the `Sample` page; an empty log.
+/// [`drum_rig`] with the Kick and Snare on built-in one-shots, decoded by a rebuild; an empty log.
 fn stretch_rig() -> Rig {
     let mut rig = drum_rig();
     let slots = &mut rig.app.song.channels[1].drum_kit.as_mut().unwrap().slots;
     (slots[0].folder, slots[1].folder) = ("Built-in/Kick".into(), "Built-in/Snare".into());
     rig.app.song_edited(SongEdit::Final, 0);
-    strip_page(&mut rig, drums::StripPage::Pitch);
     rig.take();
     rig
 }
 
-/// Drags strip `row`'s Stretch knob `dy` points up and lets go.
+/// Drags drum `row`'s Stretch knob `dy` points up and lets go.
 fn stretch(rig: &mut Rig, row: usize, dy: f32) {
-    let knob = rig.rect_of(strip(row, Ctl::Stretch)).center();
+    let knob = rig.sound_rect(row, Ctl::Stretch).center();
     rig.press(knob);
     rig.drag_to(knob - vec2(0.0, dy / 2.0));
     rig.drag_to(knob - vec2(0.0, dy));
@@ -1126,7 +1007,8 @@ fn a_stretch_render_that_lands_after_the_ratio_moved_on_is_dropped() {
     rig.frame(vec![]);
     assert_eq!(rig.take(), ["ReplaceSong adopting no-resync"]);
     // `Reset` back to 1: nothing to render, a rebuild at once.
-    rig.secondary_click(rig.rect_of(strip(0, Ctl::Stretch)).center());
+    let knob = rig.sound_rect(0, Ctl::Stretch).center();
+    rig.secondary_click(knob);
     rig.frame(vec![]);
     rig.click(rig.text_center("Reset"));
     assert_eq!(rig.kit().slots[0].file.stretch_ratio, 1.0);
@@ -1164,13 +1046,6 @@ fn an_edit_and_its_undo_while_a_stretch_renders_keep_the_stretch() {
     assert_eq!(rig.app.audio.samples.renders(), 0);
 }
 
-/// Shows strip page `page` in the drum editor.
-fn strip_page(rig: &mut Rig, page: drums::StripPage) {
-    rig.app.slots.drum_editor.drums.page = page;
-    rig.frame(vec![]);
-    rig.frame(vec![]);
-}
-
 #[test]
 fn rev_and_poly_reach_the_playing_kit_live_with_no_undo_step() {
     // `REV` toggles MAIN@1036 and `Poly` MAIN@1050, with no re-render (no new engine) and no undo step. Neither sets
@@ -1178,13 +1053,11 @@ fn rev_and_poly_reach_the_playing_kit_live_with_no_undo_step() {
     let mut rig = drum_rig();
     rig.app.files.saved();
     let steps = rig.app.history.steps();
-    strip_page(&mut rig, drums::StripPage::Pitch);
     rig.take();
-    rig.click_id(strip(1, Ctl::Rev));
+    rig.click_sound(1, Ctl::Rev);
     assert!(rig.kit().slots[1].file.reverse);
     assert_eq!(rig.take(), ["SetSetting 1 -2 1036 1.000"]);
-    strip_page(&mut rig, drums::StripPage::Options);
-    rig.click_id(strip(1, Ctl::Poly));
+    rig.click_sound(1, Ctl::Poly);
     assert!(!rig.kit().slots[1].file.overlapping_voices);
     assert_eq!(rig.take(), ["SetSetting 1 -2 1050 0.000"]);
     assert_eq!(rig.app.history.steps(), steps);
@@ -1204,9 +1077,8 @@ fn shift_and_stretch_rebuild_the_engine_once_the_finger_lifts_and_cut_goes_live_
     // and Poly do. None makes an undo step.
     let mut rig = drum_rig();
     let steps = rig.app.history.steps();
-    strip_page(&mut rig, drums::StripPage::Options);
     rig.take();
-    let knob = rig.rect_of(strip(0, Ctl::Shift)).center();
+    let knob = rig.sound_rect(0, Ctl::Shift).center();
     rig.press(knob);
     rig.drag_to(knob - vec2(0.0, 100.0));
     rig.drag_to(knob - vec2(0.0, 216.0));
@@ -1217,13 +1089,13 @@ fn shift_and_stretch_rebuild_the_engine_once_the_finger_lifts_and_cut_goes_live_
     let offset = rig.kit().slots[0].file.beat_offset;
     assert!(offset > 0.0 && (offset * 128.0).fract() == 0.0, "{offset}");
     assert_eq!(rig.take(), ["ReplaceSong adopting no-resync"]);
-    rig.click_id(strip(0, Ctl::Cut));
+    rig.click_sound(0, Ctl::Cut);
     rig.frame(vec![]);
-    rig.click_id(strip(0, Ctl::Cut).with("menu").with((0_usize, 2_usize)));
+    let item = rig.sound(0, Ctl::Cut).with("menu").with((0_usize, 2_usize));
+    rig.click_id(item);
     assert_eq!(rig.kit().slots[0].cut_group, 2);
     assert_eq!(rig.take(), ["SetSetting 1 -1 1049 2.000"]);
-    strip_page(&mut rig, drums::StripPage::Pitch);
-    let knob = rig.rect_of(strip(0, Ctl::Stretch)).center();
+    let knob = rig.sound_rect(0, Ctl::Stretch).center();
     rig.press(knob);
     rig.drag_to(knob - vec2(0.0, 100.0));
     rig.drag_to(knob - vec2(0.0, 200.0));
@@ -1853,59 +1725,6 @@ fn a_new_song_resets_the_rolls_and_the_drum_editor() {
     rig.app.test_edit = Some(SongEdit::Replaced);
     rig.frame(vec![]);
     assert!(rig.app.slots.piano_roll.rolls.is_empty());
-}
-
-#[test]
-fn a_new_song_keeps_the_drum_mixer_folded_out() {
-    // The mixer's fold is in memory, kept across closing and reopening; only a new run starts collapsed. The rig's
-    // mixer is out; a New song (as the main menu's) replaces the song.
-    let mut rig = drum_rig();
-    rig.app.song = Song::default();
-    rig.app.test_edit = Some(SongEdit::Replaced);
-    rig.frame(vec![]);
-    rig.app.add_default_drums(0);
-    rig.edit(1);
-    rig.slide_split();
-    rig.frame(vec![]);
-    assert_eq!(rig.rect_of(steps("grid")).left(), 15.0 * U + T);
-    assert!(rig.ctx.read_response(drum_editor("pages")).is_some());
-}
-
-#[test]
-fn a_new_song_keeps_the_free_grids_drum_mixer_folded_out_too() {
-    // Each editor keeps its own fold (the step-sequencer and free-grid editors each keep their own state); only a new
-    // run starts collapsed. Out on a notes lane, then a New song: a new channel's notes lane opens with it still out.
-    use crate::song::{DrumGrid, LaneKind};
-    let notes_lane = |rig: &mut Rig| {
-        let drums = &mut rig.app.song.channels[1];
-        let lane = drums.add_lane(LaneKind::Drums);
-        drums.lanes[lane].grid = DrumGrid::Notes;
-        drums.lanes[lane].add_clip(0, 4.0);
-        rig.app.song_edited(SongEdit::Final, 0);
-        let key = ClipKey {
-            channel: 1,
-            lane,
-            id: 1,
-        };
-        rig.app.navigate(Nav::EditClip(key));
-        rig.slide_split();
-        rig.frame(vec![]);
-    };
-    let grid = |name: &str| egui::Id::new("drum_grid").with(name);
-    let mut rig = drum_rig();
-    notes_lane(&mut rig);
-    rig.app.slots.drum_editor.grid.fold.open = true;
-    for _ in 0..3 {
-        rig.frame(vec![]);
-    }
-    assert_eq!(rig.rect_of(grid("grid")).left(), 15.0 * U + T);
-    rig.app.song = Song::default();
-    rig.app.test_edit = Some(SongEdit::Replaced);
-    rig.frame(vec![]);
-    rig.app.add_default_drums(0);
-    notes_lane(&mut rig);
-    assert_eq!(rig.rect_of(grid("grid")).left(), 15.0 * U + T);
-    assert!(rig.ctx.read_response(drum_editor("pages")).is_some());
 }
 
 #[test]
@@ -3402,15 +3221,11 @@ mod samples {
     }
 
     #[test]
-    fn the_strip_icon_button_makes_its_row_current_and_opens_the_pad_sample_picker_in_both_drum_modes()
-     {
-        // Icon 21 is the row menu's `Load Sample`: a pick loads into this pad at once, keeping its STR1 stretch and
+    fn load_opens_the_pad_sample_picker_in_both_drum_modes() {
+        // The `SAMPLE` page's `LOAD` is the row menu's `Load Sample`: a pick loads into this pad at once, keeping its STR1 stretch and
         // pitch, and the picker stays open; no undo step.
         for grid in [false, true] {
             let mut rig = sample_rig(grid);
-            let editor = &mut rig.app.slots.drum_editor;
-            (editor.grid.fold.open, editor.grid.fold.c) = (true, 1.0);
-            editor.drums.page = drums::StripPage::Pitch;
             let slot = &mut rig.app.song.channels[1].drum_kit.as_mut().unwrap().slots[2];
             (slot.file.stretch_mode, slot.file.stretch_ratio) = (1, 1.5);
             slot.file.pitch_semitones = 3.0;
@@ -3418,7 +3233,7 @@ mod samples {
             rig.frame(vec![]);
             rig.take();
             let steps = rig.app.history.steps();
-            rig.click_id(strip(2, Ctl::Sample));
+            rig.click_sound(2, Ctl::Sample);
             let open = Overlay::SamplePicker {
                 channel: 1,
                 pad: Some(2),
@@ -4052,7 +3867,6 @@ fn the_drum_strips_meters_show_each_slots_peak_from_the_engine() {
     use honeydew_audio::device::{ModuleKey, ModuleMeter};
     // Two columns of small lamps at each row's header, left and right.
     let mut rig = drum_rig();
-    rig.fold_mixer();
     let ink = crate::ui::drums::lane_color(rig.kit(), 1);
     let lamps = |rig: &Rig| -> [usize; 2] {
         let header = rig.rect_of(egui::Id::new("step_seq").with(("row", 1_usize)));
@@ -4170,164 +3984,7 @@ fn the_keys_range_spans_the_channels_instrument_ranges() {
     assert_eq!(rig.app.key_input().range, Some((0, 127)));
 }
 
-// ---- The drum graph lane's spacer ----
-
-/// The default kit's drum editor (its slots play built-in one-shots, which code makes) on a lane of `grid` mode, with
-/// the graph lane shown and the mixer folded in.
-fn spacer_rig(grid: crate::song::DrumGrid) -> Rig {
-    let mut rig = Rig::new();
-    rig.app.add_default_drums(0);
-    rig.app.song.channels[1].lanes[0].grid = grid;
-    rig.app.song_edited(SongEdit::Final, 0);
-    rig.edit(1);
-    rig.slide_split();
-    unfold(&mut rig, Page::Values);
-    rig.frame(vec![]);
-    assert_eq!(rig.app.slots.drum_editor.mode(&rig.app.song), Some(grid));
-    rig
-}
-
-/// The id of the drum editor's view showing: the free note-grid on a notes lane, else the step sequencer.
-fn drum_view(rig: &Rig) -> egui::Id {
-    let notes = rig.app.slots.drum_editor.mode(&rig.app.song) == Some(crate::song::DrumGrid::Notes);
-    egui::Id::new(if notes { "drum_grid" } else { "step_seq" })
-}
-
-/// Taps row `row`'s header in the drum view showing, on its top left (a header cut off by the lane shows its top; the
-/// lane knob's 2 U box, x 0.4 U..2.4 U, takes the taps in its middle), and lets a fold finish.
-fn tap_row(rig: &mut Rig, row: usize) {
-    let header = rig.rect_of(drum_view(rig).with(("row", row)));
-    rig.click(pos2(header.left() + 6.0, header.top() + 4.0));
-    for _ in 0..3 {
-        rig.frame(vec![]);
-    }
-}
-
-/// Folds the mixer of the drum view showing out, whose room in the graph lane is the spacer.
-fn spacer_out(rig: &mut Rig) {
-    let notes = drum_view(rig) == egui::Id::new("drum_grid");
-    let editor = &mut rig.app.slots.drum_editor;
-    let fold = if notes {
-        &mut editor.grid.fold
-    } else {
-        &mut editor.step.fold
-    };
-    fold.open = true;
-    for _ in 0..4 {
-        rig.frame(vec![]);
-    }
-}
-
-/// The 1 px lane-colour columns the last frame showed in the graph lane's spacer, the header column past the 3 U
-/// list (to 15 U, the expanded mixer's room), as (pixel column, top, bottom) in order: the quads of a mesh, which egui
-/// draws as they are (a 1 px wide `Shape::Rect` becomes a line segment, which at 1 px tall shrinks to nothing). The
-/// strips of the rows under the lane are there too, clipped away.
-fn spacer_columns(rig: &Rig) -> Vec<(i32, i32, i32)> {
-    let editor = &rig.app.slots.drum_editor;
-    let row = if drum_view(rig) == egui::Id::new("drum_grid") {
-        editor.grid.current
-    } else {
-        editor.step.selected
-    };
-    let ink = crate::ui::drums::lane_color(rig.kit(), row);
-    let lane = rig.rect_of(drum_view(rig).with("graph"));
-    let spacer = Rect::from_x_y_ranges(3.0 * U..=15.0 * U, lane.y_range());
-    let quads = |s: &egui::epaint::ClippedShape| {
-        let quads = crate::ui::audio_editor::mesh_quads([&s.shape]).into_iter();
-        let clip = s.clip_rect;
-        quads.map(move |q| (clip, q))
-    };
-    let mut columns: Vec<_> = (rig.out.shapes.iter())
-        .flat_map(quads)
-        .filter(|(clip, (r, color))| {
-            *color == ink && spacer.contains_rect(*r) && clip.contains_rect(*r)
-        })
-        .map(|(_, (r, _))| r)
-        .inspect(|r| assert_eq!(r.width(), 1.0, "{r:?}"))
-        .map(|r| (r.left() as i32, r.top() as i32, r.bottom() as i32))
-        .collect();
-    columns.sort_unstable();
-    columns
-}
-
-/// Whether `columns` run over the pixel columns `room` from end to end: a low lane leaves the quietest ones out.
-fn spans(columns: &[(i32, i32, i32)], room: std::ops::Range<i32>) -> bool {
-    let xs: std::collections::BTreeSet<_> = columns.iter().map(|c| c.0).collect();
-    let (Some(first), Some(last)) = (xs.first(), xs.last()) else {
-        return false;
-    };
-    let ends = *first >= room.start && *last < room.end && first - room.start < 16;
-    ends && room.end - last < 16 && xs.len() * 10 > room.len() * 8
-}
-
-#[test]
-fn the_expanded_drum_mixers_graph_lane_spacer_shows_the_current_rows_sample_in_the_lanes_colour() {
-    // With the drum mixer expanded, a spacer fills the rest of the header width and shows the current row's sample
-    // waveform in the lane's colour.
-    let mut rig = spacer_rig(crate::song::DrumGrid::Steps);
-    assert_eq!(spacer_columns(&rig), [], "collapsed: no spacer");
-    spacer_out(&mut rig);
-    let kick = spacer_columns(&rig);
-    // The whole sample across the spacer's 12 U, a column a pixel.
-    assert!(spans(&kick, 3 * 32..15 * 32));
-    // Another current row: its own sample.
-    tap_row(&mut rig, 1);
-    assert_eq!(rig.app.slots.drum_editor.step.selected, 1);
-    let snare = spacer_columns(&rig);
-    assert!(!snare.is_empty() && snare != kick, "the Snare's waveform");
-    // A slot without a sample leaves it empty.
-    rig.app.song.channels[1].drum_kit.as_mut().unwrap().slots[1].folder = "Nowhere".into();
-    rig.frame(vec![]);
-    assert_eq!(spacer_columns(&rig), []);
-}
-
-#[test]
-fn the_free_note_grids_spacer_shows_its_own_current_rows_sample() {
-    // The free note-grid keeps its own current row.
-    let mut rig = spacer_rig(crate::song::DrumGrid::Notes);
-    assert_eq!(spacer_columns(&rig), [], "collapsed: no spacer");
-    spacer_out(&mut rig);
-    let kick = spacer_columns(&rig);
-    assert!(spans(&kick, 3 * 32..15 * 32));
-    tap_row(&mut rig, 1);
-    assert_eq!(rig.app.slots.drum_editor.grid.current, 1);
-    let snare = spacer_columns(&rig);
-    assert!(!snare.is_empty() && snare != kick, "the Snare's waveform");
-}
-
-#[test]
-fn a_folding_mixers_spacer_narrows_with_it() {
-    // The spacer is the mixer's room, c·12 U, while it folds: the sample fits it.
-    let mut rig = spacer_rig(crate::song::DrumGrid::Steps);
-    spacer_out(&mut rig);
-    // Half out: a frame at the same time steps the fold nothing (`Fold::step`).
-    rig.app.slots.drum_editor.step.fold.c = 0.5;
-    rig.time -= 0.1;
-    rig.frame(vec![]);
-    assert_eq!(rig.app.slots.drum_editor.step.mixer_w, 6.0 * U);
-    let columns = spacer_columns(&rig);
-    assert!(spans(&columns, 3 * 32..9 * 32));
-}
-
-#[test]
-fn a_reversed_slots_spacer_waveform_is_mirrored() {
-    // Reversed samples are mirrored.
-    let mut rig = spacer_rig(crate::song::DrumGrid::Steps);
-    spacer_out(&mut rig);
-    let forward = spacer_columns(&rig);
-    rig.app.song.channels[1].drum_kit.as_mut().unwrap().slots[0]
-        .file
-        .reverse = true;
-    rig.frame(vec![]);
-    let mut mirrored: Vec<_> = (spacer_columns(&rig).into_iter())
-        .map(|(x, top, bottom)| (3 * 32 + 15 * 32 - 1 - x, top, bottom))
-        .collect();
-    mirrored.sort_unstable();
-    assert!(!forward.is_empty());
-    assert_eq!(mirrored, forward);
-}
-
-// ---- The drum strips and the song-changed flag ----
+// ---- A drum's sound and the song-changed flag ----
 
 /// Whether asking for `what` asks about unsaved changes first. Run it last: `Replace::New` with nothing to ask makes
 /// The files' song a new one.
@@ -4337,11 +3994,12 @@ fn asks(rig: &mut Rig, what: Replace) -> bool {
     matches!(rig.app.files.take_overlay(), Some(Overlay::Message { tag: t, .. }) if t == tag)
 }
 
-/// Picks `AUX` menu row `row` of strip `slot` on the `Options` page.
+/// Picks `AUX` menu row `row` of drum `slot`.
 fn aux(rig: &mut Rig, slot: usize, row: usize) {
-    rig.click_id(strip(slot, Ctl::Aux));
+    rig.click_sound(slot, Ctl::Aux);
     rig.frame(vec![]);
-    rig.click_id(strip(slot, Ctl::Aux).with("menu").with((0_usize, row)));
+    let item = rig.sound(slot, Ctl::Aux).with("menu").with((0_usize, row));
+    rig.click_id(item);
     rig.frame(vec![]);
 }
 
@@ -4354,14 +4012,13 @@ fn rev_poly_cut_shift_and_an_aux_pick_alone_leave_open_and_new_unasked() {
     rig.app.song_edited(SongEdit::Final, 0);
     rig.frame(vec![]);
     rig.app.files.saved();
-    strip_page(&mut rig, drums::StripPage::Pitch);
-    rig.click_id(strip(1, Ctl::Rev));
-    strip_page(&mut rig, drums::StripPage::Options);
-    rig.click_id(strip(1, Ctl::Poly));
-    rig.click_id(strip(0, Ctl::Cut));
+    rig.click_sound(1, Ctl::Rev);
+    rig.click_sound(1, Ctl::Poly);
+    rig.click_sound(0, Ctl::Cut);
     rig.frame(vec![]);
-    rig.click_id(strip(0, Ctl::Cut).with("menu").with((0_usize, 2_usize)));
-    let knob = rig.rect_of(strip(0, Ctl::Shift)).center();
+    let item = rig.sound(0, Ctl::Cut).with("menu").with((0_usize, 2_usize));
+    rig.click_id(item);
+    let knob = rig.sound_rect(0, Ctl::Shift).center();
     rig.press(knob);
     rig.drag_to(knob - vec2(0.0, 216.0));
     rig.release(knob - vec2(0.0, 216.0));
@@ -4378,15 +4035,15 @@ fn rev_poly_cut_shift_and_an_aux_pick_alone_leave_open_and_new_unasked() {
 
 #[test]
 fn a_mute_toggled_back_is_still_a_change() {
-    // A bound strip control sets the flag on every value change, with no undo step.
+    // A bound control sets the flag on every value change, with no undo step.
     let mut rig = drum_rig();
     rig.app.files.saved();
     let steps = rig.app.history.steps();
     let muted = |rig: &Rig| rig.kit().slots[0].params[3];
     let before = muted(&rig);
-    rig.click_id(strip(0, Ctl::Mute));
+    rig.click_sound(0, Ctl::Mute);
     assert_ne!(muted(&rig), before);
-    rig.click_id(strip(0, Ctl::Mute));
+    rig.click_sound(0, Ctl::Mute);
     rig.frame(vec![]);
     assert_eq!(muted(&rig), before);
     assert_eq!(rig.app.history.steps(), steps);
@@ -4394,9 +4051,10 @@ fn a_mute_toggled_back_is_still_a_change() {
     assert!(asks(&mut rig, Replace::New));
 }
 
-/// `Reset` from strip `row`'s Stretch knob menu.
+/// `Reset` from drum `row`'s Stretch knob menu.
 fn reset_stretch(rig: &mut Rig, row: usize) {
-    rig.secondary_click(rig.rect_of(strip(row, Ctl::Stretch)).center());
+    let knob = rig.sound_rect(row, Ctl::Stretch).center();
+    rig.secondary_click(knob);
     rig.frame(vec![]);
     rig.click(rig.text_center("Reset"));
     rig.frame(vec![]);
@@ -4406,7 +4064,6 @@ fn reset_stretch(rig: &mut Rig, row: usize) {
 fn stretch_is_a_change_only_when_its_ratio_changes() {
     let mut rig = drum_rig();
     rig.app.files.saved();
-    strip_page(&mut rig, drums::StripPage::Pitch);
     // `Reset` at ratio 1: the same ratio.
     reset_stretch(&mut rig, 0);
     assert_eq!(rig.kit().slots[0].file.stretch_ratio, 1.0);
@@ -4425,7 +4082,6 @@ fn stretch_is_a_change_only_when_its_ratio_changes() {
 fn create_fx_channel_is_a_change() {
     let mut rig = drum_rig();
     rig.app.files.saved();
-    strip_page(&mut rig, drums::StripPage::Options);
     let channels = rig.app.song.channels.len();
     // `Default`, then `Create FX Channel`: there is no send channel yet.
     aux(&mut rig, 0, 1);

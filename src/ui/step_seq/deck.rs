@@ -447,11 +447,9 @@ impl Deck {
         }
     }
 
-    /// A tap on the current row's header (`fold` opened, and `was` not open before): with the block, its `SAMPLE` page
-    /// shows, unfolded, instead of the drum mixer's strips over the grid.
-    pub(crate) fn header_tap(&mut self, was: bool, fold: &mut super::Fold) {
-        if self.on && fold.open && !was {
-            fold.open = false;
+    /// After the row headers: a tap on the current row's (`again`) shows its `SAMPLE` page, unfolded.
+    pub(crate) fn header_tap(&mut self, again: bool) {
+        if again && self.on {
             (self.page, self.open, self.pads) = (Page::Sample, Some(true), false);
         }
     }

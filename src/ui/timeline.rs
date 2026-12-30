@@ -74,8 +74,6 @@ const BOX_ARMED_MIX: f32 = 0.22;
 /// The play box's fade keeps this much of the way each 1/60 s (k = 13.33 a second), snapping within this.
 const FADE_KEEP: f32 = 0.8;
 const FADE_SNAP: f32 = 0.001;
-/// The line's shadow: `background` at this alpha.
-const SHADOW_ALPHA: f32 = 0.3;
 /// The range's edge handles, centred on each edge.
 const HANDLE_W: f32 = 1.0;
 /// The `+` button under the released edge.
@@ -403,8 +401,8 @@ pub fn scroll_thumb(
     painter.rect_filled(bar, 0.0, ink);
 }
 
-/// The playhead line, the same in every editor grid: at `x`, from the top of `grid` to its bottom, a `text` line
-/// ceil(1.5·t) px wide on a `background` α 0.3 shadow 1 px wider each side (t = ceil(U/16) px), on whole device pixels
+/// The playhead line, the same in every editor grid: at `x`, from the top of `grid` to its bottom, a rod
+/// ceil(1.5·t) px wide (t = ceil(U/16) px), on whole device pixels
 /// about the pixel edge nearest `x` (an odd width's extra pixel right of it). It is drawn whenever `x` lies within the
 /// grid's width, stopped or playing; `painter` clips it (the playlist's lets its left half show in the gap after the
 /// header column). The ruler part is the play box's.
@@ -420,25 +418,13 @@ pub fn playhead_line_shapes(grid: Rect, x: f32, cx: &UiCtx) -> Vec<Shape> {
     line_shapes(x, grid.y_range(), 1.0, cx)
 }
 
-/// The playhead line's two bands at `x` over `ys` ([`playhead_line`]), at `alpha`.
+/// The playhead line's rod at `x` over `ys` ([`playhead_line`]), at `alpha`.
 fn line_shapes(x: f32, ys: Rangef, alpha: f32, cx: &UiCtx) -> Vec<Shape> {
-    let (c, m) = (&cx.theme.colors, cx.m);
+    let m = cx.m;
     let (ppp, t) = (m.ppp(), m.t() * m.ppp());
     let w = (1.5 * t).ceil();
     let left = (x * ppp).round() - (w / 2.0).floor();
-    let band = |from: f32, w: f32, color: Color32| {
-        let xs = from / ppp..=(from + w) / ppp;
-        Shape::rect_filled(Rect::from_x_y_ranges(xs, ys), 0.0, color)
-    };
-    let shadow = c
-        .background
-        .to_color32()
-        .gamma_multiply(SHADOW_ALPHA * alpha);
-    if crate::ui::sheet::styled(cx) {
-        return rod(Rangef::new(left / ppp, (left + w) / ppp), ys, alpha, cx);
-    }
-    let text = c.text.to_color32().gamma_multiply(alpha);
-    vec![band(left - 1.0, w + 2.0, shadow), band(left, w, text)]
+    rod(Rangef::new(left / ppp, (left + w) / ppp), ys, alpha, cx)
 }
 
 /// The playhead's grip in the housing: its rod grows into a slim round handle of metal from `top` to `foot` that hides
@@ -1181,48 +1167,10 @@ impl PlayheadKnob {
             .animate_bool_with_time(Id::new("playhead_handle"), held, 0.1);
         let w = m.u(0.34 + 0.08 * grow);
         let (top, bottom) = (ruler.top() + m.u(0.1 - 0.06 * grow), ruler.bottom());
-        let shoulder = bottom - m.u(0.42);
-        let points = |d: f32| {
-            vec![
-                pos2(x - w - d, top - d),
-                pos2(x + w + d, top - d),
-                pos2(x + w + d, shoulder),
-                pos2(x, bottom + d),
-                pos2(x - w - d, shoulder),
-            ]
-        };
-        let color = match self.armed {
-            true => RECORD_MATTE.to_color32(),
-            false => widgets::gear::ink(cx, 1.0),
-        };
-        let color = if hovered && !held {
-            widgets::brighter(color, 1.1)
-        } else {
-            color
-        };
         let painter = ui.painter();
-        let none = egui::Stroke::NONE;
-        if crate::ui::sheet::styled(cx) {
-            let light = self.armed.then(|| RECORD_MATTE.to_color32());
-            let at = (x, w, m.round_px(top), bottom);
-            paint_grip(painter, cx, at, (light, held || hovered), a);
-            return;
-        }
-        let shadow = Color32::from_black_alpha((90.0 * a) as u8);
-        painter.add(Shape::convex_polygon(points(1.5 / m.ppp()), shadow, none));
-        painter.add(Shape::convex_polygon(
-            points(0.0),
-            color.gamma_multiply(a),
-            none,
-        ));
-        for d in [-0.09, 0.09] {
-            let line = [
-                pos2(x + m.u(d), top + m.u(0.22)),
-                pos2(x + m.u(d), shoulder - m.u(0.04)),
-            ];
-            let ink = Color32::from_black_alpha((110.0 * a) as u8);
-            painter.line_segment(line, egui::Stroke::new(m.u(0.05), ink));
-        }
+        let light = self.armed.then(|| RECORD_MATTE.to_color32());
+        let at = (x, w, m.round_px(top), bottom);
+        paint_grip(painter, cx, at, (light, held || hovered), a);
     }
 
     /// The box at the playhead `x` on `ruler`, hovered or not (type docs).

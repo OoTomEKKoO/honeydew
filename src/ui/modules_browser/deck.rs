@@ -79,8 +79,8 @@ impl SidePanel {
     }
 
     /// Whether it stands there, in the app's look.
-    pub(super) fn stands(&self, cx: &UiCtx) -> bool {
-        self.deck.on && crate::ui::sheet::styled(cx)
+    pub(super) fn stands(&self) -> bool {
+        self.deck.on
     }
 
     /// Whether the panel leaves part of the window in sight over it.
@@ -126,7 +126,6 @@ impl SidePanel {
             panel,
             header,
             close: pos2(panel.right() - m.u(SIDE + KEY_W / 2.0), header.center().y),
-            back: Rect::NOTHING,
             list: panel.with_min_y(header.bottom()),
             first_button: pos2(panel.center().x, panel.bottom() - m.u(3.0)),
             button_step: 0.0,
