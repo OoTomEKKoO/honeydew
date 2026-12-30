@@ -4315,16 +4315,48 @@ mod tests {
             });
         }
 
+        /// Where the key that `pos` stands for lies now: the constants name the keys of the transport and the head.
+        fn spot(&mut self, pos: Pos2) -> Pos2 {
+            if !self.housed() {
+                return pos;
+            }
+            if pos == OUTSIDE {
+                // The foot of the transport's plate, under its keys.
+                return pos2(300.0, self.screen.y - 1.0);
+            }
+            let bar = |name: &'static str| egui::Id::new(("transport", name));
+            let keys = [
+                (PLAY, bar("play")),
+                (REC, bar("REC")),
+                (REV, bar("REWIND")),
+                (BPM, bar("BPM")),
+                (MIXER, bar("mixer")),
+                (KEYBOARD_SETTINGS, bar("keyboard_settings")),
+                (LOGO, egui::Id::new("app_logo")),
+            ];
+            let Some(&(_, id)) = keys.iter().find(|(at, _)| *at == pos) else {
+                return pos;
+            };
+            let at = |rig: &Self| rig.ctx.read_response(id).map(|r| r.rect.center());
+            match at(self).or_else(|| self.settled(id).map(|r| r.center())) {
+                Some(at) => at,
+                None => self.missing("the key was drawn"),
+            }
+        }
+
         fn button(&mut self, pos: Pos2, pressed: bool) {
+            let pos = self.spot(pos);
             self.frame(vec![button_event(pos, pressed)]);
         }
 
         fn press(&mut self, pos: Pos2) {
+            let pos = self.spot(pos);
             self.frame(vec![egui::Event::PointerMoved(pos)]);
             self.button(pos, true);
         }
 
         fn drag_to(&mut self, pos: Pos2) {
+            let pos = self.spot(pos);
             self.frame(vec![egui::Event::PointerMoved(pos)]);
         }
 
@@ -4333,6 +4365,15 @@ mod tests {
         }
 
         fn click(&mut self, pos: Pos2) {
+            if pos == CTRL && self.housed() {
+                // The menu of the control touched last is on the plate that AUTO opens when held.
+                let auto = egui::Id::new(("transport", "automation_view"));
+                let Some(auto) = self.settled(auto) else {
+                    self.missing("AUTO was drawn")
+                };
+                self.secondary_click(auto.center());
+                return self.click_id(egui::Id::new("auto_plate").with("control"));
+            }
             self.press(pos);
             // A tap on the bar's empty part toggles the panel: the rig's click there, which only starts the audio, is
             // held past a tap.
@@ -7232,6 +7273,8 @@ mod tests {
 
     /// The BPM button; in the tempo dialog (over the whole screen) the dial's centre, the screen's.
     const BPM: Pos2 = pos2(585.0 + 1.75 * U, BAR_Y);
+    /// The transport's REC button.
+    const REC: Pos2 = pos2(585.0 - 2.0 * 1.75 * U, BAR_Y);
     const TEMPO_DIAL: Pos2 = pos2(585.0, 270.0);
 
     /// On the dial, 1 U out: 3, 6, 9 and 12 o'clock for `quarter` 0 to 3 (and on round), so that each next one is a

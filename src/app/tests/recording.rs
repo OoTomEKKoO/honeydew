@@ -8,8 +8,6 @@ use super::*;
 use crate::song::{AutomationTarget, LaneKind, PPQ};
 use crate::ui::main_screen::RecMode;
 
-/// REC, in the transport bar's slot 0 (two slots left of play).
-const REC: Pos2 = pos2(585.0 - 2.0 * 1.75 * U, BAR_Y);
 const BEAT: u64 = PPQ as u64;
 /// Channel 1's Level and Mute: the mixer strip, instance 0.
 const LEVEL: AutomationTarget = AutomationTarget {

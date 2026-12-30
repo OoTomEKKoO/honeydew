@@ -17,8 +17,6 @@ use crate::recording::routing::{self, Route, Routing};
 use crate::song::PPQ;
 use crate::ui::rack::{METER_RINGS, meter_alpha, meter_radius};
 
-/// REC, in the transport bar's slot 0 (two slots left of play).
-const REC: Pos2 = pos2(585.0 - 2.0 * 1.75 * U, BAR_Y);
 /// 150 BPM at the Recorder's 48 kHz.
 const FRAMES_PER_BEAT: usize = 150 * PPQ as usize;
 /// A 25 ms peak window at 48 kHz.
