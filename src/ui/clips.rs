@@ -5581,12 +5581,25 @@ mod tests {
         painted_with(lane, None, Look::default())
     }
 
-    /// The waveform columns `lane`'s clip shows: the quads of its mesh (`audio_editor::add_column`) in the clip box,
-    /// with their colours. No `Shape::Rect` counts: egui shrinks a 1 px tall one to nothing.
-    fn wave_quads(lane: &Lane, wave: (&Waveform, Wave), look: Look) -> Vec<(Rect, Color32)> {
-        let (shapes, b) = paint_all(lane, Some(wave), look, &theme_by_id(0), ALL, AXIS);
-        let quads = audio_editor::mesh_quads(&shapes).into_iter();
-        quads.filter(|q| b.contains_rect(q.0)).collect()
+    /// The bars of the waveform `lane`'s clip shows in `ink`: where each stands from x 100 on, in steps, and its span.
+    fn wave_bars_of(
+        lane: &Lane,
+        wave: (&Waveform, Wave),
+        look: Look,
+        ink: Color32,
+    ) -> Vec<(f32, Rangef)> {
+        let step = m1().u(gear::WAVE_STEP);
+        let (fills, ..) = painted_with(lane, Some(wave), look);
+        (fills.into_iter())
+            .filter(|(r, c)| *c == ink && (r.width() - 0.64 * step).abs() < 1e-3)
+            .map(|(r, _)| ((r.center().x - 100.0) / step, r.y_range()))
+            .collect()
+    }
+
+    /// A bar's span at a peak of ± `peak`, about the middle of the miniature (123.4 ..= 149).
+    fn bar_span(got: Rangef, peak: f32) -> bool {
+        (got.min - (136.2 - 12.8 * peak)).abs() < 0.01
+            && (got.max - (136.2 + 12.8 * peak)).abs() < 0.01
     }
 
     /// The content colour and tint stops of the test clips on theme 0.
@@ -5648,60 +5661,30 @@ mod tests {
     }
 
     #[test]
-    fn only_the_current_clip_has_the_light_frame_1_5_t_on_every_side() {
-        let lane = notes_lane(4.0);
-        let mut theme = theme_by_id(0);
-        let (bg, text) = (theme.colors.background, theme.colors.text);
-        let (t, r) = (m1().t(), m1().u(CORNER));
-        assert_eq!(t, 2.0);
-        let rects = |shapes: Vec<egui::Shape>| -> Vec<egui::epaint::RectShape> {
-            (shapes.into_iter())
-                .filter_map(|s| match s {
-                    egui::Shape::Rect(r) => Some(r),
-                    _ => None,
-                })
-                .collect()
+    fn only_the_current_clip_has_the_metal_rim_on_every_side() {
+        let (lane, theme) = (notes_lane(4.0), theme_by_id(0));
+        // The rim's shadow: strokes round the box grown by the rim, and the metal itself, a mesh.
+        let rim = |look: Look| {
+            let (shapes, b) = paint_all(&lane, None, look, &theme, ALL, AXIS);
+            let grown = b.expand(m1().u(RIM));
+            let strokes = (shapes.iter())
+                .filter(|s| matches!(s, egui::Shape::Rect(r) if r.stroke.width > 0.0 && r.rect == grown))
+                .count();
+            let past = (shapes.iter()).any(|s| {
+                let r = s.visual_bounding_rect();
+                matches!(s, egui::Shape::Mesh(_)) && !b.expand(1.0).contains_rect(r)
+            });
+            (strokes, past)
         };
-        // Not current: nothing past the frame, and no outline.
-        let (shapes, b) = paint_all(&lane, None, Look::default(), &theme, ALL, AXIS);
-        let plain = rects(shapes);
-        assert!(plain.iter().all(|r| b.expand(1.0).contains_rect(r.rect)));
-        assert!(plain.iter().all(|r| r.stroke.width == 0.0));
-        // Current: F, the box grown 1.5t on every side with corners r + 1.5t, filled `background` then `text` at α a
-        // (a quarter of it when dimmed); then the clip as before; last F's outline, t + 1 px wide, at α 1 − a² while
-        // a² < 0.9, else a.
-        for (a, dimmed, fill, edge) in [
-            (1.0, false, 1.0, 1.0),
-            (0.5, false, 0.5, 0.75),
-            (0.92, false, 0.92, 1.0 - 0.92 * 0.92),
-            (0.96, false, 0.96, 0.96),
-            (1.0, true, 0.25, 1.0 - 0.25 * 0.25),
-        ] {
-            theme.options.playlist_track_background_transparency = a;
+        // Not current: nothing past the frame. Current, playing or muted: a metal rim on every side.
+        assert_eq!(rim(Look::default()), (0, false));
+        for dimmed in [false, true] {
             let look = Look {
                 current: true,
                 dimmed,
                 ..Look::default()
             };
-            let (shapes, b) = paint_all(&lane, None, look, &theme, ALL, AXIS);
-            let lit = rects(shapes);
-            let f = b.expand(1.5 * t);
-            let corner = egui::CornerRadius::from(r + 1.5 * t);
-            assert_eq!(
-                (lit[0].rect, lit[0].corner_radius, lit[0].fill),
-                (f, corner, bg.to_color32())
-            );
-            let fill = Rgba { a: fill, ..text }.to_color32();
-            assert_eq!((lit[1].rect, lit[1].fill), (f, fill), "a {a}");
-            assert_eq!(lit[2].rect, b.expand(1.0));
-            let outline = lit.last().unwrap();
-            let stroke = Stroke::new(t + 1.0, Rgba { a: edge, ..text }.to_color32());
-            assert_eq!((outline.rect, outline.corner_radius), (f, corner), "a {a}");
-            assert_eq!(
-                (outline.stroke, outline.stroke_kind),
-                (stroke, StrokeKind::Middle),
-                "a {a}"
-            );
+            assert_eq!(rim(look), (2, true), "dimmed {dimmed}");
         }
     }
 
@@ -6119,9 +6102,9 @@ mod tests {
     }
 
     #[test]
-    fn an_audio_clip_is_named_after_its_sample_and_draws_its_waveform_a_column_a_pixel_at_0_8() {
-        // The clip's name is the file's; the audio editor's waveform routine over the miniature (123.4 ..= 149), in
-        // the tint at 0.8, at stop 0 when dimmed. 64 frames a beat, 32 points a beat: two frames a column.
+    fn an_audio_clip_is_named_after_its_sample_and_draws_its_waveform_in_bars_at_0_8() {
+        // The clip's name is the file's; the audio editor's bars over the miniature (123.4 ..= 149), in the tint
+        // at 0.8, at stop 0 when dimmed. 32 points a beat: 3.712 a bar, the second beat's from the 9th on.
         let (_, stops) = stops();
         let mut lane = Lane::new(LaneKind::Audio);
         lane.add_clip(0, 2.0).file.sample = Some(Box::new(crate::song::SamplerSlot {
@@ -6144,56 +6127,36 @@ mod tests {
             reversed,
         };
         let data = Waveform::new(Arc::new(data));
-        let columns = |lane: &Lane, reversed, look, ink: Color32| -> (Vec<(f32, Rangef)>, Texts) {
-            let (_, texts, _) = painted_with(lane, Some((&data, wave(reversed))), look);
-            let quads = wave_quads(lane, (&data, wave(reversed)), look);
-            let cols = (quads.iter().filter(|f| f.1 == ink))
-                .map(|(r, _)| {
-                    assert_eq!(r.width(), 1.0);
-                    (r.left(), r.y_range())
-                })
-                .collect();
-            (cols, texts)
-        };
-        let area = Rect::from_x_y_ranges(0.0..=1.0, 101.0 + 0.7 * 32.0..=149.0);
-        let [(centre, scale)] = wave_rows(area, false)[..] else {
-            panic!()
-        };
-        let loud = |x: f32| (x, audio_editor::column_span(-0.5, 0.5, centre, scale, 1.0));
-        let soft = |x: f32| {
-            (
-                x,
-                audio_editor::column_span(-0.25, 0.25, centre, scale, 1.0),
-            )
+        let bars = |lane: &Lane, reversed, look, ink| {
+            wave_bars_of(lane, (&data, wave(reversed)), look, ink)
         };
         let ink = sample(&stops, 0.8).to_color32();
         let plain = Look::default();
-        // 64 columns, x 100 … 163.
-        let (cols, _) = columns(&lane, false, plain, ink);
-        let want: Vec<_> = (0..64)
-            .map(|i| 100.0 + i as f32)
-            .map(|x| if x < 132.0 { loud(x) } else { soft(x) })
-            .collect();
-        assert_eq!(cols, want);
+        // Two beats: 17 bars, each in the middle of its step.
+        let got = bars(&lane, false, plain, ink);
+        assert_eq!(got.len(), 17);
+        for (i, &(at, span)) in got.iter().enumerate() {
+            assert!((at - i as f32 - 0.5).abs() < 1e-3, "{at}");
+            assert!(bar_span(span, if i < 9 { 0.5 } else { 0.25 }), "{i}");
+        }
         // Reversed: mirrored.
-        let (cols, _) = columns(&lane, true, plain, ink);
-        assert_eq!((cols[0], cols[63]), (soft(100.0), loud(163.0)));
+        let got = bars(&lane, true, plain, ink);
+        assert!(bar_span(got[0].1, 0.25) && bar_span(got[16].1, 0.5));
         // Shown twice over: each loop pass from its start.
         lane.clips[0].visible_len_beats = 4.0;
-        let (cols, texts) = columns(&lane, false, plain, ink);
+        let (_, texts, _) = painted_with(&lane, Some((&data, wave(false))), plain);
         assert_eq!(texts, [("Loop 01".to_owned(), name_ink(strip_color()))]);
-        assert_eq!(cols.len(), 128);
-        assert_eq!(
-            (cols[63], cols[64], cols[96]),
-            (soft(163.0), loud(164.0), soft(196.0))
-        );
+        let got = bars(&lane, false, plain, ink);
+        assert_eq!(got.len(), 34);
+        let pass = 64.0 / m1().u(gear::WAVE_STEP);
+        assert!((got[17].0 - pass - 0.5).abs() < 1e-3);
+        assert!(bar_span(got[16].1, 0.25) && bar_span(got[17].1, 0.5));
         // Dimmed: stop 0.
         let dimmed = Look {
             dimmed: true,
             ..plain
         };
-        let (cols, _) = columns(&lane, false, dimmed, stops[0].to_color32());
-        assert_eq!(cols.len(), 128);
+        assert_eq!(bars(&lane, false, dimmed, stops[0].to_color32()).len(), 34);
         // No sample to draw: the name alone; no name: the channel's.
         let (fills, texts, _) = painted(&lane);
         assert_eq!((fills.len(), texts.len()), (1, 1));
@@ -6204,7 +6167,7 @@ mod tests {
     #[test]
     fn a_long_samples_miniature_reads_its_summary_not_its_frames() {
         // 2^20 silent frames under a summary saying ±0.5: a scan of the frames would draw the centre line. 32 768
-        // frames a beat at 32 points a beat: 1024 frames, four summary pairs, a column.
+        // frames a beat at 32 points a beat: 3801 frames, some 15 summary pairs, a bar.
         let frames = 1 << 20;
         let data = Arc::new(SampleData {
             sample_rate: 44_100,
@@ -6225,16 +6188,9 @@ mod tests {
         let mut lane = Lane::new(LaneKind::Audio);
         lane.add_clip(0, 2.0).file.sample = Some(Box::default());
         let ink = sample(&stops().1, CURVE_TINT).to_color32();
-        let quads = wave_quads(&lane, (&source, wave), Look::default());
-        let cols: Vec<_> = (quads.iter().filter(|f| f.1 == ink))
-            .map(|(r, _)| r.y_range())
-            .collect();
-        let area = Rect::from_x_y_ranges(0.0..=1.0, 101.0 + 0.7 * 32.0..=149.0);
-        let (centre, scale) = wave_rows(area, false)[0];
-        assert_eq!(
-            cols,
-            [audio_editor::column_span(-0.5, 0.5, centre, scale, 1.0); 64]
-        );
+        let bars = wave_bars_of(&lane, (&source, wave), Look::default(), ink);
+        assert_eq!(bars.len(), 17);
+        assert!(bars.iter().all(|b| bar_span(b.1, 0.5)), "{bars:?}");
     }
 
     /// An automation lane named `label` (custom `custom`) with one clip: a 4-beat loop shown twice, points at beats
@@ -6256,29 +6212,56 @@ mod tests {
     }
 
     #[test]
-    fn an_automation_clip_is_a_stepped_area_from_each_point_to_the_next_under_its_lane_name() {
+    fn an_automation_clip_is_bars_under_a_stepped_curve_under_its_lane_name() {
         let lane = automation_lane("Drive : Distortion", "");
-        let (fills, texts, _) = painted(&lane);
+        let (fills, texts, paths) = painted(&lane);
         let (_, stops) = stops();
         let ground = theme_by_id(0).colors.background.to_color32();
         let strip = strip_color().lerp_to_gamma(ground, 0.42);
         assert_eq!(texts, [("Drive : Distortion".to_owned(), name_ink(strip))]);
-        // In the miniature (123.4 ..= 149, 25.6 tall), a value v's box runs from 149 − 1 − ⌊25.6·v⌋ down to 149: from
-        // each point to the next, the last a pixel wide; each pass from its start. In the tint at 1 (an automation clip
-        // is dark, its curve in the lightest tone).
+        // Bars up to the value and the curve along their tops, from each point to the next and each pass from its start:
+        // value v at y 153 − 23.6·v. In the tint at 1 (an automation clip is dark, its curve in the lightest tone).
+        let y = |v: f32| 153.0 - 23.6 * v;
         let ink = sample(&stops, 1.0).to_color32();
-        let boxes = |x: f32| {
-            [(0.0, 64.0, 148.0), (64.0, 96.0, 123.0), (96.0, 97.0, 136.0)]
-                .map(|(a, b, top)| (Rect::from_x_y_ranges(x + a..=x + b, top..=149.0), ink))
+        let value = |x: f32| match (x - 100.0).rem_euclid(128.0) {
+            x if x < 64.0 => 0.0,
+            x if x < 96.0 => 1.0,
+            _ => 0.5,
         };
-        assert_eq!(fills[1..], [boxes(100.0), boxes(228.0)].concat());
-        // Dimmed: the same area at the lowest stop.
+        assert_eq!(fills[1..].len(), 2 * 34);
+        for (r, color) in &fills[1..] {
+            assert_eq!(*color, ink.gamma_multiply(0.34));
+            assert!((r.top() - y(value(r.center().x))).abs() < 0.01, "{r:?}");
+        }
+        let pass = |x: f32| {
+            [
+                (0.0, 0.0),
+                (64.0, 0.0),
+                (64.0, 1.0),
+                (96.0, 1.0),
+                (96.0, 0.5),
+                (128.0, 0.5),
+            ]
+            .map(|(dx, v)| pos2(x + dx, y(v)))
+        };
+        let want = [pass(100.0), pass(228.0)].concat();
+        // Its dark groove, then the line, after the mark of the loop's repeat.
+        assert_eq!(paths.len(), 3);
+        for (line, _) in &paths[1..] {
+            assert_eq!(line.len(), want.len(), "{line:?}");
+            assert!(
+                line.iter().zip(&want).all(|(a, b)| a.distance(*b) < 0.01),
+                "{line:?}"
+            );
+        }
+        // Dimmed: the same at the lowest stop.
         let dimmed = Look {
             dimmed: true,
             ..Look::default()
         };
         let (fills, ..) = painted_with(&lane, None, dimmed);
-        assert!(fills[1..].iter().all(|f| f.1 == stops[0].to_color32()));
+        let low = stops[0].to_color32().gamma_multiply(0.34);
+        assert!(fills[1..].iter().all(|f| f.1 == low));
     }
 
     #[test]
@@ -6296,10 +6279,11 @@ mod tests {
         let mut lane = automation_lane("Level", "");
         lane.clips[0].loop_len_beats = 1.0 / BEAT;
         lane.clips[0].events.truncate(1);
-        assert_eq!(painted(&lane).0.len(), 1);
+        let (fills, _, paths) = painted(&lane);
+        assert_eq!((fills.len(), paths.len()), (1, 0));
         // Four ticks, a whole point: drawn.
         lane.clips[0].loop_len_beats = 4.0 / BEAT;
-        assert!(painted(&lane).0.len() > 1);
+        assert!(painted(&lane).2.len() >= 2);
     }
 
     #[test]

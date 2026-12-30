@@ -266,23 +266,44 @@ impl Rig {
             .collect()
     }
 
-    /// The filled circles: centre, radius and colour.
-    fn discs(&self) -> Vec<(Pos2, f32, Color32)> {
+    /// The points, each a round grip ([`gear::grip`]): its centre and radius.
+    fn grips(&self) -> Vec<(Pos2, f32)> {
+        let t = Metrics::from_pixels_per_point(self.ppp, DEFAULT_UI_SCALE).t();
         (self.shapes.iter())
             .filter_map(|s| match &s.shape {
-                Shape::Circle(c) if c.fill != Color32::TRANSPARENT => {
-                    Some((c.center, c.radius, c.fill))
+                Shape::Rect(r)
+                    if r.fill == Color32::from_black_alpha(130)
+                        && (r.rect.width() - r.rect.height()).abs() < 1e-3 =>
+                {
+                    Some((r.rect.center(), 0.5 * (r.rect.width() - t)))
                 }
                 _ => None,
             })
             .collect()
     }
 
-    /// The radius of the disc drawn at `at`.
+    /// The radius of the point drawn at `at`.
     fn radius_at(&self, at: Pos2) -> f32 {
-        (self.discs().into_iter())
+        (self.grips().into_iter())
             .find(|d| d.0.distance(at) < 0.01)
             .map_or(0.0, |d| d.1)
+    }
+
+    /// The value axis' labels, and the marks they stand by (the strong ones), left of the grid.
+    fn axis(&self) -> (Vec<(String, Pos2)>, Vec<f32>) {
+        let (_, text, _, _) = colors();
+        let marks = (self.rects(text.gamma_multiply(0.85)).into_iter())
+            .filter(|r| r.right() < GRID_X && r.top() > RULER_BOTTOM - 4.0)
+            .map(|r| r.center().y)
+            .collect();
+        (self.texts(text.gamma_multiply(0.88)), marks)
+    }
+
+    /// The playhead's line.
+    fn rod(&self) -> Option<f32> {
+        (timeline::testing::rods(&self.shapes))
+            .find(|r| r.top() < TOP && r.bottom() > TOP + V)
+            .map(|r| r.center().x)
     }
 
     fn segments(&self) -> Vec<([Pos2; 2], f32, Color32)> {
@@ -387,56 +408,46 @@ fn the_screen_draws_its_lines_axis_overlay_curve_and_points_at_ppp_1_and_2() {
             TOP + V / 2.0 - 0.5 * px,
             0.5 * px
         ));
-        // 7: the curve in 1.5 px lines, the channel colour, then a horizontal line from the last point to the right
+        // 7: the curve in 1.2 t lines, the channel colour, then a horizontal line from the last point to the right
         // edge; nothing left of the first point.
         let at = |q: Point| drawn(q);
+        let line = 1.2 * Metrics::from_pixels_per_point(ppp, DEFAULT_UI_SCALE).t();
         let want = vec![
-            ([at(pts[0]), at(pts[1])], 1.5 * px, ink),
-            ([at(pts[1]), at(pts[2])], 1.5 * px, ink),
-            ([at(pts[2]), pos2(1050.0, at(pts[2]).y)], 1.5 * px, ink),
+            ([at(pts[0]), at(pts[1])], line, ink),
+            ([at(pts[1]), at(pts[2])], line, ink),
+            ([at(pts[2]), pos2(1050.0, at(pts[2]).y)], line, ink),
         ];
         assert_eq!(rig.segments(), want, "ppp {ppp}");
         // Points of radius 0.2 U in the channel colour, centred at top + (r + 0.5)·V/127.
         for q in pts {
-            assert_eq!(rig.radius_at(at(q)), 6.4, "ppp {ppp} {q:?}");
+            assert!(close(rig.radius_at(at(q)), 6.4, 1e-3), "ppp {ppp} {q:?}");
         }
         assert_eq!(at(pts[1]).y, TOP + 1.0);
         assert_eq!(at(pts[2]).y, TOP + 127.0);
-        // The value axis: `100 75 50 25 0` in the channel colour, each centred in (x + 3 px, y − 0.5 U, w − 6 px,
-        // 0.5 U), over a 2 px tick from x + 3 px to x + w − 3 px.
-        let labels = rig.texts(ink);
+        // The value axis: `100 75 50 25 0`, each at its mark by the grid, the outer two moved into the column.
+        let (labels, marks) = rig.axis();
         let names: Vec<&str> = labels.iter().map(|l| l.0.as_str()).collect();
         assert_eq!(names, ["100", "75", "50", "25", "0"], "ppp {ppp}");
+        assert_eq!(marks.len(), 5, "ppp {ppp}: {marks:?}");
         for (i, (_, c)) in labels.iter().enumerate() {
             let y = TOP + V * i as f32 / 4.0;
-            assert!(close(c.x, 24.0, 1.0), "ppp {ppp}: {c:?}");
-            assert!(close(c.y, y - 8.0, 2.0), "ppp {ppp}: {c:?} for tick {y}");
-        }
-        let ticks: Vec<Rect> = (rig.rects(ink).into_iter())
-            .filter(|r| r.x_range() == (3.0 * px..=48.0 - 3.0 * px))
-            .collect();
-        assert_eq!(ticks.len(), 5, "ppp {ppp}");
-        for (i, r) in ticks.iter().enumerate() {
-            assert!(close(r.height(), 2.0 * px, 1e-4));
-            assert!(
-                close(r.center().y, TOP + V * i as f32 / 4.0, 0.5 * px),
-                "{r:?}"
-            );
+            assert!(c.x < 40.0, "ppp {ppp}: {c:?}");
+            assert!(close(c.y, y, 10.0), "ppp {ppp}: {c:?} for tick {y}");
+            assert!(close(marks[i], y, 1.0), "ppp {ppp}: {marks:?}");
         }
     }
 }
 
 #[test]
 fn a_value_area_under_3_u_has_three_axis_ticks() {
-    let (_, _, _, ink) = colors();
     for ppp in [1.0, 2.0] {
         // G = 90 < 3.5 U: no pad, V = 90 < 3 U.
         let rect = Rect::from_min_max(RECT.min, pos2(1050.0, RULER_BOTTOM + 90.0));
         let rig = Rig::at(&[p(0, 0)], ppp, rect);
-        let labels = rig.texts(ink);
+        let (labels, _) = rig.axis();
         let names: Vec<&str> = labels.iter().map(|l| l.0.as_str()).collect();
         assert_eq!(names, ["100", "50", "0"], "ppp {ppp}");
-        assert!(close(labels[1].1.y, 48.0 + 45.0 - 8.0, 2.0), "{labels:?}");
+        assert!(close(labels[1].1.y, 48.0 + 45.0, 2.0), "{labels:?}");
     }
 }
 
@@ -583,7 +594,7 @@ fn a_new_point_pops_in() {
     rig.frame_after(1.0 / 60.0, vec![]);
     assert!(close(rig.radius_at(q), 6.4 * pop_scale(0.6), 1e-3));
     rig.frame_after(1.0, vec![]);
-    assert_eq!(rig.radius_at(q), 6.4);
+    assert!(close(rig.radius_at(q), 6.4, 1e-3));
 }
 
 #[test]
@@ -607,7 +618,7 @@ fn dragging_a_point_moves_it_in_one_edit_at_release_growing_then_wobbling() {
     assert_eq!(rig.points(), [pts[0], moved]);
     assert_eq!((rig.selected(), rig.edits), (vec![false, true], 1));
     // The release wobbles: 1 + (1 − a)·sin(2π(1 − a)).
-    assert_eq!(rig.radius_at(drawn(moved)), 6.4);
+    assert!(close(rig.radius_at(drawn(moved)), 6.4, 1e-3));
     rig.frame_after(1.0 / 60.0, vec![]);
     assert!(close(
         rig.radius_at(drawn(moved)),
@@ -626,12 +637,21 @@ fn a_tapped_point_shows_its_guides_and_copy_delete_and_another_tap_deselects() {
     let mut rig = Rig::new(&pts);
     rig.tap(touch(pts[1]));
     assert_eq!((rig.selected(), rig.edits), (vec![false, true, false], 0));
-    // Selected: the point and both its segments in `text`.
-    assert!(
-        rig.discs()
-            .iter()
-            .any(|d| d.0 == drawn(pts[1]) && d.2 == text)
+    // Selected: the point is lit, and both its segments are in `text`.
+    let cap = |at: Pos2| {
+        (rig.shapes.iter())
+            .filter_map(|s| gear::slab_in(&s.shape, 1.0))
+            .find(|(r, _)| r.center().distance(at) < 0.1)
+            .expect("the point's cap")
+            .1
+    };
+    let lit = gear::mix(
+        gear::mix(ink, Color32::WHITE, 0.3),
+        gear::mix(ink, Color32::BLACK, 0.12),
+        0.5,
     );
+    assert_eq!(cap(drawn(pts[1])), lit);
+    assert_ne!(cap(drawn(pts[2])), lit);
     let colors: Vec<Color32> = rig.segments().iter().map(|s| s.2).collect();
     assert_eq!(colors, [text, text, ink]);
     // 1 px `text` guides at the box's left and top, across the grid (a one-point box is no wider or taller).
@@ -654,7 +674,7 @@ fn a_tapped_point_shows_its_guides_and_copy_delete_and_another_tap_deselects() {
     assert!(rig.text_at("Edit\nvalue").is_some());
     let frame_top = TOP + 127.0 - 40.0;
     let row = rig.ed.row.rect().expect("the row");
-    assert!(close(row.top(), frame_top - 6.4 - 49.6, 1e-3), "{row:?}");
+    assert!(close(row.top(), frame_top - 12.8 - 49.6, 1e-3), "{row:?}");
     assert!(close(row.center().x, GRID_X + 256.0, 0.5), "{row:?}");
     assert!(close(row.width(), OPS.len() as f32 * 2.0 * 32.0, 1e-3));
     // A held point hides the row at once; the release is a tap that deselects.
@@ -832,13 +852,8 @@ fn a_ruler_tap_seeks_to_the_snapped_tick() {
 #[test]
 fn continuous_scrolling_keeps_the_playhead_a_quarter_in_while_playing_a_loop_longer_than_the_view()
 {
-    let (_, text, _, _) = colors();
-    // The playhead's line (its play box fades out while playing, `timeline::knob_shown`): `text`, narrower than U.
-    let handle = |rig: &Rig| {
-        (rig.rects(text).into_iter())
-            .find(|r| r.width() < 32.0 && r.top() < TOP && r.bottom() > TOP + V)
-            .map(|r| crate::ui::timeline::testing::line_x(r, 1.0))
-    };
+    // The playhead's line (its play box fades out while playing, `timeline::knob_shown`).
+    let handle = |rig: &Rig| rig.rod().map(|x| x.floor());
     let mut rig = Rig::new(&[p(0, 0)]);
     let at = |rig: &mut Rig, playhead: u64, playing: bool, continuous: bool| {
         rig.opts = Options {
@@ -869,21 +884,14 @@ fn continuous_scrolling_keeps_the_playhead_a_quarter_in_while_playing_a_loop_lon
 
 #[test]
 fn the_playhead_is_the_song_position_wrapped_modulo_the_loop() {
-    let (_, text, _, _) = colors();
     let mut rig = Rig::new(&[p(0, 0)]);
     rig.opts.playhead = 512 + 100;
     rig.frame(vec![]);
     let x = timeline::testing::play_box_x(&rig.shapes, 32.0).expect("the play box");
     assert!((x - (GRID_X + 100.0)).abs() < 1e-3, "{x}");
-    // Stopped, its line shows too: `text` down the grid, centred on the playhead.
-    let line = (rig.rects(text).into_iter())
-        .find(|r| {
-            r.width() < 32.0
-                && crate::ui::timeline::testing::line_x(*r, 1.0) == GRID_X + 100.0
-                && r.top() >= RULER_BOTTOM
-        })
-        .expect("the playhead line");
-    assert!(line.top() < TOP && line.bottom() > TOP + V, "{line:?}");
+    // Stopped, its line shows too, down the grid, centred on the playhead.
+    let line = rig.rod().expect("the playhead line");
+    assert!(close(line, GRID_X + 100.0, 1.0), "{line}");
 }
 
 // Edge cases.
@@ -920,10 +928,11 @@ fn the_init_line_sits_at_1_minus_v_and_a_tail_past_every_point_spans_the_grid() 
         );
         rig.ed.sel = vec![false, true];
         rig.frame(vec![]);
+        let line = 1.2 * Metrics::from_pixels_per_point(ppp, DEFAULT_UI_SCALE).t();
         let y = drawn(p(256, 32767)).y;
         assert_eq!(
             rig.segments(),
-            [([pos2(GRID_X, y), pos2(1050.0, y)], 1.5 * px, text)],
+            [([pos2(GRID_X, y), pos2(1050.0, y)], line, text)],
             "ppp {ppp}"
         );
     }
@@ -1015,7 +1024,7 @@ fn one_finger_scrolls_the_time_on_the_ruler_and_on_empty_grid_a_point_drags_and_
     // On empty grid, 192 points left, the first move already past the calm zone: 1.5 beats on, 1:1, and no point.
     rig.drag(pos2(600.0, 200.0), &[vec2(-128.0, 0.0), vec2(-192.0, 0.0)]);
     assert_eq!(rig.view().left, 1.5);
-    assert_eq!(rig.radius_at(drawn(p(1024 - 192, MAX))), 6.4);
+    assert!(close(rig.radius_at(drawn(p(1024 - 192, MAX))), 6.4, 1e-3));
     assert_eq!((rig.points().len(), rig.edits), (2, 0));
     // On a point: the point moves (128 points, a beat), the view stays.
     rig.drag(touch(p(1024 - 192, MAX)), &[vec2(-128.0, 0.0)]);
@@ -1073,7 +1082,6 @@ impl Rig {
 fn a_vertical_pinch_zooms_the_values_a_drag_there_moves_finer_and_a_level_one_zooms_the_time() {
     // Issue #60: two fingers one above the other on the grid zoom the value range about the
     // still one, side by side the time.
-    let (_, _, _, ink) = colors();
     let q = p(256, 32767);
     let mut rig = Rig::new(&[q]);
     let at = pos2(600.0, touch(q).y);
@@ -1083,7 +1091,7 @@ fn a_vertical_pinch_zooms_the_values_a_drag_there_moves_finer_and_a_level_one_zo
     let rows = rig.view().rows;
     assert_eq!((rows, rig.view().beat_w), ([31.5, 63.5], before.beat_w));
     // The axis is a ruler (#135) over the range shown, 25 … 75 %: labelled every 10 % (5 % would be under 1.5 U).
-    let names: Vec<String> = rig.texts(ink).into_iter().map(|l| l.0).collect();
+    let names: Vec<String> = rig.axis().0.into_iter().map(|l| l.0).collect();
     assert_eq!(names, ["30", "40", "50", "60", "70"]);
     // 22 points down on the point are 11 rows on screen, 5.5 of the range's (11 at 1×).
     rig.drag(touch(q), &[vec2(0.0, 22.0)]);
@@ -1320,26 +1328,22 @@ fn at_its_opening_4_u_a_beat_the_ruler_labels_every_bar() {
 /// left half shows in the t gap, x 48 … 50.
 #[test]
 fn at_beat_0_the_lines_left_half_shows_in_the_gap_after_the_value_column() {
-    let (_, text, _, _) = colors();
     let mut rig = Rig::new(&[p(0, 0)]);
     rig.opts.playhead = 0;
     rig.frame(vec![]);
-    let shown: Vec<Rect> = (rig.shapes.iter())
-        .filter_map(|s| match &s.shape {
-            Shape::Rect(r)
-                if r.fill == text && r.rect.width() < 32.0 && r.rect.top() >= RULER_BOTTOM =>
-            {
-                Some(r.rect.intersect(s.clip_rect))
-            }
-            _ => None,
-        })
-        .collect();
-    assert!(
-        shown
-            .iter()
-            .any(|r| r.left() < GRID_X && r.right() > GRID_X),
-        "{shown:?}"
-    );
+    let line = (timeline::testing::rods(&rig.shapes))
+        .find(|r| r.bottom() > TOP + V)
+        .expect("the playhead line");
+    assert!(line.left() < GRID_X && line.right() > GRID_X, "{line:?}");
+    // What is drawn after it leaves its left half free.
+    let column = Rect::from_min_max(pos2(0.0, TOP), pos2(48.0, TOP + V));
+    let over = (rig.shapes.iter()).filter_map(|s| match &s.shape {
+        Shape::Rect(r) if r.fill.a() == 255 && r.rect.intersects(column) => Some(r.rect),
+        _ => None,
+    });
+    for r in over.filter(|r| r.left() < 1.0) {
+        assert!(r.right() <= GRID_X || r.right() >= 1050.0, "{r:?}");
+    }
 }
 
 // ---- a touch the editor stops seeing, and a press held over a focus loss ----
@@ -1430,6 +1434,28 @@ impl Rig {
         rig
     }
 
+    /// Picks `label` in the open menu, further down in a long one with a turn of the wheel.
+    fn pick(&mut self, label: &str) {
+        for _ in 0..6 {
+            if let Some(at) = self.text_at(label) {
+                self.tap(at);
+                return;
+            }
+            self.frame(vec![
+                egui::Event::PointerMoved(pos2(585.0, 400.0)),
+                egui::Event::MouseWheel {
+                    unit: egui::MouseWheelUnit::Point,
+                    delta: vec2(0.0, -150.0),
+                    modifiers: Modifiers::NONE,
+                },
+            ]);
+            for _ in 0..20 {
+                self.frame(vec![]);
+            }
+        }
+        panic!("{label:?} not drawn");
+    }
+
     /// Opens the snap menu with a right click on the Snap button (the playhead knob, which covers it at beat 0, is
     /// moved to beat 4 first).
     fn open_snap_menu(&mut self) {
@@ -1444,20 +1470,19 @@ impl Rig {
                 modifiers: Modifiers::NONE,
             }]);
         }
-        self.frame(vec![]);
+        // The menu slides in.
+        for _ in 0..30 {
+            self.frame(vec![]);
+        }
     }
 }
 
 #[test]
 fn the_axis_labels_in_the_targets_units_a_pan_short_and_a_switch_at_its_steps() {
-    let (_, _, _, ink) = colors();
     let labels = |target| {
         let rig = Rig::on(target, &[p(0, 0)]);
-        let names: Vec<String> = rig.texts(ink).into_iter().map(|l| l.0).collect();
-        let ticks: Vec<f32> = (rig.rects(ink).into_iter())
-            .filter(|r| r.x_range() == (3.0..=45.0))
-            .map(|r| r.center().y)
-            .collect();
+        let names: Vec<String> = rig.axis().0.into_iter().map(|l| l.0).collect();
+        let ticks = rig.axis().1;
         (names, ticks)
     };
     // The channel Pan: `100% right` … `center` … `100% left` in short.
@@ -1479,10 +1504,13 @@ fn the_axis_labels_in_the_targets_units_a_pan_short_and_a_switch_at_its_steps() 
         "{ticks:?}"
     );
     // The channel Level in dB.
-    let rig = Rig::on(LEVEL, &[p(0, 0)]);
+    let mut rig = Rig::on(LEVEL, &[p(0, 0)]);
+    crate::fonts::install(&rig.ctx);
+    rig.frame(vec![]);
+    rig.frame(vec![]);
     // The ticks at 1, ¾, ½, ¼ and 0 of the range: +6.0, −4.5, −16.5, −31.3 dB and −inf. (In the test font the middle
     // two do not fit 6 pt and truncate, keeping their tail.)
-    let names: Vec<String> = rig.texts(ink).into_iter().map(|l| l.0).collect();
+    let names: Vec<String> = rig.axis().0.into_iter().map(|l| l.0).collect();
     assert_eq!(names.len(), 5, "{names:?}");
     assert_eq!(
         (names[0].as_str(), names[1].as_str()),
@@ -1520,14 +1548,14 @@ fn with_value_snap_at_10_percent_a_dragged_point_lands_on_a_line_and_off_it_move
     let q = p(256, 32767);
     let mut rig = Rig::new(&[q]);
     rig.open_snap_menu();
-    rig.tap(rig.text_at("10 %").expect("the value column"));
+    rig.pick("10 %");
     // 30.5 rows up: 32767 + 30.5·65534/126 = 48630.6, nearest the 70 % line.
     rig.drag(touch(q), &[vec2(0.0, -61.0)]);
     let line = |k: u32| (f64::from(k) * 6553.4).round() as u16;
     assert_eq!(rig.points(), [p(256, line(7))]);
     // Off: 11.5 rows down is 5981.2 lower, on no line.
     rig.open_snap_menu();
-    rig.tap(rig.text_at("Off").expect("Off"));
+    rig.pick("Off");
     rig.drag(touch(rig.points()[0]), &[vec2(0.0, 23.0)]);
     assert_eq!(rig.points(), [p(256, 39893)]);
     assert!((0..=10).all(|k| line(k) != 39893));

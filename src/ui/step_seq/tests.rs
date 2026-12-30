@@ -588,8 +588,6 @@ const SCREEN: Rect = Rect {
 const CH: usize = 1;
 /// The `SWING` button: the top strip's header cell.
 const SWING: Pos2 = pos2(48.0, 24.0);
-/// The popup's row height at U = 32.
-const MENU_ROW: f32 = 40.0;
 
 struct Rig {
     ctx: Context,
@@ -818,15 +816,31 @@ impl Rig {
         self.ctx.memory(|m| m.area_rect(id().with(name)))
     }
 
-    /// Centre of item (`col`, `row`) of the open popup `name`.
-    fn item(&self, name: &str, col: usize, row: usize) -> Pos2 {
-        let r = self.area(name).expect("popup open");
-        let x = if col == 0 {
-            r.left() + 10.0
-        } else {
-            r.right() - 10.0
-        };
-        pos2(x, r.top() + (row as f32 + 0.5) * MENU_ROW)
+    /// Centre of item (`col`, `row`) of the open popup `name`, once it rests; further down in a long one, scrolled to.
+    fn item(&mut self, name: &str, col: usize, row: usize) -> Pos2 {
+        let item = id().with(name).with((col, row));
+        for _ in 0..6 {
+            for _ in 0..20 {
+                self.frame(vec![]);
+            }
+            let r = self.ctx.read_response(item).expect("popup open").rect;
+            let list = self
+                .area(name)
+                .expect("popup open")
+                .intersect(self.ctx.content_rect());
+            if list.shrink(8.0).contains(r.center()) {
+                return r.center();
+            }
+            self.frame(vec![
+                egui::Event::PointerMoved(list.center()),
+                egui::Event::MouseWheel {
+                    unit: egui::MouseWheelUnit::Point,
+                    delta: vec2(0.0, -100.0),
+                    modifiers: Modifiers::NONE,
+                },
+            ]);
+        }
+        panic!("{name} {col} {row} is out of reach");
     }
 
     /// Long-presses row `row`'s header and picks (`col`, `item`) in its menu.
@@ -2670,7 +2684,7 @@ fn the_selection_stays_with_its_clip() {
 #[test]
 fn the_floating_row_hides_on_a_scroll_or_zoom_and_a_tap_on_the_selection_brings_it_back() {
     // The same rule as the playlist and the piano roll: the shared placement, hidden by any scroll or zoom, back after
-    // a release on the selection. At U = 32: a 2-button row is 128 × 49.6, m 6.4.
+    // a release on the selection. At U = 32: a 2-button row is 128 × 49.6, m 12.8 with its frame.
     let shared = |rig: &Rig, cell: (usize, usize), finger: Pos2| {
         let l = rig.layout();
         let sel = Selection {
@@ -2678,7 +2692,7 @@ fn the_floating_row_hides_on_a_scroll_or_zoom_and_a_tap_on_the_selection_brings_
             one_row: true,
             handles: &[],
         };
-        place_row(&sel, finger, l.grid(), vec2(2.0 * 64.0, 49.6), 6.4, 1.0)
+        place_row(&sel, finger, l.grid(), vec2(2.0 * 64.0, 49.6), 12.8, 1.0)
     };
     let mut rig = Rig::new(pattern());
     rig.kit = twelve();
@@ -2729,7 +2743,7 @@ fn the_floating_row_of_a_box_selection_shows_at_its_release() {
         one_row: false,
         handles: &[],
     };
-    let want = place_row(&sel, to, l.grid(), vec2(2.0 * 64.0, 49.6), 6.4, 1.0);
+    let want = place_row(&sel, to, l.grid(), vec2(2.0 * 64.0, 49.6), 12.8, 1.0);
     assert!(want.is_some());
     assert_eq!(rig.view.row.rect(), want);
     // A second box over the same steps catches a selection with the same bounds: its release shows the row again.
@@ -4346,7 +4360,6 @@ fn a_ruler_tap_past_the_loop_end_does_nothing() {
 fn the_playhead_line_sits_at_the_folded_playhead_stopped_or_playing_down_to_the_last_row() {
     // The pattern's 4 rows of 64 from the grid's top: the line ends 256 below it.
     let mut rig = Rig::new(pattern());
-    let colors = theme_by_id(0).colors;
     // Stopped at song tick 512 + 6 steps: folded into the one-bar loop, step 6.
     rig.view.playhead = 512 + 6 * u64::from(STEP_TICKS);
     rig.frame(vec![]);
@@ -4354,13 +4367,12 @@ fn the_playhead_line_sits_at_the_folded_playhead_stopped_or_playing_down_to_the_
     // Centred on the device pixel nearest the playhead's x (ppp 1).
     let x = (l.x0 + 6.0 * l.step_w).round();
     let line = |rig: &Rig| {
-        (rig.rects(colors.text.to_color32()).iter()).any(|r| {
-            crate::ui::timeline::testing::line_x(*r, 1.0) == x
-                && r.y_range() == Rangef::new(TOP, TOP + 256.0)
-                && r.width() < 32.0
+        timeline::testing::rods(&rig.shapes).any(|r| {
+            (r.center().x - x).abs() <= 1.0 && r.y_range() == Rangef::new(TOP, TOP + 256.0)
         })
     };
-    assert!(line(&rig), "{:?}", rig.rects(colors.text.to_color32()));
+    let rods: Vec<Rect> = timeline::testing::rods(&rig.shapes).collect();
+    assert!(line(&rig), "{rods:?}");
     // Playing, the same.
     rig.view.playing = true;
     rig.frame(vec![]);
@@ -4601,14 +4613,11 @@ fn the_grid_starts_a_t_gap_right_of_the_header_column_where_its_zones_start() {
     }
 }
 
-/// The playhead line's rect (`text`, narrower than U, from the grid top) and its clip, if the last frame drew it.
+/// The playhead line's rect (from the grid top) and its clip, if the last frame drew it.
 fn playhead_line(shapes: &[egui::epaint::ClippedShape], top: f32) -> Option<(Rect, Rect)> {
-    let text = theme_by_id(0).colors.text.to_color32();
-    shapes.iter().find_map(|s| match &s.shape {
-        egui::Shape::Rect(r) if r.fill == text && r.rect.width() < 32.0 && r.rect.top() == top => {
-            Some((r.rect, s.clip_rect))
-        }
-        _ => None,
+    shapes.iter().find_map(|s| {
+        let rod = timeline::testing::rods(std::slice::from_ref(s)).find(|r| r.top() == top)?;
+        Some((rod, s.clip_rect))
     })
 }
 
