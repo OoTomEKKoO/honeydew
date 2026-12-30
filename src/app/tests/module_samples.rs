@@ -453,6 +453,23 @@ fn wave() -> Id {
 }
 
 /// The `LOAD` button that replaces a loaded loop (the waveform's tap selects slices now).
+/// Scrolls the rack until control `id` of the Slicer's card is in view; its centre.
+#[track_caller]
+fn in_view(rig: &mut Rig, id: Id) -> egui::Pos2 {
+    let menu = super::rack_wiring::menu_button(CHANNEL, SLICER);
+    let over = rig.settled(menu).expect("the card").center() + vec2(-200.0, 60.0);
+    for _ in 0..40 {
+        let control = rig.ctx.read_response(id).expect("drawn");
+        let at = control.rect.center();
+        if control.interact_rect.contains(at) {
+            return rig.settled(id).expect("drawn").center();
+        }
+        rig.wheel(over, -30.0);
+        rig.frame(vec![]);
+    }
+    rig.missing("the control never came into view")
+}
+
 fn load_again() -> Id {
     Id::new(("rack", CHANNEL))
         .with(("module panel", SLICER))
@@ -493,13 +510,13 @@ fn load_sample_opens_the_picker_whose_loop_pick_sets_the_path_with_no_undo_step(
             .with(LOAD),
     );
     assert_eq!(rig.overlays(), [Overlay::Rack(CHANNEL), loop_picker()]);
-    // My Files, then our six loops in index order.
+    // FACTORY: our six loops in index order.
+    rig.tap_named("FACTORY");
     for _ in 0..3 {
         rig.frame(vec![]);
     }
     let shown = texts(&rig);
     let rows = [
-        "My Files",
         "Dust Break 84",
         "Foundry Drive 128",
         "Foundry Rush 172",
@@ -512,7 +529,7 @@ fn load_sample_opens_the_picker_whose_loop_pick_sets_the_path_with_no_undo_step(
         .map(|r| at(r).unwrap_or_else(|| panic!("{r}")))
         .collect();
     assert!(order.is_sorted(), "{shown:?}");
-    picker_row(&mut rig, 1);
+    picker_row(&mut rig, 0);
     // Issue #93: the pick plays, the picker stays, and its close loads it.
     assert_eq!(rig.overlays(), [Overlay::Rack(CHANNEL), loop_picker()]);
     assert_eq!(loop_of(&rig), None);
@@ -553,13 +570,15 @@ fn the_load_button_opens_the_picker_again_and_escape_changes_nothing() {
     rig.frame(vec![]);
     let song = rig.app.song.clone();
     rig.take();
-    rig.click_id(load_again());
+    let load = in_view(&mut rig, load_again());
+    rig.click(load);
     assert_eq!(rig.overlays(), [Overlay::Rack(CHANNEL), loop_picker()]);
     rig.frame(escape());
     assert_eq!(rig.overlays(), [Overlay::Rack(CHANNEL)]);
     assert_eq!((rig.app.song == song, rig.take()), (true, vec![]));
     // Another loop replaces it.
-    rig.click_id(load_again());
+    let load = in_view(&mut rig, load_again());
+    rig.click(load);
     picker_row(&mut rig, 4);
     close_picker(&mut rig);
     assert_eq!(
@@ -629,7 +648,8 @@ fn a_user_loop_takes_its_user_path_and_the_channel_going_closes_the_picker() {
         Some([&0.25f32.to_le_bytes()[..], &[1]].concat())
     );
     rig.frame(vec![]);
-    rig.click_id(load_again());
+    let load = in_view(&mut rig, load_again());
+    rig.click(load);
     assert!(rig.overlays().contains(&loop_picker()));
     rig.app.song.delete_channel(CHANNEL);
     rig.frame(vec![]);
@@ -867,7 +887,7 @@ fn turn_sensitivity(rig: &mut Rig, px: f32) {
     let knob = Id::new(("rack", CHANNEL))
         .with(("module panel", SLICER))
         .with(3100);
-    let at = rig.ctx.read_response(knob).unwrap().rect.center();
+    let at = in_view(rig, knob);
     rig.press(at);
     rig.drag_to(at - egui::vec2(0.0, px / 2.0));
     rig.drag_to(at - egui::vec2(0.0, px));

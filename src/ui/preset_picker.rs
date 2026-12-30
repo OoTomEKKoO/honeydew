@@ -2393,7 +2393,13 @@ impl PresetPicker {
             listing.retain(|e| !content::is_factory(&e.path) || !clash(e));
         }
         let folders = listings.iter().flatten().filter(|e| e.is_folder);
-        self.factory_count = folders_text(folders.clone().count());
+        let sounds = listings.iter().flatten().filter(|e| !e.is_folder);
+        // Loops and wave shapes lie in no folder.
+        self.factory_count = match (folders.clone().count(), sounds.count()) {
+            (0, 1) => "1 sound".to_owned(),
+            (0, n) if n > 1 => format!("{n} sounds"),
+            (n, _) => folders_text(n),
+        };
         // The start page counts them as it is read; `FACTORY` shows how much is in each.
         if self.tags {
             for e in folders {

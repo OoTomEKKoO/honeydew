@@ -1,5 +1,4 @@
-//! The sample row in the app: it replaces the keyboard while the selected channel's main lane is audio and a
-//! clip is current, and its edits are song edits.
+//! The sample's controls in the app, on the pages of the audio editor: their edits are song edits.
 
 use std::path::Path;
 
@@ -8,18 +7,22 @@ use crate::app::tests::rack_wiring::picker_row;
 use crate::flm::chunk::{ContentPath, ContentRoot};
 use crate::song::{LaneKind, SamplerSlot};
 use crate::ui::preview::ClipKey;
-use crate::ui::sample_row::{Ctl, id};
+use crate::ui::sample_row::Ctl;
 use crate::ui::track_menu::TrackOp;
 
-/// The Audio Clip channel (1), selected, whose main lane's clip 1 is its current one, with an empty log.
+/// The Audio Clip channel (1), whose main lane's clip 1 is open in the audio editor, with an empty log.
 fn audio_rig() -> Rig {
     let mut rig = Rig::new();
+    // As on the phone: lying, the editor shows its page on a tap only.
+    super::audio_tools::upright(&mut rig);
     rig.app.add_channel(ChannelKind::AudioClip, 0);
     let lane = &mut rig.app.song.channels[1].lanes[0];
     lane.add_clip(0, 4.0);
     lane.file.current_clip_id = 1;
     rig.app.song_edited(SongEdit::Final, 0);
     rig.click(OUTSIDE);
+    rig.edit(1);
+    rig.slide_split();
     rig.frame(vec![]);
     rig.take();
     rig
@@ -37,10 +40,6 @@ impl Rig {
         KEY.clip(&self.app.song)?.file.sample.as_deref()
     }
 
-    fn row_drawn(&self, ctl: Ctl) -> bool {
-        self.ctx.read_response(id(ctl)).is_some()
-    }
-
     fn undo(&mut self) {
         self.frame(key_tap(egui::Key::Z, egui::Modifiers::COMMAND));
         self.frame(vec![]);
@@ -48,35 +47,14 @@ impl Rig {
 }
 
 #[test]
-fn the_row_replaces_the_keyboard_while_an_audio_clip_is_current() {
-    let mut rig = audio_rig();
-    assert!(rig.row_drawn(Ctl::Pick) && rig.row_drawn(Ctl::Sync));
-    // No keyboard under it: a press on C4's place, in the margin left of the panel's tiles, plays nothing.
-    rig.click(pos2(2.0, E4.y));
-    assert_eq!(rig.take(), Vec::<String>::new());
-    // No current clip: the keyboard is back.
-    rig.app.song.channels[1].lanes[0].file.current_clip_id = 0;
-    // (egui reads a widget's response from the pass before the last.)
-    rig.frame(vec![]);
-    rig.frame(vec![]);
-    assert!(!rig.row_drawn(Ctl::Level));
-    rig.click(E4);
-    assert_eq!(rig.take(), ["NoteOn 1 52 108", "NoteOff 1 52"]);
-    // The audio editor's clip is current too, from its `Edit`.
-    rig.edit(1);
-    rig.slide_split();
-    rig.frame(vec![]);
-    assert!(rig.row_drawn(Ctl::Level));
-}
-
-#[test]
 fn a_toggle_is_one_undo_step_and_one_rebuild() {
     let mut rig = audio_rig();
     assert_eq!(rig.clip_slot(), None);
-    rig.click_id(id(Ctl::Rev));
+    rig.tap_ctl(Ctl::Rev);
     assert_eq!(rig.clip_slot().map(|s| s.file.reverse), Some(true));
     assert_eq!(rig.take(), ["ReplaceSong adopting"]);
-    rig.click_id(id(Ctl::Sync));
+    rig.tap_named("WARP");
+    rig.tap_ctl(Ctl::Sync);
     assert_eq!(rig.clip_slot().map(|s| s.file.stretch_mode), Some(1));
     rig.undo();
     assert_eq!(rig.clip_slot().map(|s| s.file.stretch_mode), Some(0));
@@ -85,30 +63,25 @@ fn a_toggle_is_one_undo_step_and_one_rebuild() {
 }
 
 #[test]
-fn a_slider_drag_writes_as_it_goes_and_its_release_is_one_undo_step_and_one_rebuild() {
+fn a_knob_drag_writes_as_it_goes_and_its_release_is_one_undo_step_and_one_rebuild() {
     let mut rig = audio_rig();
-    // A quarter of a field's range: over its width, 9 U at least.
-    let quarter = |rig: &Rig, ctl| {
-        let rect = rig.ctx.read_response(id(ctl)).unwrap().rect;
-        (rect.center(), vec2(rect.width().max(9.0 * U) / 4.0, 0.0))
-    };
-    let (at, d) = quarter(&rig, Ctl::Pan);
-    rig.press(at);
-    rig.drag_to(at - d / 2.0);
-    rig.drag_to(at - d);
-    // Written live, no rebuild yet.
-    assert_eq!(rig.clip_slot().map(|s| s.params[1]), Some(0.25));
-    assert_eq!(rig.take(), Vec::<String>::new());
-    rig.release(at - d);
-    rig.frame(vec![]);
-    assert_eq!(rig.take(), ["ReplaceSong adopting"]);
-    // Pitch: STR1 semitones, a quarter right is +12.
-    let (at, d) = quarter(&rig, Ctl::Pitch);
+    let pan = egui::Id::new("audio_editor")
+        .with(("knobs", 2_usize))
+        .with("PAN");
+    let at = rig.settled(pan).expect("the knob").center();
+    // A quarter of its range down.
+    let d = vec2(0.0, 6.0 * rig.u() / 0.24 / 4.0);
     rig.press(at);
     rig.drag_to(at + d / 2.0);
     rig.drag_to(at + d);
+    // Written live, no rebuild yet.
+    assert_eq!(rig.clip_slot().map(|s| s.params[1]), Some(0.25));
+    assert_eq!(rig.take(), Vec::<String>::new());
     rig.release(at + d);
     rig.frame(vec![]);
+    assert_eq!(rig.take(), ["ReplaceSong adopting"]);
+    // Pitch: STR1 semitones, a quarter up is +12.
+    rig.slide(Ctl::Pitch, 0.25);
     assert_eq!(rig.clip_slot().map(|s| s.file.pitch_semitones), Some(12.0));
     rig.undo();
     assert_eq!(rig.clip_slot().map(|s| s.file.pitch_semitones), Some(0.0));
@@ -146,7 +119,7 @@ fn the_icon_opens_the_picker_for_the_clips_slot_and_a_file_with_a_tempo_turns_sy
     let mut rig = audio_rig();
     let path = Path::new("My Samples/Loop 90.wav");
     (rig.app.files).keep_user_file(path, wav_with_tempo(90.0));
-    rig.click_id(id(Ctl::Pick));
+    rig.tap_ctl(Ctl::Pick);
     assert_eq!(rig.overlays(), [Overlay::ClipSamplePicker(KEY)]);
     // `My Files`, `My Samples` (after `My Recordings`), its first file.
     let steps = rig.app.history.steps();
@@ -190,7 +163,7 @@ fn a_clip_sample_decodes_and_renders_its_sync_on_the_worker_and_the_last_pick_la
         let path = format!("My Samples/{name}.wav");
         (rig.app.files).keep_user_file(Path::new(&path), wav_with_tempo(tempo));
     }
-    rig.click_id(id(Ctl::Pick));
+    rig.tap_ctl(Ctl::Pick);
     picker_row(&mut rig, 0);
     picker_row(&mut rig, 1);
     let (steps, renders) = (rig.app.history.steps(), rig.app.audio.samples.renders());
@@ -236,7 +209,7 @@ fn a_clip_sample_decodes_and_renders_its_sync_on_the_worker_and_the_last_pick_la
 #[test]
 fn the_picker_follows_its_clips_channel_and_closes_when_the_clip_goes() {
     let mut rig = audio_rig();
-    rig.click_id(id(Ctl::Pick));
+    rig.tap_ctl(Ctl::Pick);
     // A channel inserted above moves the clip to channel 2.
     rig.app
         .insert_bare_channel(1, ChannelKind::Synth(SynthKind::MiniSynth), 0);
@@ -255,6 +228,7 @@ fn the_picker_follows_its_clips_channel_and_closes_when_the_clip_goes() {
 fn the_picker_follows_its_clips_track_when_a_track_above_goes_and_comes_back() {
     // Audio Clip (1): an empty main track, and clip 1 on track 1, which the audio editor holds.
     let mut rig = Rig::new();
+    super::audio_tools::upright(&mut rig);
     rig.app.add_channel(ChannelKind::AudioClip, 0);
     let ch = &mut rig.app.song.channels[1];
     let lane = ch.add_lane(LaneKind::Audio);
@@ -264,7 +238,7 @@ fn the_picker_follows_its_clips_track_when_a_track_above_goes_and_comes_back() {
     rig.app.navigate(Nav::EditClip(on(1)));
     rig.slide_split();
     rig.frame(vec![]);
-    rig.click_id(id(Ctl::Pick));
+    rig.tap_ctl(Ctl::Pick);
     assert_eq!(rig.overlays(), [Overlay::ClipSamplePicker(on(1))]);
     // The empty track above goes: the clip moves up to track 0.
     rig.app.track_op(1, 0, TrackOp::DeleteTrack, 0);
@@ -283,7 +257,7 @@ fn the_icons_sample_pick_is_a_change() {
     let mut rig = audio_rig();
     (rig.app.files).keep_user_file(Path::new("My Samples/Loop 90.wav"), wav_with_tempo(90.0));
     rig.app.files.saved();
-    rig.click_id(id(Ctl::Pick));
+    rig.tap_ctl(Ctl::Pick);
     picker_row(&mut rig, 0);
     picker_row(&mut rig, 1);
     picker_row(&mut rig, 0);
@@ -292,32 +266,29 @@ fn the_icons_sample_pick_is_a_change() {
 }
 
 #[test]
-fn a_slider_drag_whose_row_goes_is_a_change_and_ends_at_the_lift() {
-    // A slider's ongoing moves set the song-changed flag; a drag whose row goes before its release
-    // (another track current) ends at the pointer's lift as its release would: one undo step, which the engine gets.
+fn a_knob_drag_whose_editor_goes_is_a_change_and_ends_at_the_lift() {
+    // A knob's ongoing moves set the song-changed flag; a drag whose editor goes before its release ends at the pointer's lift as its release would: one undo step, which the engine gets.
     let mut rig = audio_rig();
     rig.app.files.saved();
     let steps = rig.app.history.steps();
     let level = |rig: &Rig| rig.clip_slot().map(|s| s.params[0]);
     let before = level(&rig);
-    let at = rig
-        .ctx
-        .read_response(id(Ctl::Level))
-        .expect("drawn")
-        .rect
-        .center();
+    let knob = egui::Id::new("audio_editor")
+        .with(("knobs", 2_usize))
+        .with("LEVEL");
+    let at = rig.settled(knob).expect("drawn").center();
     rig.press(at);
-    rig.drag_to(at - vec2(60.0, 0.0));
-    rig.drag_to(at - vec2(120.0, 0.0));
+    rig.drag_to(at + vec2(0.0, 60.0));
+    rig.drag_to(at + vec2(0.0, 120.0));
     assert_ne!(level(&rig), before);
     assert!(rig.app.files.modified(), "the ongoing moves");
-    // No current clip: the keyboard is back, under the finger.
-    rig.app.song.channels[1].lanes[0].file.current_clip_id = 0;
+    // The editor closes under the finger.
+    rig.app.navigate(Nav::Show(View::Playlist));
+    rig.slide_split();
     rig.frame(vec![]);
-    rig.frame(vec![]);
-    assert!(!rig.row_drawn(Ctl::Level));
+    assert!(rig.ctx.read_response(knob).is_none());
     rig.take();
-    rig.release(at - vec2(120.0, 0.0));
+    rig.release(at + vec2(0.0, 120.0));
     rig.frame(vec![]);
     let log = rig.take();
     assert!(log.iter().any(|c| c.starts_with("ReplaceSong")), "{log:?}");
@@ -367,9 +338,8 @@ fn replace_sample_swaps_it_in_every_clip_playing_it_keeping_their_params_in_one_
     // close takes.
     rig.click(lane(1));
     rig.frame(vec![]);
-    rig.click_id(egui::Id::new(("clip_button", 5_usize)));
-    rig.frame(vec![]);
-    rig.click_id(egui::Id::new("clip_more").with((0_usize, 5_usize)));
+    rig.tap_named("MORE");
+    rig.tap_named("Replace sample...");
     picker_row(&mut rig, 0);
     picker_row(&mut rig, 1);
     picker_row(&mut rig, 2);
@@ -415,7 +385,7 @@ fn replace_sample_swaps_it_in_every_clip_playing_it_keeping_their_params_in_one_
 
 #[test]
 fn speed_and_sync_refit_the_clip_to_the_sample_it_plays() {
-    // PR #173: the row's Speed and SYNC refit @28 and the loop (`fit_audio_clip`). Two seconds of sample at 120 BPM
+    // PR #173: the page's Speed and SYNC refit @28 and the loop (`fit_audio_clip`). Two seconds of sample at 120 BPM
     // are 4 beats; the stored SYNC ratio 2 doubles them once the toggle's load has its stretch in the cache.
     let mut rig = audio_rig();
     let wav = crate::sample_cache::tests::wav(&[0; 88_200]);
@@ -438,16 +408,12 @@ fn speed_and_sync_refit_the_clip_to_the_sample_it_plays() {
         (clip.file.source_len_beats, clip.loop_len_beats)
     };
     assert_eq!(fitted(&rig), (4.0, 4.0));
-    rig.click_id(id(Ctl::Sync));
+    rig.tap_named("WARP");
+    rig.tap_ctl(Ctl::Sync);
     assert_eq!(fitted(&rig), (8.0, 8.0), "SYNC on");
-    // Speed +12 (a quarter of the slider right) plays it twice as fast.
-    let rect = rig.ctx.read_response(id(Ctl::Speed)).unwrap().rect;
-    let (at, d) = (rect.center(), vec2(rect.width().max(9.0 * U) / 4.0, 0.0));
-    rig.press(at);
-    rig.drag_to(at + d / 2.0);
-    rig.drag_to(at + d);
-    rig.release(at + d);
-    rig.frame(vec![]);
+    // Speed +12 (a quarter of the knob's way up) plays it twice as fast.
+    rig.tap_named("CLIP");
+    rig.slide(Ctl::Speed, 0.25);
     assert_eq!(rig.clip_slot().map(|s| s.params[2]), Some(0.75));
     assert_eq!(fitted(&rig), (4.0, 4.0), "Speed +12");
 }

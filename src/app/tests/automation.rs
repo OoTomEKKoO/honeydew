@@ -745,7 +745,7 @@ fn replace_asks_and_delete_removes_the_replaced_modules_lanes_in_one_undo_step()
     for _ in 0..3 {
         rig.frame(vec![]);
     }
-    rig.click_id(egui::Id::new("modules_browser").with("query"));
+    super::rack_wiring::open_search(&mut rig);
     rig.frame(vec![egui::Event::Text("Tape S".into())]);
     rig.frame(vec![]);
     rig.click_id(egui::Id::new("modules_browser").with(("row", 0_usize)));

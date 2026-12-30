@@ -60,6 +60,15 @@ pub(super) fn tap_add(rig: &mut Rig, channel: usize) {
     rig.click_id(rack_id(channel).with(("rack strip", i32::MIN)));
 }
 
+/// Opens the Modules browser's search, which is behind the magnifying glass, and taps its field.
+pub(super) fn open_search(rig: &mut Rig) {
+    let field = Id::new(BROWSER).with("query");
+    if rig.ctx.read_response(field).is_none() {
+        rig.click_id(Id::new(BROWSER).with("search"));
+    }
+    rig.click_id(field);
+}
+
 /// The module types in `channel`'s rack, top to bottom.
 pub(super) fn types(rig: &Rig, channel: usize) -> Vec<u16> {
     let modules = &rig.app.song.channels[channel].rack.modules;
@@ -134,11 +143,7 @@ pub(super) fn pick(rig: &mut Rig, query: &str) {
     for _ in 0..3 {
         rig.frame(vec![]);
     }
-    if rig.housed() {
-        // The bar is behind the magnifying glass.
-        rig.click_id(Id::new(BROWSER).with("search"));
-    }
-    rig.click_id(Id::new(BROWSER).with("query"));
+    open_search(rig);
     rig.frame(vec![Event::Text(query.into())]);
     rig.frame(vec![]);
     rig.click_id(Id::new(BROWSER).with(("row", 0_usize)));
@@ -494,7 +499,7 @@ fn the_browser_opens_afresh_after_a_close_its_slot_did_not_see() {
     for _ in 0..3 {
         rig.frame(vec![]);
     }
-    rig.click_id(Id::new(BROWSER).with("query"));
+    open_search(&mut rig);
     rig.frame(vec![Event::Text("Dist".into())]);
     rig.frame(vec![]);
     let row = Id::new(BROWSER).with(("row", 1_usize));
@@ -1720,12 +1725,17 @@ pub(super) fn click_row(rig: &mut Rig, i: usize) {
     if rig.housed() {
         // The sound browser starts with its places: the user's own, and the factory's.
         if rig.painted("MY SAMPLES") && rig.painted("RECORDINGS") {
-            return rig.tap_named(["MY SAMPLES", "FACTORY"][i.min(1)]);
-        }
-        // Among the user's own there is no row for the recordings, which are a place of their own.
-        let own = rig.painted("MY SAMPLES") && rig.ctx.read_response(row).is_none();
-        if own && i > 0 {
-            return rig.click_id(Id::new(PICKER).with(("row", i - 1)));
+            rig.tap_named(["On the phone", "FACTORY"][i.min(1)]);
+            if i > 0 {
+                // Loops and wave shapes lie in no folder there: they were rows of the root.
+                rig.frame(vec![]);
+                rig.frame(vec![]);
+                let row = Id::new(PICKER).with(("row", i - 1));
+                if rig.ctx.read_response(row).is_some() {
+                    rig.click_id(row);
+                }
+            }
+            return;
         }
         rig.reach(Id::new(PICKER).with("list"), row);
     }
@@ -2235,7 +2245,7 @@ fn the_instruments_are_not_listed_on_a_drums_channel_and_an_effect_track() {
             .navigate(Nav::Open(Overlay::ModulesBrowser { channel, at }));
     };
     let search = |rig: &mut Rig, text: &str| {
-        rig.click_id(Id::new(BROWSER).with("query"));
+        open_search(rig);
         rig.frame(vec![Event::Text(text.into())]);
         rig.frame(vec![]);
     };

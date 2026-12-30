@@ -9,7 +9,7 @@ use super::*;
 use crate::flm::chunk::{ContentPath, ContentRoot};
 use crate::song::{SamplerSlot, SlotFileState};
 use crate::ui::preview::ClipKey;
-use crate::ui::sample_row::{Ctl, Page, id};
+use crate::ui::sample_row::{Ctl, Page};
 use crate::ui::snapshot::Canvas;
 use honeydew_audio::clip_edit::{ClipEdit, WarpMode};
 
@@ -55,6 +55,13 @@ fn drum_data(hits: &[(f64, f32)]) -> Vec<f32> {
 
 /// The app on a tall phone (or `screen`) with the loop as the clip of an audio track, its editor open on entry `lane`
 /// of the list and its hits found.
+/// `rig`'s screen as the owner's phone held upright.
+pub(super) fn upright(rig: &mut Rig) {
+    rig.screen = PHONE;
+    (rig.app.settings.ui_scale, rig.app.settings.theme) = (160, 9);
+    rig.app.settings.deck_layout = true;
+}
+
 pub(super) fn rig_on(screen: egui::Vec2, lane: usize) -> Rig {
     let mut rig = Rig::new();
     crate::fonts::install(&rig.ctx);
@@ -229,12 +236,12 @@ impl Rig {
         pos2(g.left() + b as f32 * 4.0 * u, g.top() + y * u)
     }
 
-    fn u(&self) -> f32 {
+    pub(super) fn u(&self) -> f32 {
         self.screen.x.min(self.screen.y) / 20.0
     }
 
     /// Taps the key of `ctl` on the page's foot, or its row in the list of MORE.
-    fn tap_ctl(&mut self, ctl: Ctl) {
+    pub(super) fn tap_ctl(&mut self, ctl: Ctl) {
         let (list, name) = match ctl {
             Ctl::ToClips => (true, "To clips"),
             Ctl::Reset => (true, "Reset"),
@@ -246,6 +253,9 @@ impl Rig {
             Ctl::Mode => (false, "MODE"),
             Ctl::FitBars => (false, "FIT"),
             Ctl::Normalize => (false, "NORM"),
+            Ctl::Pick => (false, "LOAD"),
+            Ctl::Rev => (false, "REV"),
+            Ctl::Sync => (false, "SYNC"),
             _ => panic!("{ctl:?} has no key"),
         };
         if list {
@@ -263,12 +273,16 @@ impl Rig {
     }
 
     /// Turns the knob of `ctl` by the share `d` of its range.
-    fn slide(&mut self, ctl: Ctl, d: f32) {
+    pub(super) fn slide(&mut self, ctl: Ctl, d: f32) {
         let (lane, name) = match ctl {
             Ctl::SliceRepeat => (4_usize, "REPEAT"),
             Ctl::SlicePitch => (4, "PITCH"),
             Ctl::Tighten => (3, "TIGHTEN"),
             Ctl::Bpm => (3, "CLIP BPM"),
+            Ctl::Level => (2, "LEVEL"),
+            Ctl::Pan => (2, "PAN"),
+            Ctl::Speed => (2, "SPEED"),
+            Ctl::Pitch => (2, "PITCH"),
             _ => panic!("{ctl:?} has no knob here"),
         };
         let id = egui::Id::new("audio_editor")
@@ -278,8 +292,8 @@ impl Rig {
             self.missing(&format!("the knob {name}"))
         };
         let from = knob.rect.center();
-        // The whole range in 1 / 0.24 inches.
-        self.haul(from, from - vec2(0.0, d * 160.0 / 0.24));
+        // The whole range in 1 / 0.24 inches of 6 U.
+        self.haul(from, from - vec2(0.0, d * 6.0 * self.u() / 0.24));
     }
 
     fn haul(&mut self, from: Pos2, to: Pos2) {
@@ -362,8 +376,11 @@ fn a_render_that_lands_during_a_drag_does_not_split_its_undo_step() {
     rig.frame(vec![]);
     let picked = (rig.app.slots.audio_editor.editor.tools.picked).expect("a slice");
     rig.tap_ctl(Ctl::SliceRev);
-    let r = rig.ctx.read_response(id(Ctl::SlicePitch)).unwrap().rect;
-    let (from, way) = (r.center(), vec2(2.0 * rig.u(), 0.0));
+    let knob = egui::Id::new("audio_editor")
+        .with(("knobs", 4_usize))
+        .with("PITCH");
+    let from = rig.settled(knob).expect("the knob").center();
+    let way = vec2(0.0, -2.0 * rig.u());
     rig.press(from);
     rig.drag_to(from + way / 2.0);
     rig.app.slots.drum_editor.stretch_landed = true;

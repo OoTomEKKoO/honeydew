@@ -245,7 +245,7 @@ fn keyboard_in_pickers_off_hides_the_keys_and_the_list_takes_their_room() {
     };
     let (keys, list) = open(true);
     let keys = keys.expect("the keys are drawn");
-    assert_eq!(list.bottom(), keys.top());
+    assert!(list.bottom() <= keys.top());
     let (none, full) = open(false);
     assert_eq!(none, None);
     assert_eq!((full.top(), full.bottom()), (list.top(), keys.bottom()));
@@ -299,15 +299,19 @@ fn effect_presets_never_audition_a_tap_on_the_picked_row_picks_it_again() {
 }
 
 #[test]
-fn a_tap_outside_closes_the_picker_and_reaches_nothing_under_it() {
+fn a_tap_on_the_picker_reaches_nothing_under_it_and_its_close_keeps_the_pick() {
     let mut rig = with_bass();
     let id = instance_id(&rig, 1, 0);
     rig.click_id(preset_button(1, id));
     picker_row(&mut rig, 0);
     picker_row(&mut rig, 0);
     rig.take();
-    // The rack's `+`, under the backdrop: the picker closes at once, and no Modules browser opens.
+    // The rack's `+`, under the picker: no Modules browser opens.
+    let open = rig.overlays();
     super::rack_wiring::tap_add(&mut rig, 1);
+    rig.frame(vec![]);
+    assert_eq!(rig.overlays(), open);
+    rig.click_id(Id::new(PICKER).with("close"));
     rig.frame(vec![]);
     assert_eq!(rig.overlays(), [Overlay::Rack(1)]);
     assert_eq!(rig.take(), Vec::<String>::new());
@@ -372,7 +376,7 @@ fn the_modules_picker_stays_open_and_each_later_pick_replaces_the_first_in_its_s
         .navigate(Nav::Open(Overlay::ModulesBrowser { channel: 2, at }));
     browser_row(&mut rig, 0);
     // Rows: Paste 0, Rack Preset 1, SYNTH 2 (dimmed on an effect track), …, ECHO, Reverb …
-    rig.click_id(Id::new(BROWSER).with("query"));
+    super::rack_wiring::open_search(&mut rig);
     let browse = |rig: &mut Rig, name: &str| {
         rig.frame(vec![eframe::egui::Event::Text(name.into())]);
         rig.frame(vec![]);
@@ -401,7 +405,7 @@ fn the_modules_picker_stays_open_and_each_later_pick_replaces_the_first_in_its_s
     rig.app
         .navigate(Nav::Open(Overlay::ModulesBrowser { channel: 2, at }));
     browser_row(&mut rig, 0);
-    rig.click_id(Id::new(BROWSER).with("query"));
+    super::rack_wiring::open_search(&mut rig);
     browse(&mut rig, "Tape S");
     assert_eq!(types(&rig, 2), [6, 42, 13, 11]);
 }
@@ -1054,16 +1058,6 @@ fn shorthand(root: ContentRoot, relative: &str) -> Option<ContentPath> {
     })
 }
 
-/// The header's breadcrumb, as painted (a long one is truncated in its middle).
-fn crumb(rig: &Rig) -> String {
-    let texts = rig.out.shapes.iter().filter_map(|s| match &s.shape {
-        egui::Shape::Text(t) => Some(t.galley.text().to_owned()),
-        _ => None,
-    });
-    let mut crumbs = texts.filter(|t| t.starts_with("     Samples | "));
-    crumbs.next().expect("a breadcrumb")
-}
-
 #[cfg(not(target_arch = "wasm32"))]
 #[test]
 fn a_pads_picker_opens_at_its_my_samples_folder_with_the_row_in_view() {
@@ -1081,7 +1075,7 @@ fn a_pads_picker_opens_at_its_my_samples_folder_with_the_row_in_view() {
     rig.app.files = crate::project_files::ProjectFiles::on_disk(&tmp.0);
     let path = shorthand(ContentRoot::User, "My Samples/Kicks/Kick 39.wav");
     open_pad_picker(&mut rig, path);
-    assert!(crumb(&rig).ends_with("Samples | Kicks"), "{}", crumb(&rig));
+    assert!(rig.painted("Kicks"), "the title");
     assert!(rig.painted("Kick 39"), "the row is revealed");
     assert!(!rig.painted("Kick 00"), "scrolled to it");
     // Back goes up the folders above it, as taps on them would have opened them.
@@ -1090,9 +1084,9 @@ fn a_pads_picker_opens_at_its_my_samples_folder_with_the_row_in_view() {
         rig.frame(vec![]);
     };
     back(&mut rig);
-    assert!(crumb(&rig).ends_with(" | My Samples") && rig.painted("Kicks"));
+    assert!(rig.painted("My Samples") && rig.painted("Kicks"));
     back(&mut rig);
-    assert!(rig.painted("     Samples | My Files") && rig.painted("My Recordings"));
+    assert!(rig.painted("My Files") && rig.painted("My Recordings"));
 }
 
 #[cfg(not(target_arch = "wasm32"))]
@@ -1107,11 +1101,10 @@ fn a_pads_picker_opens_at_its_original_drum_samples_folder() {
     let path = shorthand(ContentRoot::App, "Drum Samples/Snare/Gen Snare.wav");
     open_pad_picker(&mut rig, path);
     // The root lists the factory folders (`Kick`, `Snare`) beside `My Files`.
-    assert!(rig.painted("     Samples | Snare"));
     assert!(rig.painted("Gen Snare"));
     rig.click_id(Id::new(PICKER).with("back"));
     rig.frame(vec![]);
-    assert!(rig.painted("Samples") && rig.painted("Kick"));
+    assert!(rig.painted("Samples") && !rig.painted("Gen Snare"));
 }
 
 #[test]
@@ -1120,7 +1113,7 @@ fn an_empty_pads_picker_opens_at_the_root() {
     let mut rig = Rig::new();
     samples(&mut rig);
     open_pad_picker(&mut rig, None);
-    assert!(rig.painted("Samples") && rig.painted("My Files"));
+    assert!(rig.painted("Samples") && rig.painted("On the phone"));
     assert!(!rig.painted("A"));
 }
 

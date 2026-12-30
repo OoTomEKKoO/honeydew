@@ -57,7 +57,7 @@ fn ctrl_f_with_no_browser_focused_does_nothing_and_opens_nothing() {
 fn a_picker_moves_the_focus_into_its_browser_where_ctrl_f_shows_the_bar_and_focuses_its_field() {
     let mut rig = Rig::with_browser();
     rig.ctrl_f();
-    assert!(rig.painted("Clear") && rig.has_focus(browser_field()));
+    assert!(rig.has_focus(browser_field()));
 }
 
 #[test]
@@ -72,7 +72,7 @@ fn ctrl_f_in_a_picker_needs_the_focus_inside_its_browser() {
     rig.frame(escape());
     rig.frame(vec![]);
     rig.ctrl_f();
-    assert!(rig.painted("Clear") && rig.has_focus(browser_field()));
+    assert!(rig.has_focus(browser_field()));
 }
 
 #[test]
@@ -102,7 +102,7 @@ fn reopening_a_picker_resets_its_search() {
     rig.slide_rack();
     assert!(!rig.painted("tape") && rig.painted("Paste"));
     rig.ctrl_f();
-    assert!(rig.painted("Clear") && !rig.painted("tape") && rig.painted("Paste"));
+    assert!(rig.has_focus(browser_field()) && !rig.painted("tape") && rig.painted("Paste"));
 }
 
 #[test]
@@ -113,7 +113,7 @@ fn f8_opens_songs_with_the_focus_in_its_list_so_ctrl_f_searches_it_and_a_reopeni
     rig.search_key(Key::F8, Modifiers::NONE);
     assert_eq!(rig.overlays(), [Overlay::MainMenu(MenuTab::Songs)]);
     rig.ctrl_f();
-    assert!(rig.painted("Clear") && rig.has_focus(songs_field()));
+    assert!(rig.has_focus(songs_field()));
     rig.frame(vec![Event::Text("zz".into())]);
     rig.frame(vec![]);
     // Escape hides the bar, then closes the menu.
@@ -123,9 +123,9 @@ fn f8_opens_songs_with_the_focus_in_its_list_so_ctrl_f_searches_it_and_a_reopeni
     assert_eq!(rig.overlays(), []);
     // Opened again: no bar, and Ctrl+F shows an empty field.
     rig.search_key(Key::F8, Modifiers::NONE);
-    assert!(!rig.painted("Clear"));
+    assert!(rig.ctx.read_response(songs_field()).is_none());
     rig.ctrl_f();
-    assert!(rig.painted("Clear") && !rig.painted("zz"));
+    assert!(rig.has_focus(songs_field()) && !rig.painted("zz"));
 }
 
 #[test]
@@ -140,10 +140,10 @@ fn f8_on_the_open_menu_moves_the_focus_back_into_the_songs_list() {
     .header;
     rig.click(header.center());
     rig.ctrl_f();
-    assert!(!rig.painted("Clear"));
+    assert!(rig.ctx.read_response(songs_field()).is_none());
     rig.search_key(Key::F8, Modifiers::NONE);
     rig.ctrl_f();
-    assert!(rig.painted("Clear") && rig.has_focus(songs_field()));
+    assert!(rig.has_focus(songs_field()));
 }
 
 #[test]
