@@ -65,7 +65,7 @@ impl Rig {
     }
 
     /// The texts the last frame painted inside `area`, top to bottom.
-    fn texts_in(&self, area: Rect) -> Vec<String> {
+    pub(super) fn texts_in(&self, area: Rect) -> Vec<String> {
         let mut texts: Vec<(f32, String)> = (self.out.shapes.iter())
             .filter_map(|s| match &s.shape {
                 Shape::Text(t) => Some((t.visual_bounding_rect().center(), t.galley.text())),

@@ -408,7 +408,8 @@ fn a_note_effect_knob_drag_is_sent_at_each_step_rebuilds_the_song_once_the_point
         &format!("SetParam 2 {id} 2 {value:.3}")
     );
     rig.release(at - vec2(0.0, 8.0 * U));
-    assert_eq!(rig.take(), ["ReplaceSong adopting no-resync"]);
+    // Notes held at their old pitch end with it (see `audio_link::edits`).
+    assert_eq!(rig.take(), ["ReplaceSong adopting no-resync silencing 2"]);
     rig.frame(vec![]);
     assert_eq!(rig.take(), Vec::<String>::new());
     // No undo step, and no undo or redo puts the old Mix back.
@@ -1293,6 +1294,9 @@ pub(super) fn browser_row(rig: &mut Rig, i: usize) -> Option<Rect> {
             i - 4
         }
     };
+    rig.frame(vec![]);
+    // What a widget answers is a frame old: the start page's keys would still be read.
+    rig.frame(vec![]);
     rig.frame(vec![]);
     // On the start page the ways to other lists are keys side by side.
     let row = (rig.ctx.read_response(browser_id(rig, i))).map(|r| r.rect);

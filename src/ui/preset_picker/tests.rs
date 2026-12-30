@@ -500,7 +500,7 @@ fn every_row_folder_or_item_is_in_one_size_and_a_long_name_is_cut_to_the_row() {
     let m = metrics();
     let size = m.font_id_pt(10.0).size;
     let mut lib = reverb_lib();
-    let long = "My Presets/Reverb/Cathedral Hall With A Very Long Shimmering Tail.flmpst";
+    let long = "My Presets/Reverb/Cathedral Hall With A Very Long Shimmering Tail, As Heard From The Last Row Under The Organ In The Early Morning Hours Before Anyone Else Has Come.flmpst";
     lib.store("x.flm", b"x").unwrap();
     lib.move_to(Path::new("x.flm"), Path::new(long)).unwrap();
     let mut rig = Rig::with(reverb(), lib);

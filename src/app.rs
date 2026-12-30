@@ -4357,9 +4357,14 @@ mod tests {
             if pos.y == LOW {
                 return self.piano_key(pos);
             }
+            // The rows' places from the top: a header that is dragged takes its id along to another place.
             let row = |rig: &Self, i: usize| {
-                let header = egui::Id::new(("track_header", i));
-                rig.ctx.read_response(header).map(|r| r.rect)
+                let header = |i| rig.ctx.read_response(egui::Id::new(("track_header", i)));
+                let mut shown: Vec<(usize, egui::Rect)> =
+                    (0..8).filter_map(|i| Some((i, header(i)?.rect))).collect();
+                let nth = shown.iter().position(|r| r.0 == i)?;
+                shown.sort_by(|a, b| a.1.top().total_cmp(&b.1.top()));
+                Some(shown[nth].1)
             };
             if pos.y == RULER_Y && self.app.nav.view != View::Mixer {
                 // On the time marks, right over the first track.
@@ -5988,6 +5993,9 @@ mod tests {
     #[test]
     fn a_corrupt_project_shows_the_message_and_leaves_the_song_and_audio_alone() {
         let (mut rig, _) = rig_with_file("/songs/Bad.flm", b"JUNK");
+        // The keys are up before the message comes: a tap on KEYS under it would close it.
+        rig.open_keys();
+        rig.take();
         let before = rig.app.song.clone();
         command(&mut rig, egui::Key::O);
         assert_eq!(rig.app.song, before);
