@@ -2,10 +2,30 @@
 
 Kurz halten: nur, was jetzt gilt. Ist ein Auftrag erledigt und vom Besitzer bestätigt, wandert er ins `FORK_ARCHIV.md` (dort gilt: nur im Notfall lesen).
 
+## 0. Übergabe an die neue Sitzung (30.12., abends)
+
+**Jetzt dran: den nächsten Build im Freitext besprechen. Noch nichts bauen**, erst nach „so bauen“. Alles kommt in eine APK.
+
+**Vom Besitzer für diesen Build festgelegt** (Einzelheiten in 1b, 1e und 1f):
+1. **Wavetable Osc und FM:** mehr Klangvielfalt; AMOUNT, RATIO und die Wahl des Wavetables müssen deutlich hörbar sein. Zuerst fragen, wie es für ihn klingen soll; Hörproben anbieten.
+2. **EQ One** und die EQs im Mixer: LISTEN, FIND, CLASH, ohne ALL; rechnet exakt. Vorher erklären, wo die EQs liegen (Plus-Symbol im Bild).
+3. **Sampler GRANULAR** (am 30.12. abends vorgezogen, „schon im nächsten Build“): **zuerst Vorschläge machen** und abstimmen. „Ein richtiger Granular-Modus“, klare Knob-Namen, Tonhöhen auf eine Skala rasten, einfach zu bedienen; keine mehreren Playheads.
+4. Fader springen beim Aufklappen des Modulmenüs. Fundstellen: `card_sheet` in `src/ui/rack.rs`, `sheet::actions_under`.
+5. Filter One: Vorschau im Auswahlfenster folgt der Modulation von CUTOFF (`src/panels/fx/filter_one.rs`).
+6. Wavetable Osc: SKEW im Envelope wieder zeigen. Parameter gibt es noch (`src/params/wavetable_osc.rs`, ATTACK/DECAY/RELEASE_SKEW), Vorbild `SKEW_STAGE` in `src/panels/fx/dual_filter.rs`.
+
+**Von Claude vorgeschlagen, noch nicht bestätigt (fragen):** Slices Doppeltipp und Löschen; Reverb 2 zurück in die Liste; Freeze sperren mit Option in den Settings; Knob in der Farbe des zuletzt berührten Modulators; Spur mit Sampler zeigt zuerst das Rack.
+
+**Danach:** Gruppen-Solo, Room-One-Klang. **Knackser und Performance:** „erstmal nicht, später“. **Rest des Aufräumens** nur auf „Zieh das Aufräumen durch“ (`tools/fork/cleanup/README.md`).
+
+**Code:** letzter App-Stand `9f04f6a`, alle 5036 Unit-Tests grün; danach nur Doku und Hilfsskripte. Seit dem Room-One-Build gibt es keine neue APK. Vor der nächsten stehen noch clippy, wasm, Audio, Integration und Ergänzungen in `RELEASE_NOTES.md` an (Abschnitt 3).
+
+**Umgang:** Der Besitzer achtet auf Zeit und Kontingent: vor großen Arbeiten Dauer und Kosten nennen, bei deutlich mehr nachfragen. Den Build notfalls in Teilen prüfen und sichern.
+
 ## 1. Stand
 
 - **Zweig:** `claude/exciting-johnson-fcsrtx` (nicht `main`, siehe `CLAUDE.md`).
-- **Room-One-Build (30.12.):** alle zwölf Punkte aus 1b gebaut und geprüft, Commit `2c30fbd`, Actions-Lauf 52741440248, Umfrage https://claude.ai/artifact/CxxpjB8gzt5EZhD6ZSzuJt (Slug `60e4d5ad-cbce-4dd7-befb-515d21332615`, Antworten in `answers`, dort auch die Fragen zum EQ-Entwurf). Wartet auf den Test des Besitzers.
+- **Room-One-Build (30.12.):** alle zwölf Punkte aus 1b gebaut und geprüft, Commit `2c30fbd`, Actions-Lauf 52741440248, Umfrage https://claude.ai/artifact/CxxpjB8gzt5EZhD6ZSzuJt (Slug `60e4d5ad-cbce-4dd7-befb-515d21332615`). Vom Besitzer getestet, Rückmeldung in 1f.
 - **Großer Build (29.12.):** alle Punkte aus 1b gebaut und geprüft, Commit `5138312`, Actions-Lauf 52627669367, Umfrage https://claude.ai/artifact/Bo4vV3RshJLFajRSESFmTT (Slug `576a0461-d421-445d-9754-049d99ecf24e`, Antworten in `answers`). Wartet auf den Test des Besitzers.
 - **Akku-Build (29.12.):** Commit `0fef64f`, Actions-Lauf 52599197260, Umfrage https://claude.ai/artifact/XNjPCkZKj6JkXE79hqtZko (Slug `f5fae5f7-0353-49db-b133-66f75c274664`, Antworten in `answers`). Wartet auf den Test des Besitzers.
 - **Aufräum-Build (29.12.):** fertig und geprüft, Commit `cc704a4`, APK im Actions-Lauf 52539823745, Umfrage https://claude.ai/artifact/CmE2hd41Pe5XXhs8f7hbpz (Antworten in `answers`). Vom Besitzer getestet, Rückmeldung in Abschnitt 2.
@@ -59,7 +79,7 @@ Gebaut (30.12.), wartet auf APK und Test:
   - Timing: Mirror verzögert links auch das Original; Ping-Pong spielt bei Mono-Signal beide Seiten gleichzeitig; lange Zeiten werden bei 4 s abgeschnitten; beim Ändern der Zeit bleibt Altes im Speicher stehen.
 - **Mixer:** `Song::rack_order()` sortiert nach Datei statt nach Playlist; `src/ui/mixer.rs` und `mixer/housed.rs` müssen `playlist()` folgen (das Schreiben der Datei behält seine Ordnung).
 
-**Reihenfolge (Besitzer, 30.12.):** 1. Tests schneller machen (**erledigt 30.12.: 45 → 4 min**, alle Tests bleiben; Näheres in `CLAUDE.md` unter „Prüfen“), „aber nur wirklich ohne Qualitätsverlust“; was sicher ist, darf Claude umsetzen und danach berichten, Kritisches vorher abklären. 2. Aufräumen (Abschnitt 3, jeweils absprechen). 3. EQ One komplett (1e). Der Besitzer testet derweil die Room-One-APK. Artefakte und Hörproben-Seite findet er „wirklich super“, bitte beibehalten.
+**Frühere Reihenfolge (30.12., überholt, siehe Abschnitt 0):** 1. Tests schneller machen (**erledigt 30.12.: 45 → 4 min**, alle Tests bleiben; Näheres in `CLAUDE.md` unter „Prüfen“), „aber nur wirklich ohne Qualitätsverlust“; was sicher ist, darf Claude umsetzen und danach berichten, Kritisches vorher abklären. 2. Aufräumen (Abschnitt 3, jeweils absprechen). 3. EQ One komplett (1e). Der Besitzer testet derweil die Room-One-APK. Artefakte und Hörproben-Seite findet er „wirklich super“, bitte beibehalten.
 
 **Für den nächsten Build mit aufnehmen (Besitzer, 30.12., beim Testen der Room-One-APK):**
 - [ ] Beim Aufklappen des neuen Modulmenüs springen die Fader für GAIN usw. Ursache suchen, Aufklappen im Test Bild für Bild prüfen.
@@ -89,7 +109,7 @@ Gebaut (30.12.), wartet auf APK und Test:
 
 ## 1f. Rückmeldung zum Room-One-Build (Besitzer, 30.12., Umfrage und Chat)
 
-**Reihenfolge jetzt (30.12., abends):** 1. Umbau der Tests fertig; Rest des Aufräumens nur auf „Zieh das Aufräumen durch“ (Abschnitt 3). 2. **Nächster Schritt: den nächsten Build im Freitext besprechen**, dann „so bauen“: Wavetable Osc (Klang, FM), EQ One, die drei Punkte aus 1b/Abschnitt darüber („Für den nächsten Build“) und, wenn er zustimmt, die kleinen Punkte unten (Slices, Freeze, Reverb 2, Rack zuerst). 3. Performance und Knackser prüfen: „erstmal nicht, später“. 4. Danach Sampler GRANULAR, Gruppen-Solo, Room-One-Klang.
+**Reihenfolge jetzt:** siehe Abschnitt 0.
 
 **Performance (nur prüfen, Ideen geben, dann berichten):** „Gibt es noch Möglichkeiten, die Performance deutlich zu verbessern ohne Qualitätsverlust?“ Handy wird nicht mehr heiß.
 - **Knackser, wenn er die Puffergröße erhöht** (müsste umgekehrt sein: Ursache suchen).
@@ -114,7 +134,7 @@ Gebaut (30.12.), wartet auf APK und Test:
 **Sampler:**
 - Beim ersten Öffnen einer Spur mit Sampler gleich das Rack zeigen, weil erst ein Sound geladen werden muss; „generell ist ja erst Rack irgendwie besser, immer außer bei Audiospur“ (abstimmen).
 - SLICE: Doppeltipp klappt nicht. Tipp auf einen Slice spielt ihn vor; ein schneller Doppeltipp soll zusätzlich zoomen. **Löschen geht auch nicht.** (Zweite Meldung: echten Bedienweg nachstellen.)
-- **GRANULAR** (nach Wavetable und EQ, erst Vorschläge): deutlich besser, aber noch nicht das gewünschte Niveau, „es soll ein richtiger Granular-Modus sein“. Knob-Namen teils unklar. Vorbilder für Funktionen: Quanta 2 (z. B. Tonhöhen auf eine Skala rasten), Sample Alchemy in Logic Pro für iPad (sehr einfach, viel Klangvielfalt). Keine mehreren Playheads.
+- **GRANULAR** (jetzt im nächsten Build, erst Vorschläge): deutlich besser, aber noch nicht das gewünschte Niveau, „es soll ein richtiger Granular-Modus sein“. Knob-Namen teils unklar. Vorbilder für Funktionen: Quanta 2 (z. B. Tonhöhen auf eine Skala rasten), Sample Alchemy in Logic Pro für iPad (sehr einfach, viel Klangvielfalt). Keine mehreren Playheads.
 
 **Freeze:** Änderungen **sperren, bis er auftaut**, mit Option in den Settings (statt Auftauen von selbst).
 **Zwei Modulatoren am Knob:** Farbe des zuletzt berührten Modulators. Er merkt an, dass beide Bilder den Knob nicht richtig zeigten (Notiz: „Beides Bilder zeigen nicht not“).
