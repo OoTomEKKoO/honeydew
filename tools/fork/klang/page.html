@@ -47,8 +47,10 @@ const keep = () => { try { localStorage.setItem(KEY, JSON.stringify(st)); } catc
 const status = s => $('saved').textContent = s;
 
 // Sound: all ways of a card run at once and only one is heard, so that a change is at the same place.
-let ctx = null, run = null, way = 0, from = 0; const store = new Map();
-const load = c => { if (!store.has(c.id)) store.set(c.id, Promise.all(c.v.map(async v => ctx.decodeAudioData(await (await fetch('a/' + v.f + '.mp3')).arrayBuffer()))).catch(e => { store.delete(c.id); throw e; })); return store.get(c.id); };
+let ctx = null, run = null, way = 0, from = 0; const store = new Map(), packs = new Map();
+// A card's pictures and sounds are one file, a/<id>.json: {p: [jpg], a: [mp3]} in base64.
+const pack = c => { if (!packs.has(c.id)) packs.set(c.id, fetch('a/' + c.id + '.json').then(r => { if (!r.ok) throw 0; return r.json(); }).catch(e => { packs.delete(c.id); throw e; })); return packs.get(c.id); };
+const load = c => { if (!store.has(c.id)) store.set(c.id, pack(c).then(d => Promise.all(d.a.map(x => ctx.decodeAudioData(Uint8Array.from(atob(x), q => q.charCodeAt(0)).buffer)))).catch(e => { store.delete(c.id); throw e; })); return store.get(c.id); };
 const spot = () => run ? (ctx.currentTime - run.t0 + run.at) % run.c.s : from;
 function stop() { if (run) { from = spot(); run.src.forEach(s => s.stop()); run = null; } $('go').textContent = 'Start'; }
 async function play() {
@@ -62,7 +64,7 @@ async function play() {
     $('go').textContent = 'Stopp'; const n = CARDS[st.i + 1]; if (n) load(n).catch(() => {});
   } catch { $('go').textContent = 'Start'; status('Der Klang ließ sich nicht laden. Bitte noch einmal auf Start tippen.'); }
 }
-function pickWay(k) { way = k; const c = CARDS[st.i]; if (run) run.g.forEach((g, j) => g.gain.setTargetAtTime(j == k ? 1 : 0, ctx.currentTime, 0.006)); $('img').src = 'a/' + c.v[k].f + '.jpg'; $('img').alt = 'Spektrum: ' + c.v[k].n; $('now').textContent = c.v[k].n; [...$('ways').children].forEach((b, j) => b.setAttribute('aria-pressed', j == k)); }
+function pickWay(k) { way = k; const c = CARDS[st.i]; if (run) run.g.forEach((g, j) => g.gain.setTargetAtTime(j == k ? 1 : 0, ctx.currentTime, 0.006)); pack(c).then(d => { if (CARDS[st.i] === c && way == k) $('img').src = 'data:image/jpeg;base64,' + d.p[k]; }).catch(() => status('Die Karte ließ sich nicht laden. Bitte die Seite neu öffnen.')); $('img').alt = 'Spektrum: ' + c.v[k].n; $('now').textContent = c.v[k].n; [...$('ways').children].forEach((b, j) => b.setAttribute('aria-pressed', j == k)); }
 const tick = () => { const c = CARDS[st.i]; if (c) $('head').style.left = Math.max(0, spot()) / c.s * 100 + '%'; requestAnimationFrame(tick); };
 $('go').onclick = () => run ? stop() : play();
 $('view').onclick = e => { const r = $('view').getBoundingClientRect(), on = !!run; stop(); from = (e.clientX - r.left) / r.width * CARDS[st.i].s; if (on) play(); };

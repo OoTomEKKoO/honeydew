@@ -2,6 +2,7 @@
 import json
 import subprocess
 import sys
+from base64 import b64encode
 from pathlib import Path
 
 import numpy as np
@@ -11,7 +12,8 @@ from scipy import signal as sg
 sys.argv, (F, cards, out) = ['x', 'none', sys.argv[1]], sys.argv[1:4]
 exec((Path(__file__).parent / 'neu.py').read_text().split('if __name__')[0])
 out = Path(out)
-(out / 'a').mkdir(parents=True, exist_ok=True)
+work = out / 'work'
+work.mkdir(parents=True, exist_ok=True), (out / 'a').mkdir(exist_ok=True)
 HP = sg.butter(2, 22, 'high', fs=R, output='sos')
 
 
@@ -41,12 +43,15 @@ for c in all_:
         x = x * g
         ramp = np.minimum(1, np.minimum(np.arange(n), n - 1 - np.arange(n)) / 96)[:, None]
         name = f"{c['id']}{k}"
-        picture(x, out / 'a' / f'{name}.jpg')
-        p = subprocess.Popen(['ffmpeg', '-v', 'error', '-y', '-f', 'f32le', '-ar', str(R), '-ac', '2', '-i', '-', '-c:a', 'libmp3lame', '-b:a', '224k', str(out / 'a' / f'{name}.mp3')], stdin=subprocess.PIPE)
+        picture(x, work / f'{name}.jpg')
+        p = subprocess.Popen(['ffmpeg', '-v', 'error', '-y', '-f', 'f32le', '-ar', str(R), '-ac', '2', '-i', '-', '-c:a', 'libmp3lame', '-b:a', '224k', str(work / f'{name}.mp3')], stdin=subprocess.PIPE)
         p.stdin.write((x * ramp).astype('<f4').tobytes()), p.stdin.close()
         jobs.append(p)
         v['f'] = name
     print(f"{c['id']:9} {c['s']:.1f}s", ' '.join(f'{loud(x * g):.1f}' for x in xs))
 assert not any(p.wait() for p in jobs)
+for c in all_:
+    coded = lambda end: [b64encode((work / f"{v['f']}.{end}").read_bytes()).decode() for v in c['v']]
+    (out / 'a' / f"{c['id']}.json").write_text(json.dumps({'p': coded('jpg'), 'a': coded('mp3')}))
 page = (Path(__file__).parent / 'page.html').read_text()
 (out / 'index.html').write_text(page.replace('/*CARDS*/[]', json.dumps(all_, ensure_ascii=False).replace('<', '\\u003c')))
