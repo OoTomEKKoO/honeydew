@@ -89,6 +89,8 @@ Als Vorbild für Technik, nicht 1:1. **Filter One und Wavetable Osc schauen auf 
 - **CYCLES in Stereo:** schwer zu beurteilen, Notiz „keine automatische Bewegung“ (offen, ob er sie nicht will oder nicht gehört hat).
 - „Diese Art der Testung hilft mir sehr.“ Will weitere Vergleiche und den Sound „in vielen Bereichen auf ein neues Level heben“.
 
+- **Runde 2 (Besitzer, 30.12.):** „nicht nochmal die gleichen Bereiche … komplett andere Bereiche der App“: Distortion, Filter, Room, Granular und eigene sinnvolle Ideen, „die deutlich was bringen könnten“. **50 Karten, nicht redundant.**
+
 ### Auftrag (Besitzer, 30.12., Chat): gründlich weitersuchen
 - **RAND steht bewusst auf 0**: FM-Leads müssen bei jedem Schlag gleich klingen. Unisono darf das nicht über Zufall lösen.
 - „Wir übersehen etwas.“ Wavetable Osc mit FM, das Filter und der Sampler (CYCLES, GRANULAR, SPECTRAL) brauchen den „richtigen Klang-Kick“: drücken, fett, sauber, vielseitig; **nicht blechern, hohl, enttäuschend, kratzig**.
