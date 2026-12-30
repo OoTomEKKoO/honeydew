@@ -775,22 +775,6 @@ public final class HoneydewActivity extends NativeActivity {
         return getFilesDir().getUsableSpace();
     }
 
-    // An update's APK that Rust downloaded into files/update (`update::install`), to the system's installer through
-    // HoneydewUpdate. Until the user allows this app to install apps, Android's setting for it opens instead and this
-    // returns false: Rust then asks to tap Install again.
-    public boolean installApk(String name) {
-        if (!getPackageManager().canRequestPackageInstalls()) {
-            Uri app = Uri.parse("package:" + getPackageName());
-            runOnUiThread(() -> startActivity(new Intent(Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES, app)));
-            return false;
-        }
-        Intent install = new Intent(Intent.ACTION_VIEW)
-                .setDataAndType(HoneydewUpdate.uri(this, name), HoneydewUpdate.APK)
-                .addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION);
-        runOnUiThread(() -> startActivity(install));
-        return true;
-    }
-
     @Override
     protected void onActivityResult(int request, int result, Intent data) {
         if (request == LIBRARY_FOLDER) {

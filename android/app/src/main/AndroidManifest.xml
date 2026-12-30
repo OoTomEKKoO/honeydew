@@ -4,12 +4,10 @@
     <!-- Recording; asked for the first time the app needs the microphone. Phones without one still install it. -->
     <uses-permission android:name="android.permission.RECORD_AUDIO" />
     <uses-feature android:name="android.hardware.microphone" android:required="false" />
-    <!-- In-app updates and the sound library's download (#66): the network, whether it is metered (Wi-Fi only by
-         default), and the system's installer for an update's APK. -->
+    <!-- The sound library's download (#66): the network, and whether it is metered (Wi-Fi only by default). -->
     <uses-permission android:name="android.permission.INTERNET" />
     <uses-permission android:name="android.permission.VIBRATE" />
     <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE" />
-    <uses-permission android:name="android.permission.REQUEST_INSTALL_PACKAGES" />
     <!-- Library folders (#144): folders anywhere on the phone in the browsers, read through their paths. All files
          access from Android 11 up (fine for the APK; Google Play would have to approve it), the storage permission
          before, with the legacy storage of Android 10. -->
@@ -45,11 +43,5 @@
                 <action android:name="android.content.action.DOCUMENTS_PROVIDER" />
             </intent-filter>
         </provider>
-        <!-- An update's APK for the system's installer (HoneydewUpdate): read grants only, never exported. -->
-        <provider
-            android:name="dev.daijro.honeydew.HoneydewUpdate"
-            android:authorities="${applicationId}.update"
-            android:exported="false"
-            android:grantUriPermissions="true" />
     </application>
 </manifest>

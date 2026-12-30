@@ -8,7 +8,7 @@
 #
 #   tools/sync-lemon-plugins.sh [commit]
 #   tools/sync-lemon-plugins.sh --save-patch      writes honeydew.patch: the vendored files against the pinned commit
-#   tools/sync-lemon-plugins.sh --paths [commit]  prints the upstream paths they come from (the lemon-effects workflow)
+#   tools/sync-lemon-plugins.sh --paths [commit]  prints the upstream paths they come from
 #
 # LEMON_REPO: a local clone of Lemon Studio to read from instead of fetching (it must hold the commit).
 set -euo pipefail

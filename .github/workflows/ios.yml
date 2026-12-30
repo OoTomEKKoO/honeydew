@@ -1,5 +1,6 @@
 name: iOS
 
+# On hold (30.12.): the fork is for Android only for now. Nothing pushes to `ios`, so this runs only when started by hand.
 # The iOS test build, on the `ios` branch and on demand (not on every push to main): both unsigned IPAs, then the
 # Simulator's app runs its self-test (`tools/ios-selftest.sh`) with a screenshot at each step.
 on:

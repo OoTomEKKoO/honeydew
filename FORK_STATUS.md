@@ -92,9 +92,8 @@ Erledigt am 29.12.: alte Doku ins Archiv, überholte Entwurfsbilder (230 MB) gel
 
 Noch zu tun, **jeweils erst mit dem Besitzer absprechen**, was weg kann:
 - **Alte Ansichten**, die nur noch Tests benutzen (Layout ohne `sheet::styled`, z. B. der alte Mixer). Geprüft am 30.12.: `sheet::housed` ist in der App immer wahr, kein Weg führt dorthin. Aber die meisten Tests laufen im alten Aussehen: Mit dem echten Aussehen (`housed` fest auf `true`) scheitern 883 von 5084, weil sie Plätze und Maße der alten Ansicht erwarten; ein Teil prüft Verhalten, das in der echten Ansicht so ungeprüft ist. Deshalb nicht einfach löschen: Gruppe für Gruppe auf das echte Aussehen umstellen, dann den alten Code entfernen.
-- **Java-Teil der alten App-Updates** (kein Aufruf mehr aus Rust, geprüft 30.12.; `installApk`, `HoneydewUpdate`, Installationsrecht).
-- **Workflows** `ios.yml`, `release.yml`, `lemon-effects.yml`: gebraucht oder nicht?
-- **GitHub:** Der offene Pull Request Nr. 1 (22.12., „Park the Flux synth draft…“) lässt jede CI doppelt laufen; schließen nur mit Zustimmung. Die Zweige `claude/rack-architektur-1796416907` und
+- **Erledigt 30.12.:** Java-Teil der alten App-Updates samt Installationsrecht und `lemon-effects.yml` entfernt. `ios.yml` ruht (startet nur von Hand), `release.yml` bleibt für spätere Veröffentlichungen.
+- **GitHub:** Pull Request Nr. 1 ist geschlossen (30.12.). Die Zweige `claude/rack-architektur-1796416907` und
   `claude/elegant-hopper-7ava93` sind vollständig in unserem enthalten; löschen kann sie nur der Besitzer am Handy.
 
 **Bleibt absichtlich, auch wenn es ungenutzt aussieht:** GENERATE (`src/ui/piano_roll/ideas.rs`, `generate_page.rs`, kommt ganz zuletzt) · alter Slicer und FM Mod (alte Songs) · ZONES im Sampler (`zones.rs`, alte Songs) ·
