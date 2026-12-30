@@ -5,6 +5,7 @@ Kurz halten: nur, was jetzt gilt. Ist ein Auftrag erledigt und vom Besitzer best
 ## 1. Stand
 
 - **Zweig:** `claude/exciting-johnson-fcsrtx` (nicht `main`, siehe `CLAUDE.md`).
+- **Room-One-Build (30.12.):** alle zwölf Punkte aus 1b gebaut und geprüft, Commit `2c30fbd`, Actions-Lauf 52741440248, Umfrage https://claude.ai/artifact/CxxpjB8gzt5EZhD6ZSzuJt (Slug `60e4d5ad-cbce-4dd7-befb-515d21332615`, Antworten in `answers`, dort auch die Fragen zum EQ-Entwurf). Wartet auf den Test des Besitzers.
 - **Großer Build (29.12.):** alle Punkte aus 1b gebaut und geprüft, Commit `5138312`, Actions-Lauf 52627669367, Umfrage https://claude.ai/artifact/Bo4vV3RshJLFajRSESFmTT (Slug `576a0461-d421-445d-9754-049d99ecf24e`, Antworten in `answers`). Wartet auf den Test des Besitzers.
 - **Akku-Build (29.12.):** Commit `0fef64f`, Actions-Lauf 52599197260, Umfrage https://claude.ai/artifact/XNjPCkZKj6JkXE79hqtZko (Slug `f5fae5f7-0353-49db-b133-66f75c274664`, Antworten in `answers`). Wartet auf den Test des Besitzers.
 - **Aufräum-Build (29.12.):** fertig und geprüft, Commit `cc704a4`, APK im Actions-Lauf 52539823745, Umfrage https://claude.ai/artifact/CmE2hd41Pe5XXhs8f7hbpz (Antworten in `answers`). Vom Besitzer getestet, Rückmeldung in Abschnitt 2.
