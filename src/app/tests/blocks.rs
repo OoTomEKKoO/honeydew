@@ -132,6 +132,93 @@ fn the_transports_generate_opens_the_page() {
     );
 }
 
+/// PR #87: an idea written while the song plays is heard at once, the next one too, without a stop. Play and Space
+/// stay live under the page, which stays open.
+#[test]
+fn an_idea_is_heard_while_the_song_plays_on_and_play_and_space_leave_the_page_open() {
+    let mut rig = roll(crate::ui::piano_roll::GENERATE_PAGE);
+    let new = part("ideas foot", "NEW IDEA");
+    let open = |rig: &Rig| rig.ctx.read_response(new).is_some();
+    let heard = |rig: &Rig| {
+        let song = rig.app.audio.built_song().expect("an engine");
+        song.channels[2].lanes[0].clips[0].events.clone()
+    };
+    rig.click_id(egui::Id::new(("transport", "play")));
+    frames(&mut rig, 2);
+    assert!(rig.app.main_screen.playing && open(&rig));
+    rig.click_id(new);
+    frames(&mut rig, 8);
+    let first = notes(&rig);
+    assert!(first.len() > 6, "{first:?}");
+    assert_eq!(heard(&rig), first);
+    rig.click_id(new);
+    frames(&mut rig, 8);
+    assert_ne!(notes(&rig), first);
+    assert_eq!(heard(&rig), notes(&rig), "the next idea plays");
+    assert!(rig.app.main_screen.playing);
+    let space = |pressed| egui::Event::Key {
+        key: egui::Key::Space,
+        physical_key: None,
+        pressed,
+        repeat: false,
+        modifiers: egui::Modifiers::NONE,
+    };
+    for playing in [false, true] {
+        rig.frame(vec![space(true), space(false)]);
+        frames(&mut rig, 2);
+        assert_eq!(rig.app.main_screen.playing, playing);
+        assert!(open(&rig), "the page stays open");
+    }
+}
+
+/// An idea longer than the clip grows the clip, its loop and its set length, so that all of it plays; the undo gives
+/// the clip its notes and both lengths back in one step.
+#[test]
+fn an_idea_longer_than_the_clip_grows_it_and_one_undo_gives_its_length_back() {
+    let mut rig = roll(crate::ui::piano_roll::GENERATE_PAGE);
+    let clip = &mut rig.app.song.channels[2].lanes[0].clips[0];
+    clip.events.clear();
+    (clip.loop_len_beats, clip.visible_len_beats) = (4.0, 4.0);
+    rig.app.song_edited(SongEdit::Final, 0);
+    frames(&mut rig, 3);
+    let shape = |rig: &Rig| {
+        let c = &rig.app.song.channels[2].lanes[0].clips[0];
+        (c.loop_len_beats, c.visible_len_beats, c.events.is_empty())
+    };
+    assert_eq!(shape(&rig), (4.0, 4.0, true));
+    let steps = rig.app.history.steps();
+    rig.click_id(part("ideas foot", "NEW IDEA"));
+    frames(&mut rig, 8);
+    assert_eq!(shape(&rig), (16.0, 16.0, false));
+    assert_eq!(rig.app.history.steps(), steps + 1);
+    undo(&mut rig);
+    assert_eq!(shape(&rig), (4.0, 4.0, true));
+}
+
+/// #107: the page's lists open one at a time: a tap beside an open one only closes it, also on the other list's key.
+#[test]
+fn the_ideas_lists_open_one_at_a_time_and_a_tap_beside_one_only_closes_it() {
+    let mut rig = roll(crate::ui::piano_roll::GENERATE_PAGE);
+    let at = |rig: &Rig, name: &str| {
+        let key = rig.ctx.read_response(part("ideas head", name));
+        key.expect("the key").rect.center()
+    };
+    let (style, key) = (at(&rig, "STYLE"), at(&rig, "KEY"));
+    let brief = rig.app.slots.piano_roll.rolls[&2].brief();
+    let open = |rig: &Rig| crate::ui::modal_was_open(&rig.ctx);
+    assert!(!open(&rig));
+    rig.click(style);
+    frames(&mut rig, 12);
+    assert!(open(&rig));
+    rig.click(key);
+    frames(&mut rig, 12);
+    assert!(!open(&rig), "the tap closed the list and opened none");
+    rig.click(key);
+    frames(&mut rig, 12);
+    assert!(open(&rig));
+    assert_eq!(rig.app.slots.piano_roll.rolls[&2].brief(), brief);
+}
+
 fn audio(lane: usize, name: &str) -> Rig {
     let mut rig = rig_on(egui::vec2(860.0, 1880.0), lane);
     rig.app.theme.options.roomy_menus = true;

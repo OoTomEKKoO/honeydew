@@ -5526,6 +5526,23 @@ mod tests {
         }
     }
 
+    /// The modules browser is modal: a tap beside it closes it and nothing under it.
+    #[test]
+    fn a_tap_beside_the_modules_browser_closes_only_it() {
+        let mut rig = Rig::with_synth();
+        rig.app.navigate(Nav::Open(Overlay::Rack(1)));
+        rig.app.navigate(Nav::Open(Overlay::ModulesBrowser {
+            channel: 1,
+            at: InsertAt::End,
+        }));
+        rig.slide_rack();
+        assert_eq!(rig.overlays().len(), 2);
+        rig.take();
+        rig.click(pos2(1100.0, 200.0));
+        assert_eq!(rig.overlays(), [Overlay::Rack(1)]);
+        assert_eq!(rig.take(), Vec::<String>::new());
+    }
+
     /// A tap of Escape: its press and release (a press of a held key would be an auto-repeat, which closes nothing).
     fn escape() -> Vec<egui::Event> {
         key_tap(egui::Key::Escape, egui::Modifiers::NONE)

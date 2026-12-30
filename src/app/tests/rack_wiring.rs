@@ -3004,6 +3004,38 @@ impl Rig {
     }
 }
 
+/// The rack slides up and down frame by frame, each asking for the next until it rests; it is still drawn on its way out.
+#[test]
+fn the_rack_slides_in_and_out_over_several_frames() {
+    let mut rig = Rig::with_synth();
+    let menu = menu_button(1, instance_id(&rig, 1, 0));
+    let slide = |rig: &mut Rig| {
+        let (mut tops, mut idle) = (Vec::new(), false);
+        for _ in 0..14 {
+            rig.frame(vec![]);
+            let top = rig.ctx.read_response(menu).map(|r| r.rect.top());
+            let wait = rig.out.viewport_output[&egui::ViewportId::ROOT].repaint_delay;
+            // A frame that moved it wants the next one at once.
+            assert!(tops.last() == Some(&top) || wait.is_zero(), "{tops:?}");
+            tops.push(top);
+            idle = !wait.is_zero();
+        }
+        assert!(idle, "at rest it asks for no more");
+        tops
+    };
+    rig.app.navigate(Nav::Open(Overlay::Rack(1)));
+    let up: Vec<f32> = slide(&mut rig).into_iter().flatten().collect();
+    assert!(up.windows(2).all(|w| w[1] <= w[0]), "{up:?}");
+    assert!(up[0] - up[up.len() - 1] > 100.0, "{up:?}");
+    rig.click_id(Id::new(("transport", "rack")));
+    assert_eq!(rig.overlays(), []);
+    let down = slide(&mut rig);
+    assert_eq!(down[down.len() - 1], None, "it is gone");
+    let drawn: Vec<f32> = down.into_iter().flatten().collect();
+    assert!(drawn.windows(2).all(|w| w[1] >= w[0]), "{drawn:?}");
+    assert!(drawn[drawn.len() - 1] - drawn[0] > 100.0, "{drawn:?}");
+}
+
 /// The middle of the name in the header of the card at `index` in `channel`'s open, unscrolled rack.
 fn card_name(rig: &Rig, channel: usize, index: usize) -> Pos2 {
     let card = layout(rig, channel).cards[index];

@@ -647,7 +647,7 @@ fn subtracks_triangle(cell: Rect, color: Color32, m: &Metrics) -> Shape {
 }
 
 /// The id of `channel`'s control `leaf`.
-fn control_id(channel: usize, leaf: NodeId) -> Id {
+pub(crate) fn control_id(channel: usize, leaf: NodeId) -> Id {
     Id::new("mini_mixer").with((channel, leaf))
 }
 

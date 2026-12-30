@@ -256,6 +256,26 @@ impl Rig {
     }
 }
 
+/// The second tap on a row's header shows its sound in the lower block.
+#[test]
+fn a_tap_on_a_drum_rows_header_selects_it_and_the_next_shows_its_sound_below() {
+    let mut rig = drum_rig();
+    rig.fold_mixer();
+    let left = rig.rect_of(steps("grid")).left();
+    let row = egui::Id::new("step_seq").with(("row", 2_usize));
+    rig.click_id(row);
+    rig.frame(vec![]);
+    let step = &rig.app.slots.drum_editor.step;
+    assert_eq!(step.selected, 2);
+    assert_ne!(step.deck.open, Some(true));
+    rig.click_id(row);
+    rig.frame(vec![]);
+    let step = &rig.app.slots.drum_editor.step;
+    assert_eq!((step.deck.page, step.deck.open), (Page::Sample, Some(true)));
+    assert!(!step.fold.open);
+    assert_eq!(rig.rect_of(steps("grid")).left(), left);
+}
+
 #[test]
 fn the_drum_mixer_starts_folded_in_and_keeps_its_fold_across_closing_and_reopening() {
     let mut rig = drum_rig();
@@ -3955,8 +3975,11 @@ fn a_mini_mixer_edit_reaches_the_audio_as_set_param_and_saves_no_undo_step() {
         rig.frame(vec![]);
     }
     rig.take();
-    // Its mute key, at the left of the row's lower half.
-    rig.click(pos2(0.7 * U, header.y + 0.5 * U));
+    // Its mute key, in the open column.
+    rig.click_id(crate::ui::mini_mixer::control_id(
+        1,
+        crate::ui::mini_mixer::MUTE,
+    ));
     assert_eq!(rig.app.song.channels[1].params.0[2], 1.0);
     assert_eq!(rig.take(), ["SetParam 1 0 2 1.000"]);
     // A channel param: the song-changed flag, and no undo step.
@@ -3968,17 +3991,20 @@ fn a_mini_mixer_edit_reaches_the_audio_as_set_param_and_saves_no_undo_step() {
 #[test]
 fn the_drum_strips_meters_show_each_slots_peak_from_the_engine() {
     use honeydew_audio::device::{ModuleKey, ModuleMeter};
-    // The mixer is out (`drum_rig`): the rows' meters are horizontal bars along the bottom of each row's page.
+    // Two columns of small lamps at each row's header, left and right.
     let mut rig = drum_rig();
+    rig.fold_mixer();
     let ink = crate::ui::drums::lane_color(rig.kit(), 1);
-    let bars = |rig: &Rig| {
-        let rows = rig.rect_of(steps("grid")).y_range();
-        let left = 3.0 * U;
-        (rig.rects(ink).into_iter())
-            .filter(|r| r.left() == left && r.height() <= 4.0 && rows.contains(r.top()))
-            .count()
+    let lamps = |rig: &Rig| -> [usize; 2] {
+        let header = rig.rect_of(egui::Id::new("step_seq").with(("row", 1_usize)));
+        let lit = rig.rects(ink);
+        let inside = lit.iter().filter(|r| header.contains_rect(**r));
+        let xs: Vec<f32> = inside.map(|r| r.left()).collect();
+        let first = xs.iter().copied().fold(f32::MAX, f32::min);
+        let left = xs.iter().filter(|x| **x == first).count();
+        [left, xs.len() - left]
     };
-    assert_eq!(bars(&rig), 0, "at rest");
+    assert_eq!(lamps(&rig), [0, 0], "at rest");
     // Slot 2 (Snare, pad 1) peaks at 0 dB on the left, −30 dB on the right.
     let meter = |instance_id, peak_left: f32, peak_right: f32| ModuleMeter {
         key: ModuleKey {
@@ -3994,7 +4020,8 @@ fn the_drum_strips_meters_show_each_slots_peak_from_the_engine() {
     };
     rig.rec.0.borrow_mut().meters = vec![meter(-2, 1.0, 0.0316)];
     rig.frame(vec![]);
-    assert_eq!(bars(&rig), 2, "the snare's L and R");
+    let [left, right] = lamps(&rig);
+    assert!(left > right && right > 0, "{left} {right}");
     // A live feed asks for the next frame within 50 ms.
     assert!(
         rig.out
@@ -4424,185 +4451,4 @@ fn clear_and_fill_are_changes() {
         assert_eq!(rig.take(), log);
         assert!(rig.app.files.modified(), "{item:?}");
     }
-}
-
-/// PR #87: GENERATE shows in the transport bar in the piano roll only and opens the roll's Generate panel, whose
-/// preview goes into the clip and plays while the panel is open, a new seed's too without stopping, and
-/// whose `Apply` keeps the chords and melody in the clip as one undo step.
-#[test]
-fn generate_writes_chords_and_a_melody_into_the_rolls_clip_in_one_undo_step() {
-    let mut rig = Rig::with_drums_and_synth();
-    rig.click(OUTSIDE);
-    let generate = egui::Id::new(("transport", "generate"));
-    assert!(
-        rig.ctx.read_response(generate).is_none(),
-        "the playlist has none"
-    );
-    rig.edit(2);
-    rig.slide_split();
-    let notes = |rig: &Rig| rig.app.song.channels[2].lanes[0].clips[0].events.len();
-    let played = |rig: &Rig| {
-        let song = rig.app.audio.built_song().expect("an engine");
-        song.channels[2].lanes[0].clips[0].events.clone()
-    };
-    assert_eq!(notes(&rig), 0);
-    rig.click(PLAY);
-    rig.click_id(generate);
-    rig.frame(vec![]);
-    assert!(notes(&rig) > 6, "the preview is in the clip");
-    assert_eq!(
-        played(&rig),
-        rig.app.song.channels[2].lanes[0].clips[0].events
-    );
-    let first = played(&rig);
-    rig.click_id(roll("generate").with("new seed"));
-    rig.frame(vec![]);
-    assert_ne!(played(&rig), first, "the new seed's preview plays");
-    assert!(rig.app.main_screen.playing);
-    rig.click_id(roll("generate").with("apply"));
-    // Two bars of Pop: a triad a bar and a melody over them.
-    assert!(notes(&rig) > 6, "{}", notes(&rig));
-    let before = rig.app.history.undo().expect("an undo step");
-    let clips = &before.channels[2].lanes[0].clips;
-    assert_eq!(clips.iter().map(|c| c.events.len()).sum::<usize>(), 0);
-}
-
-/// #107: the Generate panel's dropdowns open one at a time and above the panel (a tap on another one closes the open
-/// one first), and the panel stays inside the screen beside a roll narrowed by the rack, where a tap on the rack, outside
-/// the panel, closes it.
-#[test]
-fn the_generate_panels_dropdowns_open_one_at_a_time_and_a_tap_outside_closes_it() {
-    let mut rig = Rig::with_drums_and_synth();
-    rig.screen = vec2(800.0, 540.0);
-    rig.edit(2);
-    rig.slide_split();
-    rig.open_rack(2);
-    rig.slide_rack();
-    let panel = roll("generate");
-    let popup = |name: &str| panel.with(name).with("item popup");
-    // Drawn in the last frame: `read_response` would also give the frame before's.
-    let drawn = |rig: &Rig, id: egui::Id| {
-        let layer = egui::LayerId::new(egui::Order::Foreground, id);
-        rig.ctx.memory(|m| m.areas().visible_last_frame(&layer))
-    };
-    // On a window this narrow the button is in the bar's drawer.
-    rig.app.main_screen.drawer = (1.0, 1.0);
-    rig.frame(vec![]);
-    rig.click_id(egui::Id::new(("transport", "generate")));
-    rig.frame(vec![]);
-    let rect = rig
-        .ctx
-        .memory(|m| m.area_rect(panel))
-        .expect("the panel shows");
-    assert!(rect.left() >= 0.0, "{rect:?} is off the screen");
-    rig.click_id(panel.with("bars"));
-    rig.frame(vec![]);
-    assert!(drawn(&rig, popup("bars")));
-    // A tap on another dropdown closes the open one, and opens nothing over it; the next tap opens it.
-    rig.click_id(panel.with("octave"));
-    rig.frame(vec![]);
-    assert!(!drawn(&rig, popup("bars")) && !drawn(&rig, popup("octave")));
-    rig.click_id(panel.with("octave"));
-    rig.frame(vec![]);
-    assert!(drawn(&rig, popup("octave")));
-    // Above the panel, and a press on the panel beside it closes it.
-    let cell = (rig
-        .ctx
-        .read_response(popup("octave").with((0_usize, 0_usize))))
-    .unwrap()
-    .rect
-    .center();
-    let layer = egui::LayerId::new(egui::Order::Foreground, popup("octave"));
-    assert_eq!(rig.ctx.layer_id_at(cell), Some(layer));
-    rig.click(rect.left_top() + vec2(U, U));
-    rig.frame(vec![]);
-    assert!(!drawn(&rig, popup("octave")));
-    assert!(drawn(&rig, panel), "one tap closes one level");
-    // A tap on the rack, outside the panel, closes it.
-    rig.click(pos2(rig.screen.x - 2.0 * U, 200.0));
-    rig.frame(vec![]);
-    assert!(!drawn(&rig, panel), "the panel closed");
-}
-
-/// Bars of Generate past the clip's end grow the clip, its loop and its set length, in the preview too
-/// (so that all of it plays); `Cancel` gives the clip its notes and length back with no undo step, and `Apply` keeps
-/// the grown clip as one.
-#[test]
-fn generates_bars_grow_the_clip_in_one_undo_step_and_cancel_restores_it() {
-    let mut rig = Rig::with_drums_and_synth();
-    rig.click(OUTSIDE);
-    rig.edit(2);
-    rig.slide_split();
-    // One bar with a length of its own, which other edits keep.
-    rig.app.song.channels[2].lanes[0].clips[0].visible_len_beats = 4.0;
-    rig.app.song_edited(SongEdit::Final, 0);
-    let clip = |rig: &Rig| {
-        let c = &rig.app.song.channels[2].lanes[0].clips[0];
-        (c.loop_len_beats, c.visible_len_beats, c.events.len())
-    };
-    let panel = roll("generate");
-    let four_bars = |rig: &mut Rig| {
-        rig.click_id(egui::Id::new(("transport", "generate")));
-        rig.frame(vec![]);
-        rig.click_id(panel.with("bars"));
-        for _ in 0..30 {
-            rig.frame(vec![]);
-        }
-        rig.click_id(
-            panel
-                .with("bars")
-                .with("item popup")
-                .with((0_usize, 2_usize)),
-        );
-        rig.frame(vec![]);
-    };
-    let steps = rig.app.history.steps();
-    four_bars(&mut rig);
-    let (lp, len, notes) = clip(&rig);
-    assert_eq!((lp, len), (16.0, 16.0), "the preview grows it");
-    assert!(notes > 0);
-    rig.click_id(panel.with("cancel"));
-    rig.frame(vec![]);
-    assert_eq!(clip(&rig), (4.0, 4.0, 0));
-    assert_eq!(rig.app.history.steps(), steps);
-    four_bars(&mut rig);
-    rig.click_id(panel.with("apply"));
-    rig.frame(vec![]);
-    assert_eq!((clip(&rig).0, clip(&rig).1), (16.0, 16.0));
-    assert_eq!(rig.app.history.steps(), steps + 1);
-    let before = rig.app.history.undo().expect("an undo step");
-    let c = &before.channels[2].lanes[0].clips[0];
-    assert_eq!(
-        (c.loop_len_beats, c.visible_len_beats, c.events.len()),
-        (4.0, 4.0, 0)
-    );
-}
-
-/// The transport's Play stays live under the Generate panel, so its preview can be heard: a tap on it,
-/// and Space, start and stop playback, and the panel stays open.
-#[test]
-fn play_and_space_play_and_stop_under_the_generate_panel_which_stays_open() {
-    let mut rig = Rig::with_drums_and_synth();
-    rig.click(OUTSIDE);
-    rig.edit(2);
-    rig.slide_split();
-    let layer = egui::LayerId::new(egui::Order::Foreground, roll("generate"));
-    let open = |rig: &Rig| rig.ctx.memory(|m| m.areas().visible_last_frame(&layer));
-    rig.click_id(egui::Id::new(("transport", "generate")));
-    rig.frame(vec![]);
-    assert!(open(&rig));
-    rig.click(PLAY);
-    rig.frame(vec![]);
-    assert!(rig.app.main_screen.playing);
-    assert!(open(&rig), "the panel stays open");
-    let space = |pressed| egui::Event::Key {
-        key: egui::Key::Space,
-        physical_key: None,
-        pressed,
-        repeat: false,
-        modifiers: egui::Modifiers::NONE,
-    };
-    rig.frame(vec![space(true), space(false)]);
-    assert!(!rig.app.main_screen.playing);
-    assert!(open(&rig));
 }
