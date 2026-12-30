@@ -267,7 +267,7 @@ fn preview_goes_off_when_the_editor_collapses_for_want_of_a_current_clip_but_not
     // The drums have no clip at all: their header tap collapses the editor, and Preview goes off.
     rig.app.song.channels[1].lanes[0].clips.clear();
     rig.click(header(1));
-    assert!(!rig.painted("SOLO"));
+    assert!(!rig.solo_shows());
     rig.frame(vec![]);
     assert_eq!(shown(&rig), (View::Playlist, None));
     assert_eq!(rig.app.preview, None);

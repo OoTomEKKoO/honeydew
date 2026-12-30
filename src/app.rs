@@ -4276,7 +4276,13 @@ mod tests {
             rig
         }
 
-        fn frame(&mut self, events: Vec<egui::Event>) {
+        fn frame(&mut self, mut events: Vec<egui::Event>) {
+            for event in &mut events {
+                use egui::Event::{PointerButton, PointerMoved, Touch};
+                if let PointerMoved(pos) | PointerButton { pos, .. } | Touch { pos, .. } = event {
+                    *pos = self.spot(*pos);
+                }
+            }
             self.time += 0.1;
             let mut input = egui::RawInput {
                 screen_rect: Some(egui::Rect::from_min_size(Pos2::ZERO, self.screen)),
@@ -4324,6 +4330,12 @@ mod tests {
                 // The foot of the transport's plate, under its keys.
                 return pos2(300.0, self.screen.y - 1.0);
             }
+            if pos.y == LOW {
+                return self.piano_key(pos);
+            }
+            if let Some(pad) = (0..8).find(|&i| pad_centre(i) == pos) {
+                return self.pad(pad);
+            }
             let bar = |name: &'static str| egui::Id::new(("transport", name));
             let keys = [
                 (PLAY, bar("play")),
@@ -4331,7 +4343,6 @@ mod tests {
                 (REV, bar("REWIND")),
                 (BPM, bar("BPM")),
                 (MIXER, bar("mixer")),
-                (KEYBOARD_SETTINGS, bar("keyboard_settings")),
                 (LOGO, egui::Id::new("app_logo")),
             ];
             let Some(&(_, id)) = keys.iter().find(|(at, _)| *at == pos) else {
@@ -4344,19 +4355,76 @@ mod tests {
             }
         }
 
+        /// Opens the keys, as a tap on KEYS does, if they are not.
+        fn open_keys(&mut self) {
+            let keys = egui::Id::new(("transport", "keyboard_settings"));
+            if self.ctx.read_response(keys).is_none() {
+                self.settled(keys);
+            }
+            // Shut, the panel is no higher than the transport.
+            if self.app.settings.preferred_kbd_size > 3.5 {
+                return;
+            }
+            match self.settled(keys) {
+                Some(keys) => self.click(keys.center()),
+                None => self.missing("KEYS was drawn"),
+            }
+            for _ in 0..12 {
+                self.frame(vec![]);
+            }
+        }
+
+        /// The key that the 2 U wide white keys from C4 had at `pos`, as far down as it was pressed there.
+        fn piano_key(&mut self, pos: Pos2) -> Pos2 {
+            use crate::ui::keyboard::{KeyView, keyboard_keys};
+            self.open_keys();
+            let old = keyboard_keys(1170.0, U, KeyView::default(), 0..=119, None);
+            let key = old.iter().find(|k| !k.black && k.x.contains(pos.x));
+            let midi = key.expect("a white key").midi;
+            let Some(keys) = self.ctx.read_response(egui::Id::new("keyboard")) else {
+                self.missing("the keys were drawn")
+            };
+            let keys = keys.rect;
+            let share = (pos.y - KEYS_TOP) / (540.0 - KEYS_TOP);
+            let y = keys.top() + share * keys.height();
+            let u = self.screen.x.min(self.screen.y) / (540.0 / U);
+            let view = &mut self.app.main_screen.keys_view;
+            let find = |view: KeyView| {
+                let keys = keyboard_keys(keys.width(), u, view, 0..=119, None);
+                keys.into_iter().find(|k| k.midi == midi && k.x.min >= 0.0)
+            };
+            if find(*view).is_none_or(|k| k.x.max > keys.width()) {
+                // A swipe over the keys brings it.
+                view.left = KeyView::default().left;
+            }
+            let key = find(*view).expect("the key is in sight");
+            pos2(keys.left() + key.x.center(), y)
+        }
+
+        /// The middle of the drum pad `index`.
+        fn pad(&mut self, index: usize) -> Pos2 {
+            self.open_keys();
+            let area = self.ctx.data(|d| d.get_temp(egui::Id::new("pads area")));
+            let Some(area) = area else {
+                self.missing("the pads were drawn")
+            };
+            let count = (self.app.song.channels.get(self.app.selected_channel))
+                .and_then(|c| c.drum_kit.as_ref())
+                .map_or(16, |k| k.slots.len());
+            let u = self.screen.x.min(self.screen.y) / (540.0 / U);
+            crate::ui::drums::pad_centre(area, count, index, u)
+        }
+
         fn button(&mut self, pos: Pos2, pressed: bool) {
-            let pos = self.spot(pos);
             self.frame(vec![button_event(pos, pressed)]);
         }
 
         fn press(&mut self, pos: Pos2) {
-            let pos = self.spot(pos);
             self.frame(vec![egui::Event::PointerMoved(pos)]);
             self.button(pos, true);
         }
 
         fn drag_to(&mut self, pos: Pos2) {
-            let pos = self.spot(pos);
             self.frame(vec![egui::Event::PointerMoved(pos)]);
         }
 
@@ -4373,6 +4441,14 @@ mod tests {
                 };
                 self.secondary_click(auto.center());
                 return self.click_id(egui::Id::new("auto_plate").with("control"));
+            }
+            if pos == KEYBOARD_SETTINGS && self.housed() {
+                // KEYS opens the keys; held, their settings.
+                let keys = egui::Id::new(("transport", "keyboard_settings"));
+                let Some(keys) = self.settled(keys) else {
+                    self.missing("KEYS was drawn")
+                };
+                return self.secondary_click(keys.center());
             }
             self.press(pos);
             // A tap on the bar's empty part toggles the panel: the rig's click there, which only starts the audio, is
@@ -7313,7 +7389,12 @@ mod tests {
 
         /// Clicks the transport's text button `label`.
         fn click_text_button(&mut self, label: &str) {
-            self.click_id(egui::Id::new(("transport", label)));
+            let id = match label == "SOLO CLIP" && self.housed() {
+                // At the end of the clip editor's bar.
+                true => egui::Id::new("editor_solo"),
+                false => egui::Id::new(("transport", label)),
+            };
+            self.click_id(id);
         }
     }
 

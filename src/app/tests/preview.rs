@@ -54,6 +54,12 @@ impl Rig {
         self.click_text_button("SOLO CLIP");
     }
 
+    /// Whether the clip editor's bar has its key to play the clip alone.
+    pub(super) fn solo_shows(&self) -> bool {
+        let id = egui::Id::new("editor_solo");
+        self.ctx.read_response(id).is_some()
+    }
+
     /// Where the engine the app sent last plays to from `tick`, 1024 frames on (a few ticks).
     fn engine_from(&self, tick: u64) -> u64 {
         use honeydew_audio::device::AudioRenderer;
@@ -72,10 +78,10 @@ fn solo_clip_shows_while_the_current_track_has_a_current_clip_in_every_view_and_
     let mut rig = Rig::with_synth();
     rig.app.navigate(Nav::Edit(1));
     rig.slide_split();
-    assert!(!rig.painted("SOLO"));
+    assert!(!rig.solo_shows());
 
     let mut rig = Rig::previewable();
-    assert!(rig.painted("SOLO"));
+    assert!(rig.solo_shows());
     rig.preview();
     assert_eq!(rig.app.preview, Some(SYNTH_1));
     rig.frame(vec![]);
@@ -83,7 +89,7 @@ fn solo_clip_shows_while_the_current_track_has_a_current_clip_in_every_view_and_
     (0..10).for_each(|_| rig.frame(vec![]));
     let slot = rig
         .ctx
-        .read_response(egui::Id::new(("transport", "SOLO CLIP")))
+        .read_response(egui::Id::new("editor_solo"))
         .unwrap()
         .rect;
     let lit = |rig: &Rig| {
@@ -97,7 +103,7 @@ fn solo_clip_shows_while_the_current_track_has_a_current_clip_in_every_view_and_
     rig.preview();
     assert_eq!(rig.app.preview, None);
     (0..10).for_each(|_| rig.frame(vec![]));
-    assert!(rig.painted("SOLO") && !lit(&rig));
+    assert!(rig.solo_shows() && !lit(&rig));
 
     // The drum editor, the playlist and the mixer have it too: the current track keeps its current clip.
     for nav in [
@@ -108,7 +114,7 @@ fn solo_clip_shows_while_the_current_track_has_a_current_clip_in_every_view_and_
         rig.app.navigate(nav.clone());
         rig.frame(vec![]);
         rig.frame(vec![]);
-        assert!(rig.painted("SOLO"), "{nav:?}");
+        assert!(rig.solo_shows(), "{nav:?}");
     }
 }
 
@@ -325,12 +331,10 @@ fn turning_preview_on_or_off_silences_a_held_drum_pad_too() {
 
     // A tap and Preview's click in one frame: the tap's gate runs as the handover goes, and ends with no note-off.
     let mut rig = pad_rig();
-    let button = (rig
-        .ctx
-        .read_response(egui::Id::new(("transport", "SOLO CLIP"))))
-    .expect("drawn")
-    .rect
-    .center();
+    let button = (rig.ctx.read_response(egui::Id::new("editor_solo")))
+        .expect("drawn")
+        .rect
+        .center();
     rig.press(button);
     rig.take();
     rig.frame(vec![
@@ -967,7 +971,7 @@ fn starting_a_recording_by_playing_with_preview_on_keeps_the_starting_key() {
         }
         rig.frame(vec![]);
         let button = (rig.ctx)
-            .read_response(egui::Id::new(("transport", "SOLO CLIP")))
+            .read_response(egui::Id::new("editor_solo"))
             .expect("drawn")
             .rect
             .center();

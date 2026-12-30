@@ -3794,7 +3794,7 @@ mod editors {
             rig.click_id(egui::Id::new(("clip_button", 4_usize)));
             rig.frame(vec![]);
             assert_eq!(shown(&rig), (view, Some(first(row, 0))));
-            assert!(rig.painted("SOLO"), "{view:?}");
+            assert!(rig.solo_shows(), "{view:?}");
             rig.click_text_button("SOLO CLIP");
             assert_eq!(rig.app.preview, Some(first(row, 0)), "{view:?}");
             rig.click_text_button("SOLO CLIP");
