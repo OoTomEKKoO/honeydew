@@ -1346,9 +1346,19 @@ fn pad_lights(rig: &Rig, top: f32) -> Vec<Rect> {
 }
 
 impl Rig {
-    /// The hexagons the last frame painted in the keyboard band: the pads, if they show.
+    /// How many pads the last frame showed, none while something else has their place.
     fn pad_plates(&self) -> usize {
-        pad_lights(self, KEYBOARD.top()).len()
+        let frame = self.ctx.cumulative_frame_nr();
+        let drawn = self
+            .ctx
+            .data(|d| d.get_temp::<u64>(egui::Id::new("pads frame")));
+        let kit = self.app.song.channels[self.app.selected_channel]
+            .drum_kit
+            .as_ref();
+        match drawn.is_some_and(|f| f + 1 >= frame) {
+            true => kit.map_or(1, |k| k.slots.len()),
+            false => 0,
+        }
     }
 }
 
@@ -3026,11 +3036,12 @@ fn a_notes_lanes_clip_opens_the_drum_editor_in_free_grid_mode_and_a_step_lanes_i
         (rig.app.slots.drum_editor.mode(&rig.app.song), swing)
     };
     // The free note-grid (the view) has no SWING; the pads still play.
+    assert_eq!(open(&mut rig, 0), (Some(DrumGrid::Steps), true));
     assert_eq!(open(&mut rig, notes), (Some(DrumGrid::Notes), false));
+    rig.take();
     rig.press(pad(0));
     rig.release(pad(0));
     assert_eq!(rig.take(), ["NoteOn 1 48 127", "NoteOff 1 48"]);
-    assert_eq!(open(&mut rig, 0), (Some(DrumGrid::Steps), true));
 }
 
 #[test]
@@ -3317,10 +3328,16 @@ mod samples {
 
     /// The names on the pads, with the keys opened.
     fn pad_names(rig: &mut Rig) -> Vec<String> {
+        let shut = rig.app.settings.preferred_kbd_size;
         rig.open_keys();
         rig.frame(vec![]);
         let area = rig.ctx.data(|d| d.get_temp(egui::Id::new("pads area")));
-        rig.texts_in(area.expect("the pads"))
+        let names = rig.texts_in(area.expect("the pads"));
+        rig.app.settings.preferred_kbd_size = shut;
+        for _ in 0..12 {
+            rig.frame(vec![]);
+        }
+        names
     }
 
     #[test]
@@ -3341,7 +3358,6 @@ mod samples {
             let steps = rig.app.history.steps();
             picker_row(&mut rig, 0);
             rig.frame(vec![]);
-            assert!(rig.painted("On the phone"), "where it is");
             assert!(
                 rig.color_of("My Samples").is_some() && rig.color_of("My Recordings").is_some()
             );

@@ -919,6 +919,11 @@ fn show_pads(
 ) -> Option<usize> {
     #[cfg(test)]
     ui.data_mut(|d| d.insert_temp(eframe::egui::Id::new("pads area"), area));
+    #[cfg(test)]
+    {
+        let frame = ui.ctx().cumulative_frame_nr();
+        ui.data_mut(|d| d.insert_temp(eframe::egui::Id::new("pads frame"), frame));
+    }
     if pads.channel != Some(channel) {
         release(pads, app.audio);
         pads.channel = Some(channel);

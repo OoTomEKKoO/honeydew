@@ -264,8 +264,6 @@ fn turning_preview_on_or_off_silences_a_held_drum_pad_too() {
     // drops: the swap goes on.
     use crate::song::{DrumKit, SamplerSlot};
     use egui::TouchPhase::{End, Move, Start};
-    let pad = super::editor_wiring::pad_in(crate::ui::keyboard_settings::PANEL_H, 4, 0);
-    let to = super::editor_wiring::pad_in(crate::ui::keyboard_settings::PANEL_H, 4, 1);
     let at = |phase, pos| egui::Event::Touch {
         device_id: egui::TouchDeviceId(1),
         id: egui::TouchId(7),
@@ -286,7 +284,12 @@ fn turning_preview_on_or_off_silences_a_held_drum_pad_too() {
         rig.app.song_edited(SongEdit::Final, 0);
         rig.app.navigate(Nav::EditClip(DRUMS));
         rig.slide_split();
+        rig.open_keys();
         rig
+    };
+    let (pad, to) = {
+        let mut rig = pad_rig();
+        (rig.pad(0), rig.pad(1))
     };
     let pads = |rig: &Rig| {
         rig.app.song.channels[1]
@@ -343,6 +346,8 @@ fn turning_preview_on_or_off_silences_a_held_drum_pad_too() {
         at(End, pad),
         button_event(button, false),
     ]);
+    // The housing's key is heard in the next frame.
+    rig.frame(vec![]);
     let log = rig.take();
     assert!(log.iter().any(|c| c.starts_with("ReplaceSong")), "{log:?}");
     assert!(!log.iter().any(|c| c.starts_with("NoteOff")), "{log:?}");

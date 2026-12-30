@@ -66,13 +66,14 @@ fn rig() -> Rig {
     rig
 }
 
-/// [`rig`] with the piano roll open on the synth's first clip, the split moved to keep the playlist 0.72 of the view (it
-/// opens fully expanded), so that its first three rows show over the editor.
+/// [`rig`] with the piano roll open on the synth's first clip, on a screen tall enough for the playlist's first three
+/// rows over an editor with its bar (it opens fully expanded).
 fn open_rig() -> Rig {
     let mut rig = rig();
+    rig.screen = vec2(1170.0, 1000.0);
     rig.app.navigate(Nav::EditClip(key(2, 1)));
     rig.frame(vec![]);
-    rig.app.main_screen.split.target = 0.72;
+    rig.app.main_screen.split.target = 0.5;
     rig.slide_split();
     assert_eq!(shown(&rig), (View::PianoRoll(2), Some(key(2, 1))));
     rig
@@ -415,7 +416,8 @@ fn a_tap_in_the_editor_gives_it_the_keys_over_the_playlists_selection() {
     // The clip selected in the playlist, then a tap on the roll's grid: the focus is the editor's.
     rig.click(at(2, 2.0));
     assert!(rig.app.main_screen.clips.selected.is_some());
-    rig.click(pos2(700.0, PANEL_TOP - 10.0));
+    let grid = rig.settled(editor().with("grid"));
+    rig.click(grid.expect("the grid").center());
     rig.frame(vec![]);
     assert!(focus::within(&rig.ctx, editor()));
     let clips = |rig: &Rig| rig.app.song.channels[2].lanes[0].clips.len();
@@ -429,7 +431,8 @@ fn a_tap_in_the_editor_gives_it_the_keys_over_the_playlists_selection() {
 #[test]
 fn the_close_x_moves_the_focus_from_the_editor_to_the_playlist() {
     let mut rig = open_rig();
-    rig.click(pos2(700.0, PANEL_TOP - 10.0));
+    let grid = rig.settled(editor().with("grid"));
+    rig.click(grid.expect("the grid").center());
     rig.frame(vec![]);
     assert!(focus::within(&rig.ctx, editor()));
     rig.click_id(egui::Id::new("editor_close"));
