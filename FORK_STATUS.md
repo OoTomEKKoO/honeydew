@@ -31,6 +31,13 @@ Ohne Rückfragen durchziehen, **alles in eine APK**, offene Fragen ans Ende. Num
 
 - **Zwei Modulatoren auf demselben Knob** (Besitzer, 29.12.): Der AMOUNT von jedem soll am Knob zu sehen sein. Beispiel: einer 50 %, der andere 100 % → die ersten 50 % in der Farbe des ersten, die übrigen 50 % in der Farbe des zweiten. Oder: die Farbe schaltet auf den Modulator um, den man unten zuletzt berührt hat.
 
+## 1d. Nächster Build in Planung: ein Raum-Modul (Besitzer, 30.12.; erst PNG, dann abstimmen, nicht bauen)
+
+- **Mixer:** Die Reihenfolge muss immer der Track-Reihenfolge im Song entsprechen.
+- **Delay komplett neu**, passend zum Gehäuse, alles unter einem einzigen Modul (kein Trance Delay und Tape Delay mehr). **Reverb danach genauso.** Vorbild für die Verbindung beider: Ableton Echo („da man eh meistens beide zusammen benutzt“), mit genügend Einstellungen für beides, aber eigene, sinnvolle Optik. Auch gut: BLEASS Tides, kreative Effekte im Feedbackpfad. „Es wird das ultimate room plugin für Räumlichkeit im Klang.“
+- **Fehler am jetzigen Trance Delay:** klingt nie richtig gut, kommt nicht deutlich raus, wird sofort verwaschen; Ducking drückt das Delay komplett weg, solange die Spur Ton sendet; DRIVE verstärkt sich schon bei wenig immer weiter bis zum Übersteuern; das Timing klang nie richtig.
+- PNG-Entwurf mit sinnvollen Funktionen verlangt.
+
 ## 2. Rückmeldung zum Aufräum-Build (Umfrage vom 29.12., alle 35 Karten)
 
 **Nächster Schritt:** Antworten zum Akku-Build; PNG-Entwürfe für Distortion, Filterfenster und Modulmenü, dann C bis G bauen. Worte des Besitzers in „“.
