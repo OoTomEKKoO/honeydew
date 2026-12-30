@@ -5,7 +5,7 @@ cd "$(dirname "$0")/../.." || exit 1
 list=src/ui/classic_tests.txt
 tried=target/fork/classic-tried
 if [ $# -gt 0 ]; then grep -F "$(printf '%s\n' "$@")" "$list"; else cat "$list"; fi >"$tried"
-HONEYDEW_NO_CLASSIC=1 xargs -a "$tried" timeout 600 "$(tools/fork/test-program.sh)" --exact >target/fork/classic.txt 2>&1
+HONEYDEW_NO_CLASSIC=1 xargs -a "$tried" timeout ${SECONDS_MAX:-85} "$(tools/fork/test-program.sh)" --exact >target/fork/classic.txt 2>&1
 sed -n 's/^test \(.*\) \.\.\. ok$/\1/p' target/fork/classic.txt >target/fork/classic-ok
 grep -vxFf target/fork/classic-ok "$list" >"$list.new"
 mv "$list.new" "$list"

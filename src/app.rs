@@ -5053,17 +5053,10 @@ mod tests {
         /// Clicks the centre of the widget `id` where it comes to rest: a sheet takes some frames to rise.
         #[track_caller]
         fn click_id(&mut self, id: egui::Id) {
-            let rect = self.settled(id).unwrap_or_else(|| {
-                if std::env::var_os("HONEYDEW_NO_CLASSIC").is_some() {
-                    let test = std::thread::current()
-                        .name()
-                        .unwrap_or_default()
-                        .replace("::", "_");
-                    audio_tools::picture(self, &format!("missing_{test}"));
-                }
-                panic!("the widget was drawn")
-            });
-            self.click(rect.center());
+            match self.settled(id) {
+                Some(rect) => self.click(rect.center()),
+                None => self.missing("the widget was drawn"),
+            }
         }
 
         /// Taps the key or row called `label`, as the owner finds it: by its name, pulling the sheet up for it if it must.
@@ -5081,27 +5074,54 @@ mod tests {
             };
             let mut last = None;
             let mut pulls = 0;
-            for _ in 0..120 {
+            for _ in 0..60 {
                 self.frame(vec![]);
                 let now = place(self);
-                if now.is_some() && now == last {
-                    return self.click(now.unwrap().center());
+                if let Some(rect) = now.filter(|_| now == last) {
+                    return self.click(rect.center());
                 }
-                if now.is_none() && last.is_none() && pulls < 12 {
+                if now.is_none() && last.is_none() && pulls < 8 {
                     pulls += 1;
                     let at = self.ctx.content_rect().center();
                     self.wheel(at, -40.0);
                 }
                 last = now;
             }
+            self.missing(&format!("no {label:?} to tap"));
+        }
+
+        /// Scrolls `list` until its row `row` can be tapped: a sheet shows fewer rows than the classic panel did.
+        fn reach(&mut self, list: egui::Id, row: egui::Id) {
+            for _ in 0..40 {
+                let found = |rig: &Self, id| rig.ctx.read_response(id).map(|r| r.rect);
+                if found(self, row).is_some_and(|r| r.height() > 12.0) {
+                    return;
+                }
+                let Some(list) = found(self, list) else {
+                    self.frame(vec![]);
+                    continue;
+                };
+                let wheel = egui::Event::MouseWheel {
+                    unit: egui::MouseWheelUnit::Point,
+                    delta: vec2(0.0, -60.0),
+                    modifiers: Default::default(),
+                };
+                self.frame(vec![egui::Event::PointerMoved(list.center()), wheel]);
+                for _ in 0..8 {
+                    self.frame(vec![]);
+                }
+            }
+        }
+
+        /// Fails with `what`; `tools/fork/classic-tests.sh` gets a picture of the screen with it.
+        #[track_caller]
+        fn missing(&mut self, what: &str) -> ! {
             if std::env::var_os("HONEYDEW_NO_CLASSIC").is_some() {
-                let test = std::thread::current()
-                    .name()
-                    .unwrap_or_default()
-                    .replace("::", "_");
+                let thread = std::thread::current();
+                let test = thread.name().unwrap_or_default().replace("::", "_");
                 audio_tools::picture(self, &format!("missing_{test}"));
             }
-            panic!("no {label:?} to tap");
+            panic!("{what}");
         }
 
         /// Whether the app has its real look in this test (`sheet::housed`).

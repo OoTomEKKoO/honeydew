@@ -66,6 +66,9 @@ Gebaut (30.12.), wartet auf APK und Test:
 - [ ] Filter One: Wird CUTOFF moduliert, soll sich die Vorschau im Auswahlfenster entsprechend mitbewegen („hilft enorm“).
 - [ ] Wavetable Osc, Envelope: SKEW ist seit dem Umbau der Knobs verschwunden (wurde früher eingeblendet) und muss wieder da sein.
 
+**Beim Umstellen gefunden, Besitzer fragen:**
+- SOLO CLIP (nur den aktuellen Clip hören, `actions.preview`) hat im echten Aussehen keine Taste (`src/ui/main_screen/deck.rs`); keine Notiz, dass das Absicht war.
+
 **Aufräumen, entschieden (30.12.):** Tests **vor dem EQ** auf das echte Aussehen umstellen, dann alten Code entfernen. Altes App-Update und Lemon-Automatik raus. iPhone-Bau **nur ruhen lassen**, nicht löschen (vielleicht später). Pull Request Nr. 1 schließen.
 
 ## 1e. Nächster Auftrag: EQ One und der EQ im Mixer (Besitzer, 30.12.)

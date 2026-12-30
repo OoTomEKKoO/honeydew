@@ -118,6 +118,10 @@ pub(super) fn pick(rig: &mut Rig, query: &str) {
     for _ in 0..3 {
         rig.frame(vec![]);
     }
+    if rig.housed() {
+        // The bar is behind the magnifying glass.
+        rig.click_id(Id::new(BROWSER).with("search"));
+    }
     rig.click_id(Id::new(BROWSER).with("query"));
     rig.frame(vec![Event::Text(query.into())]);
     rig.frame(vec![]);
@@ -1729,7 +1733,32 @@ pub(super) fn click_row(rig: &mut Rig, i: usize) {
     for _ in 0..3 {
         rig.frame(vec![]);
     }
-    rig.click_id(Id::new(PICKER).with(("row", i)));
+    let row = Id::new(PICKER).with(("row", i));
+    if rig.housed() {
+        // The sound browser starts with its places: the user's own, and the factory's.
+        eprintln!(
+            "DBG {i} {:?}",
+            rig.out
+                .shapes
+                .iter()
+                .filter_map(|s| match &s.shape {
+                    egui::Shape::Text(t) => Some(t.galley.text().to_owned()),
+                    _ => None,
+                })
+                .filter(|t| t.to_uppercase().contains("SAMPLES") || t.contains("REC"))
+                .collect::<Vec<_>>()
+        );
+        if rig.painted("MY SAMPLES") && rig.painted("RECORDINGS") {
+            return rig.tap_named(["MY SAMPLES", "FACTORY"][i.min(1)]);
+        }
+        // Among the user's own there is no row for the recordings, which are a place of their own.
+        let own = rig.painted("MY SAMPLES") && rig.ctx.read_response(row).is_none();
+        if own && i > 0 {
+            return rig.click_id(Id::new(PICKER).with(("row", i - 1)));
+        }
+        rig.reach(Id::new(PICKER).with("list"), row);
+    }
+    rig.click_id(row);
 }
 
 /// Frames until a sample picker's pick decoding on the worker has landed: at once when none decodes.
