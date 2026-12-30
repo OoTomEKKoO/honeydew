@@ -111,7 +111,7 @@ impl KeyboardKey {
     }
 }
 
-fn is_black(midi: u8) -> bool {
+pub(crate) fn is_black(midi: u8) -> bool {
     matches!(midi % 12, 1 | 3 | 6 | 8 | 10)
 }
 

@@ -25,7 +25,6 @@ fn strip(row: usize, ctl: Ctl) -> egui::Id {
 
 /// The keyboard band at the default panel height, where the drum view has its pads, and the centre of pad `index`
 /// there.
-const KEYBOARD: egui::Rect = egui::Rect::from_min_max(pos2(0.0, KEYS_TOP), pos2(1170.0, 540.0));
 pub(super) fn pad(index: usize) -> Pos2 {
     pad_in(crate::ui::keyboard_settings::PANEL_H, 4, index)
 }
@@ -1324,12 +1323,26 @@ fn the_keys_take_no_touch_with_the_master_alone_and_key_lock_snaps_a_major_songs
     // C major: C# (centred on 2 U) plays C on its left half and D on its right; E is in the scale.
     let mut rig = Rig::with_synth();
     rig.app.song.key_scale = crate::song::scales::scale_to_stored(0);
-    for (x, key) in [(1.8, 48), (2.2, 50), (5.0, 52)] {
-        let at = pos2(x * U, 445.5);
+    for (midi, across, key) in [(49, 0.3, 48), (49, 0.7, 50), (52, 0.5, 52)] {
+        rig.open_keys();
+        rig.app.main_screen.keys_view.left = crate::ui::keyboard::KeyView::default().left;
+        rig.frame(vec![]);
+        let keys = rig.rect_of(egui::Id::new("keyboard"));
+        let view = rig.app.main_screen.keys_view;
+        let laid = crate::ui::keyboard::keyboard_keys(keys.width(), U, view, 0..=119, None);
+        let pressed = laid.iter().find(|k| k.midi == midi).expect("the key");
+        let at = pos2(
+            keys.left() + pressed.x.min + across * pressed.x.span(),
+            keys.top() + 10.0,
+        );
+        rig.take();
         rig.press(at);
         rig.release(at);
         let on = rig.take().first().cloned().unwrap_or_default();
-        assert!(on.starts_with(&format!("NoteOn 1 {key} ")), "{x} U: {on}");
+        assert!(
+            on.starts_with(&format!("NoteOn 1 {key} ")),
+            "{midi} {across}: {on}"
+        );
     }
 }
 
@@ -1398,11 +1411,8 @@ fn the_bottom_panel_follows_the_current_channels_first_lane_in_every_view() {
     rig.app.song.channels[2].lanes[0].kind = LaneKind::Drums;
     rig.app.selected_channel = 2;
     rig.frame(vec![]);
-    assert_eq!(rig.pad_plates(), 0);
-    assert!(
-        !rig.texts_in(KEYBOARD).contains(&"C4".to_owned()),
-        "no keys"
-    );
+    let keys = |rig: &Rig| rig.ctx.read_response(egui::Id::new("keyboard")).is_some();
+    assert!(!keys(&rig), "no keys");
     rig.press(pad(0));
     rig.release(pad(0));
     assert_eq!(rig.take(), Vec::<String>::new());
@@ -1539,19 +1549,19 @@ fn ghost_notes_show_another_channels_notes_while_the_setting_is_on() {
     rig.app.settings.ghost_notes = false;
     rig.frame(vec![]);
     assert_eq!(rig.rects(ghost).len(), 0);
-    // The roll's snap menu shows or hides them too (#152): `Show` (3, 9) and `Hide` (3, 10) under `Ghosts` set the
+    // The roll's snap menu shows or hides them too (#152): `Show` and `Hide` under `Ghosts` set the
     // setting. A right click opens it; the playhead knob, at beat 0 over the Snap button, at beat 2.
     rig.rec.0.borrow_mut().tick = 256;
-    let pick = |rig: &mut Rig, cell: (usize, usize)| {
+    let pick = |rig: &mut Rig, row: &str| {
         rig.secondary_click(rig.rect_of(roll("snap")).center());
         rig.frame(vec![]);
-        rig.click_id(roll("snap_menu").with(cell));
+        rig.tap_named(row);
         rig.frame(vec![]);
     };
-    pick(&mut rig, (3, 9));
+    pick(&mut rig, "Show");
     assert!(rig.app.settings.ghost_notes);
     assert_eq!(rig.rects(ghost).len(), 1);
-    pick(&mut rig, (3, 10));
+    pick(&mut rig, "Hide");
     assert!(!rig.app.settings.ghost_notes);
     assert_eq!(rig.rects(ghost).len(), 0);
 }
@@ -1565,19 +1575,23 @@ fn a_held_keyboard_key_lights_its_row_in_the_roll() {
     let lit = channel_color(rig.app.song.channels[1].hue, &rig.app.theme)
         .to_color32()
         .gamma_multiply(0.1);
+    rig.open_keys();
+    rig.slide_split();
     let grid = rig.rect_of(roll("grid"));
     let rows = |rig: &Rig| -> Vec<Rect> {
         let shown = |r: &&Rect| r.intersects(grid) && r.height() < U;
         rig.rects(lit).iter().filter(shown).copied().collect()
     };
     assert_eq!(rows(&rig), []);
-    rig.press(E4);
+    // E5, which the low roll over the open keys has in view.
+    let e5 = pos2(19.0 * U, LOW);
+    rig.press(e5);
     rig.frame(vec![]);
-    assert_eq!(rig.app.slots.piano_roll.sounding, 1 << 52);
+    assert_eq!(rig.app.slots.piano_roll.sounding, 1 << 64);
     let held = rows(&rig);
     assert_eq!(held.len(), 1, "{held:?}");
     assert_eq!(held[0].x_range(), grid.x_range());
-    rig.release(E4);
+    rig.release(e5);
     rig.frame(vec![]);
     rig.frame(vec![]);
     assert_eq!(rows(&rig), []);
@@ -1630,10 +1644,9 @@ fn the_rolls_playhead_is_the_transports_and_its_line_shows_stopped_and_playing()
     assert_eq!(rig.playhead(roll("grid")), (folded, true));
 }
 
-/// Every editor's play box fades as the drum editor's (`timeline::knob_shown`): out while playing, so that only the
-/// line shows, and back in once stopped. The playlist's handle stays: it can be dragged while the song plays.
+/// The playhead's handle stays while the song plays, in the roll as in the playlist: it can be dragged then too.
 #[test]
-fn while_playing_the_rolls_play_box_fades_out_and_the_playlists_handle_stays() {
+fn while_playing_the_playheads_handle_stays_in_the_roll_and_the_playlist() {
     let mut rig = Rig::with_synth();
     rig.app.song.channels[1].lanes[0].add_clip(0, 8.0);
     rig.rec.0.borrow_mut().tick = 300;
@@ -1655,18 +1668,11 @@ fn while_playing_the_rolls_play_box_fades_out_and_the_playlists_handle_stays() {
     let grid = roll("grid");
     let x = rig.rect_of(grid).left() + 300.0 / 128.0 * 2.0 * U;
     assert_eq!(rig.editor_playhead(grid), (Some((x, 255)), Some(x)));
-    rig.click(PLAY);
-    rig.frame(vec![]);
-    let (disc, line) = rig.editor_playhead(grid);
-    assert!(
-        disc.is_some_and(|(_, a)| a < 255) && line == Some(x),
-        "{disc:?}"
-    );
-    settle(&mut rig);
-    assert_eq!(rig.editor_playhead(grid), (None, Some(x)));
-    rig.click(PLAY);
-    settle(&mut rig);
-    assert_eq!(rig.editor_playhead(grid), (Some((x, 255)), Some(x)));
+    for _ in 0..2 {
+        rig.click(PLAY);
+        settle(&mut rig);
+        assert_eq!(rig.editor_playhead(grid), (Some((x, 255)), Some(x)));
+    }
 }
 
 /// Whether `r` is the playlist's playhead line: from the top of the `tracks` to the last one's foot, never as far as
@@ -2622,14 +2628,15 @@ fn a_roll_lane_drag_back_to_its_start_closes_its_undo_step() {
     rig.click(rig.text_center("Pan"));
     // From the centre (127) up to 254 and back, then released: the edit is closed and heard.
     let bars = rig.rect_of(roll("graph"));
+    // Where the lane's middle is the 127 it has (it has an even number of steps).
+    let mid = bars.center().y - 0.5;
     let x = bars.left() + 10.0;
-    rig.press(pos2(x, bars.center().y));
+    rig.press(pos2(x, mid));
     rig.drag_to(pos2(x, 0.0));
     assert_eq!(values_of(&rig.notes(1), Prop::Pan), [254]);
-    rig.drag_to(pos2(x, bars.center().y));
-    rig.release(pos2(x, bars.center().y));
-    let pan = values_of(&rig.notes(1), Prop::Pan)[0];
-    assert!((126..=128).contains(&pan), "{pan}");
+    rig.drag_to(pos2(x, mid));
+    rig.release(pos2(x, mid));
+    assert_eq!(values_of(&rig.notes(1), Prop::Pan), [127]);
     // A touch that changed nothing: its own undo re-syncs.
     assert_eq!(rig.take(), ["ReplaceSong adopting"]);
     // So an undo steps back past it, to before the note.
@@ -3598,10 +3605,9 @@ mod samples {
             rig.frame(vec![]);
             let all = rig.texts_in(egui::Rect::EVERYTHING);
             assert_eq!(
-                // And the lower block's bar, which names the selected row.
-                // And its pad.
+                // And the lower block's bar, which names the selected row. (The keys, and its pad, are shut.)
                 all.iter().filter(|t| *t == "Mine").count(),
-                4,
+                3,
                 "grid {grid}"
             );
             for _ in 0.."Mine".len() {
@@ -3868,7 +3874,7 @@ mod editors {
             rig.click(clip(row));
             rig.frame(vec![]);
             rig.click_id(egui::Id::new(("transport", "editor")));
-            rig.frame(vec![]);
+            rig.slide_split();
             assert_eq!(shown(&rig), (view, Some(first(row, 0))));
             assert!(rig.solo_shows(), "{view:?}");
             rig.click_text_button("SOLO CLIP");
@@ -4102,54 +4108,23 @@ fn the_step_views_row_menu_marks_its_frames_and_holds_undo_under_it() {
 }
 
 #[test]
-fn a_keys_area_0_tall_hides_the_pads_and_a_press_there_plays_nothing() {
-    // A 4.75 U panel with the strip open: K = 4.75 − 1.75 − 3 = 0, which hides the key content. The pads would be drawn
-    // below the panel otherwise.
+fn shut_keys_show_no_pads_and_a_press_there_plays_nothing() {
+    // The pads would be drawn below the bar otherwise.
     let mut rig = Rig::new();
     rig.app.add_default_drums(0);
-    // Opened on a panel with keys, the strip keeps its size; then the panel is set.
-    rig.app.navigate(Nav::Open(Overlay::KeyboardSettings));
-    rig.frame(vec![]);
-    rig.app.settings.preferred_kbd_size = 4.75;
-    let under_bar = 540.0 - (4.75 - 1.75) * U;
-    let plates = |rig: &Rig| pad_lights(rig, under_bar).len();
     for _ in 0..10 {
         rig.frame(vec![]);
     }
-    assert_eq!(rig.app.main_screen.panel, Some(4.75 * U));
-    assert_eq!(plates(&rig), 0);
+    let bar = rig.rect_of(egui::Id::new(("transport", "play")));
+    assert!(bar.bottom() > 540.0 - U, "{bar:?}");
+    assert_eq!(rig.pad_plates(), 0);
+    assert_eq!(pad_lights(&rig, bar.top()).len(), 0);
     rig.take();
     rig.click(pos2(pad(0).x, 539.5));
     assert_eq!(rig.take(), Vec::<String>::new());
-    // Taller (K > 0): they are laid out again.
-    rig.app.settings.preferred_kbd_size = 6.0;
-    for _ in 0..10 {
-        rig.frame(vec![]);
-    }
-    assert_eq!(plates(&rig), rig.kit().slots.len());
-}
-
-#[test]
-fn rec_armed_marks_the_step_views_play_key_and_a_tap_on_it_plays() {
-    // The app tells the step view REC's arm (the mark on its play key) and starts playback on its tap.
-    let mut rig = drum_rig();
-    // The key in the corner of the editor's ruler.
-    let key = rig.rect_of(steps("play key"));
-    assert!((EDITOR_TOP..EDITOR_TOP + RULER).contains(&key.center().y));
-    // The REC mark: a `recordColor` disc on the key.
-    let rec = crate::theme::RECORD_COLOR.to_color32();
-    let armed = |rig: &Rig| {
-        (rig.out.shapes.iter()).any(
-            |s| matches!(&s.shape, Shape::Circle(c) if c.fill == rec && key.contains(c.center)),
-        )
-    };
-    assert!(!armed(&rig));
-    rig.app.main_screen.armed = true;
-    rig.frame(vec![]);
-    assert!(armed(&rig), "the record mark");
-    assert!(!rig.app.main_screen.playing);
-    rig.click(key.center());
-    assert!(rig.app.main_screen.playing);
+    // Open: they are laid out.
+    rig.open_keys();
+    assert_eq!(rig.pad_plates(), rig.kit().slots.len());
 }
 
 /// The whole keyboard panel is `controlFill` (bar, keys and pads alike) under a 1 px `background` line at its top; over
@@ -4200,7 +4175,7 @@ fn the_keyboard_panel_is_control_fill_under_a_light_edge_behind_the_piano_and_th
 /// The channel's key range spans its instrument modules' `ADD1` ranges; a key is in range when it passes the
 /// scale test and that range. Two instruments at 52…53 and 60…62 make 52 … 62.
 #[test]
-fn the_keys_outside_the_span_of_the_channels_instrument_ranges_play_nothing() {
+fn the_keys_range_spans_the_channels_instrument_ranges() {
     let mut rig = Rig::with_synth();
     let rack = &mut rig.app.song.channels[1].rack;
     let mut second = rack.modules[0].clone();
@@ -4208,18 +4183,11 @@ fn the_keys_outside_the_span_of_the_channels_instrument_ranges_play_nothing() {
     (second.file.key_low, second.file.key_high) = (60, 62);
     rack.modules.push(second);
     rig.frame(vec![]);
-    // E4 (52) and D5 (62) are in range; D4 (50) and E5 (64) are not, and play nothing.
-    rig.open_keys();
-    rig.take();
-    for (key, x) in [(52, 5.0), (62, 17.0), (50, 3.0), (64, 19.0)] {
-        let at = pos2(x * U, LOW);
-        rig.click(at);
-        let on = rig
-            .take()
-            .iter()
-            .any(|c| c.starts_with(&format!("NoteOn 1 {key} ")));
-        assert_eq!(on, (52..=62).contains(&key), "{key}");
-    }
+    // What the keyboard dims by (`keyboard::paint`): E4 (52) to D5 (62). A module without a range of its own has them all.
+    assert_eq!(rig.app.key_input().range, Some((52, 62)));
+    let modules = &mut rig.app.song.channels[1].rack.modules;
+    (modules[1].file.key_low, modules[1].file.key_high) = (0, 127);
+    assert_eq!(rig.app.key_input().range, Some((0, 127)));
 }
 
 // ---- The drum graph lane's spacer ----

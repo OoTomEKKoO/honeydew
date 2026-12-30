@@ -268,8 +268,8 @@ fn preview_goes_off_when_the_editor_collapses_for_want_of_a_current_clip_but_not
     // The drums have no clip at all: their header tap collapses the editor, and Preview goes off.
     rig.app.song.channels[1].lanes[0].clips.clear();
     rig.click(header(1));
-    assert!(!rig.solo_shows());
     rig.frame(vec![]);
+    assert!(!rig.solo_shows());
     assert_eq!(shown(&rig), (View::Playlist, None));
     assert_eq!(rig.app.preview, None);
     // The X keeps the clip current, and Preview on it.
@@ -416,7 +416,7 @@ fn a_tap_in_the_editor_gives_it_the_keys_over_the_playlists_selection() {
     // The clip selected in the playlist, then a tap on the roll's grid: the focus is the editor's.
     rig.click(at(2, 2.0));
     assert!(rig.app.main_screen.clips.selected.is_some());
-    let grid = rig.settled(editor().with("grid"));
+    let grid = rig.settled(egui::Id::new("piano_roll").with("grid"));
     rig.click(grid.expect("the grid").center());
     rig.frame(vec![]);
     assert!(focus::within(&rig.ctx, editor()));
@@ -431,7 +431,7 @@ fn a_tap_in_the_editor_gives_it_the_keys_over_the_playlists_selection() {
 #[test]
 fn the_close_x_moves_the_focus_from_the_editor_to_the_playlist() {
     let mut rig = open_rig();
-    let grid = rig.settled(editor().with("grid"));
+    let grid = rig.settled(egui::Id::new("piano_roll").with("grid"));
     rig.click(grid.expect("the grid").center());
     rig.frame(vec![]);
     assert!(focus::within(&rig.ctx, editor()));

@@ -4451,6 +4451,11 @@ mod tests {
             if find(*view).is_none_or(|k| k.x.max > keys.width()) {
                 // A swipe over the keys brings it.
                 view.left = KeyView::default().left;
+                if find(*view).is_none_or(|k| k.x.max > keys.width()) {
+                    view.left = (0..midi)
+                        .filter(|k| !crate::ui::keyboard::is_black(*k))
+                        .count() as f32;
+                }
             }
             let key = find(*view).expect("the key is in sight");
             pos2(keys.left() + key.x.center(), y)
