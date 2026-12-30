@@ -87,12 +87,46 @@ Gebaut (30.12.), wartet auf APK und Test:
 - Mixer: kleines EQ-Fenster in jedem Kanal unter dem Namen, Tipp öffnet den EQ von unten über dem Mixer.
 - **Analyser-CPU:** `crates/audio/src/analysis/analyzer.rs` rechnet immer alle Ansichten (Spektrum, Scope, True Peak, LUFS, Stereobild, Korrelation, Tonhöhe), auch wenn keine zu sehen ist. Im EQ nur ein Spektrum, und nur solange das Fenster sichtbar ist.
 
+## 1f. Rückmeldung zum Room-One-Build (Besitzer, 30.12., Umfrage und Chat)
+
+**Reihenfolge jetzt:** 1. Umbau der Tests fertig. 2. Performance prüfen, nur Ideen und Rückmeldung. 3. Build **erst im Freitext besprechen**, dann „so bauen“: Wavetable Osc (Klang, FM) und EQ One. 4. Danach Sampler GRANULAR und Gruppen-Solo.
+
+**Performance (nur prüfen, Ideen geben, dann berichten):** „Gibt es noch Möglichkeiten, die Performance deutlich zu verbessern ohne Qualitätsverlust?“ Handy wird nicht mehr heiß.
+- **Knackser, wenn er die Puffergröße erhöht** (müsste umgekehrt sein: Ursache suchen).
+- 6 Spuren mit einigen neuen Modulen: teils 40 % Last. Screenshot in gutem Moment: SOUND 30 %, 86 FPS, Drawing 4,7 ms, 0 Dropouts. Spur Wavetable Osc 14 %: Wavetable Osc 2,2, Filter One 3,9, Distortion One 4,0, OTT 1,1, Room One 3,0. Manchmal ziehen Filter One oder Wavetable Osc mit FM über 10 %.
+- „What asked for pictures, last minute“: Clock and meters, Device, Selected clips or notes je 2996, bis 96 je Sekunde; MOD row 2613.
+
+**Wavetable Osc und FM (kommt vor dem Sampler dran):**
+- FM klingt fast immer gleich, „egal welchen Wavetable ich verwende“, egal welcher AMOUNT und RATIO; hoher AMOUNT fast nur Rauschen. In Serum (Sinus-Osc plus guter Wavetable als Modulator) „deutlich krassere Klangvielfalt“. „Der Wavetable Osc bügelt irgendwie auch vieles in eine ähnliche Richtung.“ OCTAVE macht wenig Unterschied.
+- BITE: nur flacher oder gedämpft, nicht besser. Anti-Aliasing: kein hörbarer Unterschied, CPU hoch.
+- WARP BOOST bringt nicht viel, bleibt aber drin; erst den Klang des Wavetable Osc überarbeiten.
+
+**Room One:** Aussehen und Presets passen. Echo: „Knobs machen zu wenig“, „zu brav“. Hall: „klingen alle wie ein Windhauch“, meistens Rauschen, kaum Vielfalt, klingt nicht wie ein guter Reverb; wichtige Optionen eines klassischen Reverbs fehlen. **Keine neuen Namen für Standardfunktionen**, sonst lassen sich Tutorials nicht übertragen (gilt für alle Module). **Reverb 2 zurück in die Liste.**
+
+**EQ One (Antworten zu 1e):**
+- Grundaufbau „genau so“. LISTEN und FIND „unbedingt“; FIND muss „schlau genug sein, dass die Stellen wirklich gut sind“. CLASH „unbedingt“.
+- **ALL weglassen:** Linien der anderen EQs „verwirren nur“; EQs im Mixer plus CLASH mit zwei Spuren reicht.
+- Mixer „genau so“, aber **vorher erklären, wo die EQs genau liegen**, denn im EQ-Fenster ist ein Plus-Symbol.
+- **Muss exakt rechnen:** Frequenz und Höhe jedes Bands müssen genau stimmen (mit Messung im Test belegen, auch die gezeichnete Kurve).
+
+**Filter One:** passt; die Vorschau soll sich bei Modulation mitbewegen (steht schon in der Liste oben).
+
+**Sampler:**
+- Beim ersten Öffnen einer Spur mit Sampler gleich das Rack zeigen, weil erst ein Sound geladen werden muss; „generell ist ja erst Rack irgendwie besser, immer außer bei Audiospur“ (abstimmen).
+- SLICE: Doppeltipp klappt nicht. Tipp auf einen Slice spielt ihn vor; ein schneller Doppeltipp soll zusätzlich zoomen. **Löschen geht auch nicht.** (Zweite Meldung: echten Bedienweg nachstellen.)
+- **GRANULAR** (nach Wavetable und EQ, erst Vorschläge): deutlich besser, aber noch nicht das gewünschte Niveau, „es soll ein richtiger Granular-Modus sein“. Knob-Namen teils unklar. Vorbilder für Funktionen: Quanta 2 (z. B. Tonhöhen auf eine Skala rasten), Sample Alchemy in Logic Pro für iPad (sehr einfach, viel Klangvielfalt). Keine mehreren Playheads.
+
+**Freeze:** Änderungen **sperren, bis er auftaut**, mit Option in den Settings (statt Auftauen von selbst).
+**Zwei Modulatoren am Knob:** Farbe des zuletzt berührten Modulators. Er merkt an, dass beide Bilder den Knob nicht richtig zeigten (Notiz: „Beides Bilder zeigen nicht not“).
+**Gruppen:** Solo auf einer Gruppe muss alle Tracks darin mit solo schalten (nach Wavetable und EQ).
+**Passt ohne Anmerkung:** Distortion One, Mixer-Reihenfolge, Modulator lösen, Rinnen und die übrigen Karten.
+
 ## 3. Danach: Fork aufräumen
 
 Erledigt am 29.12.: alte Doku ins Archiv, überholte Entwurfsbilder (230 MB) gelöscht, tote Verweise in Kommentaren entfernt.
 
 Noch zu tun, **jeweils erst mit dem Besitzer absprechen**, was weg kann:
-- **Alte Ansichten**, die nur noch Tests benutzen (Layout ohne `sheet::styled`, z. B. der alte Mixer). In der App führt kein Weg dorthin (`sheet::housed` ist dort immer wahr). Seit 30.12. laufen alle Tests im echten Aussehen, außer denen in `src/ui/classic_tests.txt` (anfangs 883 von 5084, jetzt 490; die Liste darf nur kürzer werden). Ablauf: `tools/fork/classic-tests.sh <Teil des Namens>` probiert sie im echten Aussehen und streicht, was besteht; `python3 tools/fork/classic-why.py` sagt, woran der Rest scheitert; Bilder dazu in `target/preview/missing_*.png`. Helfer: `Rig::tap_named` (Taste nach ihrem Namen), `Rig::click_id` (wartet, bis nichts mehr gleitet). Der Besitzer will **alle vor dem EQ** umgestellt haben (30.12., trotz Hinweis auf den Aufwand). **Regel:** Ein Test fällt nur weg, wenn im Code belegt ist, dass es seinen Gegenstand im echten Aussehen nicht gibt; sonst umstellen. Ist die Liste leer: alten Code samt `housed`/`styled` entfernen.
+- **Alte Ansichten**, die nur noch Tests benutzen (Layout ohne `sheet::styled`, z. B. der alte Mixer). In der App führt kein Weg dorthin (`sheet::housed` ist dort immer wahr). Seit 30.12. laufen alle Tests im echten Aussehen, außer denen in `src/ui/classic_tests.txt` (anfangs 883 von 5084, jetzt 425; die Liste darf nur kürzer werden). Ablauf: `tools/fork/classic-tests.sh <Teil des Namens>` probiert sie im echten Aussehen und streicht, was besteht; `python3 tools/fork/classic-why.py` sagt, woran der Rest scheitert; Bilder dazu in `target/preview/missing_*.png`. Helfer: `Rig::tap_named` (Taste nach ihrem Namen), `Rig::click_id` (wartet, bis nichts mehr gleitet). Der Besitzer will **alle vor dem EQ** umgestellt haben (30.12., trotz Hinweis auf den Aufwand). **Regel:** Ein Test fällt nur weg, wenn im Code belegt ist, dass es seinen Gegenstand im echten Aussehen nicht gibt; sonst umstellen. Ist die Liste leer: alten Code samt `housed`/`styled` entfernen.
   - Schon weg, weil es das nur in der alten Ansicht gab: `sample_row::the_row_replaces_the_keyboard_while_an_audio_clip_is_current`; DICE in `a_held_slice_moves…`.
   - Gehen erst **mit** dem alten Code (Drum-Mixer über dem Raster, den kein Tipp mehr öffnet, `deck::header_tap`): `the_drum_mixer_starts_folded_in…`, `the_expanded_column_is_15_u…`, `the_drum_mixer_column_is_15_u…`, `a_new_song_keeps_the_drum_mixer…`, `a_new_song_keeps_the_free_grids_drum_mixer…`, `a_folding_mixers_spacer…`.
 - **Erledigt 30.12.:** Java-Teil der alten App-Updates samt Installationsrecht und `lemon-effects.yml` entfernt. `ios.yml` ruht (startet nur von Hand), `release.yml` bleibt für spätere Veröffentlichungen.
