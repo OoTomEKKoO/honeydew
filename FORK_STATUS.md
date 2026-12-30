@@ -89,7 +89,7 @@ Gebaut (30.12.), wartet auf APK und Test:
 
 ## 1f. Rückmeldung zum Room-One-Build (Besitzer, 30.12., Umfrage und Chat)
 
-**Reihenfolge jetzt:** 1. Umbau der Tests fertig. 2. Performance prüfen, nur Ideen und Rückmeldung. 3. Build **erst im Freitext besprechen**, dann „so bauen“: Wavetable Osc (Klang, FM) und EQ One. 4. Danach Sampler GRANULAR und Gruppen-Solo.
+**Reihenfolge jetzt (30.12., abends):** 1. Umbau der Tests fertig; Rest des Aufräumens nur auf „Zieh das Aufräumen durch“ (Abschnitt 3). 2. **Nächster Schritt: den nächsten Build im Freitext besprechen**, dann „so bauen“: Wavetable Osc (Klang, FM), EQ One, die drei Punkte aus 1b/Abschnitt darüber („Für den nächsten Build“) und, wenn er zustimmt, die kleinen Punkte unten (Slices, Freeze, Reverb 2, Rack zuerst). 3. Performance und Knackser prüfen: „erstmal nicht, später“. 4. Danach Sampler GRANULAR, Gruppen-Solo, Room-One-Klang.
 
 **Performance (nur prüfen, Ideen geben, dann berichten):** „Gibt es noch Möglichkeiten, die Performance deutlich zu verbessern ohne Qualitätsverlust?“ Handy wird nicht mehr heiß.
 - **Knackser, wenn er die Puffergröße erhöht** (müsste umgekehrt sein: Ursache suchen).
