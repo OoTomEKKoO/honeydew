@@ -525,6 +525,8 @@ fn the_browser_opens_afresh_after_a_close_its_slot_did_not_see() {
 fn another_channels_rack_starts_afresh() {
     // Instance ids repeat across channels: both instruments are id 2.
     let mut rig = Rig::with_synth();
+    // Freely, so that a short wheel leaves the first card in sight.
+    rig.app.settings.rack_scroll_snap = false;
     for _ in 0..3 {
         add_module(&mut rig.app.song.channels[1].rack, 6, InsertAt::End);
     }
@@ -537,7 +539,7 @@ fn another_channels_rack_starts_afresh() {
         rig.settled(menu).expect("the first card").top()
     };
     let unscrolled = top(&mut rig, 1);
-    rig.wheel(pos2(900.0, 200.0), -60.0);
+    rig.wheel(pos2(900.0, 200.0), -20.0);
     assert!(top(&mut rig, 1) < unscrolled);
 
     rig.open_rack(2);
@@ -1156,7 +1158,7 @@ fn escape_closes_the_keyboard_settings_over_a_rack_then_the_racks_menu() {
     rig.frame(vec![]);
     let id = instance_id(&rig, 1, 0);
     rig.click_id(menu_button(1, id));
-    let open = |rig: &Rig| rig.painted("Insert above");
+    let open = |rig: &Rig| rig.painted("PANNING");
     for _ in 0..8 {
         rig.frame(vec![]);
     }
@@ -3372,7 +3374,7 @@ fn the_web_module_pickers_that_list_audio_import_into_the_modules_user_folder() 
         (SynthKind::MiniSynth, false),
     ] {
         let mut rig = Rig::with_synth();
-        let mem = MemFiles::with_file("Loop.wav", b"RIFF picked");
+        let mem = MemFiles::with_file("Break.wav", b"RIFF picked");
         rig.app.files = ProjectFiles::with_provider(Box::new(mem.clone()));
         rig.app.add_channel(ChannelKind::Synth(kind), 0);
         let module = &rig.app.song.channels[2].rack.modules[0];
@@ -3390,23 +3392,25 @@ fn the_web_module_pickers_that_list_audio_import_into_the_modules_user_folder() 
             true => (0..3).for_each(|_| rig.frame(vec![])),
             false => picker_row(&mut rig, 0),
         }
-        rig.frame(vec![]);
+        for _ in 0..12 {
+            rig.frame(vec![]);
+        }
         assert_eq!(button(&rig, "import"), import, "{kind:?}");
         if !import {
             continue;
         }
-        assert!(rig.color_of("Loop").is_none(), "{kind:?}");
+        assert!(rig.color_of("Break").is_none(), "{kind:?}");
         rig.click_id(Id::new(PICKER).with("import"));
         rig.frame(vec![]);
         let dir = match dw {
             true => rig.app.files.user_dir().unwrap().join(SAMPLES_FOLDER),
             false => rig.app.files.presets_dir(type_id).unwrap(),
         };
-        let kept = rig.app.files.read_user_file(&dir.join("Loop.wav"));
+        let kept = rig.app.files.read_user_file(&dir.join("Break.wav"));
         assert_eq!(kept.unwrap(), b"RIFF picked", "{kind:?}");
         assert_eq!(rig.overlays(), [picker(2, PresetTarget::Module(id))]);
         rig.frame(vec![]);
-        assert!(rig.color_of("Loop").is_some(), "{kind:?} lists it");
+        assert!(rig.color_of("Break").is_some(), "{kind:?} lists it");
         // The DW Sampler's takes its programs too (issue #176), kept and listed beside the audio.
         if dw {
             let program = std::path::PathBuf::from("Lead.dwp");
@@ -3706,32 +3710,35 @@ fn a_touched_rack_knob_takes_increment_and_decrement_with_no_undo_step() {
 
 #[test]
 fn a_rack_sliding_out_takes_no_wheel() {
-    let mut rig = with_effects(&[3, 7, 26, 30]);
-    let top = |rig: &Rig| {
-        let name = |s: &egui::epaint::ClippedShape| match &s.shape {
-            egui::Shape::Text(t) if t.galley.text() == "Equalizer" => Some(t.pos.y),
-            _ => None,
+    // Where its first card is on its way out, with and without a wheel over what is left of it.
+    let tops = |events: Vec<Event>| {
+        let mut rig = with_effects(&[3, 7, 26, 30]);
+        let top = |rig: &Rig| {
+            let name = |s: &egui::epaint::ClippedShape| match &s.shape {
+                egui::Shape::Text(t) if t.galley.text() == "Equalizer" => Some(t.pos.y),
+                _ => None,
+            };
+            let mut shapes = rig.out.shapes.iter();
+            shapes.find_map(name).expect("the Equalizer card")
         };
-        rig.out
-            .shapes
-            .iter()
-            .find_map(name)
-            .expect("the Equalizer card")
+        rig.click_id(Id::new(("transport", "rack")));
+        assert_eq!(rig.overlays(), []);
+        rig.frame(events);
+        [(); 3].map(|()| {
+            let at = top(&rig);
+            rig.frame(vec![]);
+            at
+        })
     };
-    let before = top(&rig);
-    rig.click_id(Id::new(("transport", "rack")));
-    assert_eq!(rig.overlays(), []);
-    // Over what is left of the rack, half way out.
     let wheel = Event::MouseWheel {
         unit: egui::MouseWheelUnit::Point,
         delta: vec2(0.0, -200.0),
         modifiers: Default::default(),
     };
-    rig.frame(vec![Event::PointerMoved(pos2(1100.0, 300.0)), wheel]);
-    for _ in 0..3 {
-        assert_eq!(top(&rig), before);
-        rig.frame(vec![]);
-    }
+    let still = tops(vec![]);
+    assert!(still[0] < still[1] && still[1] < still[2], "{still:?}");
+    let over = Event::PointerMoved(pos2(1100.0, 440.0));
+    assert_eq!(tops(vec![over, wheel]), still);
 }
 
 #[test]
@@ -3878,19 +3885,31 @@ fn dragging_the_tremolos_max_below_min_lowers_min_in_the_song_live_with_no_undo_
 }
 
 /// In a portrait window the rack's header is the handle of a sheet: it follows the finger, comes to rest half open under
-/// the song, and is closed by a pull down. The half place is remembered.
+/// the song, full under the head plate or wherever it is let go, and is closed by a pull down.
 #[test]
 fn the_portrait_racks_header_drags_it_between_its_places() {
     let mut rig = Rig::with_synth();
     rig.screen = vec2(390.0, 1000.0);
     rig.app.navigate(Nav::Open(Overlay::Rack(1)));
+    let handle = Id::new(("rack", 1usize)).with("rack sheet");
     for _ in 0..14 {
         rig.frame(vec![]);
     }
-    let handle = Id::new(("rack", 1usize)).with("rack sheet");
     let bar = |rig: &Rig| rig.ctx.read_response(handle).expect("the handle").rect;
+    let opened = bar(&rig).top();
+    assert!(opened > 100.0 && opened < 700.0, "it opens half: {opened}");
+    // Pulled up to the head.
+    let from = bar(&rig).center();
+    rig.press(from);
+    for k in 1..=10 {
+        rig.drag_to(from - vec2(0.0, 40.0 * k as f32));
+    }
+    rig.release(from - vec2(0.0, 400.0));
+    for _ in 0..14 {
+        rig.frame(vec![]);
+    }
     let top = bar(&rig).top();
-    assert!(top < 1.0, "it opens full: {top}");
+    assert!(top < 100.0, "full: {top}");
     // Pulled down a good third and let go at rest.
     let from = bar(&rig).center();
     rig.press(from);
@@ -3909,17 +3928,16 @@ fn the_portrait_racks_header_drags_it_between_its_places() {
     for _ in 0..14 {
         rig.frame(vec![]);
     }
-    assert!(rig.app.settings.rack_half_open);
     let half = bar(&rig).top();
-    assert!(half > 100.0 && half < 700.0, "half open: {half}");
+    assert!((half - top - 250.0).abs() < 12.0, "it stays there: {half}");
     assert_eq!(rig.overlays(), [Overlay::Rack(1)]);
     // Down to the edge: closed, and it opens half the next time.
     let from = bar(&rig).center();
     rig.press(from);
     for k in 1..=10 {
-        rig.drag_to(from + vec2(0.0, 45.0 * k as f32));
+        rig.drag_to(from + vec2(0.0, 60.0 * k as f32));
     }
-    rig.release(from + vec2(0.0, 450.0));
+    rig.release(from + vec2(0.0, 600.0));
     for _ in 0..14 {
         rig.frame(vec![]);
     }
@@ -3928,5 +3946,5 @@ fn the_portrait_racks_header_drags_it_between_its_places() {
     for _ in 0..14 {
         rig.frame(vec![]);
     }
-    assert!((bar(&rig).top() - half).abs() < 1.0);
+    assert!((bar(&rig).top() - opened).abs() < 1.0);
 }

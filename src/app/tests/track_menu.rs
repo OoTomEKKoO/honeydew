@@ -561,23 +561,14 @@ fn channel_settings_renames_and_recolours_the_channel_one_undo_step_each() {
         assert_eq!(rig.app.song.channels[2].name, "Lead", "{typed:?}");
         assert_eq!(rig.overlays(), []);
     }
-    // The colour: a drag along the slider, one step.
+    // The colour: a tap on one of the swatches, one step.
     rig.track_menu(2, SETTINGS);
     let hue = rig.app.song.channels[2].hue;
-    rig.frame(vec![]);
-    let slider = rig
-        .ctx
-        .read_response(dialog.with("color"))
-        .expect("the slider")
-        .rect;
-    // The dialog sits above the transport bar.
-    assert!(slider.bottom() < PANEL_TOP, "{slider:?}");
-    rig.press(slider.center());
-    rig.drag_to(slider.center() + vec2(40.0, 0.0));
-    rig.drag_to(slider.center() + vec2(80.0, 0.0));
-    rig.release(slider.center() + vec2(80.0, 0.0));
-    let moved = rig.app.song.channels[2].hue;
-    assert_ne!(moved, hue);
+    let swatch = rig.settled(dialog.with(("swatch", 9_usize)));
+    rig.click(swatch.expect("the swatch").center());
+    let tint = crate::theme::Tint::ALL[9];
+    assert_eq!(rig.app.song.channels[2].hue, tint.hue());
+    assert_ne!(tint.hue(), hue);
     rig.frame(escape());
     assert_eq!(rig.overlays(), []);
     rig.frame(undo());
@@ -587,8 +578,7 @@ fn channel_settings_renames_and_recolours_the_channel_one_undo_step_each() {
     assert_eq!(rig.app.song.channels[2].name, "MiniSynth");
     // An instrument channel's MIDI input: its arm button arms it, one step.
     rig.track_menu(2, SETTINGS);
-    rig.frame(vec![]);
-    let arm = rig.ctx.read_response(dialog.with("arm")).expect("arm").rect;
+    let arm = rig.settled(dialog.with("arm")).expect("arm");
     rig.click(arm.center());
     assert!(rig.app.song.channels[2].file.record_armed);
     rig.frame(escape());
@@ -602,21 +592,33 @@ fn channel_settings_renames_and_recolours_the_channel_one_undo_step_each() {
     assert_eq!(rig.overlays(), []);
 }
 
-/// Dialog boxes: screen dim α 0.6, then the floating panel, from the dialog's first frame.
+/// The dialog is a plate that comes up on the transport: the name, the sixteen colours with the track's own marked and,
+/// for a track that plays notes, its MIDI input.
 #[test]
-fn channel_settings_is_on_the_dialog_base_the_dim_then_the_panel() {
-    let mut rig = Rig::with_drums_and_synth();
-    rig.track_menu(2, SETTINGS);
-    assert_eq!(rig.overlays().len(), 1, "the dialog's first frame");
-    let screen = egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(1170.0, 540.0));
-    let m = crate::metrics::Metrics::from_pixels_per_point(1.0, crate::metrics::DEFAULT_UI_SCALE);
-    // 20 U × 11 U on an instrument channel (10 U wide on others; the colour palettes made it taller), centred in the
-    // content area above the transport bar.
-    let area = crate::ui::main_screen::Regions::new(screen, &m).area;
-    let boxed = egui::Rect::from_center_size(area.center(), egui::vec2(20.0 * 32.0, 11.0 * 32.0));
-    let painted = crate::ui::dialog::painted_rects(rig.out.shapes.iter().map(|s| &s.shape));
-    let colors = crate::theme::theme_by_id(0).colors;
-    crate::ui::dialog::assert_base(&painted, &colors, screen, boxed);
+fn channel_settings_is_a_plate_on_the_transport_with_the_name_the_colours_and_the_midi_input() {
+    for (channel, midi) in [(2, true), (0, false)] {
+        let mut rig = Rig::with_drums_and_synth();
+        let name = rig.app.song.channels[channel].name.clone();
+        rig.app.navigate(Nav::Open(Overlay::ChannelSettings {
+            channel,
+            name: name.clone(),
+        }));
+        let dialog = Id::new("channel_settings");
+        let swatch = |k: usize| dialog.with(("swatch", k));
+        let first = rig.settled(swatch(0)).expect("the first colour");
+        let last = rig.settled(swatch(15)).expect("the last colour");
+        assert!(first.right() < last.left() && first.bottom() <= last.top());
+        let bar = egui::Id::new(("transport", "play"));
+        let bar = rig.settled(bar).expect("the transport").top();
+        assert!(last.bottom() < bar);
+        assert!(rig.painted("TRACK") && rig.painted(&name), "{name}");
+        for label in ["MIDI INPUT", "MONITOR", "ARM"] {
+            assert_eq!(rig.painted(label), midi, "{label}");
+        }
+        if let Some(arm) = rig.settled(dialog.with("arm")) {
+            assert!(midi && last.bottom() < arm.top() && arm.bottom() < bar);
+        }
+    }
 }
 
 /// Drums (1), MiniSynth (2) with a clip and another MiniSynth (3) with a clip, as loaded; the audio started, the
@@ -763,8 +765,8 @@ fn an_inserted_or_cloned_channel_moves_what_is_kept_for_the_channels_below_it() 
         ),
         "the clone (2) is selected"
     );
-    // A new Drums channel opens its drumset picker too, over its own drum editor, which
-    // closed the rack; the rest follows its channel.
+    // A new Drums channel opens its drumset picker too, over its own drum editor; the rack and the rest follow their
+    // channel.
     rig.app.insert_channel(1, ChannelKind::Drums, 0);
     let picker = Overlay::PresetPicker {
         channel: 1,
@@ -774,7 +776,7 @@ fn an_inserted_or_cloned_channel_moves_what_is_kept_for_the_channels_below_it() 
         state(&rig),
         (
             1,
-            vec![picker],
+            vec![Overlay::Rack(4), picker],
             vec![(4, 4)],
             Some(4),
             Some(4),
@@ -960,8 +962,12 @@ fn a_drum_editor_on_a_channel_that_moves_keeps_its_step_selection() {
 fn escape_closes_a_screen_popup_before_the_overlay_under_it() {
     // Regression: Escape went to Keyboard settings, under the track menu.
     let mut rig = Rig::with_drums_and_synth();
+    // A screen high enough for the track over the keys and their settings.
+    rig.screen = vec2(1170.0, 1000.0);
     rig.app.navigate(Nav::Open(Overlay::KeyboardSettings));
-    rig.frame(vec![]);
+    for _ in 0..12 {
+        rig.frame(vec![]);
+    }
     rig.secondary_click(header(1));
     rig.frame(vec![]);
     assert!(rig.app.main_screen.track_menu.is_some());
@@ -1343,28 +1349,6 @@ fn a_new_channel_past_the_id_limit_adds_nothing_and_says_why() {
     says_why(&mut rig);
     rig.track_menu(2, CLONE);
     says_why(&mut rig);
-}
-
-#[test]
-fn channel_settings_is_a_dialog_box_over_the_screen_dimmed_at_once() {
-    // Dialog boxes do not animate.
-    let mut rig = Rig::with_drums_and_synth();
-    crate::ui::anim::enable(&rig.ctx);
-    rig.track_menu(2, SETTINGS);
-    let colors = rig.app.theme.colors.clone();
-    let screen = egui::Rect::from_min_size(egui::Pos2::ZERO, vec2(1170.0, 540.0));
-    let fills: Vec<(egui::Rect, egui::Color32)> = (rig.out.shapes.iter())
-        .filter_map(|c| match &c.shape {
-            egui::Shape::Rect(r) => Some((r.rect, r.fill)),
-            _ => None,
-        })
-        .collect();
-    let dim = colors.background.to_color32().gamma_multiply(0.6);
-    assert!(fills.contains(&(screen, dim)), "the dim");
-    let menu_fill = colors.menu_fill.to_color32();
-    // An instrument channel's: 20 U.
-    let boxed = (fills.iter()).find(|(r, f)| *f == menu_fill && (r.width() - 640.0).abs() < 0.5);
-    assert!(boxed.is_some(), "the 20 U box");
 }
 
 // Track reorder: a header held 300 ms then dragged vertically.
@@ -1797,15 +1781,8 @@ fn import_midi_tracks_opens_our_picker_in_my_midi_whose_pick_goes_into_the_chann
     for _ in 0..3 {
         rig.frame(vec![]);
     }
-    // Its breadcrumb, elided in the middle.
-    let crumb = rig.out.shapes.iter().any(|s| match &s.shape {
-        egui::Shape::Text(t) => {
-            let text = t.galley.text();
-            text.starts_with("     MIDI Files |") && text.ends_with(" | My MIDI")
-        }
-        _ => false,
-    });
-    assert!(crumb && rig.painted("Tune"));
+    // The folder in its head, the file in its list.
+    assert!(rig.painted("My MIDI") && rig.painted("Tune"));
     rig.click_id(Id::new("preset_picker").with("import"));
     rig.frame(vec![]);
     assert_eq!(mem.0.borrow().accepts, [&["mid", "midi"][..]]);
@@ -2280,7 +2257,7 @@ fn hide_track_takes_its_row_and_ghost_notes_but_not_its_sound() {
     };
     let ghost = channel_color(rig.app.song.channels[3].hue, &rig.app.theme)
         .to_color32()
-        .gamma_multiply(crate::ui::piano_roll::GHOST_ALPHA);
+        .gamma_multiply(0.05);
     // The synth's roll, open and closed again.
     let ghosts = |rig: &mut Rig| {
         rig.edit(2);
@@ -2454,55 +2431,28 @@ fn a_collapsed_tracks_mini_on_and_solo_mute_and_solo_its_channel() {
     assert_eq!(rig.app.history.steps(), steps);
 }
 
-/// The colour menu's palettes: a tap on a swatch gives the channel that tone and hue in one undo step, and the slider then
-/// moves the hue inside the tone.
+/// A tap on a swatch gives the channel its colour, in one undo step.
 #[test]
-fn a_palette_swatch_gives_the_channel_its_tone_and_hue_and_the_slider_keeps_the_tone() {
-    use crate::theme::{Tone, split_hue};
+fn a_swatch_gives_the_channel_its_colour() {
+    use crate::theme::Tint;
     let mut rig = Rig::with_drums_and_synth();
     rig.track_menu(2, SETTINGS);
-    rig.frame(vec![]);
     let dialog = Id::new("channel_settings");
     let before = rig.app.song.channels[2].hue;
-    // Tone `r` (0 Vivid, 1 Pastel, 2 Deep), swatch `k` of 8: the tap sets offset + k/7.
-    for (r, k, tone) in [
-        (1, 3, Tone::Pastel),
-        (2, 7, Tone::Earth),
-        (0, 0, Tone::Vivid),
-    ] {
-        let swatch = rig
-            .ctx
-            .read_response(dialog.with(("swatch", r, k)))
-            .expect("a swatch")
-            .rect;
-        assert!(swatch.bottom() < PANEL_TOP, "{swatch:?}");
+    for k in [3_usize, 15, 0] {
+        let was = rig.app.song.channels[2].hue;
+        let swatch = rig.settled(dialog.with(("swatch", k))).expect("a swatch");
         rig.click(swatch.center());
         rig.frame(vec![]);
-        let (got, base) = split_hue(rig.app.song.channels[2].hue);
-        assert_eq!(got, tone, "row {r}");
-        assert!((base - k as f32 / 7.0).abs() < 1e-5, "{base}");
+        let hue = rig.app.song.channels[2].hue;
+        assert_eq!(Tint::of_hue(hue), Tint::ALL[k]);
+        assert_ne!(hue, was);
     }
-    // In the Deep tone the slider moves the hue and the tone stays.
-    let deep = rig
-        .ctx
-        .read_response(dialog.with(("swatch", 2, 0)))
-        .expect("a swatch")
-        .rect;
-    rig.click(deep.center());
-    rig.frame(vec![]);
-    let slider = rig
-        .ctx
-        .read_response(dialog.with("color"))
-        .expect("slider")
-        .rect;
-    rig.press(slider.center());
-    rig.drag_to(slider.center() + vec2(60.0, 0.0));
-    rig.release(slider.center() + vec2(60.0, 0.0));
-    let (tone, base) = split_hue(rig.app.song.channels[2].hue);
-    assert_eq!(tone, Tone::Earth);
-    assert!(base > 0.0);
     rig.frame(escape());
-    let _ = before;
+    for _ in 0..3 {
+        rig.frame(undo());
+    }
+    assert_eq!(rig.app.song.channels[2].hue, before);
 }
 
 /// The menu's sections and the group ops behind them (Build 2): a channel offers `New group from track`, and the

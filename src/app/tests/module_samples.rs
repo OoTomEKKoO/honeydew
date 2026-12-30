@@ -123,6 +123,11 @@ fn pick_custom(rig: &mut Rig) {
 #[test]
 fn custom_opens_the_picker_whose_pick_sets_the_path_with_no_undo_step() {
     let mut rig = with_three_osc();
+    // High enough for all its rows.
+    rig.screen = vec2(1170.0, 1000.0);
+    for _ in 0..12 {
+        rig.frame(vec![]);
+    }
     let steps = rig.app.history.steps();
     pick_custom(&mut rig);
     rig.take();
@@ -522,18 +527,24 @@ fn load_sample_opens_the_picker_whose_loop_pick_sets_the_path_with_no_undo_step(
         "Foundry Rush 172",
         "Pocket Groove 92",
         "Relay Bounce 100",
-        "Relay Roll 140",
     ];
     let at = |name: &str| shown.iter().position(|t| t.eq_ignore_ascii_case(name));
     let order: Vec<_> = (rows.iter())
         .map(|r| at(r).unwrap_or_else(|| panic!("{r}")))
         .collect();
     assert!(order.is_sorted(), "{shown:?}");
+    // The last is under the player, a scroll away.
+    let list = Id::new("preset_picker");
+    rig.reach(list.with("list"), list.with(("row", 5_usize)));
+    assert!(rig.painted("Relay Roll 140"));
     picker_row(&mut rig, 0);
     // Issue #93: the pick plays, the picker stays, and its close loads it.
     assert_eq!(rig.overlays(), [Overlay::Rack(CHANNEL), loop_picker()]);
     assert_eq!(loop_of(&rig), None);
-    rig.take();
+    rig.frame(vec![]);
+    let heard = rig.take();
+    assert!(heard.iter().any(|s| s.starts_with("Preview ")), "{heard:?}");
+    assert!(rig.painted("Dust Break 84"));
     close_picker(&mut rig);
     assert_eq!(rig.overlays(), [Overlay::Rack(CHANNEL)]);
     let dust = app_path("Built-in/Loops/Dust Break 84.wav");

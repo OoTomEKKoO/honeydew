@@ -107,21 +107,21 @@ fn a_rack_sliding_in_swaps_its_channel_in_place() {
     let mut rig = rig();
     rig.open_rack(1);
     rig.frame(vec![]);
-    let x = |rig: &Rig, c: usize| {
+    let y = |rig: &Rig, c: usize| {
         rig.ctx
             .read_response(card_button(rig, c))
             .unwrap()
             .rect
-            .left()
+            .top()
     };
-    let sliding = x(&rig, 1);
+    let sliding = y(&rig, 1);
     rig.click(header(2));
     rig.frame(vec![]);
-    // Further in, not back at the screen's edge.
-    let swapped = x(&rig, 2);
+    // Further in, not back at the screen's foot.
+    let swapped = y(&rig, 2);
     assert!(swapped < sliding, "{swapped} {sliding}");
     rig.slide_rack();
-    assert!(x(&rig, 2) < swapped);
+    assert!(y(&rig, 2) < swapped);
     assert_eq!(drawn(&rig), [2]);
 }
 
@@ -192,17 +192,17 @@ fn the_fine_tune_and_card_menu_of_a_channel_an_undo_takes_away_go_with_it() {
     assert_eq!(rig.overlays(), [Overlay::Rack(1)]);
     // No key undoes under a card menu; were one to, the menu goes with its channel.
     let mut rig = with_effects(&[6]);
-    let id = instance_id(&rig, 2, 0);
     rig.click_id(card_button(&rig, 2));
     rig.frame(vec![]);
-    let item = Id::new(("rack", 2_usize))
-        .with(("rack card menu", id))
-        .with((0_usize, 0_usize));
-    assert!(rig.ctx.read_response(item).is_some());
+    let open = |rig: &Rig| rig.painted("PANNING");
+    for _ in 0..8 {
+        rig.frame(vec![]);
+    }
+    assert!(open(&rig));
     rig.undo_under_modal();
     assert_eq!(rig.overlays(), [Overlay::Rack(1)]);
     rig.frame(vec![]);
-    assert!(rig.ctx.read_response(item).is_none());
+    assert!(!open(&rig));
     assert_eq!(drawn(&rig), [1]);
 }
 

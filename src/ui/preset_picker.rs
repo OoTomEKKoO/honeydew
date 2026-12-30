@@ -1237,9 +1237,12 @@ impl PresetPicker {
             buttons.push(SideButton::Plain("New folder", enabled));
         }
         let start = home && self.tag_on.is_empty() && self.shape_on.is_empty();
-        // Every page of sounds has the player at its foot, the start page none.
-        let sounds = self.starred.iter().any(|e| !e.is_folder);
-        let bare = start && panel.query().is_empty() && (self.in_drawer || !sounds);
+        // Every page with sounds has the player at its foot, a page of folders none.
+        let sounds = match self.in_drawer {
+            true => (self.factory_listing.iter().flatten().flatten()).any(|e| !e.is_folder),
+            false => self.starred.iter().any(|e| !e.is_folder),
+        };
+        let bare = start && panel.query().is_empty() && !sounds;
         panel.player = sheet::styled(cx) && self.tags && !bare;
         if start
             && !panel.player

@@ -1966,6 +1966,31 @@ mod snap_tests {
         assert_eq!(super::settle(0.62, 2.0, 0.6), 1.0);
     }
 
+    /// A card taller than the rack rests at each view of it down to its foot, also as the only one; a rack without room for
+    /// a card has no such places.
+    #[test]
+    fn a_tall_card_without_blocks_rests_at_its_foot_too() {
+        use eframe::egui::{Rect, pos2};
+        let rack = Rect::from_min_max(pos2(0.0, 0.0), pos2(200.0, 300.0));
+        let points = |rack: Rect, heights: &[f32]| {
+            let second = vec![None; heights.len()];
+            super::RackPanel::snap_points(rack, 10.0, 1.0, false, heights, &second, None, 1e4)
+        };
+        let first = super::flow_sends(rack, 0.0, 10.0, false, &[70.0], None).cards[0].top();
+        let view = 300.0 - first;
+        let tall = 3.5 * view;
+        let at = points(rack, &[tall / 10.0]);
+        let want = [0.0, view, 2.0 * view, tall - view];
+        assert_eq!(at.len(), want.len());
+        assert!(
+            (at.iter().zip(want)).all(|(a, w)| (a - w).abs() < 0.01),
+            "{at:?}"
+        );
+        assert_eq!(points(rack, &[8.0]), [0.0]);
+        let shut = rack.with_max_y(first - 5.0);
+        assert_eq!(points(shut, &[70.0]).len(), 1);
+    }
+
     /// A card with two blocks that is taller than the rack rests at both; one that fits only at its top.
     #[test]
     fn a_tall_card_rests_at_its_second_block_too() {
@@ -2375,7 +2400,8 @@ impl RackPanel {
 
     /// The snap points of the snapping scroll ([`Self::scroll_snap`]): the offsets (points) that put each card flush
     /// under the header, clamped to the end of the rack (`max`), and the second block of each card that has one (`second`,
-    /// in U under the card's top) where the whole card does not fit.
+    /// in U under the card's top) where the whole card does not fit. A taller card without one rests at each view of it down
+    /// to its foot, so that all its controls can be reached.
     #[allow(clippy::too_many_arguments)]
     fn snap_points(
         rack: Rect,
@@ -2398,6 +2424,14 @@ impl RackPanel {
             let tops = [Some(c.top()), block.map(|b| c.top() + b * u)];
             let offset = |top: f32| ((top - first) / ppp).clamp(0.0, max.max(0.0));
             points.extend(tops.into_iter().flatten().map(offset));
+            let view = rack.bottom() - first;
+            if !fits && block.is_none() && view > u {
+                let foot = c.bottom() - view;
+                let views = (1..).map(|k| c.top() + k as f32 * view);
+                points.extend(views.take_while(|&top| top < foot).map(offset));
+                // A sliver that is only the card's rim is no place of its own.
+                points.extend((c.height() - view > 0.25 * u).then(|| offset(foot)));
+            }
         }
         points.dedup_by(|a, b| (*a - *b).abs() < 0.5);
         points
