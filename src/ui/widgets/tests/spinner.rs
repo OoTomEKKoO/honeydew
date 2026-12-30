@@ -115,41 +115,52 @@ fn stepping_from_an_off_grid_value_snaps_to_the_next_item() {
 #[test]
 fn tapping_the_value_opens_the_popup_and_a_pick_sets_that_item() {
     let mut rig = Rig::new(Kind::Spinner, 0.5);
-    let menu = rig.open_popup(VALUE);
+    rig.open_sheet(VALUE);
     assert!(rig.popup_is_open());
     assert_eq!(rig.value, 0.5);
-    // Five rows of 1.25 U.
-    assert_eq!(menu.height(), 5.0 * ROW);
-    rig.pick(menu, 3);
+    // Its five items.
+    for (i, name) in ITEMS[..5].iter().enumerate() {
+        assert!(
+            rig.item(i).contains(text_rect(&rig, name).center()),
+            "{name}"
+        );
+    }
+    rig.pick(3);
     assert_eq!(rig.value, 0.75);
     assert!(rig.changed);
     rig.frame(vec![]);
     assert!(!rig.popup_is_open());
     // Another item, another payload: row 0.
-    let menu = rig.open_popup(VALUE);
-    rig.pick(menu, 0);
+    rig.open_sheet(VALUE);
+    rig.pick(0);
     assert_eq!(rig.value, 0.0);
 }
 
 #[test]
-fn the_popup_marks_the_current_item_with_the_inverted_bar() {
-    let background = theme_by_id(0).colors.background.to_color32();
+fn the_sheet_marks_the_current_item_with_a_lit_key() {
+    // The current item's key is drawn, the others' are not.
     for (value, current) in [(0.5, 2), (0.0, 0), (1.0, 4)] {
         let mut rig = Rig::new(Kind::Spinner, value);
-        let menu = rig.open_popup(VALUE);
-        let bars: Vec<Rect> = rig
-            .shapes
-            .iter()
-            .filter_map(|c| match &c.shape {
-                egui::Shape::Rect(r) if r.fill == background && r.rect.height() == ROW => {
-                    Some(r.rect)
-                }
-                _ => None,
-            })
-            .collect();
-        assert_eq!(bars.len(), 1, "{value}");
-        assert_eq!(bars[0].top(), menu.top() + current as f32 * ROW);
-        assert_eq!(bars[0].width(), menu.width());
+        rig.open_sheet(VALUE);
+        let ink = |i: usize| {
+            let at = rig.item(i);
+            (rig.shapes.iter().rev())
+                .find_map(|c| match &c.shape {
+                    egui::Shape::Text(t) if at.contains(t.visual_bounding_rect().center()) => {
+                        Some((
+                            t.fallback_color,
+                            t.override_text_color,
+                            t.galley.job.sections[0].format.color,
+                        ))
+                    }
+                    _ => None,
+                })
+                .expect("its label")
+        };
+        let other = usize::from(current == 0);
+        for i in 0..5 {
+            assert_eq!(ink(i) == ink(other), i != current, "{value}: {i}");
+        }
     }
 }
 
@@ -157,8 +168,8 @@ fn the_popup_marks_the_current_item_with_the_inverted_bar() {
 fn picking_the_current_item_closes_the_popup_and_leaves_the_value_alone() {
     // 0.3 reads item 1; picking item 1 must not snap the value to 0.25.
     let mut rig = Rig::new(Kind::Spinner, 0.3);
-    let menu = rig.open_popup(VALUE);
-    rig.pick(menu, 1);
+    rig.open_sheet(VALUE);
+    rig.pick(1);
     assert_eq!(rig.value, 0.3);
     assert!(!rig.changed);
     rig.frame(vec![]);
@@ -168,7 +179,7 @@ fn picking_the_current_item_closes_the_popup_and_leaves_the_value_alone() {
 #[test]
 fn escape_and_a_click_outside_close_the_popup_without_a_change() {
     let mut rig = Rig::new(Kind::Spinner, 0.5);
-    rig.open_popup(VALUE);
+    rig.open_sheet(VALUE);
     rig.frame(vec![Event::Key {
         key: egui::Key::Escape,
         physical_key: None,
@@ -179,8 +190,9 @@ fn escape_and_a_click_outside_close_the_popup_without_a_change() {
     rig.frame(vec![]);
     assert!(!rig.popup_is_open());
     assert_eq!(rig.value, 0.5);
-    rig.open_popup(VALUE);
-    rig.click(pos2(700.0, 500.0));
+    rig.open_sheet(VALUE);
+    // Above the sheet, which stands on the screen's foot.
+    rig.click(pos2(700.0, 10.0));
     rig.frame(vec![]);
     assert!(!rig.popup_is_open());
     assert_eq!(rig.value, 0.5);
@@ -219,8 +231,8 @@ fn an_unbound_spinner_edits_an_item_index() {
     rig.click(DOWN);
     assert_eq!(rig.index, 2);
     assert!(rig.changed);
-    let menu = rig.open_popup(VALUE);
-    rig.pick(menu, 4);
+    rig.open_sheet(VALUE);
+    rig.pick(4);
     assert_eq!(rig.index, 4);
     rig.click(DOWN);
     assert_eq!((rig.index, rig.changed), (4, false));
@@ -249,19 +261,16 @@ fn text_rect(rig: &Rig, text: &str) -> Rect {
 }
 
 #[test]
-fn a_multi_column_popup_fills_its_columns_top_to_bottom() {
+fn a_long_list_shows_its_items_in_reading_order() {
     let mut rig = Rig::new(Kind::Spinner, 0.0);
     // Twelve items in columns of four (the Arpeggiator's `Arp` has 24 in columns of 8).
     (rig.items, rig.column_len) = (&ITEMS, Some(4));
-    rig.open_popup(VALUE);
-    // The first row holds items 0, 4 and 8, left to right; item 5 is under item 4.
-    let [sine, noise, step, ramp] = ["Sine", "Noise", "Step", "Ramp"].map(|t| text_rect(&rig, t));
-    assert!((sine.center().y - noise.center().y).abs() < 1.0);
-    assert!((noise.center().y - step.center().y).abs() < 1.0);
-    assert!(sine.center().x < noise.center().x && noise.center().x < step.center().x);
-    assert!((ramp.center().y - noise.center().y - ROW).abs() < 1.0);
-    // Picking in the second column selects item 5.
-    rig.click(ramp.center());
+    rig.open_sheet(VALUE);
+    let mut at = ITEMS.map(|t| (text_rect(&rig, t).center(), t));
+    at.sort_by(|(a, _), (b, _)| (a.y.round(), a.x).partial_cmp(&(b.y.round(), b.x)).unwrap());
+    assert_eq!(at.map(|(_, t)| t), ITEMS);
+    // Picking the sixth selects item 5.
+    rig.click(text_rect(&rig, "Ramp").center());
     assert_eq!(rig.value, menu_value(5, 12));
 }
 
@@ -270,8 +279,8 @@ fn a_disabled_item_cannot_be_picked_and_the_chevrons_skip_it() {
     // The Scale's `Custom` (its last item) shows but cannot be picked.
     let mut rig = Rig::new(Kind::Spinner, menu_value(1, 5));
     rig.disabled_items = &[2, 4];
-    let menu = rig.open_popup(VALUE);
-    rig.pick(menu, 2);
+    rig.open_sheet(VALUE);
+    rig.pick(2);
     assert_eq!(rig.value, menu_value(1, 5));
     assert!(!rig.changed);
     rig.frame(vec![]);

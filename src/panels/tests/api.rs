@@ -460,10 +460,12 @@ fn a_spinner_leaf_passes_its_columns_and_disabled_items_on() {
     let mut rig = Rig::new(51, panel, RECT);
     let at = rig.rect_of(14).center() + vec2(0.0, 0.2 * U);
     rig.click(at);
-    rig.frame(vec![]);
+    for _ in 0..40 {
+        rig.frame(vec![]);
+    }
+    // In its sheet, in reading order.
     let (first, ninth) = (rig.text_rect("Chord"), rig.text_rect("Bass Up"));
-    assert!((first.center().y - ninth.center().y).abs() < 1.0);
-    assert!(ninth.center().x > first.center().x + U);
+    assert!(ninth.center().y > first.center().y);
 }
 
 // ---- buttons: the parameter menu, module colours, momentary ----

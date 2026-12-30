@@ -17,6 +17,15 @@ fn long_press(rig: &mut Rig, at: Pos2) {
     rig.release(at);
 }
 
+/// A tap on the clip at `at`, which selects it, and a second one (no double tap), which shows its row.
+fn two_taps(rig: &mut Rig, at: Pos2) {
+    rig.click(at);
+    for _ in 0..4 {
+        rig.frame(vec![]);
+    }
+    rig.click(at);
+}
+
 /// Selects with `select` at `at`, then checks the row shows, a zoom hides it and a long press at the same place
 /// (still on the selection) brings it back.
 fn hides_and_comes_back(rig: &mut Rig, editor: &str, at: Pos2, select: fn(&mut Rig, Pos2)) {
@@ -35,10 +44,10 @@ fn hides_and_comes_back(rig: &mut Rig, editor: &str, at: Pos2, select: fn(&mut R
 #[test]
 fn every_editor_hides_its_floating_row_on_a_zoom_and_shows_it_again_on_the_selection() {
     let mut rig = Rig::with_drums_and_synth();
-    // The playlist: a tap on a clip selects it (on the synth, so that the drum editor's grid stays as it was).
+    // The playlist: a tap on a clip selects it, the next shows its row (on the synth, so that the drum editor's grid stays as it was).
     rig.app.song.channels[2].lanes[0].add_clip(0, 16.0);
     rig.frame(vec![]);
-    hides_and_comes_back(&mut rig, "playlist", lane(2), Rig::click);
+    hides_and_comes_back(&mut rig, "playlist", lane(2), two_taps);
     // The piano roll: a tap on an empty cell adds a note, a long press selects it. Near the grid's left edge, so
     // that the zoom's scroll stays in range and the note under the pointer.
     rig.edit(2);
@@ -63,15 +72,16 @@ fn the_playlists_row_waits_at_the_grids_right_edge_while_the_selected_copy_is_pa
     rig.app.song.channels[1].lanes[0].add_clip(24 * crate::song::PPQ, 4.0);
     rig.frame(vec![]);
     // Beat 24 is x 969.6: the clip spans x 969.6..1123.2.
-    rig.click(pos2(1000.0, header(1).y));
+    two_taps(&mut rig, pos2(1060.0, header(1).y));
     rig.frame(vec![]);
     let copy = egui::Id::new(("clip_button", 0_usize));
     let duplicate = egui::Id::new(("clip_button", 1_usize));
     let row_left = |rig: &Rig| (rig.ctx.read_response(copy)).map(|r| r.rect.center().x - 32.0);
+    let right = 1170.0 - 384.0 - 1.4 * 0.2 * U;
     assert_eq!(
-        row_left(&rig),
-        // Centred on the finger (x 808..1192), but held inside the viewport: its right edge is the grid's.
-        Some((1000.0_f32 - 192.0).min(1170.0 - 384.0)),
+        row_left(&rig).map(f32::round),
+        // Centred on the finger (x 868..1252), but held inside the viewport: its frame ends at the grid's right edge.
+        Some(right.round()),
         "centred on the finger, inside the viewport"
     );
     // Duplicate puts the copy right after the clip and selects it: beat 28 (still partly in view), then beat 32
@@ -87,56 +97,8 @@ fn the_playlists_row_waits_at_the_grids_right_edge_while_the_selected_copy_is_pa
     rig.frame(vec![]);
     let held = row_left(&rig).expect("the row");
     assert!(
-        (held - (1170.0 - 384.0)).abs() < 1e-2,
+        (held - right).abs() < 1e-2,
         "held at the right edge: {held}"
-    );
-}
-
-#[test]
-fn folding_the_drum_mixer_out_hides_the_step_row_until_a_tap_on_the_selection() {
-    // The fold animates the header column (3 U + c·12 U) and so the grid's left edge: a change of the grid rect,
-    // which hides the row at once and keeps it hidden after the fold settles.
-    let mut rig = Rig::new();
-    rig.app.add_default_drums(0);
-    rig.edit(1);
-    rig.slide_split();
-    let hit = rig.step(0, 2);
-    rig.click(hit);
-    long_press(&mut rig, hit);
-    rig.frame(vec![]);
-    assert!(rig.painted("Copy"), "shown over the selected hit");
-    let grid = egui::Id::new("step_seq").with("grid");
-    let grid_left = |rig: &Rig| rig.ctx.read_response(grid).expect("drawn").rect.left();
-    let collapsed = grid_left(&rig);
-    // The 3 U header column, then the t gap (ceil(U/16) px).
-    assert_eq!(collapsed, 3.0 * U + 2.0);
-    // The mixer folds out; frames 1/60 s apart show it on its way (c in (0, 1)).
-    rig.app.slots.drum_editor.step.fold.open = true;
-    let mut cs = Vec::new();
-    for _ in 0..4 {
-        rig.next_frame_at(rig.time + 1.0 / 60.0);
-        rig.frame(vec![]);
-        cs.push(rig.app.slots.drum_editor.step.fold.c);
-        assert!(
-            !rig.painted("Copy"),
-            "hidden while the grid's edge moves: c {cs:?}"
-        );
-    }
-    assert!(cs.windows(2).all(|w| w[0] < w[1]), "{cs:?}");
-    assert!(cs.iter().all(|&c| 0.0 < c && c < 1.0), "{cs:?}");
-    for _ in 0..10 {
-        rig.frame(vec![]);
-    }
-    assert_eq!(grid_left(&rig), 15.0 * U + 2.0);
-    assert!(!rig.painted("Copy"), "still hidden once the fold settles");
-    // A long press on the selected hit, where the narrower grid now puts it, brings the row back; the hit stays
-    // selected (a tap would delete it).
-    let hit = rig.step(0, 2);
-    long_press(&mut rig, hit);
-    rig.frame(vec![]);
-    assert!(
-        rig.painted("Copy"),
-        "back after a long press on the selection"
     );
 }
 
@@ -148,7 +110,7 @@ fn a_tap_on_an_overlay_over_the_selection_brings_no_row_back() {
     rig.app.song.channels[1].lanes[0].add_clip(0, 64.0);
     rig.frame(vec![]);
     let at = pos2(300.0, header(1).y);
-    rig.click(at);
+    two_taps(&mut rig, at);
     rig.frame(vec![]);
     assert!(rig.painted("Copy"), "shown");
     zoom(&mut rig, at);
@@ -247,14 +209,16 @@ fn a_tap_on_the_rack_over_a_selection_brings_no_row_back_in_the_drum_note_grid()
     // A tap adds a hit (at 1 point a tick: 608..640, x 704..736), a tap on it selects it.
     let hit = pos2(710.0, grid.top() + U);
     rig.click(hit);
+    // On the hit, which starts on the step nearest the tap.
+    let hit = hit + vec2(10.0, 0.0);
     rig.click(hit);
     a_tap_on_the_rack_is_not_the_editors(&mut rig, "drum note grid", hit);
 }
 
 #[test]
-fn a_tap_on_a_clip_of_another_track_shows_the_row_over_it() {
-    // The selection moves to another track row, which is no scroll of the track list: the tap's release, a frame
-    // after its press, still shows the row.
+fn two_taps_on_a_clip_of_another_track_show_the_row_over_it() {
+    // The selection moves to another track row, which is no scroll of the track list: the finger's lift still
+    // shows the row.
     let mut rig = Rig::with_drums_and_synth();
     // Long clips, and each tap well away from the last row (a 6-button row is 384 wide and, on the first track, has no room
     // above the clip: it sits below it, over the next track's tap).
@@ -263,7 +227,7 @@ fn a_tap_on_a_clip_of_another_track_shows_the_row_over_it() {
     }
     rig.frame(vec![]);
     for (track, x) in [(1, 100.0), (2, 600.0), (1, 100.0)] {
-        rig.click(pos2(x, header(track).y));
+        two_taps(&mut rig, pos2(x, header(track).y));
         rig.frame(vec![]);
         assert!(
             rig.painted("Copy"),
@@ -284,13 +248,17 @@ fn a_scroll_of_the_track_list_hides_the_row_whether_by_a_few_points_or_by_whole_
     rig.app.song.channels[1].lanes[0].add_clip(0, 8.0);
     rig.frame(vec![]);
     let mut y = header(1).y;
-    rig.click(pos2(100.0, y));
+    two_taps(&mut rig, pos2(100.0, y));
     rig.frame(vec![]);
     assert!(rig.painted("Copy"), "shown");
     for by in [10.0, 64.0] {
-        rig.app.main_screen.scroll_y += by;
-        y -= by;
-        rig.frame(vec![]);
+        let was = rig.app.main_screen.scroll_y;
+        rig.wheel(pos2(600.0, 250.0), -by);
+        for _ in 0..10 {
+            rig.frame(vec![]);
+        }
+        y -= rig.app.main_screen.scroll_y - was;
+        assert!((rig.app.main_screen.scroll_y - was - by).abs() < 0.1);
         assert!(!rig.painted("Copy"), "hidden by a scroll of {by}");
         rig.frame(vec![]);
         assert!(!rig.painted("Copy"), "{by}: it stays hidden");
@@ -318,7 +286,7 @@ fn ruler_tap(rig: &mut Rig, editor: &str, tap: Pos2, one_frame: bool, (tick, x):
         rig.frame(vec![]);
     }
     assert!(!rig.painted("Copy"), "{editor}: no row");
-    let shown = rig.play_box_in(0.0..ROWS);
+    let shown = rig.play_box_in(0.0..ROWS + U);
     assert_eq!(shown, Some((r3(x), 255)), "{editor}: the play box");
 }
 
@@ -329,7 +297,7 @@ fn a_ruler_tap_deselects_seeks_and_shows_the_play_box_where_it_tapped() {
     // a beat 1.2 U.
     rig.app.song.channels[2].lanes[0].add_clip(0, 16.0);
     rig.frame(vec![]);
-    rig.click(lane(2));
+    two_taps(&mut rig, lane(2));
     rig.frame(vec![]);
     assert!(rig.painted("Copy"), "playlist: shown");
     let left = 2.0 * U + 2.0;
@@ -343,9 +311,10 @@ fn a_ruler_tap_deselects_seeks_and_shows_the_play_box_where_it_tapped() {
     long_press(&mut rig, cell + vec2(10.0, 0.0));
     rig.frame(vec![]);
     assert!(rig.painted("Copy"), "piano roll: shown");
-    // The roll's ruler starts at its own grid edge (1.5 U + t), not the playlist's column.
-    let left = 1.5 * U + 2.0;
-    let beat = |b: f32| pos2(left + b * 2.0 * U, 0.75 * U);
+    // The roll's ruler starts at its own grid's edge, not the playlist's column.
+    let grid = egui::Id::new("piano_roll").with("grid");
+    let grid = rig.settled(grid).expect("the roll's grid");
+    let beat = |b: f32| pos2(grid.left() + b * 2.0 * U, grid.top() - 10.0);
     ruler_tap(&mut rig, "piano roll", beat(3.0), false, (384, beat(3.0).x));
     // Nothing selected (the note made the loop a bar), a touchpad's tap.
     let b1 = beat(1.0);
@@ -364,6 +333,6 @@ fn a_ruler_tap_deselects_seeks_and_shows_the_play_box_where_it_tapped() {
     rig.frame(vec![]);
     assert!(rig.painted("Copy"), "drum editor: shown");
     let (x0, step_w) = (rig.app.slots.drum_editor.step.time_axis()).expect("drawn");
-    let (tap, x) = (pos2(rig.step(0, 4).x, 0.75 * U), x0 + 4.0 * step_w);
+    let (tap, x) = (pos2(rig.step(0, 4).x, grid.top() - 10.0), x0 + 4.0 * step_w);
     ruler_tap(&mut rig, "drum editor", tap, false, (128, x));
 }

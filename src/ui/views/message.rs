@@ -252,7 +252,7 @@ fn show_sheet(
 #[cfg(test)]
 mod tests {
     use eframe::egui::{
-        Color32, Context, Event, PointerButton, Pos2, RawInput, Shape, epaint::ClippedShape,
+        Color32, Context, Event, PointerButton, RawInput, Shape, epaint::ClippedShape,
     };
 
     use super::*;
@@ -270,8 +270,14 @@ mod tests {
         max: pos2(1170.0, 540.0),
     };
 
-    /// One frame of `Delete?` (`Yes` / `No`) on a 1170 × 540 screen; returns what it asked for and painted.
-    fn frame(ctx: &Context, time: f64, events: Vec<Event>) -> (Option<Nav>, Vec<ClippedShape>) {
+    /// One frame of `Delete?` (`Yes` / `No`) on a 1170 × 540 screen; returns what it asked for and painted. A `share`
+    /// that is no message's own has it on the panel, as a document is; else it is a sheet.
+    fn frame(
+        ctx: &Context,
+        time: f64,
+        events: Vec<Event>,
+        share: f32,
+    ) -> (Option<Nav>, Vec<ClippedShape>) {
         let raw = RawInput {
             screen_rect: Some(SCREEN),
             time: Some(time),
@@ -316,14 +322,8 @@ mod tests {
                     midi_rescan: false,
                 };
                 let confirm = ("Yes".to_owned(), "No".to_owned());
-                nav = show(
-                    ui,
-                    &mut app,
-                    "ask",
-                    &["Delete?".to_owned()],
-                    Some(&confirm),
-                    None,
-                );
+                let lines = ["Delete?".to_owned()];
+                nav = show_wrapped(ui, &mut app, ("ask", &lines), Some(&confirm), None, share);
             });
         });
         (nav, out.shapes)
@@ -354,7 +354,7 @@ mod tests {
             colors.menu_fill.to_color32(),
         );
         for n in 1..=12 {
-            let (_, shapes) = frame(&ctx, n as f64 / 60.0, vec![]);
+            let (_, shapes) = frame(&ctx, n as f64 / 60.0, vec![], 0.9);
             // Tests run at 60 fps: frame n is n/60 s in.
             let a = anim::message_open(n as f32 / 60.0);
             let dim = bg.gamma_multiply(0.6 * (1.0 - a));
@@ -373,26 +373,32 @@ mod tests {
     }
 
     #[test]
-    fn a_choice_takes_a_click_before_the_box_has_opened() {
+    fn a_choice_takes_a_click_before_its_sheet_has_come_up() {
         let ctx = Context::default();
         anim::enable(&ctx);
-        frame(&ctx, 0.1, vec![]);
-        frame(&ctx, 0.2, vec![]);
-        // `Yes` is the first of two 4.5 U buttons 0.5 U apart, centred, 1 U above the panel's bottom.
-        let at = Pos2::new(585.0 - 2.5 * 32.0, PANEL.bottom() - 1.625 * 32.0);
+        let mut time = 0.1;
+        let mut next = |events| {
+            time += 1.0 / 60.0;
+            frame(&ctx, time, events, TEXT_SHARE).0
+        };
+        let yes = Id::new("message").with((0_usize, 1_usize));
+        let key = || ctx.read_response(yes).map(|r| r.rect);
+        // The key's top shows as the sheet comes up, and the finger lands on it.
+        let mut frames = 0;
+        while !key().is_some_and(|k| k.top() + 8.0 < SCREEN.bottom()) {
+            next(vec![]);
+            frames += 1;
+            assert!(frames < 60);
+        }
+        let first = key().unwrap();
+        let at = first.center_top() + vec2(0.0, 4.0);
         let button = |pressed| Event::PointerButton {
             pos: at,
             button: PointerButton::Primary,
             pressed,
             modifiers: Default::default(),
         };
-        frame(&ctx, 0.3, vec![Event::PointerMoved(at)]);
-        frame(&ctx, 0.4, vec![button(true)]);
-        let (nav, shapes) = frame(&ctx, 0.5, vec![button(false)]);
-        assert_eq!(nav, Some(Nav::Answer("ask", true)));
-        assert!(
-            !shapes.iter().any(|c| matches!(&c.shape, Shape::Text(_))),
-            "not drawn yet"
-        );
+        next(vec![Event::PointerMoved(at), button(true)]);
+        assert_eq!(next(vec![button(false)]), Some(Nav::Answer("ask", true)));
     }
 }

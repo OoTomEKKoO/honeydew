@@ -111,7 +111,8 @@ mod tests {
     }
 }
 
-/// The message box wraps (`message::show`): the text stays inside the panel and the panel inside the screen.
+/// The message panel wraps (`message::show_wrapped`, a text too long for a sheet): the text stays inside the panel and
+/// the panel inside the screen. A shorter message is a sheet.
 #[cfg(test)]
 mod message_tests {
     use eframe::egui::{
@@ -136,8 +137,22 @@ mod message_tests {
     /// The gap in U between the panel and the screen's top and bottom: `message::MARGIN`.
     const MARGIN: f32 = 1.0;
 
+    /// The share of the panel's width that the lines have here: not a message's own, which would be a sheet.
+    const SHARE: f32 = 0.7;
+
     /// One frame of `lines` with `OK` on a `size` window at `ppp`; `time` in frames.
     fn frame(ctx: &Context, lines: &[&str], size: Vec2, ppp: f32, time: u32) -> Vec<ClippedShape> {
+        frame_of(ctx, lines, (size, ppp), time, Some(SHARE))
+    }
+
+    /// [`frame`] with the panel's `share`, or as any message without one.
+    fn frame_of(
+        ctx: &Context,
+        lines: &[&str],
+        (size, ppp): (Vec2, f32),
+        time: u32,
+        share: Option<f32>,
+    ) -> Vec<ClippedShape> {
         let screen = Rect::from_min_size(pos2(0.0, 0.0), size);
         let theme = theme_by_id(0);
         let m = Metrics::from_pixels_per_point(ppp, DEFAULT_UI_SCALE);
@@ -181,7 +196,12 @@ mod message_tests {
                     midi_devices: &[],
                     midi_rescan: false,
                 };
-                message::show(ui, &mut app, "test", &lines, None, None);
+                match share {
+                    Some(share) => {
+                        message::show_wrapped(ui, &mut app, ("test", &lines), None, None, share)
+                    }
+                    None => message::show(ui, &mut app, "test", &lines, None, None),
+                };
             });
         })
         .shapes
@@ -222,9 +242,9 @@ mod message_tests {
             self.texts[..n].iter().map(|(t, _)| t.as_str()).collect()
         }
 
-        /// The room a line has: 60 % of the panel.
+        /// The room a line has.
         fn max_w(&self) -> f32 {
-            self.m.floor_px(0.6 * self.panel.width())
+            self.m.floor_px(SHARE * self.panel.width())
         }
 
         /// `text` in the message font.
@@ -268,7 +288,7 @@ mod message_tests {
     ];
 
     #[test]
-    fn a_long_message_wraps_to_60_percent_of_the_panel_and_the_panel_stays_inside_the_screen() {
+    fn a_long_message_wraps_to_its_share_of_the_panel_and_the_panel_stays_inside_the_screen() {
         assert_eq!(LONG.len(), 300);
         for (ppp, size) in WINDOWS {
             let shown = show(&[LONG], size, ppp);
@@ -303,6 +323,29 @@ mod message_tests {
                         "{case}: `{word}` fits on `{line}`"
                     );
                 }
+            }
+        }
+    }
+
+    /// A message that is no document: a sheet, its text wrapped and whole inside the screen, over its `OK`.
+    #[test]
+    fn a_message_in_a_sheet_wraps_inside_the_screen_over_its_ok() {
+        for (ppp, size) in WINDOWS {
+            let ctx = new_ctx();
+            let mut shapes = Vec::new();
+            for n in 0..60 {
+                shapes = frame_of(&ctx, &["Warning", LONG], (size, ppp), n, None);
+            }
+            let shown = texts(&shapes);
+            let screen = Rect::from_min_size(pos2(0.0, 0.0), size);
+            let at = |text: &str| {
+                let found = shown.iter().find(|(t, _)| t.replace('\n', " ") == text);
+                found.unwrap_or_else(|| panic!("{text}: {shown:?}")).1
+            };
+            let (head, body, ok) = (at("Warning"), at(LONG), at("OK"));
+            assert!(head.bottom() <= body.top() && body.bottom() <= ok.top());
+            for rect in [head, body, ok] {
+                assert!(screen.contains_rect(rect), "{size:?} {ppp}: {rect:?}");
             }
         }
     }

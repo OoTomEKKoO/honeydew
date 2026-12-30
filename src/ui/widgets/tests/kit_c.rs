@@ -412,9 +412,10 @@ fn pill_toggles_flip_on_primary_clicks_only() {
     for button in [PointerButton::Secondary, PointerButton::Middle] {
         bench.click_with(WIDE.center(), button);
         assert_eq!(value.get(), 1.0, "{button:?}");
+        // The secondary click opened the parameter menu; the middle one, beside its sheet, closes it.
+        let open = button == PointerButton::Secondary;
+        assert_eq!(bench.data_has(menu_id(Id::new("pill"))), open);
     }
-    // The secondary click opened the parameter menu.
-    assert!(bench.data_has(menu_id(Id::new("pill"))));
 }
 
 #[test]
@@ -673,15 +674,18 @@ fn a_tap_on_the_box_opens_the_spinner_popup_and_a_pick_sets_the_value() {
     bench.click(boxed.center());
     assert!(bench.data_has(popup_id(Id::new("menu"))));
     bench.frame(vec![]);
-    let popup = bench
-        .ctx
-        .memory(|m| m.area_rect(popup_id(Id::new("menu"))))
-        .expect("popup on screen");
+    for _ in 0..40 {
+        bench.frame(vec![]);
+    }
     // Row 3 is "Triangle": item 3 of 5.
-    bench.click(pos2(popup.left() + 10.0, popup.top() + 3.5 * ROW));
+    let row = popup_id(Id::new("menu")).with((0_usize, 3_usize));
+    let row = bench.ctx.read_response(row).expect("the sheet's row").rect;
+    bench.click(row.center());
     assert_eq!(value.get(), menu_value(3, 5));
     assert!(bench.changed);
-    bench.frame(vec![]);
+    for _ in 0..40 {
+        bench.frame(vec![]);
+    }
     assert!(!bench.data_has(popup_id(Id::new("menu"))));
     assert_eq!(menu_parts(&bench).1.0, "Triangle");
 }

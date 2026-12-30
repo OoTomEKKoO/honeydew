@@ -349,23 +349,31 @@ fn inks(shape: &egui::Shape) -> Vec<Color32> {
 const UP: Pos2 = pos2(148.0, 150.0);
 const DOWN: Pos2 = pos2(148.0, 202.0);
 const VALUE: Pos2 = pos2(148.0, 176.0);
-/// A popup row is 1.25 U = 40 points high.
-const ROW: f32 = 40.0;
 
 impl Rig {
-    /// Opens the popup by clicking `at` and returns its rect, once it is on screen.
-    fn open_popup(&mut self, at: Pos2) -> Rect {
+    /// Opens the spinner's sheet by clicking `at`, and lets it come up.
+    fn open_sheet(&mut self, at: Pos2) {
         self.click(at);
-        self.frame(vec![]);
-        self.menu_rect().expect("popup open")
+        for _ in 0..40 {
+            self.frame(vec![]);
+        }
+        assert!(self.popup_is_open());
     }
 
-    /// Clicks popup row `row`.
-    fn pick(&mut self, menu: Rect, row: usize) {
-        self.click(pos2(
-            menu.left() + 10.0,
-            menu.top() + (row as f32 + 0.5) * ROW,
-        ));
+    /// Item `row` of the sheet, in its first column.
+    fn item(&self, row: usize) -> Rect {
+        let id = popup_id(Id::new("w")).with((0_usize, row));
+        self.ctx.read_response(id).expect("the item").rect
+    }
+
+    /// Clicks item `row` of the sheet, and lets it go down.
+    fn pick(&mut self, row: usize) {
+        self.click(self.item(row).center());
+        let changed = self.changed;
+        for _ in 0..40 {
+            self.frame(vec![]);
+        }
+        self.changed = changed;
     }
 
     fn popup_is_open(&self) -> bool {
