@@ -216,13 +216,33 @@ impl Rig {
     }
 
     fn has(&self, text: &str) -> bool {
-        self.texts().iter().any(|(t, _)| t == text)
+        self.sign(text).is_some() || self.texts().iter().any(|(t, _)| says(t, text))
+    }
+
+    /// Where the key of SONGS that has a sign, or changes its word, in place of `text` is.
+    fn sign(&self, text: &str) -> Option<Rect> {
+        let songs = Id::new("main_menu_songs");
+        let id = match text {
+            "Back" => songs.with(("side", 0_usize)),
+            "Search" => songs.with("search"),
+            "Sort" => songs.with(("side", 2_usize)),
+            "Select" => songs.with(("side", 3_usize)),
+            "Folder menu" => songs.with(("side", 4_usize)),
+            _ => return None,
+        };
+        if self.menu.tab != Tab::Songs {
+            return None;
+        }
+        self.ctx.read_response(id).map(|r| r.rect)
     }
 
     /// Where `text` was drawn (the last time, so a popup item wins over the button it covers).
     fn find(&self, text: &str) -> Rect {
+        if let Some(sign) = self.sign(text) {
+            return sign;
+        }
         let texts = self.texts();
-        let found = texts.iter().rev().find(|(t, _)| t == text);
+        let found = texts.iter().rev().find(|(t, _)| says(t, text));
         found
             .unwrap_or_else(|| panic!("{text:?} not drawn: {texts:?}"))
             .1
@@ -230,7 +250,7 @@ impl Rig {
 
     /// Scrolls the page under the content's centre all the way down.
     fn scroll_down(&mut self) {
-        let content = shell_layout(Rect::from_min_size(Pos2::ZERO, SIZE.into()), &m()).content;
+        let content = shell().content;
         let wheel = Event::MouseWheel {
             unit: egui::MouseWheelUnit::Point,
             delta: vec2(0.0, -5000.0),
@@ -247,8 +267,7 @@ impl Rig {
         self.click(at)
     }
 
-    /// The song list's rows, top to bottom: the known names below the title (1.75 U), the breadcrumb (0.75 U) inside a
-    /// folder, and the search bar's 1.75 U while it shows.
+    /// The song list's rows, top to bottom: the known names in the page's right half, where the list stands.
     fn rows(&self) -> Vec<String> {
         let names = [
             "Alpha.flm",
@@ -258,22 +277,28 @@ impl Rig {
             "Demo Songs",
             "Gen Demo.flm",
         ];
-        let content = shell_layout(Rect::from_min_size(Pos2::ZERO, SIZE.into()), &m()).content;
-        let bar = if self.has("Clear") { 1.75 } else { 0.0 };
-        let crumb = if self.menu.songs_folder().is_some() {
-            0.75
-        } else {
-            0.0
-        };
-        let list_top = content.top() + (1.75 + crumb + bar) * 32.0;
+        let list = shell().content.center().x;
         let mut rows: Vec<_> = self
             .texts()
             .into_iter()
-            .filter(|(t, r)| names.contains(&t.as_str()) && r.top() >= list_top)
+            .filter(|(_, r)| r.left() > list)
+            .filter_map(|(t, r)| Some(((*names.iter().find(|n| says(&t, n))?).to_owned(), r)))
             .collect();
         rows.sort_by(|a, b| a.1.top().total_cmp(&b.1.top()));
         rows.into_iter().map(|(t, _)| t).collect()
     }
+}
+
+/// Whether `drawn` is what the menu shows for `text`: a song goes without its ending, a key's word is in capitals.
+fn says(drawn: &str, text: &str) -> bool {
+    drawn == text
+        || drawn == text.strip_suffix(".flm").unwrap_or(text)
+        || drawn == text.to_uppercase()
+}
+
+/// The menu's places on the test screen, which lies on its side.
+fn shell() -> ShellLayout {
+    shell_wide(Rect::from_min_size(Pos2::ZERO, SIZE.into()), &m())
 }
 
 fn m() -> Metrics {
@@ -310,7 +335,7 @@ fn the_menu_is_at_most_20_u_wide_on_the_right_with_the_tab_row_under_the_header(
 #[test]
 fn the_header_names_the_app_and_its_version_and_the_tabs_run_in_order() {
     let rig = Rig::new(Tab::Songs);
-    let panel = shell_layout(Rect::from_min_size(Pos2::ZERO, SIZE.into()), &m()).panel;
+    let panel = shell().panel;
     let version = env!("CARGO_PKG_VERSION");
     for text in [APP_NAME, version, "Help"] {
         assert!(panel.contains_rect(rig.find(text)), "{text}");
@@ -414,7 +439,7 @@ fn the_wheel_over_the_song_options_dialog_leaves_the_song_list_where_it_was() {
     rig.frame(vec![]);
     let before = rig.find("Song 00.flm");
     // Over the list and the dialog's band.
-    let content = shell_layout(Rect::from_min_size(Pos2::ZERO, SIZE.into()), &m()).content;
+    let content = shell().content;
     let wheel = |rig: &mut Rig| {
         let wheel = Event::MouseWheel {
             unit: egui::MouseWheelUnit::Point,
@@ -439,7 +464,7 @@ fn the_wheel_over_the_song_options_dialog_leaves_the_song_list_where_it_was() {
 fn font_size(rig: &Rig, text: &str) -> f32 {
     (rig.shapes.iter().rev())
         .find_map(|c| match &c.shape {
-            egui::Shape::Text(t) if t.galley.text() == text => {
+            egui::Shape::Text(t) if says(t.galley.text(), text) => {
                 Some(t.galley.job.sections[0].format.font_id.size)
             }
             _ => None,
@@ -452,7 +477,7 @@ fn font_size(rig: &Rig, text: &str) -> f32 {
 #[test]
 fn the_folder_title_is_large_and_level_with_back_at_the_root() {
     let mut rig = Rig::new(Tab::Songs);
-    let content = shell_layout(Rect::from_min_size(Pos2::ZERO, SIZE.into()), &m()).content;
+    let content = shell().content;
     let back = Id::new("main_menu_songs").with(("side", 0_usize));
     let back = rig.ctx.read_response(back).expect("drawn").rect;
     let title = rig.find("My Songs");
@@ -502,7 +527,7 @@ fn songs_are_in_12_pt_folders_in_14_pt_and_a_long_name_is_cut_before_the_big_cir
         .expect("the long name is drawn");
     assert!(cut.ends_with("..."), "{cut}");
     assert_eq!(font_size(&rig, cut), pt12);
-    let content = shell_layout(Rect::from_min_size(Pos2::ZERO, SIZE.into()), &m()).content;
+    let content = shell().content;
     assert!(at.right() <= content.right() - 2.5 * 32.0, "{at:?}");
 }
 
@@ -603,9 +628,7 @@ fn in_select_mode_rows_toggle_and_select_all_selects_every_row() {
     assert_eq!(selection(&rig).len(), 2);
     rig.click_text("Alpha.flm");
     assert_eq!(selection(&rig), [PathBuf::from("/My Songs/Demo songs")]);
-    // ≡ is the last circle of the left column, under Select.
-    let select = rig.find("Select").center();
-    rig.click(select + vec2(0.0, 1.75 * 32.0));
+    rig.options();
     assert!(rig.has("Rename"), "a selection adds the file actions");
     rig.click_text("Select all");
     assert_eq!(selection(&rig).len(), 3);
@@ -783,7 +806,7 @@ fn project_info_shows_the_values_it_is_given() {
         assert!(rig.has(text), "{text}");
     }
     // The values start at 40 % of the column's width, the column 2 U in from the 20 U page (#78).
-    let content = shell_layout(Rect::from_min_size(Pos2::ZERO, SIZE.into()), &m()).content;
+    let content = shell().content;
     let column = content.shrink2(vec2(m().u(1.5), 0.0));
     let value_x = column.left() + 0.4 * column.width();
     assert!((rig.find("13m 2s").left() - value_x).abs() < 1.0);
@@ -929,7 +952,7 @@ fn the_metadata_fields_edit_the_project_info_until_locked() {
 #[test]
 fn the_project_page_scrolls_to_the_performance_footer() {
     let mut rig = Rig::new(Tab::Project);
-    let content = shell_layout(Rect::from_min_size(Pos2::ZERO, SIZE.into()), &m()).content;
+    let content = shell().content;
     let footer = "App memory: -";
     assert!(
         rig.find(footer).top() > content.bottom(),
@@ -997,7 +1020,7 @@ fn the_settings_tab_edits_the_settings_it_is_given() {
 fn song_names_are_clipped_to_the_list_they_scroll_in() {
     // `text_label` is plain text and clips nothing, so the list does.
     let rig = Rig::new(Tab::Songs);
-    let content = shell_layout(Rect::from_min_size(Pos2::ZERO, SIZE.into()), &m()).content;
+    let content = shell().content;
     let list_top = content.top() + 1.75 * 32.0;
     let clips: Vec<_> = rig
         .shapes
@@ -1028,7 +1051,7 @@ fn a_half_scrolled_rows_name_stays_centred_in_its_row() {
     rig.library = Box::new(library);
     rig.menu.refresh();
     rig.frame(vec![]);
-    let content = shell_layout(Rect::from_min_size(Pos2::ZERO, SIZE.into()), &m()).content;
+    let content = shell().content;
     // 13 points: not a whole row.
     let wheel = Event::MouseWheel {
         unit: egui::MouseWheelUnit::Point,
@@ -1118,8 +1141,7 @@ fn songs_rig() -> Rig {
 impl Rig {
     /// Opens the ≡ menu, the last circle of the left column, under `Select`.
     fn options(&mut self) {
-        let select = self.find("Select").center();
-        self.click(select + vec2(0.0, 1.75 * 32.0));
+        self.click_text("Folder menu");
     }
 
     /// Picks `item` from the ≡ menu; returns its action.
@@ -1539,7 +1561,7 @@ fn original_demo_songs_list_at_the_root_and_new_offers_the_original_templates() 
 /// The one text `text` the last frame painted: its rect and its colour and font.
 fn text_of(rig: &Rig, text: &str) -> Option<(Rect, Color32, egui::FontId)> {
     rig.shapes.iter().find_map(|c| match &c.shape {
-        Shape::Text(t) if t.galley.text() == text => {
+        Shape::Text(t) if says(t.galley.text(), text) => {
             let format = &t.galley.job.sections[0].format;
             Some((
                 t.galley.rect.translate(t.pos.to_vec2()),
