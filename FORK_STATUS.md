@@ -17,21 +17,27 @@ Kurz halten: nur, was jetzt gilt. Ist ein Auftrag erledigt und vom Besitzer best
 
 **Passt:** Namen eintippen und Tastatur, neues Modulmenü, alte Module aus dem Menü, SCAN, PUNCH, VOL ENV. „Performance scheint sich verbessert zu haben, Handy wird nicht mehr warm.“ Distortion: „Visualizer ist sehr schön und das Abgrenzen klappt sehr gut und intuitiv“ (den Klang testet er noch).
 
-Zu bauen:
-1. [ ] **Room One** (1d) und die alten Delays und Reverbs aus der Liste.
-2. [ ] **Mixer** in der Reihenfolge der Tracks im Song.
-3. [ ] **Distortion One:** (a) Wellenform-Vorschau unten und in der Auswahl „lässt kaum was erkennen, weil sie auch die Balken nutzt“: als klare Wellenform zeichnen. (b) **OFF** als Typ für A und B. (c) DRIVE für jeden einzeln. (d) „Mir ist nicht ganz klar, wie man das Plugin für schöne Sättigung verwenden kann.“
-4. [ ] **Rinnen:** Schrift auf der Skala in Weiß; das Lineal bleibt immer schwarz, weil es Teil der Mulde ist (auch in hellen Themes).
-5. [ ] **Filter One:** (a) Vorschau in der Auswahl mit doppelt so vielen Lampen. (b) Wechsel der Filterform weich überblenden, „als wenn die Lampen das machen“. (c) Die Lupe wird immer ausgelöst: nur, wenn die Nadel gehalten und 0,5 s nicht bewegt wird.
-6. [ ] **Modulatoren:** Modulator ein zweites Mal halten schaltet das Zuweisen ein; dann einen schon zugewiesenen Knob antippen nimmt die Modulation wieder weg. Haptik sinnvoll einbinden.
-7. [ ] **Sampler verliert manchmal das Sample**, wenn man die App schließt und das Projekt nicht gespeichert hat.
-8. [ ] **SLICE:** REPEAT „wird teilweise gar nicht repeatet und manchmal mit falscher Anzahl, und dann steckt es fest, wirkt kaputt“. Doppeltipp auf Slice zoomt heran. Doppeltipp oben in der Nadelleiste setzt einen Slice, Doppeltipp auf eine Nadel löscht sie.
-9. [ ] **FM:** Anti-Aliasing 8x und 16x; Klang des Anti-Aliasing besser und CPU geringer, „nur wenn möglich ohne Qualitätsverlust“. „Es fehlt noch irgendwie an Biss und Grit, egal was man einstellt; stärkerer AMOUNT schraubt scheinbar nur die Frequenz hoch. Der letzte Sparkle fehlt.“
-10. [ ] **Freeze Track** im Spurmenü: „einfache, saubere Logik“, rendert eine Spur vorübergehend als Audio, darf kurz laden, Unfreeze schnell und einfach.
-11. [ ] **WARP BOOST:** macht scheinbar nur lauter. Gemeint war „eine Art OTT-Modus auf Wavetable-Ebene“: leise Stellen hervorheben, laute dämpfen, den Charakter mehr herausheben.
-12. [ ] Frage beantworten: Was ist Oversampling, und wo bringt es in der App etwas?
+Gebaut (30.12.), wartet auf APK und Test:
+1. [x] **Room One** (1d) und die alten Delays und Reverbs aus der Liste.
+2. [x] **Mixer** in der Reihenfolge der Tracks im Song.
+3. [x] **Distortion One:** (a) Wellenform-Vorschau unten und in der Auswahl „lässt kaum was erkennen, weil sie auch die Balken nutzt“: als klare Wellenform zeichnen. (b) **OFF** als Typ für A und B. (c) DRIVE für jeden einzeln. (d) „Mir ist nicht ganz klar, wie man das Plugin für schöne Sättigung verwenden kann.“
+4. [x] **Rinnen:** Schrift auf der Skala in Weiß; das Lineal bleibt immer schwarz, weil es Teil der Mulde ist (auch in hellen Themes).
+5. [x] **Filter One:** (a) Vorschau in der Auswahl mit doppelt so vielen Lampen. (b) Wechsel der Filterform weich überblenden, „als wenn die Lampen das machen“. (c) Die Lupe wird immer ausgelöst: nur, wenn die Nadel gehalten und 0,5 s nicht bewegt wird.
+6. [x] **Modulatoren:** Modulator ein zweites Mal halten schaltet das Zuweisen ein; dann einen schon zugewiesenen Knob antippen nimmt die Modulation wieder weg. Haptik sinnvoll einbinden.
+7. [x] **Sampler verliert manchmal das Sample**, wenn man die App schließt und das Projekt nicht gespeichert hat.
+8. [x] **SLICE:** REPEAT „wird teilweise gar nicht repeatet und manchmal mit falscher Anzahl, und dann steckt es fest, wirkt kaputt“. Doppeltipp auf Slice zoomt heran. Doppeltipp oben in der Nadelleiste setzt einen Slice, Doppeltipp auf eine Nadel löscht sie.
+9. [x] **FM:** Anti-Aliasing 8x und 16x; Klang des Anti-Aliasing besser und CPU geringer, „nur wenn möglich ohne Qualitätsverlust“. „Es fehlt noch irgendwie an Biss und Grit, egal was man einstellt; stärkerer AMOUNT schraubt scheinbar nur die Frequenz hoch. Der letzte Sparkle fehlt.“
+10. [x] **Freeze Track** im Spurmenü: „einfache, saubere Logik“, rendert eine Spur vorübergehend als Audio, darf kurz laden, Unfreeze schnell und einfach.
+11. [x] **WARP BOOST:** macht scheinbar nur lauter. Gemeint war „eine Art OTT-Modus auf Wavetable-Ebene“: leise Stellen hervorheben, laute dämpfen, den Charakter mehr herausheben.
+12. [x] Frage beantworten: Was ist Oversampling, und wo bringt es in der App etwas?
 
 **Danach:** Filter aus Sample oder Wavetable, Convolution Reverb, Fork aufräumen und **Unit-Tests schneller machen** (`opt-level` messen, langsamste Tests finden; nichts weglassen).
+
+**Selbst entschieden (30.12., im Test abfragen):**
+- Room One: Lemon Reverb und Lemon Delay sind auch aus der Liste. Die Suche findet Room One unter „Reverb“, „Delay“, „Echo“ und „Hall“. 2ND wirkt auf das 2., 4., 6. … Echo. BUILD verstärkt sich mit jedem Echo, ALL/2ND/DICE nie.
+- Bildlisten (Room One, Distortion One, Filter One): Im Gehäuse-Theme kam die Liste als Blatt ohne die Bilder; jetzt zwei nebeneinander, mit Bild und kurzem Satz.
+- Freeze: taut von selbst auf, sobald man die Spur ändert. Lautstärke, Panning, Mute und Sends bleiben frei. Dateien in „My Recordings/<Projekt>/Frozen“, beim Auftauen gelöscht. Eine gefrorene Spur spielt keine Tasten live. Undo nimmt Freeze nicht zurück. Eine Kopie ist nicht gefroren.
+- FM: 16x nur bei Wavetable Osc, andere Instrumente laufen dabei mit 8x.
 
 ## 1c. Gemerkt für später (nicht bauen, erst abstimmen)
 

@@ -115,7 +115,7 @@ impl Shown {
             let kind = effect_at(&self.p, first);
             // As the dice might fall.
             let takes = match r::step(self.p[first + r::WHEN], r::WHENS.len()) {
-                r::SECOND => echo.count % 2 == 0,
+                r::SECOND => echo.count.is_multiple_of(2),
                 r::BUILD => echo.count > 1,
                 r::DICE => (echo.count * 7 + first) % 5 < 3,
                 _ => true,
@@ -201,8 +201,10 @@ impl Shown {
         let p = &self.p;
         let place = r::step(p[r::PLACE], r::PLACES.len());
         let room = r::level(p[r::ROOM]);
-        let mut level = Level::default();
-        level.dry = if beat < 0.6 { (-9.0 * beat).exp() } else { 0.0 };
+        let mut level = Level {
+            dry: if beat < 0.6 { (-9.0 * beat).exp() } else { 0.0 },
+            ..Level::default()
+        };
         let mut wash = self.wash(beat);
         for echo in &self.echoes {
             let x = beat - echo.beat;

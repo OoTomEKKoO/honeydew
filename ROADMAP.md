@@ -4,8 +4,8 @@ Was als Nächstes dran ist und was geparkt ist. Der laufende Auftrag steht in `F
 
 ## 1. Reihenfolge
 
-1. **Akku und Nachbesserungen zum Aufräum-Build, neues Distortion-Modul**: Rückmeldung vom 29.12. liegt vor (`FORK_STATUS.md`, Abschnitt 2).
-2. **Fork aufräumen** (`FORK_STATUS.md`, Abschnitt 3).
+1. **Room One, Freeze Track und das Feedback zum großen Build**: gebaut am 30.12., wartet auf den Test (`FORK_STATUS.md`, 1b).
+2. **Fork aufräumen und Unit-Tests schneller machen** (`FORK_STATUS.md`, Abschnitt 3).
 3. Danach, Reihenfolge noch mit dem Besitzer festlegen:
    - **Slices:** Effekte je Slice im Audio-Editor, mehr FLIP-Effekte.
    - **FM auf weitere Ziele.**
@@ -20,6 +20,8 @@ Was als Nächstes dran ist und was geparkt ist. Der laufende Auftrag steht in `F
 
 ## 2. Gewünscht, noch ohne Termin (Besitzer, 29.12. bestätigt)
 
+- **Convolution Reverb:** ein eigenes Modul neben Room One (Besitzer, 30.12.).
+- **Zwei Modulatoren am selben Knob** sichtbar trennen (`FORK_STATUS.md`, 1c).
 - **Wavetable-Filter:** Effekt, der aus einer Wavetable einen Filter berechnet; Tabellen laden und durchmorphen.
 - **Arpeggiator mit Mustern:** Tonhöhe, Anschlag, Länge und Chance je Schritt, polyrhythmische Spuren.
 - **MP3 beim Mehrfachimport:** alter Fehler, zuerst prüfen, ob es ihn noch gibt.

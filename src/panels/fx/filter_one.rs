@@ -561,7 +561,7 @@ fn lamps(
         let (a, b) = (hz(x as f32), hz(x as f32 + 1.0));
         if let Some(&v) = form.get(x) {
             // What only the old form lit goes down, what only the new one lights comes up, the rest stays.
-            let was = if old > 0.0 { before[x] } else { v };
+            let was = before.get(x).copied().filter(|_| old > 0.0).unwrap_or(v);
             let part = if v > was { 1.0 - old } else { old };
             stand(v.max(was), gear::mix(off, open, lit * part), off);
             stand(v.min(was), gear::mix(off, open, lit), off);

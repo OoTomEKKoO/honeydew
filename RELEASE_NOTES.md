@@ -1,14 +1,21 @@
 ## Honeydew 0.5.5 with fork changes (not in the upstream release)
 
-- **Distortion One**, a new module in place of the Distortion and the Waveshaper: twelve kinds, two of them at once, mixed, one after the other, split into low and high or middle and sides. Its bars show what sounds, clean and distorted. It keeps its loudness, and runs eight times finer inside so that high notes stay clean. Songs with the old ones play as before.
+- **Room One**, a new module for space, in place of the reverbs and delays: echo and room in one. The first echo always comes through, in time, and never runs away. Two effects at once in the loop, out of twelve, each with knobs of its own, on every echo, each second, more with each, or thrown by dice. Nine rooms from ROOM to SHIMMER, after the echo, beside it or in its loop; DUCK, RETURN, cuts and MIX; ten presets. Its window shows what one hit leaves behind, with grips for TIME and the room's length. Songs with the old modules play as before.
+- **Freeze track** in a track's menu: it plays as its sound and costs next to no processor, until you change it or unfreeze it. Volume, panning, mute and sends stay free.
+- Lists with pictures show them on the plates from below too, with a few words to each.
+- **Fixed:** a song with a sound in a Sampler could not be saved, and lost the sound.
+- **Modulators:** hold a source a second time and tap a knob that has it to take it off, with a tick to feel.
+- **Slices:** REPEAT keeps its count. A double tap on a slice comes close, one in the needles' row sets a slice, one on a needle takes it out.
+- The mixer has the tracks in the order of the song. The writing on a window's scale is white, its rail always dark.
+- **Distortion One**, a new module in place of the Distortion and the Waveshaper: twelve kinds, two of them at once, mixed, one after the other, split into low and high or middle and sides. OFF for either, a DRIVE for each, and the bent wave as a line. Its bars show what sounds, clean and distorted. It keeps its loudness, and runs eight times finer inside so that high notes stay clean. Songs with the old ones play as before.
 - **Module menu** (≡): GAIN, WET and PANNING stand over the actions, which lie in groups. A tap on a module's name does nothing any more.
 - **Names** are typed straight into their fields, without a window of Android's; the app moves clear of the keyboard. The way back: Classic text dialog in the settings.
 - **Sampler**: SCAN in SPECTRAL too, and every SCAN of a new Sampler stands still. A double tap on the sound comes close, the next one goes back. The first slice has a needle, REPEAT parts the slice evenly, the envelope keeps to its slice, PUNCH hits harder, and VOLUME is called VOL ENV.
-- **Wavetable Osc**: the warp BOOST makes peaks higher and valleys deeper.
+- **Wavetable Osc**: the warp BOOST lifts what is quiet in the wave and holds what is loud, so that its character stands out.
 - The old Slicer is no longer offered; songs with it play as before.
-- **Filter One**, a new filter in place of the Dual Filter: ten types chosen by their picture (low, band and high pass, notch, bell, tilt, comb, phaser, vowel, resonator), five characters from clean to scream, an envelope of its own, and a window of small lamps let into a black plate, with a needle in its rail. Hold the needle to look closer while another finger turns a knob. Songs with the Dual Filter play as before.
+- **Filter One**, a new filter in place of the Dual Filter: ten types chosen by their picture (low, band and high pass, notch, bell, tilt, comb, phaser, vowel, resonator), five characters from clean to scream, an envelope of its own, and a window of small lamps let into a black plate, with a needle in its rail. One type melts into the next. Hold the needle still for half a second to look closer while another finger turns a knob. Songs with the Dual Filter play as before.
 - **Sampler**: no more clicks when a knob is turned. GRAINS has POSITION, SCAN, SIZE, DENSITY, SPRAY and PITCH RND, and EDGE, TIMING, COLOR, REVERSE, BURST and STEREO under FORM. SCAN stands still in the middle, to the left it runs back. SPECTRAL's knobs reach further, also together with ROBOT. PUNCH in SAMPLE. SLICE: CUT AT HITS counts, one more each step, and a slice's knobs are heard while it sounds. SPECTRAL needs a third less CPU.
-- **FM** in the MOD bar: clean waves, each key bent by a tone of its own, ratios as far down as up, and one picture: the wave that bends.
+- **FM** in the MOD bar: BITE for more edge, anti-alias up to 16x at less cost, clean waves, each key bent by a tone of its own, ratios as far down as up, and one picture: the wave that bends.
 - **Wavetable Osc**: twelve warps that each do something of their own, STUTTER, SHUFFLE, FOLD and ODD among them.
 - **MSEG**: the loop stands over the picture, with slim yellow needles as in the song. An LFO's picture shows its DEPTH.
 - **CAPTURE** goes back two minutes: two fingers on the tape draw it nearer or show all of it, one on its seconds moves it along.

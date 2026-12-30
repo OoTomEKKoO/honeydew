@@ -136,11 +136,11 @@ fn the_recent_control_follows_presses_on_rack_mixer_and_drum_strip_controls() {
     let drive = rig.text_rect("Drive").center();
     rig.touch_at(drive);
     assert_eq!(rig.recent(), Some((2, DRIVE)));
-    // The mixer strip: instance 0. Channel 1's fader: its strip spans x 256..384, after the send's, as the strips
-    // take the rack order (master, sends, the rest).
+    // The mixer strip: instance 0. Channel 1's fader: its strip spans x 128..256, after the master's, as the
+    // strips take the song's order.
     rig.app.navigate(Nav::Show(View::Mixer));
     rig.frame(vec![]);
-    rig.touch_at(pos2(320.0, 100.0));
+    rig.touch_at(pos2(192.0, 100.0));
     assert_eq!(rig.recent(), Some((1, target(0, 0))));
     // A drum slot strip: instance −slot id.
     rig.app.add_channel(ChannelKind::Drums, 0);
@@ -739,7 +739,7 @@ fn replace_asks_and_delete_removes_the_replaced_modules_lanes_in_one_undo_step()
         rig.frame(vec![]);
     }
     rig.click_id(egui::Id::new("modules_browser").with("query"));
-    rig.frame(vec![egui::Event::Text("Tape D".into())]);
+    rig.frame(vec![egui::Event::Text("Tape S".into())]);
     rig.frame(vec![]);
     rig.click_id(egui::Id::new("modules_browser").with(("row", 0_usize)));
     rig.frame(vec![]);
@@ -747,7 +747,7 @@ fn replace_asks_and_delete_removes_the_replaced_modules_lanes_in_one_undo_step()
     assert_eq!(modules(&rig), [6, 11], "kept until the answer");
     answer(&mut rig, "Delete");
     assert_eq!(asking(&rig), None);
-    assert_eq!(modules(&rig), [18, 11]);
+    assert_eq!(modules(&rig), [42, 11]);
     assert_eq!(drive_lanes(&rig), 0);
     assert_eq!(rig.undos(), undos + 1);
 }
@@ -1045,14 +1045,16 @@ fn a_mixer_faders_dialog_tunes_the_channel_level_on_its_strip() {
     let mut rig = effects_rig();
     rig.app.navigate(Nav::Show(View::Mixer));
     rig.frame(vec![]);
-    // Channel 1's fader: strips are 128 px wide in rack order (TRK).
+    // Channel 1's fader: strips are 128 px wide, the master's and then in the song's order.
     let strip = rig
         .app
         .song
-        .rack_order()
-        .iter()
-        .position(|&c| c == 1)
-        .unwrap() as f32;
+        .playlist()
+        .into_iter()
+        .filter(|&c| c != 0)
+        .position(|c| c == 1)
+        .unwrap() as f32
+        + 1.0;
     assert!(pick_fine_tune(&mut rig, pos2(strip * 128.0 + 64.0, 100.0)));
     assert_eq!(fine_tuning(&rig), Some((1, target(0, 0))));
     let name = rig.app.song.channels[1].name.clone();

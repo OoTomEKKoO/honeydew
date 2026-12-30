@@ -529,7 +529,7 @@ fn falls(kind: usize, t: f32) -> (f32, f32) {
     let fall = |k: f32| (-k * t).exp();
     match kind {
         0 => {
-            let near = if (t * 24.0) as usize % 2 == 0 {
+            let near = if ((t * 24.0) as usize).is_multiple_of(2) {
                 1.0
             } else {
                 0.6

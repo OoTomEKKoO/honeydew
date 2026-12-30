@@ -230,7 +230,7 @@ fn a_sound_carried_over_the_song_is_a_picture() {
     }
 }
 
-fn silver(r: &mut Rig) {
+pub(super) fn silver(r: &mut Rig) {
     let mut themes = crate::theme::builtin_themes().into_iter();
     let theme = themes.rfind(|t| t.name == "Silver Deck");
     let theme = theme.expect("the theme");

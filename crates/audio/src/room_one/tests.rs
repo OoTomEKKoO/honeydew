@@ -81,7 +81,7 @@ fn measures() {
             .map(|k| db(loud(echo(&clean, k)), loud(echo(&x, 0))))
             .collect::<Vec<_>>()
     );
-    for fx in 1..EFFECTS.len() {
+    for (fx, name) in EFFECTS.iter().enumerate().skip(1) {
         let [a, b, c] = start(fx);
         for when in [ALL, BUILD] {
             let p = with(&[
@@ -99,7 +99,7 @@ fn measures() {
             let ms = t.elapsed().as_secs_f32() / 4.0 * 100.0;
             println!(
                 "{:<8} {when} {:.1?} cost {ms:.2} %",
-                EFFECTS[fx],
+                name,
                 (1..5)
                     .map(|k| db(loud(echo(&y, k)), loud(echo(&clean, k))))
                     .collect::<Vec<_>>()
@@ -107,7 +107,7 @@ fn measures() {
         }
     }
     let x = pluck(9.0);
-    for kind in 0..KINDS.len() {
+    for (kind, name) in KINDS.iter().enumerate() {
         for long in [0.0, 0.5, 1.0] {
             let p = with(&[
                 (ECHO, 0.0),
@@ -132,7 +132,7 @@ fn measures() {
             };
             println!(
                 "{:<8} {:5.2}s  0-.1 {:.1} .1-.3 {:.1} .3-.6 {:.1} .6-1.2 {:.1} 2-3 {:.1} 7-9 {:.1} peak {peak:.2} cost {ms:.2} %",
-                KINDS[kind],
+                name,
                 secs(kind, long),
                 part(0.0, 0.1),
                 part(0.1, 0.3),
@@ -180,7 +180,7 @@ fn ping_pong_goes_left_right_left() {
 fn no_effect_makes_a_mess_of_the_loudness() {
     let x = pluck(4.0);
     let clean = run(&with(&[QUARTER, (BACK, 0.8), (ECHO, 0.75)]), &x);
-    for fx in 1..EFFECTS.len() {
+    for (fx, name) in EFFECTS.iter().enumerate().skip(1) {
         let [a, b, c] = start(fx);
         for when in 0..WHENS.len() {
             let mut p = with(&[QUARTER, (BACK, 0.8), (ECHO, 0.75)]);
@@ -196,7 +196,7 @@ fn no_effect_makes_a_mess_of_the_loudness() {
                 assert!(
                     (least..most).contains(&off),
                     "{} {when} echo {k}: {off}",
-                    EFFECTS[fx]
+                    name
                 );
             }
         }
@@ -268,7 +268,7 @@ fn nothing_runs_away() {
         .map(|_| [dice.next() - 0.5, dice.next() - 0.5])
         .collect();
     std::thread::scope(|s| {
-        for k in 0..KINDS.len() {
+        for (k, name) in KINDS.iter().enumerate() {
             let x = &x;
             s.spawn(move || {
                 let mut p = [1.0; PARAMS];
@@ -279,7 +279,7 @@ fn nothing_runs_away() {
                 (p[FX_1 + WHEN], p[FX_2 + WHEN]) = (at(BUILD, 4), at(BUILD, 4));
                 let y = run(&p, x);
                 let most = y.iter().flatten().fold(0.0_f32, |a, v| a.max(v.abs()));
-                assert!(most.is_finite() && most < 14.0, "{}: {most}", KINDS[k]);
+                assert!(most.is_finite() && most < 14.0, "{}: {most}", name);
             });
         }
     });
@@ -289,7 +289,7 @@ fn nothing_runs_away() {
 #[test]
 fn the_rooms_are_as_loud_as_each_other() {
     let x = pluck(3.0);
-    for kind in 0..KINDS.len() {
+    for (kind, name) in KINDS.iter().enumerate() {
         for long in [0.25, 0.5, 0.75] {
             let p = with(&[
                 (ECHO, 0.0),
@@ -303,10 +303,10 @@ fn the_rooms_are_as_loud_as_each_other() {
             // The loudest quarter of a second.
             let most = wet.chunks(12_000).map(loud).fold(0.0, f32::max);
             let off = db(most, loud(&x[..12_000]));
-            assert!((-9.0..4.0).contains(&off), "{} {long}: {off}", KINDS[kind]);
+            assert!((-9.0..4.0).contains(&off), "{} {long}: {off}", name);
             // And it ends.
             if secs(kind, long) < 1.0 {
-                assert!(db(loud(&wet[120_000..]), most) < -60.0, "{}", KINDS[kind]);
+                assert!(db(loud(&wet[120_000..]), most) < -60.0, "{}", name);
             }
         }
     }

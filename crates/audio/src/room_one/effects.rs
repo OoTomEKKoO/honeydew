@@ -490,9 +490,8 @@ impl Slot {
                 ];
                 for s in 0..2 {
                     let mut v = x[s];
-                    for k in 0..4 {
-                        let ring = &mut self.blur[4 * s + k];
-                        let late = ring.line(long[s][k] * size * self.rate);
+                    for (ring, long) in self.blur[4 * s..].iter_mut().zip(long[s]) {
+                        let late = ring.line(long * size * self.rate);
                         let new = v - much * late;
                         ring.push(new);
                         v = late + much * new;

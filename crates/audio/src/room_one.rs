@@ -713,7 +713,7 @@ impl RoomOneState {
                 None
             };
             let line = &self.line[c];
-            let read = |q: f32| {
+            let read = &|q: f32| {
                 // Place `q` of the echo that runs, wherever in it we are.
                 let off = into_echo - q + wobble;
                 let a = line.at(head.now + off);
@@ -725,7 +725,7 @@ impl RoomOneState {
             came[c] = read(into_echo);
             heard[c] = effects::cut_up(
                 &self.fx,
-                &read,
+                read,
                 (c, into_echo, self.time),
                 self.seam,
                 came[c],
@@ -733,14 +733,11 @@ impl RoomOneState {
             );
         }
         // Its own sound, each time round.
-        let colour = |s: &mut Self, v: [f32; 2]| {
-            std::array::from_fn(|c| {
-                let v = s.thin[c].high(v[c], says.thin);
-                let v = s.dark[c].go(v, says.dark).0;
-                press(v, says.press, says.coarse)
-            })
-        };
-        let plain: [f32; 2] = colour(self, came);
+        let plain: [f32; 2] = std::array::from_fn(|c| {
+            let v = self.thin[c].high(came[c], says.thin);
+            let v = self.dark[c].go(v, says.dark).0;
+            press(v, says.press, says.coarse)
+        });
         // As it is heard: what the effects make of it; what goes round only where they BUILD.
         let builds = self.fx.iter().any(Slot::builds);
         let cut = [heard[0] - came[0], heard[1] - came[1]];

@@ -248,8 +248,8 @@ impl Hall {
         let rate = self.rate;
         let make = &MAKES[self.kind];
         let long = secs(self.kind, length);
-        for k in 0..LINES {
-            self.long[k] = BASE[k] * make.size * rate / 44_100.0;
+        for (k, base) in BASE.into_iter().enumerate() {
+            self.long[k] = base * make.size * rate / 44_100.0;
             self.fall[k] = 10.0_f32.powf(-3.0 * self.long[k] / rate / long);
         }
         let highs = 1700.0 * 7.5_f32.powf(bright) * make.bright;
@@ -332,9 +332,8 @@ impl Hall {
                 }
                 self.pre[s].line(self.late)
             };
-            for k in 0..4 {
-                let ring = &mut self.blur[4 * s + k];
-                let late = ring.whole((DIFFUSE[s][k] * part) as usize);
+            for (ring, long) in self.blur[4 * s..].iter_mut().zip(DIFFUSE[s]) {
+                let late = ring.whole((long * part) as usize);
                 let new = v - make.dense * late;
                 ring.push(new);
                 v = late + make.dense * new;
@@ -360,10 +359,10 @@ impl Hall {
 
     fn lines(&mut self, into: [f32; 2], still: bool) -> [f32; 2] {
         let mut m = [0.0; LINES];
-        for k in 0..LINES {
+        for (k, m) in m.iter_mut().enumerate() {
             self.sway[k] += self.sway_by[k];
             let v = self.lines[k].line(self.long[k] + self.sway[k]);
-            m[k] = if still {
+            *m = if still {
                 v
             } else {
                 let v = self.damp[k].low(v, self.a[0]);
