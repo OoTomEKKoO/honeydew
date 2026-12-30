@@ -1,0 +1,760 @@
+diff --git a/src/app/tests/pictures.rs b/src/app/tests/pictures.rs
+index 5dba0da..e74f58a 100644
+--- a/src/app/tests/pictures.rs
++++ b/src/app/tests/pictures.rs
+@@ -2503,3 +2503,32 @@ fn a_modules_menu_has_its_levels_and_its_actions() {
+     }
+     assert!(open(&rig), "it stays open");
+ }
++
++/// The draft of an equalizer in every strip, and its editor from below.
++#[test]
++fn the_eq_in_the_mixer_draft() {
++    let mut r = rig();
++    song(&mut r);
++    r.app
++        .add_bare_channel(ChannelKind::Synth(SynthKind::SuperSaw), 0);
++    for (c, name) in [(1, "KICK"), (2, "BASS"), (3, "KEYS"), (4, "VOX")] {
++        r.app.song.channels[c].name = name.into();
++    }
++    r.app.navigate(Nav::Show(View::Mixer));
++    for _ in 0..4 {
++        r.frame(vec![]);
++    }
++    r.app.main_screen.split.target = 0.0;
++    r.app.main_screen.fitted.as_mut().unwrap().1 = false;
++    let rack = &mut r.app.song.channels[2].rack;
++    let _ = rack.add(3);
++    rack.modules.retain(|m| m.type_id == 3);
++    rack.modules[0].params[1..7].copy_from_slice(&[0.24, 0.35, 0.35, 0.0, 0.5, 0.5]);
++    let ink = crate::theme::channel_color(r.app.song.channels[2].hue, &r.app.theme).to_color32();
++    crate::panels::fx::eq_draft::MODE.with(|m| *m.borrow_mut() = (0, 1, vec![("KICK", ink); 4]));
++    r.app.navigate(Nav::Open(Overlay::Rack(2)));
++    for _ in 0..20 {
++        r.frame(vec![]);
++    }
++    picture(&mut r, "eq_5_mixer");
++}
+diff --git a/src/panels/fx/eq_draft.rs b/src/panels/fx/eq_draft.rs
+new file mode 100644
+index 0000000..cd10e37
+--- /dev/null
++++ b/src/panels/fx/eq_draft.rs
+@@ -0,0 +1,565 @@
++//! First draft of the equalizer, pictures only.
++use std::cell::RefCell;
++
++use eframe::egui::{Align2, Color32, Id, Rect, Stroke, Ui, pos2, vec2};
++
++use super::display as shown;
++use crate::metrics::FontSize;
++use crate::panels::build::*;
++use crate::panels::{Ink, PanelState};
++use crate::song::ModuleInstance;
++use crate::ui::UiCtx;
++use crate::ui::widgets::gear::{self, Key};
++use crate::ui::widgets::{pick, picture};
++
++const GAP: f32 = 0.1;
++pub(crate) const REST: usize = 0;
++pub(crate) const FIND: usize = 1;
++pub(crate) const CLASH: usize = 2;
++pub(crate) const ALL: usize = 3;
++
++std::thread_local! {
++    /// What is drawn, for which track, and the colours of all tracks with their names.
++    pub(crate) static MODE: RefCell<(usize, usize, Vec<(&'static str, Color32)>)> = const { RefCell::new((0, 0, Vec::new())) };
++}
++
++/// The kinds of bands and what each of the six is.
++const NAMES: [&str; 6] = ["LOW CUT", "LOW", "MID 1", "MID 2", "HIGH", "HIGH CUT"];
++#[derive(Clone, Copy)]
++struct Band {
++    on: bool,
++    hz: f32,
++    gain: f32,
++    q: f32,
++}
++const fn b(on: bool, hz: f32, gain: f32, q: f32) -> Band {
++    Band { on, hz, gain, q }
++}
++/// The equalizers of the tracks: kick, bass, keys, voice.
++const EQS: [[Band; 6]; 6] = [
++    [
++        b(true, 28.0, 0.0, 1.0),
++        b(true, 58.0, 3.5, 1.2),
++        b(true, 280.0, -5.0, 1.4),
++        b(false, 1000.0, 0.0, 1.0),
++        b(true, 5000.0, 3.0, 1.0),
++        b(false, 18000.0, 0.0, 1.0),
++    ],
++    [
++        b(true, 36.0, 0.0, 1.0),
++        b(false, 90.0, 0.0, 1.0),
++        b(true, 62.0, -5.5, 2.2),
++        b(true, 720.0, 3.0, 0.9),
++        b(true, 3500.0, -2.5, 1.0),
++        b(true, 9000.0, 0.0, 1.0),
++    ],
++    [
++        b(true, 150.0, 0.0, 1.0),
++        b(false, 200.0, 0.0, 1.0),
++        b(true, 340.0, -4.0, 1.2),
++        b(true, 2600.0, -3.0, 1.3),
++        b(true, 8000.0, 2.5, 1.0),
++        b(false, 18000.0, 0.0, 1.0),
++    ],
++    [
++        b(true, 95.0, 0.0, 1.0),
++        b(true, 200.0, -2.0, 1.0),
++        b(true, 420.0, -4.5, 2.6),
++        b(true, 3100.0, 3.0, 0.9),
++        b(true, 9500.0, 4.0, 1.0),
++        b(false, 18000.0, 0.0, 1.0),
++    ],
++    [
++        b(false, 30.0, 0.0, 1.0),
++        b(true, 90.0, 1.0, 1.0),
++        b(false, 300.0, 0.0, 1.0),
++        b(false, 1500.0, 0.0, 1.0),
++        b(true, 10000.0, 1.5, 1.0),
++        b(false, 18000.0, 0.0, 1.0),
++    ],
++    [
++        b(true, 36.0, 0.0, 1.0),
++        b(false, 90.0, 0.0, 1.0),
++        b(true, 62.0, 0.0, 2.2),
++        b(true, 720.0, 3.0, 0.9),
++        b(true, 3500.0, -2.5, 1.0),
++        b(true, 9000.0, 0.0, 1.0),
++    ],
++];
++
++fn band(k: usize, b: Band, hz: f32) -> f32 {
++    if !b.on {
++        return 0.0;
++    }
++    let oct = (hz / b.hz).log2();
++    match k {
++        0 => -3.0 * (1.0 + (-4.0 * oct).exp2()).log2(),
++        5 => -3.0 * (1.0 + (4.0 * oct).exp2()).log2(),
++        1 if b.q <= 1.0 => b.gain / (1.0 + (2.4 * oct).exp()),
++        4 => b.gain / (1.0 + (-2.4 * oct).exp()),
++        _ => b.gain * (-(oct * b.q * 1.1).powi(2)).exp(),
++    }
++}
++fn response(track: usize, hz: f32) -> f32 {
++    (EQS[track].iter().enumerate())
++        .map(|(k, x)| band(k, *x, hz))
++        .sum()
++}
++
++/// What a track sounds like at `hz`, 0 … 1, before its equalizer.
++fn sound(track: usize, hz: f32) -> f32 {
++    let hump = |at: f32, w: f32| (-((hz / at).log2() / w).powi(2)).exp();
++    let tone = |root: f32, fall: f32, sharp: f32| {
++        (1..40)
++            .map(|k| (k as f32).powf(-fall) * hump(root * k as f32, sharp))
++            .fold(0.0, f32::max)
++    };
++    let grain = 0.9 + 0.1 * (hz.ln() * 91.0).sin() * (hz.ln() * 37.0).cos();
++    let v = match track {
++        0 => 0.95 * hump(57.0, 0.62) + 0.42 * hump(260.0, 1.2) + 0.34 * hump(4200.0, 1.3),
++        1 | 5 => {
++            (0.8 * hump(68.0, 0.5))
++                .max(0.92 * tone(65.0, 0.38, 0.16))
++                .max(0.45 * hump(120.0, 1.8))
++                * if hz > 2500.0 {
++                    (2500.0 / hz).sqrt()
++                } else {
++                    1.0
++                }
++        }
++        2 => (0.7 * tone(262.0, 0.22, 0.1)).max(0.5 * hump(900.0, 2.4)),
++        3 => {
++            (0.78 * tone(196.0, 0.16, 0.12)).max(0.6 * hump(900.0, 2.5)) + 0.35 * hump(430.0, 0.09)
++        }
++        _ => 0.72 * (1.0 - 0.055 * ((hz / 60.0).log2()).abs()),
++    };
++    (v * grain).clamp(0.0, 1.0)
++}
++
++pub(crate) fn panel(tall: bool) -> Panel {
++    type K = (&'static str, fn(f32) -> String);
++    let of: [K; 6] = [
++        ("FREQ", |v| {
++            if v > 0.45 {
++                "420 Hz".into()
++            } else {
++                "62 Hz".into()
++            }
++        }),
++        ("GAIN", |v| format!("{:+.1} dB", 36.0 * v - 18.0)),
++        ("WIDTH", |_| "0.6 oct".into()),
++        ("DYNAMIC", |v| {
++            if v < 0.01 {
++                "OFF".into()
++            } else {
++                format!("{:.0} %", 100.0 * v)
++            }
++        }),
++        ("MID - SIDE", |_| "BOTH".into()),
++        ("OUT", |v| format!("{:+.1} dB", 24.0 * v - 12.0)),
++    ];
++    let knobs = hstack((100u32..).zip(of.into_iter().zip(1usize..)).map(
++        |(id, ((label, say), p))| {
++            knob(id, label)
++                .label_ink(Ink::TextMuted)
++                .font(FontSize::Pt8)
++                .ink(Ink::Channel)
++                .value_text()
++                .value_fn(say)
++                .margins(0.05, 0.05, 0.0, 0.05)
++                .p(p)
++        },
++    ));
++    let show = |id, draw: Draw, h: Size| display(id).draw(draw).h(h).margins(0.0, 0.0, GAP, 0.0);
++    let mut rows = Vec::new();
++    if tall {
++        rows.push(show(5, tracks, Size::U(1.45)));
++    }
++    rows.push(show(2, window, Size::Flex(1.0)));
++    rows.push(show(1, bands, Size::U(1.35)));
++    rows.push(knobs.h(Size::U(3.35)).margins(0.0, 0.0, GAP, 0.0));
++    rows.push(show(3, foot, Size::U(1.45)));
++    Panel::new(vstack([vstack(rows).margins(0.08, 0.12, -0.32, 0.12)]))
++}
++
++fn cells(cx: &UiCtx, r: Rect, w: &[f32]) -> Vec<Rect> {
++    let gap = cx.m.u(GAP);
++    let all: f32 = w.iter().sum();
++    let room = r.width() - gap * (w.len() - 1) as f32;
++    let mut x = r.left();
++    (w.iter())
++        .map(|w| {
++            let c = Rect::from_x_y_ranges(x..=x + room * w / all, r.y_range());
++            x = c.right() + gap;
++            c
++        })
++        .collect()
++}
++
++fn mode() -> (usize, usize, Vec<(&'static str, Color32)>) {
++    MODE.with(|m| m.borrow().clone())
++}
++
++/// All tracks: which are shown, and the one in hand.
++fn tracks(
++    ui: &mut Ui,
++    cx: &UiCtx,
++    id: Id,
++    r: Rect,
++    _: &mut ModuleInstance,
++    _: &mut PanelState,
++    _: Color32,
++) -> Vec<usize> {
++    let (_, track, all) = mode();
++    let keys: Vec<Key> = (all.iter().enumerate())
++        .map(|(k, (n, c))| Key::new(n, (k == track).then_some(*c)))
++        .collect();
++    gear::rail(ui, cx, id, r, &keys);
++    // A lamp in each: its curve is shown.
++    let w = r.width() / all.len() as f32;
++    for (k, (_, c)) in all.iter().enumerate() {
++        let at = pos2(r.left() + w * k as f32 + cx.m.u(0.45), r.center().y);
++        gear::lamp(ui.painter(), cx, at, k < 3, *c);
++    }
++    Vec::new()
++}
++
++fn bands(
++    ui: &mut Ui,
++    cx: &UiCtx,
++    id: Id,
++    r: Rect,
++    _: &mut ModuleInstance,
++    _: &mut PanelState,
++    ink: Color32,
++) -> Vec<usize> {
++    let keys: Vec<Key> = (NAMES.iter().enumerate())
++        .map(|(k, n)| Key::new(n, (k == 2).then_some(ink)))
++        .collect();
++    gear::rail(ui, cx, id, r, &keys);
++    let (_, track, _) = mode();
++    let w = r.width() / 6.0;
++    for (k, x) in EQS[track].iter().enumerate() {
++        let at = pos2(r.left() + w * (k as f32 + 0.5), r.top() + cx.m.u(0.3));
++        if x.on {
++            ui.painter().circle_filled(at, cx.m.u(0.07), ink);
++        }
++    }
++    Vec::new()
++}
++
++fn foot(
++    ui: &mut Ui,
++    cx: &UiCtx,
++    id: Id,
++    r: Rect,
++    _: &mut ModuleInstance,
++    _: &mut PanelState,
++    ink: Color32,
++) -> Vec<usize> {
++    let (mode, _, _) = mode();
++    let c = cells(cx, r, &[1.1, 2.9, 1.0]);
++    pick::paint(
++        ui.painter(),
++        cx,
++        c[0],
++        if mode == CLASH {
++            ("AGAINST", "KICK")
++        } else {
++            ("SHAPE", "BELL")
++        },
++        Some(ink),
++        false,
++    );
++    let keys: Vec<Key> = (["LISTEN", "FIND", "CLASH", "ALL"].iter().enumerate())
++        .map(|(k, w)| Key::new(w, (k == mode && k > 0).then_some(ink)))
++        .collect();
++    gear::rail(ui, cx, id, c[1], &keys);
++    gear::rail(
++        ui,
++        cx,
++        id.with(1),
++        c[2],
++        &[match mode {
++            CLASH => Key::new("MAKE ROOM", None),
++            FIND => Key::new("FIX 430", None),
++            _ => Key::new("SAME LEVEL", Some(ink)),
++        }],
++    );
++    Vec::new()
++}
++
++/// The small window of a track in the mixer.
++pub(crate) fn small(ui: &Ui, cx: &UiCtx, r: Rect, track: usize, ink: Color32) {
++    let m = cx.m;
++    gear::glass(ui.painter(), cx, r, m.u(0.16));
++    let f = r.shrink2(vec2(m.u(0.16), m.u(0.14)));
++    let n = 26;
++    let step = f.width() / n as f32;
++    let glass = gear::shade(cx, -0.6);
++    let mut bars = picture::Bars::default();
++    let hz = |t: f32| 20.0 * 1000.0_f32.powf(t);
++    for k in 0..n {
++        let h = hz((k as f32 + 0.5) / n as f32);
++        let v = (sound(track, h) + response(track, h) / 60.0).clamp(0.02, 1.0) * 0.8;
++        let x = f.left() + step * k as f32;
++        let c = gear::mix(glass, ink, 0.38);
++        bars.add(
++            Rect::from_x_y_ranges(x..=x + 0.7 * step, f.bottom() - v * f.height()..=f.bottom()),
++            c,
++            c,
++        );
++    }
++    bars.paint(ui.painter());
++    let line = (0..=60)
++        .map(|k| {
++            let t = k as f32 / 60.0;
++            let y =
++                f.center().y - (response(track, hz(t)) / 12.0).clamp(-1.0, 1.0) * 0.5 * f.height();
++            pos2(f.left() + t * f.width(), y)
++        })
++        .collect();
++    ui.painter()
++        .add(gear::wire(line, 1.4 * m.t(), picture::bright(ink)));
++}
++
++fn window(
++    ui: &mut Ui,
++    cx: &UiCtx,
++    _: Id,
++    r: Rect,
++    _: &mut ModuleInstance,
++    _: &mut PanelState,
++    ink: Color32,
++) -> Vec<usize> {
++    let m = cx.m;
++    let (mode, track, mut all) = mode();
++    all.resize(6, ("", ink));
++    all[track].1 = ink;
++    let (hole, groove) = shown::display(ui, cx, r);
++    let f = shown::field(cx, hole);
++    let glass = gear::shade(cx, -0.6);
++    let across = |hz: f32| f.left() + shown::place(hz) * f.width();
++    let pitch = |t: f32| 20.0 * 1000.0_f32.powf(t);
++    let reach = if mode == ALL { 15.0 } else { 12.0 };
++    let high = |db: f32| f.center().y - (db / reach).clamp(-1.0, 1.0) * 0.48 * f.height();
++    let p = ui.painter().clone();
++    for hz in [50.0, 100.0, 200.0, 500.0, 1000.0, 2000.0, 5000.0, 10000.0] {
++        let c = gear::ink(
++            cx,
++            if hz == 100.0 || hz == 1000.0 || hz == 10000.0 {
++                0.13
++            } else {
++                0.06
++            },
++        );
++        p.rect_filled(
++            Rect::from_center_size(
++                pos2(across(hz), f.center().y),
++                vec2(m.t() * 0.6, f.height()),
++            ),
++            0.0,
++            c,
++        );
++    }
++    for db in [-6.0, 0.0, 6.0] {
++        let c = gear::ink(cx, if db == 0.0 { 0.22 } else { 0.06 });
++        p.rect_filled(
++            Rect::from_center_size(pos2(f.center().x, high(db)), vec2(f.width(), m.t() * 0.6)),
++            0.0,
++            c,
++        );
++    }
++    let slate = gear::mix(picture::slate(cx), Color32::from_rgb(150, 172, 196), 0.2);
++    let red = gear::hue(crate::theme::Tint::Red);
++    let n = 170;
++    let step = f.width() / n as f32;
++    let mut bars = picture::Bars::default();
++    let level = |t: usize, hz: f32| sound(t, hz) * 0.86;
++    let mut clash = Vec::new();
++    for k in 0..n {
++        let hz = pitch((k as f32 + 0.5) / n as f32);
++        let x = f.left() + step * k as f32;
++        let mut bar = |a: f32, b: f32, c: Color32| {
++            let y = |v: f32| f.bottom() - v.clamp(0.0, 1.0) * f.height();
++            if b > a {
++                bars.add(
++                    Rect::from_x_y_ranges(x..=x + 0.68 * step, y(b)..=y(a)),
++                    c,
++                    c,
++                );
++            }
++        };
++        let own = level(track, hz);
++        let out = (own + response(track, hz) / 60.0).max(0.004);
++        let both =
++            |o: usize| (out.min((level(o, hz) + response(o, hz) / 60.0).max(0.0)) - 0.3).max(0.0);
++        match mode {
++            CLASH => {
++                let other = (level(0, hz) + response(0, hz) / 60.0).max(0.004);
++                let c = gear::mix(glass, all[0].1, 0.42);
++                bar(0.0, other, c);
++                bar(
++                    0.0,
++                    out,
++                    gear::mix(glass, ink, if out < other { 0.78 } else { 0.5 }),
++                );
++                if both(0) > 0.0 {
++                    bar(0.0, out.min(other), gear::mix(red, Color32::WHITE, 0.15));
++                    clash.push(x);
++                }
++            }
++            ALL => {
++                for o in [2, 0, 1] {
++                    let v = (level(o, hz) + response(o, hz) / 60.0).max(0.004);
++                    let much = if o == track { 0.55 } else { 0.3 };
++                    bar(0.0, v, gear::mix(glass, all[o].1, much));
++                }
++                if both(0).max(both(2)) > 0.0 {
++                    clash.push(x);
++                }
++            }
++            _ => {
++                bar(0.0, own.min(out), gear::mix(glass, ink, 0.6));
++                // Taken away, and added.
++                bar(out, own, gear::mix(glass, slate, 0.75));
++                bar(own, out, picture::bright(ink));
++            }
++        }
++    }
++    bars.paint(&p);
++    let line = |t: usize, w: f32, c: Color32| {
++        let mut run = Vec::new();
++        for k in 0..=300 {
++            let q = k as f32 / 300.0;
++            let db = response(t, pitch(q));
++            if db > -reach {
++                run.push(pos2(f.left() + q * f.width(), high(db)));
++            }
++        }
++        p.add(gear::wire(run, w * m.t(), c));
++    };
++    if mode == ALL {
++        for o in [2, 0] {
++            line(o, 0.8, gear::mix(all[o].1, Color32::WHITE, 0.1));
++        }
++    }
++    line(track, 1.1, Color32::from_white_alpha(240));
++
++    // Where two tracks stand in each other's way, in the groove under it.
++    for x in &clash {
++        let r = Rect::from_x_y_ranges(
++            *x..=*x + step,
++            groove.top() + m.u(0.02)..=groove.top() + m.u(0.13),
++        );
++        p.rect_filled(r, 0.0, red);
++    }
++    let sel = EQS[track][2];
++    for (hz, w) in shown::MARKS {
++        if (across(hz) - across(sel.hz)).abs() > m.u(0.9) {
++            shown::mark(
++                ui,
++                cx,
++                across(hz),
++                groove,
++                w,
++                Color32::from_white_alpha(if hz == 1000.0 { 235 } else { 150 }),
++            );
++        }
++    }
++    let cap = Rect::from_center_size(
++        pos2(across(sel.hz), groove.center().y),
++        vec2(m.u(0.34), groove.height() - m.u(0.1)),
++    );
++    gear::cap(&p, cx, cap);
++    p.rect_filled(
++        Rect::from_center_size(cap.center(), vec2(m.u(0.06), m.u(0.28))),
++        1.0,
++        ink,
++    );
++
++    // The points of the bands.
++    for (k, x) in EQS[track].iter().enumerate().filter(|(_, x)| x.on) {
++        let db = response(track, x.hz);
++        let at = pos2(
++            across(x.hz).clamp(f.left() + m.u(0.4), f.right() - m.u(0.4)),
++            high(db),
++        );
++        let mine = k == 2;
++        let rad = m.u(if mine { 0.42 } else { 0.32 });
++        if mine {
++            p.rect_filled(
++                Rect::from_x_y_ranges(at.x - 0.4 * m.t()..=at.x + 0.4 * m.t(), at.y..=groove.top()),
++                0.0,
++                ink,
++            );
++            p.circle_filled(at, rad + m.t(), glass);
++            p.circle_filled(at, rad, ink);
++        } else {
++            p.circle_filled(at, rad, glass);
++            p.circle_stroke(
++                at,
++                rad,
++                Stroke::new(1.2 * m.t(), gear::mix(ink, Color32::WHITE, 0.2)),
++            );
++        }
++        let c = if mine { glass } else { gear::ink(cx, 0.9) };
++        let room = Rect::from_center_size(at, vec2(m.u(1.0), m.u(0.8)));
++        gear::label(
++            &p,
++            cx,
++            room,
++            Align2::CENTER_CENTER,
++            &(k + 1).to_string(),
++            7,
++            c,
++        );
++    }
++    let tag = |x: f32, y: f32, words: &str, c: Color32| {
++        let w = gear::width(&p, cx, words, 7.0) + m.u(0.5);
++        let r = Rect::from_center_size(
++            pos2(x.clamp(f.left() + 0.5 * w, f.right() - 0.5 * w), y),
++            vec2(w, m.u(0.62)),
++        );
++        p.rect_filled(r, m.u(0.12), Color32::from_black_alpha(200));
++        gear::label(&p, cx, r, Align2::CENTER_CENTER, words, 7, c);
++    };
++    if mode == FIND {
++        for (k, (hz, over)) in [(430.0, 7), (1180.0, 4), (2940.0, 3)]
++            .into_iter()
++            .enumerate()
++        {
++            let x = across(hz);
++            let y = f.top() + m.u(0.42);
++            p.rect_filled(
++                Rect::from_x_y_ranges(x - 0.5 * m.t()..=x + 0.5 * m.t(), y..=f.bottom()),
++                0.0,
++                Color32::from_white_alpha(if k == 0 { 150 } else { 70 }),
++            );
++            let hz = if hz < 1000.0 {
++                format!("{hz:.0}")
++            } else {
++                format!("{:.1}K", hz / 1000.0)
++            };
++            tag(
++                x,
++                y,
++                &format!("{hz}  +{over}"),
++                Color32::from_white_alpha(if k == 0 { 255 } else { 170 }),
++            );
++        }
++    }
++    if mode == CLASH {
++        tag(
++            across(62.0),
++            f.top() + m.u(0.42),
++            "KICK + BASS  45 - 90 HZ",
++            Color32::WHITE,
++        );
++    }
++    if mode == ALL {
++        tag(across(62.0), f.top() + m.u(0.45), "KICK + BASS", all[0].1);
++        tag(across(420.0), f.top() + m.u(0.45), "BASS + KEYS", all[2].1);
++    }
++    Vec::new()
++}
+diff --git a/src/panels/fx/equalizer.rs b/src/panels/fx/equalizer.rs
+index eb20212..3472f31 100644
+--- a/src/panels/fx/equalizer.rs
++++ b/src/panels/fx/equalizer.rs
+@@ -315,6 +315,9 @@ pub(super) fn handles(
+ }
+ 
+ pub fn panel() -> Option<Panel> {
++    if cfg!(test) {
++        return Some(super::eq_draft::panel(false));
++    }
+     let band = |k: usize, first: u32| {
+         let p = 1 + 4 * k;
+         hstack([
+diff --git a/src/panels/fx/mod.rs b/src/panels/fx/mod.rs
+index 999ddae..3b8975a 100644
+--- a/src/panels/fx/mod.rs
++++ b/src/panels/fx/mod.rs
+@@ -56,6 +56,7 @@ pub(super) mod distortion_one;
+ pub(super) mod dual_filter;
+ mod dual_filter_overlay;
+ pub(super) mod dynamic_eq;
++pub(crate) mod eq_draft;
+ pub(super) mod filter_one;
+ pub(super) mod fm_mod;
+ pub(super) mod half_time;
+diff --git a/src/panels/mod.rs b/src/panels/mod.rs
+index 5af821a..6fca1c2 100644
+--- a/src/panels/mod.rs
++++ b/src/panels/mod.rs
+@@ -66,7 +66,7 @@ macro_rules! modules {
+ 
+ pub mod build;
+ pub(crate) mod cstm;
+-mod fx;
++pub(crate) mod fx;
+ 
+ /// The id (`#n`) of the text the rack gives Snake's panel for the target `slot` of its MOD page: `Param : Module`
+ /// ([`PanelState::texts`]).
+diff --git a/src/ui/mixer/housed.rs b/src/ui/mixer/housed.rs
+index 5b0814e..87e743f 100644
+--- a/src/ui/mixer/housed.rs
++++ b/src/ui/mixer/housed.rs
+@@ -32,7 +32,7 @@ const KEYS: f32 = 1.45;
+ const VALUE: f32 = 0.8;
+ const GAP: f32 = 0.18;
+ /// The longest the controls of a strip get, with the longest fader; the racks come under them, a groove between.
+-const CONTROLS: f32 = 21.6;
++const CONTROLS: f32 = 23.5;
+ const RACK_GAP: f32 = 0.45;
+ /// How far apart the modules' devices stand, and the room around them in their trough.
+ const DEVICE: f32 = 2.1;
+@@ -45,6 +45,7 @@ pub(crate) const TROUGH: NodeId = 99;
+ #[derive(Clone, Copy, Debug)]
+ struct Parts {
+     tape: Rect,
++    eq: Rect,
+     pan: Rect,
+     fader: Rect,
+     value: Rect,
+@@ -74,6 +75,7 @@ fn parts(r: Rect, racks: f32, m: &Metrics) -> Parts {
+         part
+     };
+     let tape = top(m.u(TAPE));
++    let eq = top(m.u(1.75));
+     let pan = match r.height() > m.u(TAPE + PAN + VALUE + KEYS + 5.0) {
+         true => top(m.u(PAN)),
+         false => Rect::NOTHING,
+@@ -87,6 +89,7 @@ fn parts(r: Rect, racks: f32, m: &Metrics) -> Parts {
+     let value = foot(m.u(VALUE));
+     Parts {
+         tape,
++        eq,
+         pan,
+         fader: rest,
+         value,
+@@ -368,6 +371,14 @@ fn draw_strip(
+     let room = tape.shrink2(vec2(m.u(0.08), 0.0));
+     gear::label(&painter, cx, room, mid, &channel.name, 8, written);
+ 
++    let track = match channel.name.as_str() {
++        "KICK" => 0,
++        "BASS" => 1,
++        "KEYS" => 2,
++        "VOX" => 3,
++        _ => 4,
++    };
++    crate::panels::fx::eq_draft::small(ui, cx, parts.eq, track, color);
+     let control = |leaf: NodeId, r: Rect, default: f32| Control {
+         menu: ParamMenu::bound(links::has(&links, 0, leaf as i32)),
+         fine_tune: fine_tune::channel_param(leaf as i32),
+diff --git a/src/ui/snapshot.rs b/src/ui/snapshot.rs
+index 4089333..295fffd 100644
+--- a/src/ui/snapshot.rs
++++ b/src/ui/snapshot.rs
+@@ -546,6 +546,56 @@ fn the_room_card_is_written_as_a_picture() {
+     }
+ }
+ 
++/// The equalizer's draft.
++#[test]
++fn the_eq_draft_is_written_as_a_picture() {
++    use crate::theme::Tint;
++    use panels::fx::eq_draft as e;
++    let hue =
++        |t| crate::ui::widgets::gear::mix(crate::ui::widgets::gear::hue(t), Color32::WHITE, 0.12);
++    let all = vec![
++        ("KICK", hue(Tint::Red)),
++        ("BASS", hue(Tint::Orange)),
++        ("KEYS", hue(Tint::Sky)),
++        ("VOX", hue(Tint::Green)),
++    ];
++    for (name, mode, track, tall) in [
++        ("1_rest", e::REST, 3, false),
++        ("2_find", e::FIND, 3, false),
++        ("3_clash", e::CLASH, 5, false),
++        ("4_all", e::ALL, 1, true),
++    ] {
++        e::MODE.with(|m| *m.borrow_mut() = (mode, track, all.clone()));
++        let mut module = ModuleInstance::new(honeydew_audio::distortion::DISTORTION, 1);
++        module.params[1..7].copy_from_slice(&[
++            if track == 3 { 0.48 } else { 0.24 },
++            match track {
++                3 => 0.375,
++                5 => 0.5,
++                _ => 0.35,
++            },
++            0.35,
++            if track == 3 { 0.4 } else { 0.0 },
++            0.5,
++            0.5,
++        ]);
++        let panel = e::panel(tall);
++        let h = if tall {
++            1.55 * panels::BLOCK
++        } else {
++            panels::BLOCK
++        };
++        render_card(
++            &format!("eq_{name}"),
++            &mut module,
++            "EQ One",
++            h,
++            None,
++            Some(&panel),
++        );
++    }
++}
++
+ /// FILTER's card: at rest, and with a chord of saws going through it.
+ #[test]
+ fn the_filter_card_is_written_as_a_picture() {

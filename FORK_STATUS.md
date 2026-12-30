@@ -71,6 +71,12 @@ Gebaut (30.12.), wartet auf APK und Test:
 - Auch einzeln als Modul im Rack.
 - **Alle EQs des Projekts in einem Fenster** (wie bei Pro-Q 4): an- und ausschalten, übereinander zeigen, schnell wechseln, welchen man steuert, „weil man genau sehen kann, wo es clasht, bei Kick und Bass z. B.“ Eigene Optik, nichts übernehmen.
 
+**Entwurf vom 30.12.** (`prototypes/eq/`, Bilder und `entwurf.patch`; noch nicht abgenommen):
+- Sechs feste Bänder LOW CUT, LOW, MID 1, MID 2, HIGH, HIGH CUT; Punkte ziehen wie bisher. Knobs FREQ, GAIN, WIDTH, DYNAMIC (greift nur, wenn es dort zu laut wird), MID - SIDE, OUT. Im Fenster: Spurfarbe = was herauskommt, grau = weggenommen, hell = dazugegeben.
+- LISTEN (nur dieses Band hören), FIND (zeigt störende Resonanzen, FIX setzt einen schmalen Cut), CLASH (andere Spur dahinter, Überschneidung rot, MAKE ROOM senkt die eigene Spur dort ab, solange die andere spielt), ALL (alle EQs übereinander, Spur-Tasten mit Lampe), SAME LEVEL (gleicht die Lautstärke aus, damit „lauter“ nicht als „besser“ täuscht).
+- Mixer: kleines EQ-Fenster in jedem Kanal unter dem Namen, Tipp öffnet den EQ von unten über dem Mixer.
+- **Analyser-CPU:** `crates/audio/src/analysis/analyzer.rs` rechnet immer alle Ansichten (Spektrum, Scope, True Peak, LUFS, Stereobild, Korrelation, Tonhöhe), auch wenn keine zu sehen ist. Im EQ nur ein Spektrum, und nur solange das Fenster sichtbar ist.
+
 ## 3. Danach: Fork aufräumen
 
 Erledigt am 29.12.: alte Doku ins Archiv, überholte Entwurfsbilder (230 MB) gelöscht, tote Verweise in Kommentaren entfernt.
