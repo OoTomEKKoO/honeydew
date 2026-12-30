@@ -12,10 +12,10 @@ index 6f813d8..3891cbb 100644
  mod spreader;
 diff --git a/src/panels/fx/room_draft.rs b/src/panels/fx/room_draft.rs
 new file mode 100644
-index 0000000..1d4c889
+index 0000000..8900a72
 --- /dev/null
 +++ b/src/panels/fx/room_draft.rs
-@@ -0,0 +1,773 @@
+@@ -0,0 +1,968 @@
 +//! First draft of the one module for echo and room, pictures only.
 +use eframe::egui::{Align2, Color32, Id, Rect, Ui, pos2, vec2};
 +
@@ -24,11 +24,23 @@ index 0000000..1d4c889
 +use crate::panels::build::*;
 +use crate::panels::{Ink, PanelState};
 +use crate::song::ModuleInstance;
++use crate::theme::Tint;
 +use crate::ui::UiCtx;
 +use crate::ui::widgets::gear::{self, Key};
 +use crate::ui::widgets::{pick, picture};
 +
 +const GAP: f32 = 0.1;
++
++/// The colour of each page; of the effects' four families; and which family an effect is of.
++const PAGES: [Tint; 4] = [Tint::Orange, Tint::Violet, Tint::Sky, Tint::Green];
++const FAMILIES: [Tint; 4] = [Tint::Red, Tint::Teal, Tint::Violet, Tint::Ochre];
++const LIST: [[usize; 3]; 4] = [[0, 1, 9], [2, 7, 6], [3, 8, 11], [4, 5, 10]];
++fn of_fx(kind: usize) -> Tint {
++    FAMILIES[LIST.iter().position(|r| r.contains(&kind)).unwrap_or(0)]
++}
++fn hue(tint: Tint) -> Color32 {
++    gear::mix(gear::hue(tint), Color32::WHITE, 0.12)
++}
 +pub(crate) const FX: [(&str, &str, [&str; 3]); 12] = [
 +    ("TUBE", "warmer each time", ["DRIVE", "TONE", "MIX"]),
 +    ("TAPE", "drifts like a tape", ["WOBBLE", "AGE", "MIX"]),
@@ -93,7 +105,11 @@ index 0000000..1d4c889
 +        knob(id, label)
 +            .label_ink(Ink::TextMuted)
 +            .font(FontSize::Pt8)
-+            .ink(Ink::Channel)
++            .ink(Ink::Tint(match (page, p) {
++                (1, 3..=5) => of_fx(3),
++                (1, _) => of_fx(10),
++                _ => PAGES[page],
++            }))
 +            .value_text()
 +            .value_fn(say)
 +            .margins(0.05, 0.05, 0.0, 0.05)
@@ -126,7 +142,7 @@ index 0000000..1d4c889
 +    ink: Color32,
 +) -> Vec<usize> {
 +    let keys: Vec<Key> = (["ECHO", "LOOP FX", "ROOM", "DUCK + OUT"].iter().enumerate())
-+        .map(|(k, w)| Key::new(w, (k == flag(st, "page")).then_some(ink)))
++        .map(|(k, w)| Key::new(w, (k == flag(st, "page")).then_some(hue(PAGES[k]))))
 +        .collect();
 +    gear::rail(ui, cx, id, r, &keys);
 +    Vec::new()
@@ -147,7 +163,7 @@ index 0000000..1d4c889
 +    for (k, on) in [(0, 2), (1, 3)] {
 +        let x = r.left() + k as f32 * (w + gap);
 +        let keys: Vec<Key> = (["ALL", "2ND", "BUILD", "DICE"].iter().enumerate())
-+            .map(|(i, w)| Key::new(w, (i == on).then_some(ink)))
++            .map(|(i, w)| Key::new(w, (i == on).then_some(hue(of_fx([3, 10][k])))))
 +            .collect();
 +        gear::rail(
 +            ui,
@@ -169,6 +185,11 @@ index 0000000..1d4c889
 +    st: &mut PanelState,
 +    ink: Color32,
 +) -> Vec<usize> {
++    let ink = if flag(st, "page") < 4 {
++        hue(PAGES[flag(st, "page")])
++    } else {
++        ink
++    };
 +    let gap = cx.m.u(GAP);
 +    let cells = |w: &[f32]| {
 +        let all: f32 = w.iter().sum();
@@ -207,28 +228,35 @@ index 0000000..1d4c889
 +            let c = cells(&[1.0, 1.0]);
 +            for (k, at) in c.into_iter().enumerate() {
 +                let kind = [3, 10][k];
-+                field(at, ["FX 1", "FX 2"][k], FX[kind].0);
++                let own = hue(of_fx(kind));
++                pick::paint(
++                    ui.painter(),
++                    cx,
++                    at,
++                    (["FX 1", "FX 2"][k], FX[kind].0),
++                    Some(own),
++                    false,
++                );
 +                let name = gear::width(ui.painter(), cx, "REVERSE", 9.0);
 +                let hole = Rect::from_x_y_ranges(
 +                    at.left() + cx.m.u(0.48) + name..=at.right() - cx.m.u(1.08),
 +                    at.top() + cx.m.u(0.2)..=at.bottom() - cx.m.u(0.2),
 +                );
-+                small(ui, cx, hole, kind, 40, ink);
++                small(ui, cx, hole, kind, 40, own);
 +            }
 +        }
 +        2 => {
-+            let c = cells(&[3.3, 1.25]);
-+            field(c[1], "PLACE", "AFTER ECHO");
++            let c = cells(&[1.25, 1.9]);
++            field(c[0], "KIND", "HALL");
++            let hole = Rect::from_x_y_ranges(
++                c[0].left() + cx.m.u(1.75)..=c[0].right() - cx.m.u(1.08),
++                c[0].top() + cx.m.u(0.2)..=c[0].bottom() - cx.m.u(0.2),
++            );
++            hall(ui, cx, hole, 3, 26, ink);
 +            row(
 +                ui,
-+                c[0],
-+                &[
-+                    ("ROOM", false),
-+                    ("PLATE", false),
-+                    ("HALL", true),
-+                    ("SPRING", false),
-+                    ("CLOUD", false),
-+                ],
++                c[1],
++                &[("AFTER", true), ("BESIDE", false), ("IN LOOP", false)],
 +            );
 +        }
 +        _ => row(
@@ -412,7 +440,8 @@ index 0000000..1d4c889
 +) -> Vec<usize> {
 +    let m = cx.m;
 +    let (w, h) = (rect.width() / 3.0, rect.height() / 4.0);
-+    for (k, (name, says, _)) in FX.iter().enumerate() {
++    for (k, kind) in LIST.into_iter().flatten().enumerate() {
++        let ((name, says, _), ink) = (FX[kind], hue(of_fx(kind)));
 +        let at = pos2(
 +            rect.left() + w * (k % 3) as f32,
 +            rect.top() + h * (k / 3) as f32,
@@ -422,8 +451,8 @@ index 0000000..1d4c889
 +        let hole = r
 +            .shrink2(vec2(m.u(0.2), m.u(0.18)))
 +            .with_max_y(r.bottom() - m.u(1.12));
-+        small(ui, cx, hole, k, 44, ink);
-+        let c = if k == 3 { ink } else { gear::ink(cx, 0.95) };
++        small(ui, cx, hole, kind, 44, ink);
++        let c = if kind == 3 { ink } else { gear::ink(cx, 0.95) };
 +        let line = |y: f32, h: f32| {
 +            Rect::from_x_y_ranges(
 +                hole.x_range(),
@@ -438,6 +467,153 @@ index 0000000..1d4c889
 +            name,
 +            9,
 +            c,
++        );
++        gear::label(
++            ui.painter(),
++            cx,
++            line(0.55, 0.4),
++            Align2::CENTER_CENTER,
++            says,
++            7,
++            gear::ink(cx, 0.55),
++        );
++    }
++    Vec::new()
++}
++
++/// The kinds of room, and what each is for.
++const HALLS: [(&str, &str); 9] = [
++    ("ROOM", "small and real"),
++    ("CHAMBER", "warm and dense"),
++    ("PLATE", "bright, for vocals"),
++    ("HALL", "big and wide"),
++    ("SPRING", "bouncy, for guitars"),
++    ("CLOUD", "swells, never ends"),
++    ("SHIMMER", "octaves on top"),
++    ("GATED", "big, then cut off"),
++    ("REVERSE", "sucks into the hit"),
++];
++
++/// How loud room `kind` is at `t` across, with how much of that is its bright top.
++fn falls(kind: usize, t: f32) -> (f32, f32) {
++    let grain = 0.86 + 0.14 * (t * 211.0).sin();
++    let fall = |k: f32| (-k * t).exp();
++    match kind {
++        0 => (
++            if t > 0.45 {
++                0.0
++            } else if (t * 24.0) as usize % 2 == 0 {
++                fall(6.0)
++            } else {
++                0.6 * fall(6.0)
++            },
++            0.1,
++        ),
++        1 => (0.8 * fall(4.0) * grain, 0.0),
++        2 => (fall(3.4) * grain, 0.45 * fall(1.5)),
++        3 => (0.9 * (1.0 - fall(22.0)) * fall(1.9) * grain, 0.12),
++        4 => {
++            let x = (t * 6.0).fract();
++            (0.95 * fall(2.0) * (-3.4 * x).exp(), 0.3 * (1.0 - x))
++        }
++        5 => (0.8 * (1.0 - fall(4.5)) * grain, 0.15),
++        6 => (
++            0.55 * fall(1.2) * grain + 0.4 * (1.0 - fall(3.0)) * fall(0.5),
++            0.75 * (1.0 - fall(3.0)),
++        ),
++        7 => (if t < 0.6 { 0.85 * grain } else { 0.0 }, 0.12),
++        _ => (
++            if t < 0.94 {
++                0.95 * (3.2 * (t - 0.94)).exp() * grain
++            } else {
++                0.0
++            },
++            0.15,
++        ),
++    }
++}
++
++/// Room `kind` in a small window, both ways from the middle as the big one has it.
++fn hall(ui: &Ui, cx: &UiCtx, hole: Rect, kind: usize, n: usize, ink: Color32) {
++    let m = cx.m;
++    picture::recess(ui.painter(), cx, hole, m.u(0.12));
++    let r = hole.shrink(m.u(0.1));
++    let step = r.width() / n as f32;
++    let glass = gear::shade(cx, -0.6);
++    let (body, tip) = (gear::mix(glass, ink, 0.85), picture::bright(ink));
++    let mut bars = picture::Bars::default();
++    for i in 0..n {
++        let (loud, top) = falls(kind, (i as f32 + 0.5) / n as f32);
++        let x = r.left() + step * i as f32;
++        let mut bar = |v: f32, c: Color32| {
++            let half = 0.5 * v.clamp(0.02, 1.0) * r.height();
++            bars.add(
++                Rect::from_center_size(
++                    pos2(x + 0.36 * step, r.center().y),
++                    vec2(0.72 * step, 2.0 * half),
++                ),
++                c,
++                c,
++            );
++        };
++        bar(loud, tip);
++        bar(loud * (1.0 - top), body);
++    }
++    // The hit itself: at the start, but at the end of what runs back to it.
++    let x = if kind == 8 {
++        r.right() - step
++    } else {
++        r.left() - 0.5 * step
++    };
++    let hit = Rect::from_center_size(
++        pos2(x + 0.36 * step, r.center().y),
++        vec2(0.8 * step, r.height()),
++    );
++    bars.add(hit, gear::ink(cx, 0.85), gear::ink(cx, 0.85));
++    bars.paint(ui.painter());
++}
++
++pub(crate) fn rooms() -> Panel {
++    Panel::new(vstack([display(2).draw(halls).h(Size::Flex(1.0))]))
++}
++
++fn halls(
++    ui: &mut Ui,
++    cx: &UiCtx,
++    _: Id,
++    rect: Rect,
++    _: &mut ModuleInstance,
++    _: &mut PanelState,
++    _: Color32,
++) -> Vec<usize> {
++    let m = cx.m;
++    let ink = hue(PAGES[2]);
++    let (w, h) = (rect.width() / 3.0, rect.height() / 3.0);
++    for (k, (name, says)) in HALLS.into_iter().enumerate() {
++        let at = pos2(
++            rect.left() + w * (k % 3) as f32,
++            rect.top() + h * (k / 3) as f32,
++        );
++        let r = Rect::from_min_size(at, vec2(w, h)).shrink(m.u(0.07));
++        gear::trough(ui.painter(), cx, r);
++        let hole = r
++            .shrink2(vec2(m.u(0.2), m.u(0.18)))
++            .with_max_y(r.bottom() - m.u(1.12));
++        hall(ui, cx, hole, k, 40, ink);
++        let line = |y: f32, h: f32| {
++            Rect::from_x_y_ranges(
++                hole.x_range(),
++                hole.bottom() + m.u(y)..=hole.bottom() + m.u(y + h),
++            )
++        };
++        gear::label(
++            ui.painter(),
++            cx,
++            line(0.08, 0.5),
++            Align2::CENTER_CENTER,
++            name,
++            9,
++            if k == 3 { ink } else { gear::ink(cx, 0.95) },
 +        );
 +        gear::label(
 +            ui.painter(),
@@ -516,13 +692,10 @@ index 0000000..1d4c889
 +    ink: Color32,
 +) -> Vec<usize> {
 +    let m = cx.m;
++    let ink = hue(PAGES[0]);
 +    let (w, h) = (0.5 * rect.width(), rect.height() / 5.0);
 +    let glass = gear::shade(cx, -0.6);
-+    let cool = gear::mix(
-+        glass,
-+        gear::mix(picture::slate(cx), Color32::from_rgb(120, 170, 215), 0.45),
-+        0.85,
-+    );
++    let cool = gear::mix(glass, hue(PAGES[2]), 0.62);
 +    for (k, &(name, says, (time, back, wide), (room, long))) in PRESETS.iter().enumerate() {
 +        let r = Rect::from_min_size(
 +            pos2(
@@ -582,7 +755,19 @@ index 0000000..1d4c889
 +                };
 +                bar(wash, cool);
 +                if echo > 0.03 {
-+                    bar(echo, gear::mix(glass, ink, 0.92))
++                    let own = match k {
++                        2 => hue(of_fx(1)),
++                        6 => hue(of_fx(3)),
++                        7 => hue(of_fx(4)),
++                        8 => hue(of_fx([10, 9, 5, 0][((t / time) as usize * 5) % 4])),
++                        _ => ink,
++                    };
++                    let part = if k == 8 {
++                        1.0
++                    } else {
++                        (0.35 + t / 5.0).min(1.0)
++                    };
++                    bar(echo, gear::mix(glass, gear::mix(ink, own, part), 0.92))
 +                }
 +                let dry = (-t * 9.0).exp();
 +                if dry > 0.05 {
@@ -644,7 +829,8 @@ index 0000000..1d4c889
 +    let across = |beat: f32| field.left() + field.width() * beat / SPAN;
 +    let glass = gear::shade(cx, -0.6);
 +    let slate = picture::slate(cx);
-+    let blue = gear::mix(slate, Color32::from_rgb(120, 170, 215), 0.45);
++    let blue = hue(PAGES[2]);
++    let ink = hue(PAGES[0]);
 +    let tip = picture::bright(ink);
 +    let mid = field.center().y;
 +    // The beats, as fine posts behind.
@@ -702,19 +888,28 @@ index 0000000..1d4c889
 +            let on = |c: Color32, lit: bool| if lit { c } else { gear::mix(glass, c, 0.5) };
 +            let (orange, cool) = (
 +                on(gear::mix(glass, ink, 0.92), page != 2),
-+                on(gear::mix(glass, blue, 0.85), page != 0 && page != 1),
++                gear::mix(glass, blue, if page >= 2 { 0.78 } else { 0.42 }),
 +            );
 +            if page == 3 {
 +                // What the ducking takes away, for as long as the hit sounds.
-+                let gone = gear::mix(glass, slate, 0.45);
++                let gone = gear::mix(glass, hue(PAGES[3]), 0.62);
 +                bar(0.0, full.0.max(full.1), gone);
 +            }
 +            bar(0.0, wash.max(0.003), cool);
 +            if echo > 0.03 {
 +                bar(0.0, echo, orange);
 +                if page < 2 || page == 3 {
-+                    let add = if page == 1 { 0.45 } else { 0.18 };
-+                    bar(echo * (1.0 - add), echo, tip)
++                    if page == 1 {
++                        // What FX 1 and FX 2 have made of it: with every echo more.
++                        let turn = (t / time).floor();
++                        let more = (0.16 * turn).min(0.8);
++                        bar(echo * (1.0 - more), echo, hue(of_fx(3)));
++                        if (turn as usize) % 3 == 0 && turn > 0.0 {
++                            bar(0.0, echo * 0.45, hue(of_fx(10)));
++                        }
++                    } else {
++                        bar(echo * 0.82, echo, tip);
++                    }
 +                }
 +            }
 +            if dry > 0.04 {
@@ -790,7 +985,7 @@ index 0000000..1d4c889
 +    Vec::new()
 +}
 diff --git a/src/panels/mod.rs b/src/panels/mod.rs
-index 43028fb..db82e3e 100644
+index 43028fb..43ec81d 100644
 --- a/src/panels/mod.rs
 +++ b/src/panels/mod.rs
 @@ -66,7 +66,7 @@ macro_rules! modules {
@@ -802,11 +997,32 @@ index 43028fb..db82e3e 100644
  
  /// The id (`#n`) of the text the rack gives Snake's panel for the target `slot` of its MOD page: `Param : Module`
  /// ([`PanelState::texts`]).
+@@ -407,6 +407,8 @@ pub enum Ink {
+     Contrast,
+     /// A part's accent by role ([`crate::theme::Accent`]), the same colour in every module.
+     Accent(crate::theme::Accent),
++    /// One of the sixteen colours.
++    Tint(crate::theme::Tint),
+ }
+ 
+ impl Ink {
+@@ -420,6 +422,11 @@ impl Ink {
+             Self::Background => colors.background.to_color32(),
+             Self::Clear => Color32::TRANSPARENT,
+             Self::Accent(accent) => accent.color(colors),
++            Self::Tint(tint) => crate::ui::widgets::gear::mix(
++                crate::ui::widgets::gear::hue(tint),
++                Color32::WHITE,
++                0.12,
++            ),
+             Self::Contrast => {
+                 let [r, g, b, a] = channel
+                     .to_srgba_unmultiplied()
 diff --git a/src/ui/snapshot.rs b/src/ui/snapshot.rs
-index 393640a..a4cb113 100644
+index 393640a..f7d6e75 100644
 --- a/src/ui/snapshot.rs
 +++ b/src/ui/snapshot.rs
-@@ -521,6 +521,50 @@ fn the_distortion_card_is_written_as_a_picture() {
+@@ -521,6 +521,52 @@ fn the_distortion_card_is_written_as_a_picture() {
      }
  }
  
@@ -821,6 +1037,7 @@ index 393640a..a4cb113 100644
 +        ("4_out", [0.45, 0.3, 0.2, 1.0, 1.0, 0.35]),
 +        ("5_list", [0.0; 6]),
 +        ("6_presets", [0.0; 6]),
++        ("7_rooms", [0.0; 6]),
 +    ];
 +    for (page, (name, knobs)) in pages.into_iter().enumerate() {
 +        let mut module = ModuleInstance::new(d::DISTORTION, 1);
@@ -839,6 +1056,7 @@ index 393640a..a4cb113 100644
 +        let panel = match page {
 +            4 => panels::fx::room_draft::list(),
 +            5 => panels::fx::room_draft::presets(),
++            6 => panels::fx::room_draft::rooms(),
 +            _ => panels::fx::room_draft::panel(page),
 +        };
 +        let name = format!("room_{name}");
