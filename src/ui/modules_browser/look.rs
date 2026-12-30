@@ -139,6 +139,10 @@ impl SidePanel {
             };
             let id = chrome.id.with(label.to_lowercase());
             let response = focus::interact(ui, key, id, Sense::click());
+            // An icon has no word: its name is for screen readers.
+            response.widget_info(|| {
+                eframe::egui::WidgetInfo::labeled(eframe::egui::WidgetType::Button, enabled, label)
+            });
             let face = key.shrink(m.u(0.07));
             let down = enabled && response.is_pointer_button_down_on();
             gear::key_cap(&painter, cx, face, on.then_some(gear::light(cx)), down);

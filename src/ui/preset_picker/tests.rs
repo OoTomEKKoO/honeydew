@@ -263,6 +263,8 @@ struct Rig {
     /// What the last frame returned and painted.
     action: Option<PickerAction>,
     shapes: Vec<ClippedShape>,
+    /// What it told a screen reader.
+    access: Option<egui::accesskit::TreeUpdate>,
     /// Shown with [`PresetPicker::show_mut`]: the file actions.
     files: bool,
     /// The keyboard focus runs as in the app: its frame start and end around the picker.
@@ -288,9 +290,11 @@ impl Rig {
             time: 0.0,
             action: None,
             shapes: Vec::new(),
+            access: None,
             files: false,
             focus: false,
         };
+        rig.ctx.enable_accesskit();
         rig.settle();
         rig
     }
@@ -332,6 +336,7 @@ impl Rig {
         });
         self.action = action;
         self.shapes = output.shapes;
+        self.access = output.platform_output.accesskit_update;
     }
 
     fn settle(&mut self) {
@@ -357,12 +362,39 @@ impl Rig {
     }
 
     fn click_text(&mut self, text: &str) -> Option<PickerAction> {
-        let at = self.text_at(text);
+        let at = match self.shows(text) {
+            true => self.text_at(text),
+            // A key of the panel's head has an icon for its word.
+            false => self.head_key(text).unwrap_or_else(|| self.text_at(text)),
+        };
         self.click(at)
+    }
+
+    /// The middle of the head's key `label` as the real look has it.
+    fn head_key(&self, label: &str) -> Option<Pos2> {
+        let id = Id::new("preset_picker").with(label.to_lowercase());
+        let key = self.ctx.read_response(id)?;
+        crate::ui::sheet::housed(&theme_by_id(0)).then_some(key.rect.center())
+    }
+
+    /// Whether the head's key `label` can be tapped, `None` if there is none.
+    fn ready(&self, label: &str) -> Option<bool> {
+        if !crate::ui::sheet::housed(&theme_by_id(0)) {
+            return (self.shows(label)).then(|| self.color(label) == text());
+        }
+        let id = Id::new("preset_picker").with(label.to_lowercase());
+        let nodes = &self.access.as_ref()?.nodes;
+        let (_, node) = nodes
+            .iter()
+            .find(|(n, _)| *n == egui::accesskit::NodeId(id.value()))?;
+        Some(!node.is_disabled())
     }
 
     /// A click on the header's Back arrow (where it shows inside a folder).
     fn back(&mut self) -> Option<PickerAction> {
+        if let Some(at) = self.head_key("back") {
+            return self.click(at);
+        }
         self.click(layout(SCREEN, 1.0, &metrics()).back.center())
     }
 
@@ -1202,7 +1234,7 @@ fn the_soundfont_players_root_lists_the_content_folders_soundfonts_as_factory_ro
     assert_eq!(picker.names_in(&lib, &["Bass"]), ["Fretless"]);
     let mut rig = Rig::files(factory(), lib);
     rig.click_text("Bass");
-    assert_eq!(rig.color("Select"), text().gamma_multiply(DISABLED_ALPHA));
+    assert_eq!(rig.ready("Select"), Some(false));
     assert_eq!(
         rig.click_text("Fretless"),
         Some(PickerAction::Pick(
@@ -1217,10 +1249,10 @@ fn a_soundfont_is_picked_by_its_path_and_my_soundfonts_offers_no_file_action() {
     // At the root both are dimmed; in `My Files` they are on; in `My SoundFonts` they are dimmed again, which no
     // file action may touch (the SoundFonts are the SoundFont picker's files: it offers none).
     rig.click_text("My Files");
-    assert_eq!(rig.color("Select"), text());
+    assert_eq!(rig.ready("Select"), Some(true));
     rig.back();
     rig.click_text("My SoundFonts");
-    assert_eq!(rig.color("Select"), text().gamma_multiply(DISABLED_ALPHA));
+    assert_eq!(rig.ready("Select"), Some(false));
     assert!(rig.shows("Piano") && !rig.shows("Warm"));
     rig.options();
     assert!(!rig.shows("Select all") && !rig.shows("Create folder"));
@@ -1244,7 +1276,8 @@ fn files_rig() -> Rig {
 impl Rig {
     /// Opens the ≡ menu, the left column's fourth button.
     fn options(&mut self) {
-        self.click(layout(SCREEN, 1.0, &metrics()).button(OPTIONS));
+        let at = self.head_key("options");
+        self.click(at.unwrap_or_else(|| layout(SCREEN, 1.0, &metrics()).button(OPTIONS)));
         // A new popup area sits out its first frame.
         self.frame(vec![]);
     }
@@ -1325,14 +1358,14 @@ fn on(label: &str, enabled: bool) -> (String, bool) {
 fn select_and_the_options_menu_live_in_the_users_files_only() {
     // Without the file actions (the sample and SoundFont pickers) there are neither.
     let rig = Rig::new(reverb());
-    assert!(!rig.shows("Select"));
+    assert_eq!(rig.ready("Select"), None);
     // At the root, whose rows are no files of the user's, both are dimmed and inert.
     let mut rig = Rig::files(reverb(), reverb_lib());
-    assert_eq!(rig.color("Select"), text().gamma_multiply(DISABLED_ALPHA));
+    assert_eq!(rig.ready("Select"), Some(false));
     rig.options();
     assert!(!rig.shows("Select all"));
     rig.click_text(MY_FILES);
-    assert_eq!(rig.color("Select"), text());
+    assert_eq!(rig.ready("Select"), Some(true));
     rig.options();
     assert!(rig.shows("Select all") && rig.shows("Create folder"));
 }
@@ -1351,15 +1384,14 @@ fn select_and_the_options_menu_are_dimmed_inside_a_factory_folder() {
         rig.shows("     Reverb | Halls"),
         "the factory folder is open"
     );
-    let dimmed = text().gamma_multiply(DISABLED_ALPHA);
-    assert_eq!(rig.color("Select"), dimmed);
+    assert_eq!(rig.ready("Select"), Some(false));
     rig.click_text("Select");
     rig.options();
     assert!(!rig.shows("Select all"), "the ≡ menu does not open");
     // In `My Files` both work.
     rig.back();
     rig.click_text(MY_FILES);
-    assert_eq!(rig.color("Select"), text());
+    assert_eq!(rig.ready("Select"), Some(true));
 }
 
 #[test]
@@ -2345,7 +2377,7 @@ fn the_instruments_left_column_is_search_with_select_and_the_menu_inside_my_file
     rig.back();
     rig.click_text(MY_FILES);
     assert_eq!(column(&rig), (true, true));
-    assert_eq!(rig.color("Select"), text());
+    assert_eq!(rig.ready("Select"), Some(true));
     rig.options();
     assert!(rig.shows("Create folder"));
 }
@@ -2433,7 +2465,7 @@ fn ctrl_f_leaves_select_mode() {
     rig.ctrl_f();
     rig.frame(vec![]);
     assert!(rig.shows("Clear") && !rig.selecting());
-    assert_eq!(rig.color("Select"), text());
+    assert_eq!(rig.ready("Select"), Some(true));
 }
 
 #[test]
