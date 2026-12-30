@@ -32,6 +32,11 @@ Kurz halten: nur, was jetzt gilt. Ist ein Auftrag erledigt und vom Besitzer best
 - **GRANULAR, CYCLES, SPECTRAL:** als Textur-Generator, oft SPRAY 0 %, hohe Dichte, sehr kurze Körner; danach im Sample „geile Stellen“ für Soundeffekte suchen und weiterverwenden (Resampling). **Weniger für Pads.**
 - Fragen zu EQ, Tonleiter und den fünf kleinen Punkten sind **noch nicht beantwortet**.
 
+### Auftrag (Besitzer, 30.12., Chat): gründlich weitersuchen
+- **RAND steht bewusst auf 0**: FM-Leads müssen bei jedem Schlag gleich klingen. Unisono darf das nicht über Zufall lösen.
+- „Wir übersehen etwas.“ Wavetable Osc mit FM, das Filter und der Sampler (CYCLES, GRANULAR, SPECTRAL) brauchen den „richtigen Klang-Kick“: drücken, fett, sauber, vielseitig; **nicht blechern, hohl, enttäuschend, kratzig**.
+- Danach nachlesen (nur Funktionen und Technik, nichts übernehmen): GRANULAR bei Graindad (Sugar Bytes) und Grainferno (Baby Audio), SPECTRAL bei Transfigure (Sugar Bytes), Wavetable Osc bei Vital, Filter bei den besten Quellen. Mit FabFilter Volcano 3 war er klanglich auch nicht zufrieden: also kein Maßstab.
+
 ### Nachtrag (Besitzer, 30.12., Chat)
 - **Klang-Build zuerst: ja**, EQ One danach.
 - MSEG: Die Linien liegen nicht immer sauber an den Punkten.
