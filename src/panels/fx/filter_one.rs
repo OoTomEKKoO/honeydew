@@ -5,8 +5,8 @@
 //! over it in a quiet blue what the filter took away. Where the two meet is where the filter stands (owner, 29.12.: no line
 //! drawn over it). While nothing sounds, the field itself stands open where the filter lets through.
 //!
-//! The needle is taken hold of anywhere: sideways the cut-off, up and down the resonance. Held, the window comes closer,
-//! and stays there as long as a hand turns something.
+//! The needle is taken hold of anywhere: sideways the cut-off, up and down the resonance. Held still for half a second,
+//! the window comes closer, and stays there as long as a hand turns something.
 
 use eframe::egui::{
     Color32, ColorImage, Id, Mesh, Rect, Sense, Shape, Stroke, TextureHandle, TextureOptions,
@@ -259,6 +259,11 @@ const BOTTOM: f32 = -42.0;
 /// How close the window comes: a little under half of its ten octaves, near enough to aim and wide enough to know where one
 /// is (owner, 29.12.: a seventh was far too close).
 const CLOSE: f32 = 0.45;
+/// How long the needle is held still before the window comes closer (s), so that a plain turn never does it (owner, 30.12.).
+const STILL: f64 = 0.5;
+/// How far a finger may tremble in that time, in U, and how near it has to come down to the needle.
+const TREMBLE: f32 = 0.12;
+const NEAR: f32 = 1.4;
 /// How long after a hand's last move the window goes back (s).
 const STAY: f64 = 1.0;
 
@@ -268,9 +273,11 @@ struct Eye {
     /// How close it is, 0 … 1, and what lies in its middle (a place of the CUTOFF knob).
     near: f32,
     middle: f32,
-    /// A finger is down on it since then, and the last time a hand moved something while it was close.
+    /// The needle is held and has not moved since then, and the last time a hand moved something while it was close.
     held: Option<f64>,
     moved: f64,
+    /// How far the finger went since then (points).
+    strayed: f32,
     /// The knobs as last seen.
     seen: [f32; f::PARAMS],
 }
@@ -315,8 +322,12 @@ fn window(
     let (from, to) = eye.span();
     for touch in touches(ui, id) {
         match touch {
-            Touch::Press(_) => {
-                eye.held = Some(now);
+            Touch::Press(at) => {
+                let field = shown::field(cx, rect);
+                let place = (module.params[f::CUTOFF] - from) / (to - from);
+                let needle = field.left() + field.width() * place;
+                eye.held = ((at.x - needle).abs() < cx.m.u(NEAR)).then_some(now);
+                eye.strayed = 0.0;
                 if eye.near == 0.0 {
                     eye.middle = module.params[f::CUTOFF];
                 }
@@ -328,6 +339,12 @@ fn window(
                 let reso = (module.params[f::RESO] - 0.6 * by.y / rect.height()).clamp(0.0, 1.0);
                 (module.params[f::CUTOFF], module.params[f::RESO]) = (cutoff, reso);
                 changed.extend([f::CUTOFF, f::RESO]);
+                eye.strayed += by.length();
+                if eye.near == 0.0 && eye.strayed > cx.m.u(TREMBLE) {
+                    // It moves: the wait begins again.
+                    eye.held = eye.held.map(|_| now);
+                    (eye.strayed, eye.middle) = (0.0, cutoff);
+                }
             }
             Touch::Release { double, .. } => {
                 eye.held = None;
@@ -347,15 +364,19 @@ fn window(
         eye.seen = p;
         eye.moved = now;
     }
-    let held = eye.held.is_some_and(|t| now - t > 0.18);
+    let held = eye.held.is_some_and(|t| now - t >= STILL);
     let close = held || eye.near > 0.0 && (now - eye.moved < STAY || eye.held.is_some());
     let step = ui.input(|i| i.stable_dt).min(0.05) / if close { 0.22 } else { 0.35 };
     eye.near = (eye.near + if close { step } else { -step }).clamp(0.0, 1.0);
     // It goes along before the needle reaches its edge.
     let reach = 0.32 * CLOSE;
     eye.middle = eye.middle.clamp(p[f::CUTOFF] - reach, p[f::CUTOFF] + reach);
-    if eye.held.is_some() || eye.near > 0.0 && (eye.near < 1.0 || !close) {
+    if held && eye.near < 1.0 || eye.near > 0.0 && (eye.near < 1.0 || !close) {
         ui.ctx().request_repaint();
+    } else if let (Some(since), true) = (eye.held, eye.near == 0.0) {
+        let left = (since + STILL - now).max(0.0);
+        ui.ctx()
+            .request_repaint_after(std::time::Duration::from_secs_f64(left + 0.01));
     } else if eye.near > 0.0 {
         let left = (eye.moved + STAY - now).max(0.0);
         ui.ctx()
@@ -371,7 +392,7 @@ fn window(
     let moved = heard.as_ref().map_or(0.0, |h| h.octaves);
     // Off, it has no sound of its own: the window shows how it is set.
     let heard = heard.filter(|_| p[0] >= 0.5);
-    let field = lamps(ui, cx, field, eye.span(), &p, heard.as_ref(), ink);
+    let field = lamps(ui, cx, field, id, eye.span(), &p, heard.as_ref(), ink);
     scale(ui, cx, groove, field, eye.span());
     let c4 = st.flags.get(flag::OCTAVE_OFFSET) == Some(&1);
     let key = 69.0 + 12.0 * (f::cutoff_hz(p[f::CUTOFF]) / 440.0).log2();
@@ -419,11 +440,28 @@ fn mask(ui: &Ui, cx: &UiCtx, (w, h): (usize, usize)) -> TextureHandle {
     tile
 }
 
+/// How long the lamps take from one picture to the next (s).
+const FADE: f64 = 0.35;
+
+/// What the lamps showed: which filter it was, how high its form stood in each column, and since when it is another one.
+#[derive(Clone, Default)]
+struct Glow {
+    of: [f32; 3],
+    form: Vec<f32>,
+    before: Vec<f32>,
+    turned: f64,
+    /// How far the form's lamps are lit: 1 in silence, 0 while something sounds.
+    lit: f32,
+    fresh: bool,
+}
+
 /// Paints the field and says where its lamps stand.
+#[expect(clippy::too_many_arguments)]
 fn lamps(
     ui: &Ui,
     cx: &UiCtx,
     room: Rect,
+    id: Id,
     (from, to): (f32, f32),
     p: &[f32; f::PARAMS],
     heard: Option<&view::Heard>,
@@ -455,6 +493,46 @@ fn lamps(
     let cut = gear::mix(glass, Color32::from_rgb(74, 92, 112), 0.62);
     let body = gear::mix(ink, glass, 0.1);
     let tip = gear::mix(ink, Color32::WHITE, 0.5);
+    // From one picture to the next the lamps go down and come up by themselves, each at its place (owner, 30.12.).
+    let glow_id = id.with("glow");
+    let now = ui.input(|i| i.time);
+    let mut glow: Glow = ui
+        .data(|d| d.get_temp::<std::sync::Arc<Glow>>(glow_id))
+        .map_or_else(Glow::default, |g| (*g).clone());
+    let silent = f32::from(sounds.is_none());
+    let step = ui.input(|i| i.stable_dt).min(0.05) / FADE as f32;
+    glow.lit = match glow.fresh {
+        true => glow.lit + (silent - glow.lit).clamp(-step, step),
+        false => silent,
+    };
+    let form: Vec<f32> = match glow.lit > 0.0 {
+        true => (0..across)
+            .map(|x| {
+                let (a, b) = (hz(x as f32), hz(x as f32 + 1.0));
+                let top = (0..=6).map(|k| setup.db(a * (b / a).powf(k as f32 / 6.0)));
+                let sum: f32 = top.map(&level).sum();
+                (sum / 7.0).min(up as f32)
+            })
+            .collect(),
+        false => Vec::new(),
+    };
+    let of = [p[f::TYPE], p[f::CHARACTER], p[f::OPTION]];
+    if glow.of != of {
+        if glow.fresh {
+            (glow.before, glow.turned) = (std::mem::take(&mut glow.form), now);
+        }
+        glow.of = of;
+    }
+    let old = 1.0 - ((now - glow.turned) / FADE).clamp(0.0, 1.0) as f32;
+    let old = if glow.before.len() == form.len() {
+        old
+    } else {
+        0.0
+    };
+    if old > 0.0 || glow.lit != silent {
+        ui.ctx().request_repaint();
+    }
+    let (lit, before) = (glow.lit, std::mem::take(&mut glow.before));
     let mut mesh = Mesh::default();
     let (lamp_w, lamp_h) = (w as f32 / ppp, h as f32 / ppp);
     let mut run = |x: usize, low: usize, high: usize, c: Color32| {
@@ -477,12 +555,14 @@ fn lamps(
             full
         };
         let (a, b) = (hz(x as f32), hz(x as f32 + 1.0));
-        let Some(sound) = sounds else {
-            let top = (0..=6).map(|k| setup.db(a * (b / a).powf(k as f32 / 6.0)));
-            let (n, sum) = top.fold((0.0, 0.0), |(n, sum), v| (n + 1.0, sum + level(v)));
-            stand((sum / n).min(up as f32), open, off);
-            continue;
-        };
+        if let Some(&v) = form.get(x) {
+            // What only the old form lit goes down, what only the new one lights comes up, the rest stays.
+            let was = if old > 0.0 { before[x] } else { v };
+            let part = if v > was { 1.0 - old } else { old };
+            stand(v.max(was), gear::mix(off, open, lit * part), off);
+            stand(v.min(was), gear::mix(off, open, lit), off);
+        }
+        let Some(sound) = sounds else { continue };
         let [came, goes] = shown::loudness(sound, a, b).map(&level);
         if came > goes {
             stand(came, cut, off);
@@ -495,6 +575,11 @@ fn lamps(
             run(x, full - k - 1, full - k, gear::mix(body, tip, t));
         }
     }
+    if old > 0.0 {
+        glow.before = before;
+    }
+    (glow.form, glow.fresh) = (form, true);
+    ui.data_mut(|d| d.insert_temp(glow_id, std::sync::Arc::new(glow)));
     painter.add(Shape::mesh(mesh));
     let uv = Rect::from_min_max(pos2(0.0, 0.0), pos2(across as f32, up as f32));
     painter.image(mask(ui, cx, (w, h)).id(), field, uv, Color32::WHITE);
@@ -528,7 +613,7 @@ fn scale(ui: &Ui, cx: &UiCtx, groove: Rect, field: Rect, (from, to): (f32, f32))
             + field.width() * ((hz / 20.0).ln() / 1000.0_f32.ln() - from) / (to - from);
         let half = m.u(0.6);
         if x - half > groove.left() && x + half < groove.right() {
-            shown::mark(ui, cx, x, groove, word, gear::ink(cx, 0.5));
+            shown::mark(ui, cx, x, groove, word, Color32::from_white_alpha(170));
         }
     }
 }
@@ -585,4 +670,57 @@ fn needle(
         _ => format!("{hz}   {note}"),
     };
     shown::word(ui, cx, x, hole, &word, false, ink);
+}
+
+#[cfg(test)]
+mod tests {
+    use eframe::egui::{Event, PointerButton, Pos2, Rect, pos2, vec2};
+
+    use super::*;
+    use crate::panels::tests::Rig;
+
+    fn button(pos: Pos2, pressed: bool) -> Event {
+        Event::PointerButton {
+            pos,
+            button: PointerButton::Primary,
+            pressed,
+            modifiers: Default::default(),
+        }
+    }
+
+    /// The window comes closer only while the needle itself is held still for half a second; the nearer scale has a 700.
+    #[test]
+    fn only_a_needle_held_still_brings_the_window_closer() {
+        let rect = Rect::from_min_size(pos2(10.0, 10.0), vec2(600.0, 500.0));
+        let mut rig = Rig::new(f::FILTER, panel(), rect);
+        rig.module.params[f::CUTOFF] = 0.5;
+        rig.frame(vec![]);
+        let window = rig.rect_of(2);
+        let near = |rig: &Rig| rig.texts().iter().any(|(t, _)| t == "700");
+        let mut at = pos2(window.center().x, window.center().y);
+        let wait = |rig: &mut Rig, frames: usize| {
+            for _ in 0..frames {
+                rig.frame(vec![]);
+            }
+            near(rig)
+        };
+        // Always on the move.
+        rig.frame(vec![Event::PointerMoved(at)]);
+        rig.frame(vec![button(at, true)]);
+        for k in 0..90 {
+            at.x += if k % 20 < 10 { 6.0 } else { -6.0 };
+            rig.frame(vec![Event::PointerMoved(at)]);
+            assert!(!near(&rig), "frame {k}");
+        }
+        // It rests, and half a second later the window comes.
+        assert!(!wait(&mut rig, 24));
+        assert!(wait(&mut rig, 30));
+        rig.frame(vec![button(at, false)]);
+        assert!(!wait(&mut rig, 120));
+        // Held far from the needle.
+        let far = pos2(window.left() + 20.0, at.y);
+        rig.frame(vec![Event::PointerMoved(far)]);
+        rig.frame(vec![button(far, true)]);
+        assert!(!wait(&mut rig, 60));
+    }
 }

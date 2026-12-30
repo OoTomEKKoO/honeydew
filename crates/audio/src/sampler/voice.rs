@@ -339,6 +339,15 @@ pub(super) struct Voice {
     struck: [f32; 2],
 }
 
+/// Whether a slice plays on when its key is let go; `all` is what the module says of those that leave it to it. One that
+/// repeats plays all its repeats: of a short tap one would hear as many as fit it, never the number that is set.
+pub(super) fn rings_on(set: &SliceSettings, fx: &SliceFx, all: bool) -> bool {
+    match set.mode {
+        SliceMode::Global => all || fx.roll > 1,
+        mode => mode == SliceMode::OneShot,
+    }
+}
+
 impl Voice {
     /// App thread.
     pub fn new(rate: f32, spectral: bool) -> Self {
@@ -478,10 +487,7 @@ impl Voice {
             };
             (self.lo, self.hi) = (near(self.lo, lo), near(self.hi, hi));
         }
-        self.rings = match set.mode {
-            SliceMode::Global => rings,
-            mode => mode == SliceMode::OneShot,
-        };
+        self.rings = rings_on(set, fx, rings);
         self.again = set.mode == SliceMode::Loop;
         let way = if reverse != set.reverse { -1.0 } else { 1.0 };
         if way != self.way {
@@ -783,15 +789,10 @@ impl Voice {
         self.turn = turn;
     }
 
-    /// [`Self::roll`] for `n` frames of a way to play whose head goes at its own speed: that is its time, or while it
-    /// stands the sound's own.
+    /// [`Self::roll`] for `n` frames of a way to play whose head goes at its own speed. The time is the sound's own all the
+    /// same: by that of a head that creeps, a second repeat would be minutes away.
     fn pass(&mut self, step: f64, n: usize) {
-        let time = if step == 0.0 {
-            self.clock * n as f64
-        } else {
-            step.abs()
-        };
-        self.roll(step, time);
+        self.roll(step, self.clock * n as f64);
     }
 
     /// The head on by `step` frames of the sound.
@@ -896,9 +897,10 @@ impl Voice {
             // Each repeat ends as softly as the whole.
             let part = long / f64::from(self.fx.roll.max(1));
             let into = self.gone - f64::from(self.turn) * part;
-            fall = s_curve((part - into) / short.min(0.5 * part).max(out * part));
+            let edge = 96.0 * self.clock;
+            fall = s_curve((part - into) / edge.min(0.5 * part).max(out * part));
             if self.turn > 0 {
-                fall *= s_curve(into / (0.5 * short).min(0.25 * part));
+                fall *= s_curve(into / (0.5 * edge).min(0.25 * part));
             }
             if step != 0.0 {
                 fall *= s_curve(left / short);

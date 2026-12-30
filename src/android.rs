@@ -224,7 +224,7 @@ pub extern "system" fn Java_dev_daijro_honeydew_HoneydewActivity_onInterrupted(
 }
 
 /// `onPause`, before Android pauses the app thread, which then runs no frame until the app is back: the frame that
-/// writes the song's unsaved changes ([`crate::project_files::leave`]) runs first, waited for up to half a second.
+/// writes the song's unsaved changes ([`crate::project_files::leave`]) runs first, waited for up to a second and a half.
 #[unsafe(no_mangle)]
 pub extern "system" fn Java_dev_daijro_honeydew_HoneydewActivity_onLeaving(
     _env: jni::JNIEnv<'_>,
@@ -232,7 +232,7 @@ pub extern "system" fn Java_dev_daijro_honeydew_HoneydewActivity_onLeaving(
 ) {
     crate::project_files::leave();
     // ponytail: polled every 5 ms; a condvar if the wait ever shows.
-    for _ in 0..100 {
+    for _ in 0..300 {
         if !crate::project_files::leaving() {
             break;
         }

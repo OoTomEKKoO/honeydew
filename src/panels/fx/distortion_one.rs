@@ -1,4 +1,4 @@
-//! DISTORTION ONE's panel (type 1020), one block high and one page: the window, the two kinds, six knobs, and how the two
+//! DISTORTION ONE's panel (type 1020), one block high and one page: the window, the two kinds, seven knobs, and how the two
 //! stand to each other.
 //!
 //! The window is a field of bars: the sound in the track's colour, bright on top of it what bending added, quiet what lies
@@ -20,8 +20,9 @@ use crate::ui::widgets::picture::{self, Picture};
 use crate::ui::{Touch, UiCtx, touches};
 
 const GAP: f32 = 0.1;
-/// The names in the fields and their list.
-const NAMES: [&str; 12] = [
+/// The names in the fields and their list: OFF, then the kinds.
+const NAMES: [&str; 13] = [
+    "OFF",
     "TUBE",
     "TAPE",
     "DIODE",
@@ -41,11 +42,12 @@ const BARS: usize = 128;
 const TOP: f32 = 20.0;
 const BOTTOM: f32 = -42.0;
 /// The points of a small picture's wave.
-const POINTS: usize = 41;
+const POINTS: usize = 97;
 
 pub(in crate::panels) fn panel() -> Panel {
     let knobs = [
-        ("DRIVE", d::DRIVE),
+        ("DRIVE A", d::DRIVE),
+        ("DRIVE B", d::DRIVE_B),
         ("SHAPE", d::SHAPE),
         ("SKEW", d::SKEW),
         ("A - B", d::BLEND),
@@ -76,15 +78,20 @@ fn all(p: &[f32]) -> [f32; d::PARAMS] {
     std::array::from_fn(|i| p.get(i).copied().unwrap_or(d::DEFAULTS[i]))
 }
 
+/// The kind at place `item` of the list.
+fn kind_at(item: usize) -> usize {
+    item.checked_sub(1).unwrap_or(d::OFF)
+}
+
 /// How the list shows a kind: clearly set.
-fn typical(kind: usize) -> Picture {
-    Picture::Turn(d::turn(kind, 0.4, 0.5, 0.25, POINTS).into())
+fn typical(item: usize) -> Picture {
+    Picture::Turn(d::turn(kind_at(item), 0.4, 0.5, 0.25, POINTS).into())
 }
 
 /// What `kind` makes of a wave as the knobs stand, worked out again only when they move.
-fn as_set(ui: &Ui, id: Id, kind: usize, p: &[f32; d::PARAMS]) -> Picture {
+fn as_set(ui: &Ui, id: Id, kind: usize, drive: usize, p: &[f32; d::PARAMS]) -> Picture {
     type Kept = ((usize, [f32; 3]), Picture);
-    let knobs = (kind, [p[d::SHAPE], p[d::SKEW], p[d::DRIVE]]);
+    let knobs = (kind, [p[d::SHAPE], p[d::SKEW], p[drive]]);
     if let Some((_, kept)) = ui.data(|d| d.get_temp::<Kept>(id)).filter(|k| k.0 == knobs) {
         return kept;
     }
@@ -107,20 +114,46 @@ fn upper(
     let gap = cx.m.u(GAP);
     let wide = 0.5 * (rect.width() - gap);
     let p = all(&module.params);
-    for (k, (cap, param)) in [("A", d::TYPE_A), ("B", d::TYPE_B)].into_iter().enumerate() {
+    let two = [
+        ("A", d::TYPE_A, d::ON_A, d::DRIVE),
+        ("B", d::TYPE_B, d::ON_B, d::DRIVE_B),
+    ];
+    for (k, (cap, param, on, drive)) in two.into_iter().enumerate() {
         let left = rect.left() + k as f32 * (wide + gap);
         let at = Rect::from_x_y_ranges(left..=left + wide, rect.y_range());
-        let kind = d::type_of(p[param]);
-        let now = as_set(ui, id.with(("turn", k)), kind, &p);
+        let item = match p[on] >= 0.5 {
+            true => d::type_of(p[param]) + 1,
+            false => 0,
+        };
+        let now = as_set(ui, id.with(("turn", k)), kind_at(item), drive, &p);
         let pictures = pick::Pictures {
             now: &now,
             of: &typical,
         };
         let field = (id.with(param), at);
-        let picked = pick::pick_pictured(ui, cx, field, cap, &NAMES, kind, ink, Some(pictures));
-        if let Some(k) = picked {
-            module.params[param] = k as f32 / (NAMES.len() - 1) as f32;
-            changed.push(param);
+        let picked = pick::pick_pictured(ui, cx, field, cap, &NAMES, item, ink, Some(pictures));
+        let Some(item) = picked else { continue };
+        // Off, it keeps its kind for when it comes back.
+        let mut set = |i: usize, v: f32| {
+            if module.params[i] != v {
+                module.params[i] = v;
+                changed.push(i);
+            }
+        };
+        set(on, f32::from(item > 0));
+        if item > 0 {
+            set(param, (item - 1) as f32 / (d::TYPES.len() - 1) as f32);
+            // Beside each other at A - B all the way to one side, the new one would not be heard.
+            let alone = [d::ON_A, d::ON_B].iter().all(|&i| p[i] >= 0.5 || i == on)
+                && d::route_of(p[d::ROUTE]) != d::LOW_HIGH;
+            let far = if k == 0 {
+                p[d::BLEND] > 0.98
+            } else {
+                p[d::BLEND] < 0.02
+            };
+            if p[on] < 0.5 && alone && far {
+                set(d::BLEND, 0.5);
+            }
         }
     }
     changed
@@ -241,7 +274,7 @@ fn window(
         // Not under a grip.
         if !near(across(v), edges.0) && !near(across(v), edges.1) {
             let bent = v > edges.0 && v < edges.1;
-            let c = if bent { ink } else { gear::ink(cx, 0.5) };
+            let c = Color32::from_white_alpha(if bent { 235 } else { 120 });
             shown::mark(ui, cx, across(v), groove, word, c);
         }
     }

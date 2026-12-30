@@ -19,7 +19,7 @@ const PARAM_SPECS: [P; d::PARAMS] = {
     p[d::TYPE_A] = P::menu("Type A", d::DEFAULTS[d::TYPE_A], &d::TYPES);
     p[d::TYPE_B] = P::menu("Type B", d::DEFAULTS[d::TYPE_B], &d::TYPES);
     p[d::DRIVE] = P::cont(
-        "Drive",
+        "Drive A",
         d::DEFAULTS[d::DRIVE],
         Display::linear(0.0, d::DRIVE_DB as f64, 1, " dB"),
     );
@@ -41,6 +41,13 @@ const PARAM_SPECS: [P; d::PARAMS] = {
     p[d::LOW] = edge("Low", d::LOW);
     p[d::HIGH] = edge("High", d::HIGH);
     p[d::ROUTE] = P::menu("Route", d::DEFAULTS[d::ROUTE], &d::ROUTES);
+    p[d::DRIVE_B] = P::cont(
+        "Drive B",
+        d::DEFAULTS[d::DRIVE_B],
+        Display::linear(0.0, d::DRIVE_DB as f64, 1, " dB"),
+    );
+    p[d::ON_A] = P::toggle("A On", d::DEFAULTS[d::ON_A]);
+    p[d::ON_B] = P::toggle("B On", d::DEFAULTS[d::ON_B]);
     p
 };
 

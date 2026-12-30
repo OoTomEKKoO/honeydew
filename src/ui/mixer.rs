@@ -245,8 +245,8 @@ pub fn show(
     let mut ui = ui.new_child(UiBuilder::new().max_rect(rect));
     ui.set_clip_rect(rect.intersect(ui.clip_rect()));
     let mut changes = Vec::new();
-    // In rack order, which a playlist move leaves alone: the file order is the mixer's.
-    for (p, i) in song.rack_order().into_iter().enumerate() {
+    // The master, then the tracks as they stand in the song (owner, 30.12.), wherever the file has them.
+    for (p, i) in (0..song.channels.len()).enumerate() {
         let channel = &mut song.channels[i];
         let left = rect.left() + p as f32 * unit - state.scroll;
         if left >= rect.right() || left + unit <= rect.left() {
@@ -830,8 +830,8 @@ mod tests {
     }
 
     #[test]
-    fn the_strips_follow_the_rack_order_which_a_playlist_move_leaves_alone() {
-        // Three MiniSynths, then a send: the send's strip comes right after the master's (file kind order).
+    fn the_strips_follow_the_order_of_the_tracks_in_the_song() {
+        // Three MiniSynths, then a send.
         let mut rig = Rig::new(3);
         rig.song.add_channel(ChannelKind::EffectTrack);
         rig.song.channels[4].name = "FX 1".into();
@@ -849,23 +849,19 @@ mod tests {
                 })
                 .collect()
         };
-        let want = ["MASTER", "FX 1", "MiniSynth", "MiniSynth 2", "MiniSynth 3"];
+        let want = ["MASTER", "MiniSynth", "MiniSynth 2", "MiniSynth 3", "FX 1"];
         assert_eq!(names(&mut rig), want);
-        // MiniSynth 3 to the top of the playlist and the master below it: the strips stay.
+        // MiniSynth 3 to the top of the song and the master below it: its strip goes along, the master's stays the first.
         assert!(rig.song.set_playlist(&[3, 0, 1, 2, 4]));
+        let want = ["MASTER", "MiniSynth 3", "MiniSynth", "MiniSynth 2", "FX 1"];
         assert_eq!(names(&mut rig), want);
-        // Read channels keep the order they were read in, whatever their ids: the synths read in reverse.
-        for (name, read) in [("MiniSynth 3", 5), ("MiniSynth 2", 6), ("MiniSynth", 7)] {
-            let c = rig
-                .song
-                .channels
-                .iter_mut()
-                .find(|c| c.name == name)
-                .unwrap();
+        // Where a file had them is nothing to the mixer.
+        for (name, read) in [("MiniSynth 3", 7), ("MiniSynth 2", 6), ("MiniSynth", 5)] {
+            let mut channels = rig.song.channels.iter_mut();
+            let c = channels.find(|c| c.name == name).unwrap();
             c.file.rack_order = crate::song::Raw(Some(read));
         }
-        let read = ["MASTER", "FX 1", "MiniSynth 3", "MiniSynth 2", "MiniSynth"];
-        assert_eq!(names(&mut rig), read);
+        assert_eq!(names(&mut rig), want);
     }
 
     #[test]

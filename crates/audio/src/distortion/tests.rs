@@ -240,3 +240,40 @@ fn cost() {
         );
     }
 }
+
+/// A kind that is off leaves the other alone, whatever A - B says; both off, or in its half, the sound stays as it is.
+#[test]
+fn a_kind_can_be_switched_off() {
+    let made = |set: &[(usize, f32)]| {
+        let mut p = params(FUZZ);
+        (p[ON_B], p[DRIVE]) = (1.0, 0.5);
+        for &(i, v) in set {
+            p[i] = v;
+        }
+        play(&mut DistortionState::new(&p, SR), 220.0, 0.4, 9_600)
+    };
+    let alone = made(&[(BLEND, 0.0)]);
+    assert_eq!(made(&[(BLEND, 0.7), (ON_B, 0.0)]), alone);
+    assert_eq!(made(&[(BLEND, 1.0), (ON_B, 0.0)]), alone);
+    assert_ne!(made(&[(BLEND, 0.7)]), alone);
+    for route in 0..ROUTES.len() {
+        let route = (ROUTE, menu(route, ROUTES.len()));
+        let y = made(&[(ON_A, 0.0), (ON_B, 0.0), (BLEND, 0.5), route]);
+        let third = line(&y, 660.0) - line(&y, 220.0);
+        assert!(third < -80.0, "{route:?}: {third}");
+    }
+}
+
+/// Each has its own DRIVE.
+#[test]
+fn each_kind_has_its_own_drive() {
+    let third = |blend: f32, a: f32, b: f32| {
+        let mut p = params(TAPE);
+        p[TYPE_B] = p[TYPE_A];
+        (p[ON_B], p[BLEND], p[DRIVE], p[DRIVE_B]) = (1.0, blend, a, b);
+        let y = play(&mut DistortionState::new(&p, SR), 220.0, 0.4, 24_000);
+        line(&y, 660.0) - line(&y, 220.0)
+    };
+    assert!(third(0.0, 0.6, 0.0) > third(0.0, 0.1, 0.9) + 6.0);
+    assert!(third(1.0, 0.0, 0.6) > third(1.0, 0.9, 0.1) + 6.0);
+}

@@ -157,8 +157,9 @@ pub fn show_housed(
     let longer = (body.height() - m.u(CONTROLS)).max(0.0);
     let foot = whole.min(body.bottom() + 3.0 * longer);
     let clip = ui.clip_rect();
-    let (order, master): (Vec<usize>, Vec<usize>) = (song.rack_order().into_iter())
-        .partition(|&i| song.channels[i].kind != ChannelKind::Master);
+    // The tracks stand as they do in the song (owner, 30.12.), wherever the file has them.
+    let (order, master): (Vec<usize>, Vec<usize>) =
+        (song.playlist().into_iter()).partition(|&i| song.channels[i].kind != ChannelKind::Master);
     let area = body
         .with_min_x(body.left() + m.u(MASTER_W))
         .with_max_x(rect.right());

@@ -3,7 +3,7 @@
 
 use std::sync::Arc;
 
-use eframe::egui::{Color32, Mesh, Painter, Rect, Shape, pos2, vec2};
+use eframe::egui::{Color32, Mesh, Painter, Rect, Shape, Stroke, pos2, vec2};
 
 use super::gear;
 use crate::ui::UiCtx;
@@ -13,7 +13,7 @@ use crate::ui::UiCtx;
 pub(crate) enum Picture {
     /// A form, 0 … 1 from left to right, in lamps.
     Form(Arc<[f32]>),
-    /// One turn of a wave before and after, −1 … 1 each, in bars.
+    /// One turn of a wave before and after, −1 … 1 each, as lines.
     Turn(Arc<[[f32; 2]]>),
 }
 
@@ -77,9 +77,10 @@ pub(crate) fn paint(painter: &Painter, cx: &UiCtx, hole: Rect, picture: &Picture
     }
 }
 
-/// Square lamps, few of them; the uppermost lit one of a column is the brightest.
+/// Square lamps; the uppermost lit one of a column is the brightest.
 fn form(painter: &Painter, cx: &UiCtx, r: Rect, values: &[f32], ink: Color32) {
-    const UP: usize = 9;
+    // Twice as many as at first (owner, 30.12.: more of them, easier to read).
+    const UP: usize = 18;
     let Some(last) = values.len().checked_sub(1).filter(|n| *n > 0) else {
         return;
     };
@@ -97,7 +98,7 @@ fn form(painter: &Painter, cx: &UiCtx, r: Rect, values: &[f32], ink: Color32) {
         for y in 0..UP {
             let over = v - y as f32;
             let lit = over.clamp(0.0, 1.0);
-            let c = if lit > 0.0 && over < 1.6 {
+            let c = if lit > 0.0 && over < 2.2 {
                 gear::mix(off, gear::mix(ink, Color32::WHITE, 0.25), lit)
             } else {
                 gear::mix(off, ink, 0.72 * lit)
@@ -110,40 +111,47 @@ fn form(painter: &Painter, cx: &UiCtx, r: Rect, values: &[f32], ink: Color32) {
     lamps.paint(painter);
 }
 
-/// The wave in the track's colour, bright what came to it, quiet what is gone.
+/// The wave as a wave (owner, 30.12.: in bars one could hardly tell the kinds apart): a clear line over its own breath of
+/// colour, and behind it, thin and quiet, the wave as it came.
 fn turn(painter: &Painter, cx: &UiCtx, r: Rect, values: &[[f32; 2]], ink: Color32) {
-    if values.is_empty() {
+    let Some(last) = values.len().checked_sub(1).filter(|n| *n > 0) else {
         return;
-    }
-    let step = r.width() / values.len() as f32;
-    let glass = gear::shade(cx, -0.6);
-    let body = gear::mix(glass, ink, 0.85);
-    let gone = gear::mix(glass, slate(cx), 0.6);
-    let mut bars = Bars::default();
-    for (k, &[x, y]) in values.iter().enumerate() {
-        let left = r.left() + step * k as f32;
-        let mut bar = |a: f32, b: f32, c: Color32| {
-            let at = |v: f32| r.center().y - 0.5 * v * r.height();
-            let up_down = at(a.max(b))..=at(a.min(b));
-            bars.add(
-                Rect::from_x_y_ranges(left..=left + 0.7 * step, up_down),
-                c,
-                c,
-            );
-        };
-        if x * y > 0.0 {
-            let both = x.abs().min(y.abs()).copysign(x);
-            bar(0.0, both, body);
-            let (end, c) = if y.abs() > x.abs() {
-                (y, bright(ink))
-            } else {
-                (x, gone)
-            };
-            bar(both, end, c);
-        } else {
-            bar(0.0, x, gone);
-            bar(0.0, y, bright(ink));
+    };
+    let m = cx.m;
+    let glass = gear::shade(cx, -0.7);
+    let mid = r.center().y;
+    // Room for the line's own thickness.
+    let half = 0.5 * r.height() - m.u(0.04);
+    let at = |k: usize, v: f32| {
+        let x = r.left() + r.width() * k as f32 / last as f32;
+        pos2(x, mid - half * v.clamp(-1.0, 1.0))
+    };
+    let mut fill = Mesh::default();
+    let (deep, none) = (gear::mix(glass, ink, 0.42), gear::mix(glass, ink, 0.1));
+    for (k, [_, y]) in values.iter().enumerate() {
+        fill.colored_vertex(at(k, *y), deep);
+        fill.colored_vertex(at(k, 0.0), none);
+        if k > 0 {
+            let i = 2 * k as u32;
+            fill.add_triangle(i - 2, i - 1, i);
+            fill.add_triangle(i - 1, i, i + 1);
         }
     }
-    bars.paint(painter);
+    // One that changes nothing shows only the wave as it came.
+    let same = values.iter().all(|[x, y]| (x - y).abs() < 1e-4);
+    if !same {
+        painter.add(Shape::mesh(fill));
+    }
+    let line = |side: usize| -> Vec<_> {
+        (values.iter().enumerate())
+            .map(|(k, v)| at(k, v[side]))
+            .collect()
+    };
+    let was = Stroke::new(0.8 * m.t(), gear::mix(glass, slate(cx), 0.9));
+    painter.add(Shape::line(line(0), was));
+    if same {
+        return;
+    }
+    let now = Stroke::new(1.15 * m.t(), gear::mix(ink, Color32::WHITE, 0.12));
+    painter.add(Shape::line(line(1), now));
 }

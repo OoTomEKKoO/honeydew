@@ -25,6 +25,8 @@ const MID: Align2 = Align2::CENTER_CENTER;
 
 /// How near a finger takes hold of a grip, in U.
 const REACH: f32 = 0.9;
+/// How near a needle, in U, a double tap is meant for it.
+const ON_NEEDLE: f32 = 0.5;
 const RAIL_H: f32 = 0.95;
 /// The line with the name, over the sound.
 const NAME_H: f32 = 0.7;
@@ -809,13 +811,13 @@ fn touch(
     if on_rail.drag_stopped() || on_sound.drag_stopped() {
         ui.data_mut(|d| d.remove::<Hold>(hold_id));
     }
-    // A double tap comes close, the next one goes back; on the page of the slices it cuts.
+    // A double tap comes close, the next one goes back.
     let page = page_of(state);
     let going_id = id.with("going");
     let mut going: Option<Going> = ui.data(|d| d.get_temp(going_id));
     let before_id = id.with("position before");
     let cuts = look == Look::Cuts && page == SLICE;
-    let zooms = !whole && !cuts;
+    let zooms = !whole;
     let double = on_sound.double_clicked();
     if zooms
         && double
@@ -838,21 +840,38 @@ fn touch(
             changed.push(param);
         }
     }
+    // Up in the rail of the slices a double tap makes a needle, and on a needle it takes that one away.
+    if cuts
+        && on_rail.double_clicked()
+        && let Some(p) = on_rail.interact_pointer_pos()
+    {
+        use crate::haptics::{Kind, play};
+        let far = |k: &usize| (x_of(share_of(slices[*k])) - p.x).abs();
+        let on = (0..slices.len())
+            .filter(|k| far(k) <= m.u(ON_NEEDLE))
+            .min_by(|a, b| far(a).total_cmp(&far(b)));
+        let mut data = module_data(module);
+        data.take_over(slices);
+        let frame = (snapped(place(p.x).clamp(0.0, 1.0)) * frames as f64) as u32;
+        let now = match on {
+            Some(k) => data.remove_marker(k).then(|| k.saturating_sub(1)),
+            None => data.add_marker(frame, frames as u32),
+        };
+        match now {
+            Some(k) => {
+                old::store(module, &data);
+                state.settings.insert(slices::CHOSEN, k as f32);
+                play(ui.ctx(), Kind::Confirm);
+            }
+            None => play(ui.ctx(), Kind::Reject),
+        }
+    }
     if look == Look::Cuts
         && let Some(p) = on_sound.interact_pointer_pos()
     {
         let frame = (place(p.x).clamp(0.0, 1.0) * frames as f64) as u32;
         let starts: Vec<u32> = slices.iter().map(|&k| k as u32).collect();
-        if double && cuts {
-            // A double tap cuts there.
-            let mut data = module_data(module);
-            data.take_over(slices);
-            if let Some(k) = data.add_marker(frame, frames as u32) {
-                old::store(module, &data);
-                state.settings.insert(slices::CHOSEN, k as f32);
-                crate::haptics::fine(ui.ctx());
-            }
-        } else if on_sound.clicked()
+        if on_sound.clicked()
             && !double
             && let Some(k) = SliceData::slice_at(&starts, frame)
         {

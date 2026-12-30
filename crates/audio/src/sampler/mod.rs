@@ -1030,9 +1030,9 @@ impl Instrument for Sampler {
                 hi,
                 reverse: self.on(REVERSE) != set.reverse,
                 // A slice says itself how it ends, or leaves it to the module.
-                rings: match set.mode {
-                    SliceMode::Global => self.choice(ON_RELEASE, 2) == 1,
-                    mode => mode == SliceMode::OneShot,
+                rings: match slice {
+                    Some(_) => voice::rings_on(&set, &fx, self.choice(ON_RELEASE, 2) == 1),
+                    None => self.choice(ON_RELEASE, 2) == 1,
                 },
                 again: set.mode == SliceMode::Loop,
                 slice,

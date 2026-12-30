@@ -432,7 +432,8 @@ impl Song {
         }
     }
 
-    /// The channels' indices in rack order: the file's `RACK` order, which is the rack and mixer order. By kind
+    /// The channels' indices in rack order: the file's `RACK` order. The mixer has
+    /// the song's own ([`Self::playlist`]). By kind
     /// (master, sends, the rest); within a kind, read channels in the order they were read
     /// ([`ChannelFileState::rack_order`]), then the others by id, as made. A playlist move changes none of it.
     pub fn rack_order(&self) -> Vec<usize> {

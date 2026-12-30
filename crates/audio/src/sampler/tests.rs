@@ -1079,6 +1079,37 @@ fn repeats_keep_the_time_of_their_slice() {
     }
 }
 
+/// As many repeats as are set, also of a short tap, in every way to play and however slow its head creeps on.
+#[test]
+fn a_tap_plays_every_repeat() {
+    let beats = |roll: u8, set: &[(usize, f32)]| {
+        let mut all = vec![(SLICE, 1.0)];
+        all.extend_from_slice(set);
+        let fx = SliceFx {
+            roll,
+            ..SliceFx::default()
+        };
+        let mut s =
+            made(&sine(440.0), &[0, 48_000], &all).with_slices(&[SliceSettings::default()], &[fx]);
+        s.note_on(60, 1.0, 0.5);
+        let mut out = run(&mut s, 4_800);
+        s.note_off(60);
+        out.extend(run(&mut s, 60_000));
+        // How often it comes up from nothing.
+        let loud: Vec<bool> = out.chunks(8).map(|c| peak(c) > 0.02).collect();
+        let starts = loud.windows(2).filter(|w| !w[0] && w[1]).count() + usize::from(loud[0]);
+        assert!(peak(&out[50_000..]) < 1e-3, "{roll} {set:?} ends in time");
+        starts
+    };
+    for roll in [2, 3, 4, 8] {
+        assert_eq!(beats(roll, &[]), usize::from(roll), "x{roll}");
+        for scan in [0.5, 0.52, 0.7] {
+            let set = [mode(SPECTRAL), (X_SCAN, scan)];
+            assert_eq!(beats(roll, &set), usize::from(roll), "x{roll} at {scan}");
+        }
+    }
+}
+
 /// Standing where it begins, SPECTRAL holds the tone that is there, in tune.
 #[test]
 fn a_standing_spectral_is_in_tune() {

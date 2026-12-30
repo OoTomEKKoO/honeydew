@@ -3881,6 +3881,9 @@ impl HoneydewApp {
         if let Some(secs) = self.files.keep_recent(&self.song, now, leaving) {
             ctx.request_repaint_after_secs(secs as f32);
         }
+        if left {
+            crate::project_files::left();
+        }
         self.keep_settings(ctx);
         // The playhead follows the audio, and a lit level meter falls to rest at the meters' release, stopped too (#41);
         // otherwise egui repaints only on input.

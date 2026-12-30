@@ -50,6 +50,10 @@ fn the_banks_hold_the_planned_presets_per_category() {
         [("Bass", 3), ("Lead", 3), ("Pad", 2), ("Synth", 2)]
     );
     assert_eq!(counts(bank(honeydew_audio::ott::OTT)), [("", 5)]);
+    assert_eq!(
+        counts(bank(honeydew_audio::distortion::DISTORTION)),
+        [("Creative", 3), ("Drive", 3), ("Saturation", 5)]
+    );
 }
 
 #[test]
@@ -123,7 +127,7 @@ fn each_preset_reads_back_through_the_preset_loader_and_fits_its_module() {
             read += 1;
         }
     }
-    assert_eq!(read, 12 + 11 + 8 + 14 + 10 + 5);
+    assert_eq!(read, 12 + 11 + 8 + 14 + 10 + 5 + 11);
 }
 
 /// Each module folder lists its categories, or (Transistor Bass) its presets, as the picker's root shows them after

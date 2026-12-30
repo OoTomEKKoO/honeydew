@@ -219,10 +219,16 @@ pub fn read_rack(
     Ok(modules)
 }
 
+/// The first id of the modules that are ours.
+const OURS: u16 = 1000;
+
 /// `Ok` when module `type_id` may carry the `CSTM` `payload` (the allowed modules, their minimum sizes, DirectWave's
 /// magic and ZONE sizes). The writer checks the same.
 pub(super) fn check_cstm(type_id: u16, payload: &[u8], path: &str) -> Result<(), FlmError> {
-    if !matches!(type_id, 1 | 2 | 16 | 24 | 25 | 26 | 33 | 39 | 45 | 52) {
+    // Of our own modules (from 1000 on) any may: one that was missing in a list here kept every song with it from being
+    // written, and what the app keeps for the next start with it (30.12.).
+    let ours = type_id >= OURS && crate::params::module_spec(type_id).is_some();
+    if !ours && !matches!(type_id, 1 | 2 | 16 | 24 | 25 | 26 | 33 | 39 | 45 | 52) {
         return Err(FlmError::new(path, FlmErrorKind::BadValue));
     }
     let minimum = match type_id {
@@ -1844,6 +1850,15 @@ mod table_tests {
         p.extend(name.as_bytes());
         values.iter().for_each(|v| p.extend(v.to_le_bytes()));
         p
+    }
+
+    /// A module of ours that keeps a blob never keeps its song from being written.
+    #[test]
+    fn every_module_of_ours_may_carry_data() {
+        for id in (OURS..OURS + 200).filter(|&id| crate::params::module_spec(id).is_some()) {
+            assert!(check_cstm(id, &[1], "").is_ok(), "{id}");
+        }
+        assert!(check_cstm(3, &[1], "").is_err());
     }
 
     #[test]

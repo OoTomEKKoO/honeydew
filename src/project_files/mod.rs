@@ -464,6 +464,12 @@ pub struct ProjectFiles {
     /// The last [`RECENT_STATE`] write, on its worker: the next waits for it, so the last load's lands last.
     #[cfg(not(target_arch = "wasm32"))]
     autosave: Option<std::thread::JoinHandle<()>>,
+    /// Why the last [`RECENT_STATE`] write failed, until [`Self::keep_recent`] says so.
+    #[cfg(not(target_arch = "wasm32"))]
+    autosave_failed: std::sync::Arc<std::sync::Mutex<Option<String>>>,
+    /// It was said: once until a write works again.
+    #[cfg(not(target_arch = "wasm32"))]
+    autosave_said: bool,
     /// The song changed since the last frame ([`Self::keep_recent`]).
     recent_touched: bool,
     /// When the recent state takes the changes not written yet, if any ([`Self::keep_recent`]).
@@ -581,6 +587,10 @@ impl ProjectFiles {
             midi_tracks: None,
             #[cfg(not(target_arch = "wasm32"))]
             autosave: None,
+            #[cfg(not(target_arch = "wasm32"))]
+            autosave_failed: Default::default(),
+            #[cfg(not(target_arch = "wasm32"))]
+            autosave_said: false,
             recent_touched: false,
             recent_due: None,
             missing: Vec::new(),
@@ -693,6 +703,7 @@ impl ProjectFiles {
             }
             head.push(0);
             let (write, previous) = (self.codec.write, self.autosave.take());
+            let failed = self.autosave_failed.clone();
             self.autosave = Some(std::thread::spawn(move || {
                 if let Some(previous) = previous {
                     let _ = previous.join();
@@ -704,8 +715,11 @@ impl ProjectFiles {
                     });
                     written.map_err(|e| e.to_string())
                 });
-                if let Err(err) = written {
+                if let Err(err) = &written {
                     eprintln!("{} not written: {err}", path.display());
+                }
+                if let Ok(mut failed) = failed.lock() {
+                    *failed = written.err();
                 }
             }));
         }
@@ -731,6 +745,8 @@ impl ProjectFiles {
         if std::mem::take(&mut self.recent_touched) && self.recent_path().is_some() {
             self.recent_due = Some(now + AUTOSAVE_SECS);
         }
+        #[cfg(not(target_arch = "wasm32"))]
+        self.say_unkept();
         let due = self.recent_due?;
         #[cfg(not(target_arch = "wasm32"))]
         let busy = self.autosave.as_ref().is_some_and(|w| !w.is_finished());
@@ -741,9 +757,28 @@ impl ProjectFiles {
             // As a save writes them ([`stamped`]).
             crate::plugins::store_states(&mut song);
             self.autosave(song);
+            // Android may end the app as soon as it has left the screen: it leaves once all is written.
+            #[cfg(not(target_arch = "wasm32"))]
+            if leaving {
+                self.join_autosave();
+            }
             return None;
         }
         Some((due - now).max(0.25))
+    }
+
+    /// Says that the song cannot be kept for the next start, once until it can again: without a word its changes would be
+    /// gone after a close.
+    #[cfg(not(target_arch = "wasm32"))]
+    fn say_unkept(&mut self) {
+        if self.autosave.as_ref().is_none_or(|w| !w.is_finished()) {
+            return;
+        }
+        let failed = self.autosave_failed.lock().is_ok_and(|f| f.is_some());
+        if failed && !self.autosave_said {
+            self.flash = Some(UNKEPT.into());
+        }
+        self.autosave_said = failed;
     }
 
     /// [`RECENT_STATE`] when the song it holds had unsaved changes (the app left without a save), for
@@ -1625,6 +1660,9 @@ pub const AUTOSAVE_SECS: f64 = 1.0;
 /// (empty for an untitled song) ended by a NUL, and the project.
 const RECENT_HEAD: &[u8] = b"HDRS1";
 
+/// The recent state could not be written.
+pub(crate) const UNKEPT: &str = "Backup failed: save the song";
+
 /// A [`RECENT_STATE`] file's unsaved flag, path and project ([`RECENT_HEAD`]); `None` for any other file (an older
 /// version's, which is the project alone).
 pub(crate) fn recent_parts(state: &[u8]) -> Option<(bool, Option<PathBuf>, &[u8])> {
@@ -1655,10 +1693,16 @@ pub fn leaving() -> bool {
     LEAVING.load(std::sync::atomic::Ordering::Acquire)
 }
 
-/// Whether the app left the screen since the last frame ([`leave`]); `ctx` is the app's, which [`leave`] wakes.
+/// Whether the app left the screen since the last frame ([`leave`]); `ctx` is the app's, which [`leave`] wakes. It waits
+/// for [`left`].
 pub fn take_leaving(ctx: &Context) -> bool {
     APP.get_or_init(|| ctx.clone());
-    LEAVING.swap(false, std::sync::atomic::Ordering::AcqRel)
+    leaving()
+}
+
+/// What had to be written is: who waits for the app to leave ([`leaving`]) goes on.
+pub fn left() {
+    LEAVING.store(false, std::sync::atomic::Ordering::Release);
 }
 
 /// Writes `bytes` to `path` whole or not at all (see [`replace_file`]): a crash or a full disk never leaves half

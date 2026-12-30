@@ -89,6 +89,17 @@ fn app_path(relative: &str) -> ContentPath {
     }
 }
 
+/// Where the last frame drew `text`.
+fn place_of(rig: &Rig, text: &str) -> egui::Pos2 {
+    let mut found = rig.out.shapes.iter().filter_map(|s| match &s.shape {
+        egui::Shape::Text(t) if t.galley.text() == text => {
+            Some(t.galley.rect.translate(t.pos.to_vec2()).center())
+        }
+        _ => None,
+    });
+    found.next().expect("drawn")
+}
+
 /// The texts the last frame drew.
 fn texts(rig: &Rig) -> Vec<String> {
     let texts = rig.out.shapes.iter().filter_map(|s| match &s.shape {
@@ -1532,6 +1543,55 @@ fn a_tap_on_a_slice_of_the_sampler_plays_it() {
     assert!(notes[0].contains("60"), "{sent:?}");
 }
 
+/// On SLICE a double tap on the sound comes close to that slice; up in the rail it makes a needle where none is, and takes
+/// the one away that it hits.
+#[test]
+fn double_taps_on_the_slices_come_close_and_make_and_take_needles() {
+    use honeydew_audio::sampler as s;
+    let mut rig = with_loaded_sampler();
+    let module = rig.app.song.channels[CHANNEL].rack.get_mut(SLICER).unwrap();
+    module.params[s::SLICE] = 1.0;
+    let keys = crate::sample_cache::SampleCache::referenced(&rig.app.song);
+    let found = keys.iter().find_map(|k| rig.app.audio.samples.get(k));
+    let frames = found.unwrap().frames();
+    let module = rig.app.song.channels[CHANNEL].rack.get_mut(SLICER).unwrap();
+    let mut data = crate::audio_engine::slicer::module_data(module);
+    data.set_grid(frames, 4);
+    let blob = data.write_into(module.file.custom_data.as_deref().unwrap());
+    module.file.custom_data = Some(blob);
+    rig.app.song_edited(SongEdit::Final, 0);
+    let rest = |rig: &mut Rig| (0..60).for_each(|_| rig.frame(vec![]));
+    rest(&mut rig);
+    let page = place_of(&rig, "SLICE");
+    rig.click(page);
+    rest(&mut rig);
+    let rail = rig.ctx.read_response(in_window("rail")).unwrap().rect;
+    let sound = rig.ctx.read_response(in_window("sound")).unwrap().rect;
+    let twice = |rig: &mut Rig, at: egui::Pos2| {
+        for _ in 0..2 {
+            rig.frame(vec![egui::Event::PointerMoved(at), press(at, true)]);
+            rig.frame(vec![press(at, false)]);
+        }
+        rest(rig);
+    };
+    let markers = |rig: &Rig| {
+        let data = crate::audio_engine::slicer::module_data(slicer(rig));
+        data.markers.clone()
+    };
+    let x = |share: f32| sound.left() + share * sound.width();
+    twice(&mut rig, pos2(x(0.4), rail.center().y));
+    assert_eq!(markers(&rig).len(), 5);
+    twice(&mut rig, pos2(x(0.4), rail.center().y));
+    assert_eq!(markers(&rig).len(), 4);
+    // On the sound no new needle, but the second quarter fills most of the window.
+    twice(&mut rig, pos2(x(0.4), sound.center().y));
+    assert_eq!(markers(&rig).len(), 4);
+    twice(&mut rig, pos2(x(0.5), rail.center().y));
+    assert_eq!(markers(&rig).len(), 5);
+    let cut = markers(&rig)[2] as f32 / frames as f32;
+    assert!((cut - 0.375).abs() < 0.02, "{cut}");
+}
+
 /// The arrow beside the name goes on to the next sound of the folder, which then plays.
 #[test]
 fn the_samplers_arrow_goes_to_the_next_sound() {
@@ -1550,4 +1610,54 @@ fn the_samplers_arrow_goes_to_the_next_sound() {
     join_workers();
     (0..4).for_each(|_| rig.frame(vec![]));
     assert_eq!(loop_of(&rig), first);
+}
+
+/// A song that is closed without a save has the Sampler's sound again at the next start, however it came in: picked in
+/// the browser, dropped on the window or caught with CAPTURE; also when its rack is open at the start.
+#[test]
+fn the_samplers_sound_outlives_a_close_without_a_save() {
+    use crate::project_files::content::tests::{Temp, put};
+    let user = Temp::new("sampler-close");
+    let mine = user.0.join("My Samples/Mine.wav");
+    let wave: Vec<f32> = (0..48_000).map(|t| 0.5 * (t as f32 * 0.05).sin()).collect();
+    put(
+        &mine,
+        &honeydew_audio::wav_writer::float32_wav(48_000, &[wave]),
+    );
+    let mut rig = with_loaded_sampler();
+    rig.app.files = crate::project_files::ProjectFiles::on_disk(&user.0);
+    rig.app.files.factory = crate::content::factory();
+    let on_card = rig
+        .ctx
+        .read_response(in_window("sound"))
+        .unwrap()
+        .rect
+        .center();
+    crate::ui::file_drag::start(&rig.ctx, &mine, "Mine");
+    rig.frame(vec![egui::Event::PointerMoved(on_card)]);
+    crate::ui::views::preset_picker::join_workers();
+    (0..3).for_each(|_| rig.frame(vec![]));
+    let had = loop_of(&rig).expect("dropped");
+    assert_eq!(
+        had,
+        ContentPath::Shorthand {
+            root: ContentRoot::User,
+            relative: "My Samples/Mine.wav".into()
+        }
+    );
+    let screen = rig.app.settings.last_screen.clone();
+    rig.app.exit();
+    let mut next = Rig::new();
+    next.screen = rig.screen;
+    next.app.files = crate::project_files::ProjectFiles::on_disk(&user.0);
+    next.app.files.factory = crate::content::factory();
+    next.app.settings.last_screen = screen;
+    let ctx = next.ctx.clone();
+    next.app.restore_last_song(&ctx);
+    assert_eq!(next.overlays(), [Overlay::Rack(CHANNEL)]);
+    for k in 0..30 {
+        assert_eq!(loop_of(&next), Some(had.clone()), "frame {k}");
+        next.frame(vec![]);
+    }
+    assert!(sounds(&next, &next.app.song, 60));
 }

@@ -29,8 +29,8 @@ fn own(type_id: u16, name: &str) -> Option<&'static str> {
             "Wie viele Werte sich wiederholen, bevor das Muster von vorn beginnt."
         }
         (mseg::RANDOM, "Shape") => "Form zwischen den Werten: eckig oder weich.",
-        (DISTORTION, "Drive") => {
-            "Wie stark verzerrt wird. Die Lautstärke bleibt dabei etwa gleich."
+        (DISTORTION, "Drive A" | "Drive B") => {
+            "Wie stark diese Art verzerrt. Die Lautstärke bleibt dabei etwa gleich."
         }
         (DISTORTION, "Shape") => "Der Charakter der gewählten Art, von weich bis hart.",
         (DISTORTION, "Skew") => "Verzerrt die obere und die untere Hälfte der Welle verschieden.",

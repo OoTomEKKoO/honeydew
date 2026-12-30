@@ -6,7 +6,7 @@
 //! is bent at eight times the rate, and what does not belong to it is gone before the way back. BITS and RATE scratch, but
 //! that is what they are for.
 //!
-//! DRIVE is made up for: a wave of a usual height comes out as loud as it went in, so that one hears the colour and not the
+//! Each has its own DRIVE and can be switched off; then the other is alone. DRIVE is made up for: a wave of a usual height comes out as loud as it went in, so that one hears the colour and not the
 //! loudness.
 
 use crate::biquad::flush;
@@ -25,7 +25,11 @@ pub const LEVEL: usize = 8;
 pub const LOW: usize = 9;
 pub const HIGH: usize = 10;
 pub const ROUTE: usize = 11;
-pub const PARAMS: usize = 12;
+/// B's own DRIVE ([`DRIVE`] is A's), and whether each is there at all.
+pub const DRIVE_B: usize = 12;
+pub const ON_A: usize = 13;
+pub const ON_B: usize = 14;
+pub const PARAMS: usize = 15;
 
 pub const TUBE: usize = 0;
 pub const TAPE: usize = 1;
@@ -39,6 +43,8 @@ pub const BITS: usize = 8;
 pub const RATE: usize = 9;
 pub const TEAR: usize = 10;
 pub const SINE: usize = 11;
+/// What a kind that is switched off is: the sound as it is. Not in the list of types; [`ON_A`] and [`ON_B`] say it.
+pub const OFF: usize = 12;
 
 pub const TYPES: [&str; 12] = [
     "Tube",
@@ -65,8 +71,12 @@ pub const ROUTES: [&str; 4] = ["A + B", "A into B", "Low A High B", "Mid A Side 
 pub const DEFAULTS: [f32; PARAMS] = {
     let mut p = [0.0; PARAMS];
     p[0] = 1.0;
+    // A fresh one is a warm saturation at once: one kind, softly driven.
+    p[TYPE_A] = TAPE as f32 / (TYPES.len() - 1) as f32;
     p[TYPE_B] = FOLD as f32 / (TYPES.len() - 1) as f32;
     p[DRIVE] = 0.25;
+    p[DRIVE_B] = 0.25;
+    p[ON_A] = 1.0;
     p[SHAPE] = 0.4;
     p[SKEW] = 0.5;
     p[MIX] = 1.0;
@@ -215,6 +225,7 @@ impl Bend {
             }
             BITS => (knee(a, 0.9) * self.own).round().copysign(x) / self.own,
             RATE => knee(a, 0.8).copysign(x),
+            OFF => x,
             TEAR => {
                 let x = within(x);
                 sine(0.25 * x + (0.1 + 0.3 * h) * sine(0.9 * x))
@@ -265,7 +276,8 @@ fn shares(blend: f32) -> (f32, f32) {
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
 struct Setup {
     route: usize,
-    drive: f32,
+    /// A's and B's.
+    drive: [f32; 2],
     blend: f32,
     a: Bend,
     b: Bend,
@@ -275,24 +287,40 @@ struct Setup {
 
 impl Setup {
     fn new(p: &[f32; PARAMS], rate: f32) -> Self {
-        let drive = gain(DRIVE_DB * p[DRIVE]);
-        let skew = 2.0 * p[SKEW] - 1.0;
-        let lean = skew * (0.3 + 0.25 * (USUAL * drive).powf(0.6));
+        let on = [p[ON_A] >= 0.5, p[ON_B] >= 0.5];
         let route = route_of(p[ROUTE]);
-        let second = if route == SERIES { 0.5 * lean } else { lean };
+        let skew = 2.0 * p[SKEW] - 1.0;
+        let lean = |drive: f32| skew * (0.3 + 0.25 * (USUAL * drive).powf(0.6));
+        // What is off gives the sound on as it is: no drive, no lean.
+        let make = |on: bool, kind: f32, drive: f32| match on {
+            true => {
+                let drive = gain(DRIVE_DB * drive);
+                (drive, Bend::new(type_of(kind), p[SHAPE], lean(drive), rate))
+            }
+            false => (1.0, Bend::new(OFF, 0.0, 0.0, rate)),
+        };
+        let (drive_a, a) = make(on[0], p[TYPE_A], p[DRIVE]);
+        let (drive_b, b) = make(on[1], p[TYPE_B], p[DRIVE_B]);
+        let drive = [drive_a, drive_b];
+        // Beside each other, one that is off leaves the whole of it to the other.
+        let blend = match (route, on) {
+            (PARALLEL, [true, false]) => 0.0,
+            (PARALLEL, [false, true]) => 1.0,
+            _ => p[BLEND],
+        };
         let mut new = Self {
             route,
             drive,
-            blend: p[BLEND],
-            a: Bend::new(type_of(p[TYPE_A]), p[SHAPE], lean, rate),
-            b: Bend::new(type_of(p[TYPE_B]), p[SHAPE], second, rate),
+            blend,
+            a,
+            b,
             even: [1.0; 3],
         };
         new.even = match route {
             SERIES => [1.0, 1.0, even(|x| new.row(x, |b, x| b.still(x)))],
             _ => [
-                even(|x| new.a.still(drive * x)),
-                even(|x| new.b.still(drive * x)),
+                even(|x| new.a.still(drive[0] * x)),
+                even(|x| new.b.still(drive[1] * x)),
                 1.0,
             ],
         };
@@ -303,9 +331,8 @@ impl Setup {
     #[inline]
     fn row(&self, x: f32, mut go: impl FnMut(&Bend, f32) -> f32) -> f32 {
         let (a, b) = shares(self.blend);
-        let x = self.drive * x;
-        let first = x + a * (go(&self.a, x) - x);
-        first + b * (go(&self.b, first * (1.0 + a)) - first)
+        let first = x + a * (go(&self.a, self.drive[0] * x) - x);
+        first + b * (go(&self.b, self.drive[1] * first) - first)
     }
 }
 
@@ -327,7 +354,8 @@ fn even(bend: impl FnMut(f32) -> f32) -> f32 {
 /// allows, 1 at most.
 pub fn turn(kind: usize, shape: f32, skew: f32, drive: f32, n: usize) -> Vec<[f32; 2]> {
     let mut p = DEFAULTS;
-    p[TYPE_A] = kind as f32 / (TYPES.len() - 1) as f32;
+    p[ON_A] = f32::from(kind != OFF);
+    p[TYPE_A] = kind.min(TYPES.len() - 1) as f32 / (TYPES.len() - 1) as f32;
     (p[SHAPE], p[SKEW], p[DRIVE]) = (shape, skew, drive);
     let mut setup = Setup::new(&p, 48_000.0);
     // As many steps to a turn as one can see.
@@ -339,7 +367,7 @@ pub fn turn(kind: usize, shape: f32, skew: f32, drive: f32, n: usize) -> Vec<[f3
     let scale = 0.72 / USUAL;
     let made: Vec<f32> = (0..n)
         .map(|i| {
-            let x = setup.drive * USUAL * wave(i);
+            let x = setup.drive[0] * USUAL * wave(i);
             let y = match kind {
                 TAPE => setup.a.still(x),
                 _ => setup.a.run(&mut memory, x),
@@ -604,19 +632,21 @@ impl DistortionState {
             (TYPE_A, TYPES.len()),
             (TYPE_B, TYPES.len()),
             (ROUTE, ROUTES.len()),
+            (ON_A, 2),
+            (ON_B, 2),
         ]
         .iter()
         .any(|&(i, n)| step(self.now[i], n) != step(self.params[i], n));
         let mut moved = false;
         if turns && self.up <= 0.0 {
-            for i in [TYPE_A, TYPE_B, ROUTE] {
+            for i in [TYPE_A, TYPE_B, ROUTE, ON_A, ON_B] {
                 self.now[i] = self.params[i];
             }
             self.clear();
             moved = true;
         }
         let share = 1.0 - (-(TICK as f32) / (FOLLOW * self.sample_rate)).exp();
-        for i in [DRIVE, SHAPE, SKEW, BLEND, MIX, LEVEL, LOW, HIGH] {
+        for i in [DRIVE, DRIVE_B, SHAPE, SKEW, BLEND, MIX, LEVEL, LOW, HIGH] {
             let left = self.params[i] - self.now[i];
             if left != 0.0 {
                 moved = true;
@@ -688,10 +718,10 @@ impl DistortionState {
                         // Only what is heard is worked out.
                         let mut y = 0.0;
                         if s.blend < 1.0 {
-                            y += (1.0 - s.blend) * even_a * s.a.run(&mut m[0], s.drive * *x);
+                            y += (1.0 - s.blend) * even_a * s.a.run(&mut m[0], s.drive[0] * *x);
                         }
                         if s.blend > 0.0 {
-                            y += s.blend * even_b * s.b.run(&mut m[1], s.drive * *x);
+                            y += s.blend * even_b * s.b.run(&mut m[1], s.drive[1] * *x);
                         }
                         *x = y - *x;
                     }
@@ -712,16 +742,16 @@ impl DistortionState {
                     for ((x, h), m) in
                         (x.iter_mut().zip(upper[i])).zip([&mut one.kinds, &mut two.kinds])
                     {
-                        *x = even_a * s.a.run(&mut m[0], s.drive * *x) - *x
-                            + even_b * s.b.run(&mut m[1], s.drive * h)
+                        *x = even_a * s.a.run(&mut m[0], s.drive[0] * *x) - *x
+                            + even_b * s.b.run(&mut m[1], s.drive[1] * h)
                             - h;
                     }
                     x
                 }
                 _ => {
                     let (mid, side) = (0.5 * (x[0] + x[1]), 0.5 * (x[0] - x[1]));
-                    let mid = a * (even_a * s.a.run(&mut one.kinds[0], s.drive * mid) - mid);
-                    let side = b * (even_b * s.b.run(&mut two.kinds[1], s.drive * side) - side);
+                    let mid = a * (even_a * s.a.run(&mut one.kinds[0], s.drive[0] * mid) - mid);
+                    let side = b * (even_b * s.b.run(&mut two.kinds[1], s.drive[1] * side) - side);
                     [mid + side, mid - side]
                 }
             };

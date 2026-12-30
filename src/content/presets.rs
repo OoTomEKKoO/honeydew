@@ -55,6 +55,10 @@ fn banks() -> impl Iterator<Item = (u16, &'static [Preset])> {
         .chain(once((2, gm_synth::BANK)))
         .chain(once((39, three_osc::BANK)))
         .chain(once((honeydew_audio::ott::OTT, OTT_BANK)))
+        .chain(once((
+            honeydew_audio::distortion::DISTORTION,
+            DISTORTION_BANK,
+        )))
 }
 
 /// The param `name` names in `spec`, as [`ModuleInstance::param`] indexes it: `#n` (digits only), or the one param or
@@ -741,6 +745,151 @@ const TRANSISTOR_BASS: &[Preset] = &[
             ("#7", 1.0),
             ("#9", 0.11),
             ("#10", 0.85),
+        ],
+    ),
+];
+
+// ---- Distortion One (1020) ----
+// `Type A` / `Type B` are places in the list of twelve (k / 11), `Route` one of four (k / 3). The first folder is for what
+// is hardly heard as a distortion: a little DRIVE, a low SHAPE, and MIX for how much of it.
+const DISTORTION_BANK: &[Preset] = &[
+    p(
+        "Saturation",
+        "Warm Tape",
+        &[("Type A", 1.0 / 11.0), ("Drive A", 0.25), ("Shape", 0.35)],
+    ),
+    p(
+        "Saturation",
+        "Tube Shine",
+        &[
+            ("Type A", 0.0 / 11.0),
+            ("Drive A", 0.3),
+            ("Shape", 0.3),
+            ("Skew", 0.6),
+            ("#7", 0.8),
+        ],
+    ),
+    p(
+        "Saturation",
+        "Thick Bus",
+        &[
+            ("Type A", 1.0 / 11.0),
+            ("Type B", 0.0 / 11.0),
+            ("B On", 1.0),
+            ("A - B", 0.5),
+            ("Route", 1.0 / 3.0),
+            ("Drive A", 0.15),
+            ("Drive B", 0.2),
+            ("Shape", 0.25),
+            ("#7", 0.7),
+        ],
+    ),
+    p(
+        "Saturation",
+        "Airy Top",
+        &[
+            ("Type A", 0.0 / 11.0),
+            ("Drive A", 0.4),
+            ("Shape", 0.3),
+            ("Low", 0.75),
+            ("#7", 0.5),
+        ],
+    ),
+    p(
+        "Saturation",
+        "Bass That Speaks",
+        &[
+            ("Type A", 0.0 / 11.0),
+            ("Drive A", 0.45),
+            ("Shape", 0.4),
+            ("Skew", 0.62),
+            ("Low", 0.28),
+            ("High", 0.8),
+            ("#7", 0.75),
+        ],
+    ),
+    p(
+        "Drive",
+        "Amp Bite",
+        &[
+            ("Type A", 2.0 / 11.0),
+            ("Type B", 4.0 / 11.0),
+            ("B On", 1.0),
+            ("A - B", 0.5),
+            ("Route", 1.0 / 3.0),
+            ("Drive A", 0.45),
+            ("Drive B", 0.3),
+            ("Shape", 0.5),
+            ("High", 0.85),
+        ],
+    ),
+    p(
+        "Drive",
+        "808 Grit",
+        &[
+            ("Type A", 4.0 / 11.0),
+            ("Drive A", 0.5),
+            ("Shape", 0.35),
+            ("Low", 0.18),
+            ("High", 0.75),
+            ("#7", 0.85),
+        ],
+    ),
+    p(
+        "Drive",
+        "Wall Of Fuzz",
+        &[
+            ("Type A", 5.0 / 11.0),
+            ("Type B", 7.0 / 11.0),
+            ("B On", 1.0),
+            ("A - B", 0.35),
+            ("Drive A", 0.6),
+            ("Drive B", 0.5),
+            ("Shape", 0.6),
+        ],
+    ),
+    p(
+        "Creative",
+        "Folded Metal",
+        &[
+            ("Type A", 6.0 / 11.0),
+            ("Type B", 11.0 / 11.0),
+            ("B On", 1.0),
+            ("A - B", 0.4),
+            ("Route", 1.0 / 3.0),
+            ("Drive A", 0.45),
+            ("Drive B", 0.3),
+            ("Shape", 0.55),
+        ],
+    ),
+    p(
+        "Creative",
+        "Broken Radio",
+        &[
+            ("Type A", 9.0 / 11.0),
+            ("Type B", 8.0 / 11.0),
+            ("B On", 1.0),
+            ("A - B", 0.5),
+            ("Route", 1.0 / 3.0),
+            ("Drive A", 0.3),
+            ("Drive B", 0.2),
+            ("Shape", 0.55),
+            ("Low", 0.42),
+            ("High", 0.8),
+        ],
+    ),
+    p(
+        "Creative",
+        "Clean Low Wild High",
+        &[
+            ("Type A", 1.0 / 11.0),
+            ("Type B", 10.0 / 11.0),
+            ("B On", 1.0),
+            ("A - B", 0.55),
+            ("Route", 2.0 / 3.0),
+            ("Drive A", 0.12),
+            ("Drive B", 0.5),
+            ("Shape", 0.4),
         ],
     ),
 ];
