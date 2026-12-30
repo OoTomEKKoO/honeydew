@@ -205,10 +205,9 @@ fn a_ruler_tap_that_stops_goes_back_to_where_play_started() {
 #[test]
 fn playing_the_playlists_line_moves_on_every_frame_between_the_outputs_steps() {
     let mut rig = song_rig();
-    let text = rig.app.theme.colors.text.to_color32();
-    let tracks = egui::Rangef::new(ROWS, PANEL_TOP);
+    let tracks = rig.tracks();
     let line = |rig: &Rig| {
-        (rig.rects(text).iter())
+        (rig.playhead_lines().iter())
             .find(|r| super::editor_wiring::is_playlist_line(r, tracks))
             .map(|r| crate::ui::timeline::testing::line_x(*r, 1.0))
     };
@@ -300,8 +299,7 @@ fn following_the_playlists_line_stands_still_a_quarter_in() {
     let mut rig = song_rig();
     rig.app.song.channels[1].lanes[0].add_clip(2048, 48.0);
     rig.app.settings.continuous_scroll = true;
-    let text = rig.app.theme.colors.text.to_color32();
-    let tracks = egui::Rangef::new(ROWS, PANEL_TOP);
+    let tracks = rig.tracks();
     rig.at(20 * BEAT);
     rig.frame(vec![]);
     rig.click(PLAY);
@@ -313,7 +311,7 @@ fn following_the_playlists_line_stands_still_a_quarter_in() {
         rig.next_frame_at(t0 + t);
         rig.frame(vec![]);
         leads.push(rig.app.audio.playhead_lead());
-        let rects = rig.rects(text);
+        let rects = rig.playhead_lines();
         let line = (rects.iter()).find(|r| super::editor_wiring::is_playlist_line(r, tracks));
         xs.push(line.expect("the line").center().x);
     }

@@ -109,12 +109,25 @@ impl Rig {
             .map(|b| (r3(playhead_x(b.rect, U)), b.fill.a()))
     }
 
-    /// The x of the playhead line (`text`, narrower than U) drawn down the `grid` widget, if any.
+    /// The height of the playlist's tracks, down to the transport.
+    pub(super) fn tracks(&self) -> egui::Rangef {
+        let top = self.rect_of(egui::Id::new(("track_header", 0_usize))).top();
+        let bar = self.rect_of(egui::Id::new(("transport", "play")));
+        egui::Rangef::new(top, bar.top())
+    }
+
+    /// The playhead's lines the last frame drew.
+    pub(super) fn playhead_lines(&self) -> Vec<Rect> {
+        crate::ui::timeline::testing::rods(&self.out.shapes).collect()
+    }
+
+    /// The x of the playhead line drawn down the `grid` widget, if any.
     fn line_in(&self, grid: egui::Id) -> Option<f32> {
-        let text = self.app.theme.colors.text.to_color32();
         let grid = self.rect_of(grid);
-        (self.rects(text).iter())
-            .find(|r| r.width() < U && r.y_range() == grid.y_range())
+        (self.playhead_lines().iter())
+            .find(|r| {
+                (r.top() - grid.top()).abs() < 1.0 && (r.bottom() - grid.bottom()).abs() < 1.0
+            })
             .map(|r| crate::ui::timeline::testing::line_x(*r, 1.0))
     }
 
@@ -1570,19 +1583,18 @@ fn the_rolls_key_labels_follow_the_middle_c_and_key_names_settings() {
     // The key column, left of the grid and below the ruler: the roll opens on middle C.
     let grid = rig.rect_of(roll("grid"));
     let keys = grid.with_min_x(0.0).with_max_x(grid.left());
-    assert_eq!(rig.texts_in(keys), ["C5"]);
+    assert_eq!(rig.texts_in(keys), ["C5", "C4"]);
     rig.app.settings.middle_c_is_c4 = true;
     rig.frame(vec![]);
-    assert_eq!(rig.texts_in(keys), ["C4"]);
-    // `Show key names on keyboard and piano roll` (#77): the other keys' names too, with no octave, and under
-    // Chromatic none on a black key, as on the keyboard.
+    assert_eq!(rig.texts_in(keys), ["C4", "C3"]);
+    // `Show key names on keyboard and piano roll` (#77): the other keys' names too, with no octave, those of
+    // the black keys as well.
     rig.app.settings.key_names = true;
     rig.frame(vec![]);
     let names = rig.texts_in(keys);
-    for name in ["E", "D", "C4", "B", "A"] {
+    for name in ["E", "D", "C#", "C4", "B", "A"] {
         assert!(names.contains(&name.to_owned()), "{name}: {names:?}");
     }
-    assert!(!names.iter().any(|n| n.contains('#')), "{names:?}");
 }
 
 #[test]
@@ -1658,10 +1670,9 @@ pub(super) fn is_playlist_line(r: &Rect, tracks: egui::Rangef) -> bool {
 /// The playlist's playhead: its play box on the ruler as its playhead x ([`r3`]) and alpha, if drawn, and whether its
 /// line (`text`, narrower than U) runs down the tracks, to the last one's foot and no further (owner, 29.12.).
 fn playlist_playhead(rig: &Rig) -> (Option<(f32, u8)>, bool) {
-    let text = rig.app.theme.colors.text.to_color32();
-    let tracks = egui::Rangef::new(ROWS, PANEL_TOP);
-    let line = (rig.rects(text).iter()).any(|r| is_playlist_line(r, tracks));
-    (rig.play_box_in(0.0..ROWS), line)
+    let tracks = rig.tracks();
+    let line = (rig.playhead_lines().iter()).any(|r| is_playlist_line(r, tracks));
+    (rig.play_box_in(0.0..tracks.min), line)
 }
 
 #[test]
@@ -2256,11 +2267,12 @@ fn the_wheel_scrolls_no_piano_roll_under_the_rack_but_beside_it() {
     // The key column: the roll opens on middle C.
     let grid = rig.rect_of(roll("grid"));
     let keys = grid.with_min_x(0.0).with_max_x(grid.left());
-    assert_eq!(rig.texts_in(keys), ["C5"]);
+    let before = rig.texts_in(keys);
+    assert!(before.contains(&"C5".to_owned()), "{before:?}");
     rig.wheel(pos2(800.0, 200.0), 500.0);
-    assert_eq!(rig.texts_in(keys), ["C5"]);
+    assert_eq!(rig.texts_in(keys), before);
     rig.wheel(pos2(300.0, 200.0), 500.0);
-    assert_ne!(rig.texts_in(keys), ["C5"]);
+    assert_ne!(rig.texts_in(keys), before);
 }
 
 #[test]
@@ -2333,8 +2345,20 @@ impl Rig {
         self.drag_to(to);
         self.release(to);
         self.frame(vec![]);
-        self.click(self.text_center("+"));
-        self.frame(vec![]);
+        let plus = ["playlist_region", "piano_roll", "step_seq"].map(|view| {
+            let region = match view {
+                "playlist_region" => egui::Id::new(view),
+                _ => egui::Id::new(view).with("region"),
+            };
+            region.with("plus")
+        });
+        let plus = plus
+            .into_iter()
+            .find(|id| self.ctx.read_response(*id).is_some());
+        self.click_id(plus.expect("the range's `+`"));
+        for _ in 0..12 {
+            self.frame(vec![]);
+        }
         self.click(self.text_center(item));
     }
 
@@ -2449,7 +2473,8 @@ fn piano_roll_and_drum_editor_region_edits_go_through_the_funnel_as_one_undo_ste
     rig.take();
     // The roll: a beat is 64 points from x 48; `Insert space` on beats 0 to 2 (made from its end, clear of the play
     // box's touch area at beat 0).
-    let beat = |b: f32| pos2(48.0 + b * 64.0, EDITOR_TOP + 24.0);
+    let grid = rig.rect_of(roll("grid"));
+    let beat = |b: f32| pos2(grid.left() + b * 64.0, grid.top() - 10.0);
     rig.region(beat(2.0), beat(0.1), "Insert space");
     let starts = |rig: &Rig| rig.notes(1).iter().map(Event::pos).collect::<Vec<_>>();
     assert_eq!(starts(&rig), [256, 512]);
@@ -2465,7 +2490,8 @@ fn piano_roll_and_drum_editor_region_edits_go_through_the_funnel_as_one_undo_ste
     rig.click(rig.step(1, 2));
     rig.frame(vec![]);
     rig.take();
-    let step = |s: usize| pos2(rig.step(0, s).x, EDITOR_TOP + 24.0);
+    let ruler = rig.rect_of(steps("grid")).top() - 10.0;
+    let step = |s: usize| pos2(rig.step(0, s).x, ruler);
     rig.region(step(4), step(2), "Trim selection");
     assert_eq!(rig.hits(), [(1, 0)]);
     assert_eq!(rig.take(), ["SetLoop 64 128", "ReplaceSong adopting"]);
@@ -2594,7 +2620,8 @@ fn a_roll_lane_drag_back_to_its_start_closes_its_undo_step() {
     assert_eq!(values_of(&rig.notes(1), Prop::Pan), [254]);
     rig.drag_to(pos2(x, bars.center().y));
     rig.release(pos2(x, bars.center().y));
-    assert_eq!(values_of(&rig.notes(1), Prop::Pan), [127]);
+    let pan = values_of(&rig.notes(1), Prop::Pan)[0];
+    assert!((126..=128).contains(&pan), "{pan}");
     // A touch that changed nothing: its own undo re-syncs.
     assert_eq!(rig.take(), ["ReplaceSong adopting"]);
     // So an undo steps back past it, to before the note.

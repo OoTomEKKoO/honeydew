@@ -1292,14 +1292,58 @@ pub(crate) mod testing {
         rect.left() + (rect.width() * ppp / 2.0).floor() / ppp
     }
 
-    /// The playlist's handles among `shapes`: each one's point, on the playhead, and its colour.
-    pub(crate) fn handles(shapes: &[ClippedShape]) -> impl Iterator<Item = (Pos2, Color32)> {
-        shapes.iter().filter_map(|s| match &s.shape {
-            Shape::Path(p) if p.closed && p.points.len() == 5 && p.fill.r() > 0 => {
-                Some((p.points[3], p.fill))
+    /// The playhead's lines among `shapes`: the steel rods they are ([`super::rod`]).
+    pub(crate) fn rods(shapes: &[ClippedShape]) -> impl Iterator<Item = Rect> {
+        fn walk(shape: &Shape, out: &mut Vec<Rect>) {
+            match shape {
+                Shape::Vec(all) => all.iter().for_each(|s| walk(s, out)),
+                Shape::Mesh(mesh) if mesh.vertices.len() == 8 => {
+                    let r = mesh.calc_bounds();
+                    let at = |i: usize| (mesh.vertices[i].pos.x - r.left()) / r.width();
+                    if (at(2) - 0.36).abs() < 0.02 && (at(4) - 0.6).abs() < 0.02 {
+                        out.push(r);
+                    }
+                }
+                _ => {}
             }
-            _ => None,
-        })
+        }
+        let mut out = Vec::new();
+        shapes.iter().for_each(|s| walk(&s.shape, &mut out));
+        out.into_iter()
+    }
+
+    /// The playhead's handles among `shapes`: a point of each, on the playhead, and its colour (its alpha the fade's). In
+    /// the housing they are grips ([`super::paint_grip`]): a dark pill under metal, its face red while armed.
+    pub(crate) fn handles(shapes: &[ClippedShape]) -> impl Iterator<Item = (Pos2, Color32)> {
+        shapes
+            .iter()
+            .enumerate()
+            .filter_map(|(i, s)| match &s.shape {
+                Shape::Path(p) if p.closed && p.points.len() == 5 && p.fill.r() > 0 => {
+                    Some((p.points[3], p.fill))
+                }
+                Shape::Rect(r)
+                    if r.fill == Color32::from_black_alpha(r.fill.a())
+                        && (1..=80).contains(&r.fill.a())
+                        && r.rect.height() > r.rect.width()
+                        && (f32::from(r.corner_radius.nw) - 0.5 * r.rect.width()).abs() <= 1.0 =>
+                {
+                    let red = crate::theme::RECORD_MATTE.to_color32();
+                    let k = f32::from(r.fill.a()) / 80.0;
+                    let inside = shapes[i + 1..]
+                        .iter()
+                        .take(4)
+                        .filter_map(|s| match &s.shape {
+                            Shape::Mesh(m) if r.rect.contains_rect(m.calc_bounds()) => Some(m),
+                            _ => None,
+                        });
+                    let armed = (inside.flat_map(|m| &m.vertices))
+                        .any(|v| v.color == red.gamma_multiply(k));
+                    let color = if armed { red } else { Color32::WHITE };
+                    Some((r.rect.center(), color.gamma_multiply(k)))
+                }
+                _ => None,
+            })
     }
 
     /// The first play box's playhead x ([`playhead_x`]) at U = `u`, or the playlist's handle's, if one is drawn.
