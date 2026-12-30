@@ -64,6 +64,7 @@ Gebaut (30.12.), wartet auf APK und Test:
 **Für den nächsten Build mit aufnehmen (Besitzer, 30.12., beim Testen der Room-One-APK):**
 - [ ] Beim Aufklappen des neuen Modulmenüs springen die Fader für GAIN usw. Ursache suchen, Aufklappen im Test Bild für Bild prüfen.
 - [ ] Filter One: Wird CUTOFF moduliert, soll sich die Vorschau im Auswahlfenster entsprechend mitbewegen („hilft enorm“).
+- [ ] Wavetable Osc, Envelope: SKEW ist seit dem Umbau der Knobs verschwunden (wurde früher eingeblendet) und muss wieder da sein.
 
 **Aufräumen, entschieden (30.12.):** Tests **vor dem EQ** auf das echte Aussehen umstellen, dann alten Code entfernen. Altes App-Update und Lemon-Automatik raus. iPhone-Bau **nur ruhen lassen**, nicht löschen (vielleicht später). Pull Request Nr. 1 schließen.
 
