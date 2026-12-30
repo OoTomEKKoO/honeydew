@@ -56,6 +56,17 @@ Kurz halten: nur, was jetzt gilt. Ist ein Auftrag erledigt und vom Besitzer best
 - **Lösung:** Der Modulator gehört in die Stimme des Osc: Phase und Tonhöhe kommen je Unisono-Stimme aus der des Trägers mal RATIO. Bewegung gibt es dann nur, wo man sie einstellt (FINE von FM). Jeder neue Anschlag beginnt neu, auch in MONO; nur LEGATO läuft weiter. Beim Neustart in MONO kurz überblenden. `klang5` wird danach zum Test.
 - Besitzer (30.12.): „Die Richtung stimmt.“ Er bietet die Handbücher der Plugins an.
 
+### Handbücher vom Besitzer (30.12.): Serum 1, Graindad, Transfigure gelesen; Infiltrator nur überflogen
+Als Vorbild für Technik, nicht 1:1. **Filter One und Wavetable Osc schauen auf Serum**, GRANULAR auf Graindad (und Grainferno), SPECTRAL auf Transfigure. **Alles Folgende ist Vorschlag, noch nicht abgestimmt.**
+- **Wavetable Osc (Serum):** der FM-Modulator ist dort ein ganzer zweiter Oszillator → bei uns jeder Wavetable als Modulator, mit POSITION und einem WARP. Unisono spreizt je Stimme auch POSITION und WARP. Das Handbuch nennt den Unisono-Knall am Anfang selbst und löst ihn über Zufall; wir über feste Phasen. Es fehlen uns FLIP und Ringmodulation; die übrigen Warps haben wir weitgehend.
+- **Zufalls-Wavetables, Rezept aus Serum:** 4–5 verwandte Eckbilder, dazwischen über das Spektrum gemorpht, sortiert von dumpf nach hell, Grundton-Phase überall gleich.
+- **Filter One (Serum):** FAT je Filterart, DRIVE, MIX (haben wir nicht), Kamm mit Filter im Feedback. AMOUNT über den ganzen Bereich statt 5 Oktaven. Was FAT genau rechnet, sagt das Handbuch nicht: bei uns der Bassausgleich bei RESO.
+- **GRANULAR (Graindad):** DENSITY auf drei Arten: Takt, an SIZE gebunden (keine Löcher), **an die Taste** (Körner werden zum Ton, PITCH verschiebt dann die Formanten). Tonhöhe bewegt sich im laufenden Korn. Mehr Fensterformen, darunter hart und Spitze. ENHANCE am Ausgang: Mehrband-Kompressor, darüber Röhrensättigung.
+- **SPECTRAL (Transfigure):** Auflösung 64–4096 (bei uns 2048/4096; klein ist rau). Eingefrorenes lebt über die Phase: gehalten, vom laufenden Klang, zufällig, Unisono, links/rechts verschieden. RESHAPE gibt die alte Lautstärke zurück. ATTACK/RELEASE und DELAY je Frequenzband; auf Skala ziehen.
+- **Envelope/MSEG (Serum, Transfigure):** AHDSR mit ziehbaren Punkten, Anzeige füllt sich selbst mit Zeitlineal; Grid mit Einrasten, Stufen malen, Loop-Punkt, Formen laden/speichern, Kopieren, Spiegeln, Schieben, Normalisieren, Zufall.
+- **Weglassen (Vorschlag):** Harvester, XY-Feld, Resynthese mit 120 Oszillatoren, Kompressor je Korn, Formel-Editor.
+- **Infiltrator** ist für ein eigenes Plugin **später** (Besitzer): 10 Effekt-Plätze in Reihe, jeder mit eigener Hüllkurve, Sequencer, am Ende Drive und Kompressor.
+
 ### Auftrag (Besitzer, 30.12., Chat): gründlich weitersuchen
 - **RAND steht bewusst auf 0**: FM-Leads müssen bei jedem Schlag gleich klingen. Unisono darf das nicht über Zufall lösen.
 - „Wir übersehen etwas.“ Wavetable Osc mit FM, das Filter und der Sampler (CYCLES, GRANULAR, SPECTRAL) brauchen den „richtigen Klang-Kick“: drücken, fett, sauber, vielseitig; **nicht blechern, hohl, enttäuschend, kratzig**.
