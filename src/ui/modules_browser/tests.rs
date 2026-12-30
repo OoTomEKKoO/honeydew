@@ -832,10 +832,8 @@ fn paste_is_always_enabled() {
 
 #[test]
 fn rack_preset_asks_for_the_rack_preset_picker() {
-    let text = theme_by_id(0).colors.text.to_color32();
     let mut rig = Rig::new();
-    assert_eq!(rig.color("Rack Preset"), text);
-    let at = rig.text_at("Rack Preset");
+    let at = rig.text_at("RACK PRESET");
     assert_eq!(rig.click(at), Some(BrowserAction::RackPreset));
 }
 

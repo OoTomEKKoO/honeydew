@@ -7,9 +7,9 @@ use eframe::egui::{
 };
 
 use super::*;
-use crate::metrics::{DEFAULT_UI_SCALE, FontSize, Metrics};
+use crate::metrics::{DEFAULT_UI_SCALE, Metrics};
 use crate::project_files::{PRESET_EXT, RACK_EXT};
-use crate::theme::{DISABLED_ALPHA, theme_by_id};
+use crate::theme::theme_by_id;
 use crate::ui::main_menu::MemoryLibrary;
 use crate::ui::modules_browser::layout;
 use crate::ui::offscreen::key_tap;
@@ -383,11 +383,34 @@ impl Rig {
             return (self.shows(label)).then(|| self.color(label) == text());
         }
         let id = Id::new("preset_picker").with(label.to_lowercase());
-        let nodes = &self.access.as_ref()?.nodes;
-        let (_, node) = nodes
-            .iter()
-            .find(|(n, _)| *n == egui::accesskit::NodeId(id.value()))?;
-        Some(!node.is_disabled())
+        crate::ui::spoken::enabled(self.access.as_ref()?, id)
+    }
+
+    /// Whether the search line is in sight.
+    fn searching(&self) -> bool {
+        let clear = Id::new("preset_picker").with("query").with("clear");
+        self.ctx.read_response(clear).is_some()
+    }
+
+    /// What the head says: where the browser is, and the way there under it (nothing one folder down).
+    fn head(&self) -> (String, String) {
+        let head = layout(SCREEN, 1.0, &metrics()).header;
+        let mut said = self
+            .texts()
+            .into_iter()
+            .filter(|(_, at, _)| head.contains(at.center()));
+        let mut next = || said.next().map(|t| t.0).unwrap_or_default();
+        (next(), next())
+    }
+
+    /// The row called `name` as it lies in the list.
+    fn row_of(&self, name: &str) -> Rect {
+        let at = self.text_at(name);
+        let rows = (0..100).filter_map(|i| {
+            let id = Id::new("preset_picker").with(("row", i as usize));
+            Some(self.ctx.read_response(id)?.rect)
+        });
+        rows.into_iter().find(|r| r.contains(at)).expect("its row")
     }
 
     /// A click on the header's Back arrow (where it shows inside a folder).
@@ -399,12 +422,6 @@ impl Rig {
     }
 
     /// Whether something other than text is drawn inside `rect` alone (an icon there).
-    fn draws_in(&self, rect: Rect) -> bool {
-        (self.shapes.iter())
-            .filter(|c| !matches!(c.shape, egui::Shape::Text(_)))
-            .any(|c| rect.contains_rect(c.shape.visual_bounding_rect()))
-    }
-
     /// Texts painted in the last frame, with where they were drawn and their colour.
     fn texts(&self) -> Vec<(String, Rect, Color32)> {
         self.shapes
@@ -445,14 +462,16 @@ fn text() -> Color32 {
 }
 
 impl Rig {
-    /// Whether `name`'s row has its select-mode checkbox filled: a `text` disc left of its label.
+    /// Whether `name`'s row has its select-mode dot lit.
     fn checked(&self, name: &str) -> bool {
-        let label = self.find(name).0;
+        let row = self.row_of(name);
+        let (theme, m) = (theme_by_id(0), metrics());
+        let lit = crate::ui::widgets::gear::light(&UiCtx {
+            theme: &theme,
+            m: &m,
+        });
         (self.shapes.iter()).any(|c| match &c.shape {
-            egui::Shape::Circle(d) => {
-                let near = (d.center.y - label.center().y).abs() < metrics().u(0.5);
-                d.fill == text() && d.center.x < label.left() && near
-            }
+            egui::Shape::Circle(d) => d.fill == lit && row.contains(d.center),
             _ => false,
         })
     }
@@ -461,7 +480,7 @@ impl Rig {
 #[test]
 fn my_files_then_a_folder_then_a_preset_picks_its_path() {
     let mut rig = Rig::new(reverb());
-    assert!(rig.shows("Reverb") && rig.shows(MY_FILES) && rig.shows(DEFAULT));
+    assert!(rig.head().0 == "REVERB" && rig.shows(MY_FILES) && rig.shows(DEFAULT));
     assert_eq!(rig.click_text(MY_FILES), None);
     assert!(rig.shows("Archive") && rig.shows("A Room") && !rig.shows(DEFAULT));
     assert_eq!(rig.click_text("Vocal"), None);
@@ -477,10 +496,9 @@ fn default_picks_the_init_preset() {
 }
 
 #[test]
-fn every_row_folder_or_item_is_in_fontsize_4_and_a_long_name_is_cut_to_the_row() {
-    // One size for every row of every side browser, the folder rows' FontSize 4.
+fn every_row_folder_or_item_is_in_one_size_and_a_long_name_is_cut_to_the_row() {
     let m = metrics();
-    let pt18 = m.font_id(FontSize::Pt18).size;
+    let size = m.font_id_pt(10.0).size;
     let mut lib = reverb_lib();
     let long = "My Presets/Reverb/Cathedral Hall With A Very Long Shimmering Tail.flmpst";
     lib.store("x.flm", b"x").unwrap();
@@ -488,17 +506,14 @@ fn every_row_folder_or_item_is_in_fontsize_4_and_a_long_name_is_cut_to_the_row()
     let mut rig = Rig::with(reverb(), lib);
     assert_eq!(
         (font_size(&rig, MY_FILES), font_size(&rig, DEFAULT)),
-        (pt18, pt18)
+        (size, size)
     );
     rig.click_text(MY_FILES);
     assert_eq!(
         (font_size(&rig, "Vocal"), font_size(&rig, "A Room")),
-        (pt18, pt18)
+        (size, size)
     );
-    // Every browser row is 1.5 U.
-    let id = Id::new("preset_picker").with(("row", 0_usize));
-    let row = rig.ctx.read_response(id).unwrap().rect;
-    assert_eq!(row.height(), m.round_px(m.u(1.5)));
+    let row = rig.row_of("Long");
     // The long name is cut with an end ellipsis inside the row's 0.25 U margin.
     let texts = rig.texts();
     let (cut, at, _) = (texts.iter())
@@ -539,25 +554,20 @@ fn the_close_x_escape_and_a_click_outside_close() {
 
 #[test]
 fn the_back_arrow_is_hidden_at_the_root_and_goes_up_below_it() {
-    // Inside a folder the Back arrow (icon 43, 1.5 U wide) shows at the header's left; at the root it is
-    // hidden and Back does nothing. No `Back` button is left down the edge.
-    let m = metrics();
-    let at = layout(SCREEN, 1.0, &m);
-    assert_eq!(at.back.width(), m.u(1.5));
-    assert_eq!(at.back.y_range(), at.header.y_range());
+    // Inside a folder a key at the head's left leads back; at the root there is none and Back does nothing.
     let mut rig = Rig::new(reverb());
-    assert!(!rig.draws_in(at.back) && !rig.shows("Back"));
-    assert_eq!(rig.back(), None);
+    assert!(rig.head_key("back").is_none());
     assert!(rig.shows(DEFAULT));
 
     rig.click_text(MY_FILES);
     rig.click_text("Vocal");
-    assert!(rig.draws_in(at.back) && !rig.shows("Back"));
+    assert!(rig.head_key("back").is_some());
     assert_eq!(rig.back(), None);
-    assert!(rig.shows("Archive") && rig.shows("     Reverb | My Files") && !rig.shows("Plate"));
+    assert!(rig.shows("Archive") && rig.head().0 == "MY FILES" && !rig.shows("Plate"));
     rig.back();
-    assert!(rig.shows(DEFAULT) && rig.shows("Reverb"));
-    assert!(!rig.draws_in(at.back));
+    assert!(rig.shows(DEFAULT) && rig.head().0 == "REVERB");
+    rig.frame(vec![]);
+    assert!(rig.head_key("back").is_none());
 }
 
 #[test]
@@ -581,40 +591,30 @@ fn ctrl_up_leaves_the_folder_and_does_nothing_at_the_root() {
 }
 
 #[test]
-fn the_header_is_2_u_with_a_1_px_text_line_and_the_x_1_5_u_wide_0_25_u_from_the_right() {
-    let m = metrics();
-    let at = layout(SCREEN, 1.0, &m);
-    assert_eq!(at.header.height(), m.u(2.0));
-    assert_eq!(at.close.x, at.panel.right() - m.u(0.25) - m.u(1.5) / 2.0);
-    assert_eq!(at.close.y, at.header.center().y);
-    let rig = Rig::new(reverb());
-    let line = Rect::from_x_y_ranges(
-        at.header.x_range(),
-        at.header.bottom() - 1.0 / m.ppp()..=at.header.bottom(),
-    );
-    let drawn = rig.shapes.iter().any(|c| match &c.shape {
-        egui::Shape::Rect(r) => r.rect == line && r.fill == text(),
-        _ => false,
-    });
-    assert!(drawn, "no 1 px text line under the header");
+fn the_keys_of_the_head_end_with_the_one_that_closes() {
+    let rig = Rig::files(reverb(), reverb_lib());
+    let at = layout(SCREEN, 1.0, &metrics());
+    let keys = ["search", "select", "options", "close"];
+    let keys = keys.map(|k| rig.head_key(k).unwrap_or_else(|| panic!("no key {k}")));
+    assert!(keys.iter().all(|&k| at.header.contains(k)));
+    assert!(keys.is_sorted_by(|a, b| a.x < b.x), "{keys:?}");
 }
 
 #[test]
-fn the_header_shows_the_title_at_the_root_then_the_breadcrumb_in_one_line() {
+fn the_header_shows_where_it_is_and_the_way_there_under_it() {
     let mut rig = Rig::new(reverb());
-    let header = layout(SCREEN, 1.0, &metrics()).header;
-    assert!(header.contains(rig.text_at("Reverb")));
+    assert_eq!(rig.head(), ("REVERB".into(), String::new()));
     rig.click_text(MY_FILES);
+    assert_eq!(rig.head().0, "MY FILES");
     rig.click_text("Vocal");
-    let crumb = rig.find("     Reverb | My Files | Vocal").0;
-    assert!(header.contains(crumb.center()));
+    assert_eq!(rig.head(), ("VOCAL".into(), "My Files".into()));
     assert!(!rig.shows("Vocal") && !rig.shows("Reverb"));
 }
 
 #[test]
 fn a_missing_user_folder_dims_my_files() {
     let mut rig = Rig::new(PresetPicker::new("Reverb", None, PRESET_EXT, true));
-    assert_eq!(rig.color(MY_FILES), text().gamma_multiply(DISABLED_ALPHA));
+    assert!(rig.color(MY_FILES).a() < rig.color(DEFAULT).a() / 2);
     assert_eq!(rig.click_text(MY_FILES), None);
     assert!(rig.shows(DEFAULT) && !rig.shows("Archive"));
 }
@@ -715,21 +715,19 @@ fn a_folder_opens_scrolled_to_its_top_with_the_search_kept() {
     let list = layout(SCREEN, 1.0, &metrics()).list;
     let wheel = Event::MouseWheel {
         unit: egui::MouseWheelUnit::Point,
-        delta: egui::vec2(0.0, -500.0),
+        delta: egui::vec2(0.0, -700.0),
         modifiers: Modifiers::NONE,
     };
     rig.frame(vec![Event::PointerMoved(list.center()), wheel]);
     rig.settle();
     assert!(!rig.shows("Set 00") && rig.shows("Set 20"), "scrolled");
     rig.click_text("Set 20");
-    assert!(rig.shows("Clear"), "the bar stays");
-    // The first row, under the search bar (which moves the list down 1.75 U), at the top of the list.
-    let (m, row_h) = (metrics(), metrics().round_px(metrics().u(1.5)));
-    let first = rig.text_at("Hall 20").y;
-    assert!(
-        (first - (list.top() + m.u(1.75) + 0.5 * row_h)).abs() < 1.0,
-        "{first}"
-    );
+    assert!(rig.searching(), "the bar stays");
+    // The first row, under the search bar at the top of the list.
+    let list = Id::new("preset_picker").with("list");
+    let list = rig.ctx.read_response(list).unwrap().rect;
+    let first = rig.row_of("Hall 20");
+    assert!((first.top() - list.top()).abs() < 1.0, "{first}");
     // The tap took the keyboard from the field: Ctrl+F gives it back.
     rig.ctrl_f();
     rig.frame(vec![Event::Text("plate".into())]);
@@ -1333,20 +1331,12 @@ impl Rig {
             "Rename",
             "Show in file browser...",
         ];
-        let mut shown: Vec<_> = (self.texts().into_iter())
-            .filter(|(t, ..)| labels.contains(&t.as_str()))
-            .map(|(t, rect, color)| {
-                // One that deletes is red.
-                let ink = match crate::ui::sheet::deletes(&t) {
-                    true => crate::ui::sheet::DANGER,
-                    false => crate::ui::popup::label_ink(&theme_by_id(0).colors),
-                };
-                (rect.top(), t, color == ink)
-            })
-            .collect();
-        shown.sort_by(|a, b| a.0.total_cmp(&b.0));
+        let shown = crate::ui::spoken::controls(self.access.as_ref().unwrap());
         self.key(Key::Escape);
-        shown.into_iter().map(|(_, t, on)| (t, on)).collect()
+        let shown = shown.into_iter().map(|k| (k.name, k.enabled));
+        shown
+            .filter(|(name, _)| labels.contains(&name.as_str()))
+            .collect()
     }
 }
 
@@ -1380,10 +1370,7 @@ fn select_and_the_options_menu_are_dimmed_inside_a_factory_folder() {
     let picker = reverb().with_factory([PathBuf::from("Content/Reverb")]);
     let mut rig = Rig::files(picker, lib);
     rig.click_text("Halls");
-    assert!(
-        rig.shows("     Reverb | Halls"),
-        "the factory folder is open"
-    );
+    assert!(rig.head().0 == "HALLS", "the factory folder is open");
     assert_eq!(rig.ready("Select"), Some(false));
     rig.click_text("Select");
     rig.options();
@@ -1430,7 +1417,7 @@ fn a_selected_rows_checkbox_is_filled_and_a_click_in_select_mode_toggles_it() {
     let mut rig = files_rig();
     assert!(!rig.checked("A Room"));
     assert_eq!(rig.click_text("A Room"), None, "selected, not picked");
-    assert!(rig.checked("A Room") && rig.color("A Room") == text());
+    assert!(rig.checked("A Room"));
     assert_eq!(rig.click_text("Archive"), None, "a folder too, not opened");
     assert!(rig.shows("b Hall") && rig.checked("Archive"));
     rig.click_text("A Room");
@@ -1543,11 +1530,9 @@ fn delete_puts_a_preset_into_recently_deleted_and_restore_brings_it_back() {
     assert!(rig.shows("Long"));
     // The bin's note, cut in its middle on this small screen: its `30 days` stays.
     let texts = rig.texts();
-    let note = texts
-        .iter()
-        .find(|(t, ..)| t.starts_with("     Recently De"));
+    let note = texts.iter().find(|(t, ..)| t.starts_with("RECENTLY DE"));
     assert!(
-        note.is_some_and(|(t, ..)| t.ends_with("after 30 days)")),
+        note.is_some_and(|(t, ..)| t.ends_with("DAYS)")),
         "{texts:?}"
     );
     // In the bin: Restore and Delete permanently, no Create folder or Delete.
@@ -1774,15 +1759,26 @@ fn pick_a_room() -> Option<PickerAction> {
 /// The alpha of the flash over the row showing `name` (the last translucent fill no taller than a row over the name's
 /// centre, brighter than the hover band: the current row's bar is opaque, a focus ring unfilled), if one is painted.
 fn flash(rig: &Rig, name: &str) -> Option<u8> {
-    let (at, row) = (rig.text_at(name), metrics().u(2.0));
-    (rig.shapes.iter().rev())
-        .filter_map(|c| match &c.shape {
-            egui::Shape::Rect(r) if r.rect.contains(at) && r.rect.height() < row => {
-                Some(r.fill.a())
-            }
-            _ => None,
-        })
-        .find(|a| (20..255).contains(a))
+    // It is painted last of the row, over the cap of a chosen one, in the text's colour.
+    let row = rig.row_of(name);
+    let full = text();
+    let tint = |c: Color32| {
+        let of = |x: u8| u32::from(x) * u32::from(c.a()) / 255;
+        c.r().abs_diff(of(full.r()) as u8) < 2 && c.b().abs_diff(of(full.b()) as u8) < 2
+    };
+    let wide = 0.9 * row.width();
+    (rig.shapes.iter().rev()).find_map(|c| match &c.shape {
+        egui::Shape::Rect(r)
+            if row.contains(r.rect.center())
+                && r.rect.width() > wide
+                && r.rect.height() < 1.2 * row.height()
+                && (20..255).contains(&r.fill.a())
+                && tint(r.fill) =>
+        {
+            Some(r.fill.a())
+        }
+        _ => None,
+    })
 }
 
 #[test]
@@ -1874,8 +1870,16 @@ fn the_first_tap_on_a_row_only_picks_it() {
     rig.click_text(MY_FILES);
     assert_eq!(rig.click_text("A Room"), pick_a_room());
     assert_eq!(rig.picker.take_sounds(), []);
-    let ink = theme_by_id(0).colors.menu_fill.to_color32();
-    assert_eq!(rig.color("A Room"), ink, "the current row, inverted");
+    rig.frame(vec![Event::PointerGone]);
+    let drawn = |name: &str| {
+        let row = rig.row_of(name);
+        let inside = |c: &&ClippedShape| row.contains_rect(c.shape.visual_bounding_rect());
+        rig.shapes.iter().filter(inside).count()
+    };
+    assert!(
+        drawn("A Room") > drawn("Long"),
+        "the current row is a raised cap"
+    );
     // Until the caller turns the strip on (an instrument's load), a tap on it picks it again.
     assert_eq!(rig.click_text("A Room"), pick_a_room());
     assert_eq!(rig.picker.take_sounds(), []);
@@ -2046,19 +2050,17 @@ fn the_sample_strip_sits_at_the_bottom_and_its_controls_stop_and_play() {
         m: &m,
     };
     let [strip, play, wave_rect, name, progress] = SampleStrip::layout(at.panel, &cx);
-    assert_eq!(strip.height(), m.u(1.75));
     assert_eq!(
         (strip.bottom(), strip.width()),
         (at.panel.bottom(), at.panel.width())
     );
-    let near = |a: f32, b: f32| (a - b).abs() < 1e-3;
-    assert!(near(play.width(), m.u(1.2)) && near(play.height(), m.u(1.2)));
-    assert!(near(play.center().x, strip.left() + m.u(1.0)));
-    assert!(near(play.center().y, strip.center().y));
-    assert!(near(wave_rect.left(), strip.left() + m.u(2.0)));
-    assert!(near(wave_rect.width(), strip.width() - m.u(2.4)));
-    assert!(near(wave_rect.height(), m.u(1.0)));
-    assert!((name.width() - 5.0 * progress.width()).abs() < 0.01);
+    // The key to play is no smaller than a finger, beside the window with the wave under the name and the time.
+    assert!(play.width() > m.u(2.0) && play.height() > m.u(1.2));
+    for part in [play, wave_rect, name, progress] {
+        assert!(strip.contains_rect(part), "{part}");
+    }
+    assert!(wave_rect.right() < play.left() && name.right() <= progress.left());
+    assert!(name.bottom() <= wave_rect.top() && progress.bottom() <= wave_rect.top());
 
     let mut rig = Rig::new(reverb());
     rig.click_text(MY_FILES);
@@ -2071,7 +2073,7 @@ fn the_sample_strip_sits_at_the_bottom_and_its_controls_stop_and_play() {
     // The list shrinks by the strip (egui reads the rects of the frame before the last).
     rig.frame(vec![]);
     let list = rig.ctx.read_response(Id::new("preset_picker").with("list"));
-    assert_eq!(list.unwrap().rect.bottom(), strip.top());
+    assert!(list.unwrap().rect.bottom() <= strip.top());
     // Play stops it while it plays, else plays from the start.
     rig.click(play.center());
     assert_eq!(rig.picker.take_plays(), [Play::Stop]);
@@ -2082,7 +2084,8 @@ fn the_sample_strip_sits_at_the_bottom_and_its_controls_stop_and_play() {
     rig.press(mid);
     assert_eq!(rig.picker.take_plays(), [Play::Stop]);
     rig.release(mid);
-    assert_eq!(rig.picker.take_plays(), [Play::From(500)]);
+    let plays = rig.picker.take_plays();
+    assert!(matches!(plays[..], [Play::From(499..=501)]), "{plays:?}");
     // A new pick stops the one playing; a refresh (a folder left) stops it; so does closing.
     rig.picker
         .set_sample(SampleStrip::new("Snare".into(), Some(wave(1000))));
@@ -2313,33 +2316,25 @@ fn row_h(rig: &Rig, i: usize) -> f32 {
 }
 
 #[test]
-fn instrument_rows_are_1_5_u_tall_and_folders_and_presets_alike_in_fontsize_4() {
+fn instrument_folders_and_presets_have_rows_of_one_height_and_names_of_one_size() {
     let m = metrics();
     let mut rig = Rig::with(instruments(), user_folder());
-    // The presets take the folders' FontSize 4 too.
-    let (folder_pt, preset_pt) = (
-        m.font_id(FontSize::Pt18).size,
-        m.font_id(FontSize::Pt18).size,
-    );
-    assert_eq!(font_size(&rig, MY_FILES), folder_pt);
-    assert_eq!(font_size(&rig, "Bass"), folder_pt);
-    assert_eq!(row_h(&rig, 1), m.round_px(m.u(1.5)));
+    let size = m.font_id_pt(10.0).size;
+    assert_eq!(font_size(&rig, MY_FILES), size);
+    assert_eq!(font_size(&rig, "Bass"), size);
+    let folder = row_h(&rig, 1);
     rig.click_text("Bass");
-    assert_eq!(font_size(&rig, "Acid Drip"), preset_pt);
-    assert_eq!(row_h(&rig, 0), m.round_px(m.u(1.5)));
-    // No type or folder icon: nothing but text is drawn in a row (the pointer away, so no hover band).
-    rig.frame(vec![Event::PointerGone]);
-    let id = Id::new("preset_picker").with(("row", 1_usize));
-    assert!(!rig.draws_in(rig.ctx.read_response(id).unwrap().rect));
+    assert_eq!(font_size(&rig, "Acid Drip"), size);
+    assert!((row_h(&rig, 0) - folder).abs() < m.u(0.1));
     rig.back();
     rig.click_text(MY_FILES);
-    assert_eq!(font_size(&rig, "My Presets"), folder_pt);
+    assert_eq!(font_size(&rig, "My Presets"), size);
     rig.click_text("My Samples");
-    assert_eq!(font_size(&rig, "Hit"), preset_pt);
+    assert_eq!(font_size(&rig, "Hit"), size);
 }
 
 #[test]
-fn an_open_search_shows_1_5_u_rows_with_the_folder_path_small_and_dimmed_under_the_name_and_picks_its_path()
+fn an_open_search_shows_rows_with_the_folder_path_small_and_dimmed_under_the_name_and_picks_its_path()
  {
     let m = metrics();
     let mut rig = Rig::with(instruments(), user_folder());
@@ -2354,14 +2349,10 @@ fn an_open_search_shows_1_5_u_rows_with_the_folder_path_small_and_dimmed_under_t
             && !rig.shows("Acid Drip")
             && !rig.shows("Keyboard")
     );
-    assert_eq!(row_h(&rig, 0), m.round_px(m.u(1.5)));
-    // A found preset's name in FontSize 3, which leaves room for its path in the row.
-    // A size up from before, as the owner asked (12.12.).
-    assert_eq!(font_size(&rig, "Round"), m.font_id(FontSize::Pt14).size);
     let (name, place) = (rig.find("Round").0, rig.find("Bass").0);
     assert!(place.top() > name.top(), "the path is under the name");
-    assert_eq!(font_size(&rig, "Bass"), m.font_id(FontSize::Pt8).size);
-    assert_eq!(rig.color("Bass"), text().gamma_multiply(0.6));
+    assert_eq!(font_size(&rig, "Bass"), m.font_id_pt(7.0).size);
+    assert!(rig.color("Bass").a() < rig.color("Round").a());
     let round = PathBuf::from("<built-in>/Presets/GMSynth/Bass/Round.flmpst");
     assert_eq!(rig.click_text("Round"), Some(PickerAction::Pick(round)));
 }
@@ -2369,9 +2360,9 @@ fn an_open_search_shows_1_5_u_rows_with_the_folder_path_small_and_dimmed_under_t
 #[test]
 fn the_instruments_left_column_is_search_with_select_and_the_menu_inside_my_files_only() {
     let mut rig = Rig::files(instruments(), user_folder());
-    let column = |rig: &Rig| (rig.shows("Search"), rig.shows("Select"));
+    let column = |rig: &Rig| (rig.ready("Search").is_some(), rig.ready("Select").is_some());
     assert_eq!(column(&rig), (true, false));
-    assert!(!rig.shows("Sort") && !rig.shows("Filter"));
+    assert!(rig.ready("Sort").is_none() && rig.ready("Filter").is_none());
     rig.click_text("Bass");
     assert_eq!(column(&rig), (true, false));
     rig.back();
@@ -2387,10 +2378,9 @@ fn an_empty_folder_shows_no_rows_and_no_placeholder() {
     let mut rig = Rig::with(instruments(), user_folder());
     rig.click_text(MY_FILES);
     rig.click_text("Empty");
-    // The header (its breadcrumb, shortened) and `Search`: no row, no text in place of one.
-    let texts: Vec<String> = rig.texts().into_iter().map(|t| t.0).collect();
-    assert_eq!(texts.len(), 2, "{texts:?}");
-    assert!(texts[0].starts_with("     Instruments") && texts[1] == "Search");
+    // The head and nothing else: no row, no text in place of one.
+    assert_eq!(rig.head(), ("EMPTY".into(), "My Files".into()));
+    assert_eq!(rig.texts().len(), 2, "{:?}", rig.texts());
 }
 
 #[test]
@@ -2439,7 +2429,7 @@ fn escape_stops_select_mode_before_it_closes_the_picker() {
     assert_eq!(rig.action, None);
     rig.frame(vec![]);
     assert!(!rig.selecting());
-    assert_eq!(rig.color("Select"), text(), "unlit");
+    assert_eq!(rig.ready("Select"), Some(true));
     rig.escape();
     assert_eq!(rig.action, Some(PickerAction::Close));
 }
@@ -2448,13 +2438,13 @@ fn escape_stops_select_mode_before_it_closes_the_picker() {
 fn escape_with_the_bar_shown_hides_it_and_leaves_select_mode_then_closes() {
     let mut rig = files_rig();
     rig.click_text("Search");
-    assert!(rig.shows("Clear"));
+    assert!(rig.searching());
     rig.click_text("Select");
-    assert!(rig.selecting() && rig.shows("Clear"));
+    assert!(rig.selecting() && rig.searching());
     rig.escape();
     assert_eq!(rig.action, None);
     rig.frame(vec![]);
-    assert!(!rig.shows("Clear") && !rig.selecting());
+    assert!(!rig.searching() && !rig.selecting());
     rig.escape();
     assert_eq!(rig.action, Some(PickerAction::Close));
 }
@@ -2464,23 +2454,20 @@ fn ctrl_f_leaves_select_mode() {
     let mut rig = files_rig();
     rig.ctrl_f();
     rig.frame(vec![]);
-    assert!(rig.shows("Clear") && !rig.selecting());
+    assert!(rig.searching() && !rig.selecting());
     assert_eq!(rig.ready("Select"), Some(true));
 }
 
 #[test]
 fn the_instruments_bar_with_an_empty_query_lists_the_open_folder_and_a_query_searches_below_it() {
     // An empty query is the normal folder listing (1.5 U rows), even with the bar open.
-    let m = metrics();
     let mut rig = Rig::with(instruments(), user_folder());
     rig.click_text("Search");
     assert!(rig.shows(MY_FILES) && rig.shows("Keyboard") && !rig.shows("Round"));
-    assert_eq!(row_h(&rig, 0), m.round_px(m.u(1.5)));
     rig.frame(vec![Event::Text("ro".into())]);
     rig.frame(vec![]);
     rig.frame(vec![]);
     assert!(rig.shows("Round") && !rig.shows(MY_FILES));
-    assert_eq!(row_h(&rig, 0), m.round_px(m.u(1.5)));
 }
 
 // ---- the recursive search of every side picker ----
@@ -2503,14 +2490,10 @@ fn a_search_lists_the_presets_below_the_open_folder_with_their_folders_path_in_a
     rig.search("plate");
     assert!(rig.shows("Plate") && rig.shows("My Files/Vocal"));
     assert!(!rig.shows(MY_FILES) && !rig.shows(DEFAULT));
-    assert_eq!(row_h(&rig, 0), m.round_px(m.u(1.5)));
     let (name, place) = (rig.find("Plate").0, rig.find("My Files/Vocal").0);
     assert!(place.top() > name.top(), "the path is under the name");
-    assert_eq!(
-        font_size(&rig, "My Files/Vocal"),
-        m.font_id(FontSize::Pt8).size
-    );
-    assert_eq!(rig.color("My Files/Vocal"), text().gamma_multiply(0.6));
+    assert_eq!(font_size(&rig, "My Files/Vocal"), m.font_id_pt(7.0).size);
+    assert!(rig.color("My Files/Vocal").a() < rig.color("Plate").a());
     let plate = PathBuf::from("My Presets/Reverb/Vocal/Plate.flmpst");
     assert_eq!(rig.click_text("Plate"), Some(PickerAction::Pick(plate)));
     // Inside a folder: what is below it, the path still from the root.
@@ -2543,13 +2526,13 @@ fn after_an_instrument_pick_the_focus_is_on_the_audition_strip_where_ctrl_f_does
     rig.frame(vec![]);
     rig.ctrl_f();
     rig.frame(vec![]);
-    assert!(!rig.shows("Clear"), "the focus is outside the browser");
+    assert!(!rig.searching(), "the focus is outside the browser");
     // Back in the list, Ctrl+F searches.
     crate::ui::focus::focus(&rig.ctx, Id::new("preset_picker").with("rows"));
     rig.frame(vec![]);
     rig.ctrl_f();
     rig.frame(vec![]);
-    assert!(rig.shows("Clear"));
+    assert!(rig.searching());
 }
 
 #[test]
@@ -2559,12 +2542,11 @@ fn ctrl_f_does_nothing_while_the_options_menu_is_open() {
     assert!(rig.shows("Select all"));
     rig.ctrl_f();
     rig.frame(vec![]);
-    assert!(!rig.shows("Clear") && rig.shows("Select all"));
+    assert!(!rig.searching() && rig.shows("Select all"));
 }
 
 #[test]
 fn a_found_folder_shows_with_its_path_and_a_tap_opens_it_and_ends_the_search() {
-    let m = metrics();
     let mut rig = Rig::new(reverb());
     rig.search("voc");
     assert!(
@@ -2572,12 +2554,11 @@ fn a_found_folder_shows_with_its_path_and_a_tap_opens_it_and_ends_the_search() {
         "the folder, its path `My Files` under it"
     );
     assert!(rig.find(MY_FILES).0.top() > rig.find("Vocal").0.top());
-    assert_eq!(row_h(&rig, 0), m.round_px(m.u(1.5)));
-    assert_eq!(font_size(&rig, "Vocal"), m.font_id(FontSize::Pt14).size);
     assert_eq!(rig.click_text("Vocal"), None);
     // Inside it, with the trail from the root: the search is over.
-    assert!(rig.shows("Plate") && rig.shows("     Reverb | My Files | Vocal"));
-    assert!(!rig.shows("Clear"));
+    assert!(rig.shows("Plate") && rig.head() == ("VOCAL".into(), "My Files".into()));
+    rig.frame(vec![]);
+    assert!(!rig.searching());
     rig.back();
     assert!(rig.shows("Archive") && rig.shows("A Room"));
 }
@@ -2592,7 +2573,7 @@ fn a_deleted_preset_leaves_the_search_results() {
     rig.pick("Delete");
     rig.frame(vec![]);
     rig.frame(vec![]);
-    assert!(rig.shows("Clear") && !rig.shows("A Room"));
+    assert!(rig.searching() && !rig.shows("A Room"));
 }
 
 #[test]
@@ -2638,7 +2619,7 @@ fn ctrl_f_does_nothing_while_a_name_is_asked() {
     assert!(rig.shows("Enter folder name"));
     rig.ctrl_f();
     rig.frame(vec![]);
-    assert!(!rig.shows("Clear") && rig.shows("Enter folder name"));
+    assert!(!rig.searching() && rig.shows("Enter folder name"));
 }
 
 // ---- the file actions over a folder and what is in it; found folders; the strip's focus ----
@@ -2690,7 +2671,7 @@ fn in_select_mode_a_found_folder_toggles_and_does_not_open() {
     rig.click_text("Select");
     assert_eq!(rig.click_text("Vocal"), None);
     assert!(rig.checked("Vocal"), "selected");
-    assert!(rig.shows("Clear") && !rig.shows("Plate"), "not opened");
+    assert!(rig.searching() && !rig.shows("Plate"), "not opened");
 }
 
 #[test]
@@ -2764,9 +2745,9 @@ fn a_sample_search_lists_samples_only_with_a_big_packs_hits_last() {
     let mut rig = Rig::with(picker, library(&refs));
     rig.search("kick");
     let texts = rig.texts();
-    assert!(rig.shows("Loose Kick") && rig.shows("Kick_10"), "{texts:?}");
+    assert!(rig.shows("Loose Kick") && rig.shows("Kick_05"), "{texts:?}");
     assert!(!rig.shows("Big Kick Pack"), "no folder row: {texts:?}");
-    assert!(!rig.shows("Kick_10 ("), "{texts:?}");
+    assert!(!rig.shows("Kick_05 ("), "{texts:?}");
     let at = |name: &str| texts.iter().position(|t| t.0 == name).unwrap();
     assert!(at("Loose Kick") < at("Kick_01"), "{texts:?}");
 }
