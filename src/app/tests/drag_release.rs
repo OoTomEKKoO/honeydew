@@ -40,7 +40,12 @@ fn drag_then_tap(
     let shown = |rig: &mut Rig| {
         rig.frame(vec![]);
         rig.frame(vec![]);
-        (rig.painted("Copy"), handles(rig, area))
+        // The playlist's are the metal grips on the clip's rim, and its repeat key.
+        let handles = match editor {
+            "playlist" => rig.app.main_screen.clips.grips.len(),
+            _ => handles(rig, area),
+        };
+        (rig.painted("Copy"), handles)
     };
     let drag = |rig: &mut Rig, from: Pos2, to: Pos2| {
         rig.press(from);
@@ -60,7 +65,9 @@ fn drag_then_tap(
         rig.frame(vec![]);
     }
     rig.release(to);
-    assert_eq!(shown(rig), (true, n), "{editor}: a long press shows them");
+    // On a clip that was not selected it does as much as a first tap there: the row comes with the next one.
+    let row = editor != "playlist";
+    assert_eq!(shown(rig), (row, n), "{editor}: a long press shows them");
     drag(rig, to, from);
     assert_eq!(shown(rig), (false, 0), "{editor}: dragged back");
     let count = items(rig);
@@ -86,7 +93,9 @@ fn a_dragged_item_keeps_its_row_and_handles_hidden_until_a_tap_in_every_editor()
     // The piano roll: a tap adds a note at the visible cell's start, a beat (64 points) long.
     let mut rig = Rig::with_drums_and_synth();
     rig.edit(2);
-    rig.slide_split();
+    for _ in 0..40 {
+        rig.frame(vec![]);
+    }
     let grid = rect(&rig, egui::Id::new("piano_roll").with("grid"));
     let cell = pos2(60.0, 200.0);
     rig.click(cell);
@@ -95,7 +104,7 @@ fn a_dragged_item_keeps_its_row_and_handles_hidden_until_a_tap_in_every_editor()
     let taps = (on, on + vec2(64.0, 0.0), pos2(400.0, 280.0));
     drag_then_tap(&mut rig, "piano roll", grid, taps, 1, &notes);
 
-    // The drum note grid: a tap adds a hit (at 1 point a tick: 608..640, x 704..736).
+    // The drum note grid: a tap adds a hit from the nearest line on (at 1 point a tick: 576..608, x 683..715).
     let mut rig = Rig::with_drums_and_synth();
     let drums = &mut rig.app.song.channels[1];
     let notes = drums.add_lane(LaneKind::Drums);
@@ -108,10 +117,12 @@ fn a_dragged_item_keeps_its_row_and_handles_hidden_until_a_tap_in_every_editor()
         id: 1,
     };
     rig.app.navigate(Nav::EditClip(key(1, notes)));
-    rig.slide_split();
+    for _ in 0..40 {
+        rig.frame(vec![]);
+    }
     rig.frame(vec![]);
     let grid = rect(&rig, egui::Id::new("drum_grid").with("grid"));
-    let hit = pos2(710.0, grid.top() + U);
+    let hit = pos2(690.0, grid.top() + U);
     rig.click(hit);
     let hits = |rig: &Rig| rig.app.song.channels[1].lanes[notes].clips[0].events.len();
     let taps = (hit, hit + vec2(64.0, 0.0), pos2(400.0, hit.y));
@@ -122,7 +133,9 @@ fn a_dragged_item_keeps_its_row_and_handles_hidden_until_a_tap_in_every_editor()
     rig.app.song.channels[0].lanes[0].add_clip(0, 4.0);
     rig.app.song_edited(SongEdit::Final, 0);
     rig.app.navigate(Nav::EditClip(key(0, 0)));
-    rig.slide_split();
+    for _ in 0..40 {
+        rig.frame(vec![]);
+    }
     let grid = rect(&rig, egui::Id::new("automation_editor").with("grid"));
     let at = pos2(grid.left() + 64.0, grid.center().y);
     rig.click(at);

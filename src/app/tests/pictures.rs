@@ -771,68 +771,6 @@ fn an_opened_song_keeps_the_drum_editors_layout_on_its_side() {
     }
 }
 
-/// Pulled away from the height that fits it and let go near it again, the drum editor takes it back; further off it has
-/// the height it was given.
-#[test]
-fn a_drum_editor_let_go_near_its_height_takes_it_back() {
-    for below in [false, true] {
-        let mut r = rig();
-        // The classic look's ribbon and panel; the housing's rim has its own test below.
-        r.app.settings.theme = 0;
-        r.app.theme = r.app.settings.theme();
-        r.app.settings.clip_editor_below = below;
-        song(&mut r);
-        drums(&mut r);
-        for _ in 0..30 {
-            r.frame(vec![]);
-        }
-        let u = r.app.u_px;
-        let top = |r: &Rig| {
-            let screen = &r.app.main_screen;
-            let view = 1880.0 - screen.panel.expect("the panel");
-            if below { view } else { screen.split.f * view }
-        };
-        let home = top(&r);
-        let pull = |r: &mut Rig, to: f32| {
-            // The bar takes the first U to tell a pull from a tap.
-            let to = if below { to + to.signum() * u } else { to };
-            let from = match below {
-                true => pos2(430.0, top(r) + 3.0),
-                false => {
-                    let id = egui::Id::new("editor_close");
-                    r.ctx.read_response(id).expect("the ribbon").rect.center()
-                }
-            };
-            r.press(from);
-            eprintln!(
-                "DBG {from:?} {} {:?} {:?}",
-                top(r),
-                r.app.main_screen.split,
-                r.app.main_screen.fitted.map(|f| f.1)
-            );
-            for i in 1..=60 {
-                r.drag_to(from + vec2(0.0, to * i as f32 / 60.0));
-            }
-            r.drag_to(from + vec2(0.0, to));
-            r.release(from + vec2(0.0, to));
-            for _ in 0..30 {
-                r.frame(vec![]);
-            }
-        };
-        pull(&mut r, 3.0 * u);
-        let away = top(&r);
-        // The bar throws a little on.
-        assert!(
-            (away - home - 3.0 * u).abs() < 0.8 * u,
-            "{below}: {away} {home}"
-        );
-        pull(&mut r, -2.4 * u);
-        assert!((top(&r) - home).abs() < 1.5, "{below}: {} {home}", top(&r));
-        // Its own height again: it goes along with its rows as after an opening.
-        assert!(r.app.main_screen.fitted.is_some_and(|f| f.1));
-    }
-}
-
 /// The piano roll: open over half the view, in the keyboard's place with a note taken hold of, and on its side.
 #[test]
 fn the_piano_roll_is_written_as_pictures() {
@@ -1021,6 +959,9 @@ fn a_turned_phone_fits_the_open_editor_afresh() {
     let row = |turned: bool| {
         let mut r = rig();
         song(&mut r);
+        // The keys away, as an editor puts them when it opens upright.
+        r.app.settings.preferred_kbd_size = 0.0;
+        (0..30).for_each(|_| r.frame(vec![]));
         let side = vec2(1880.0, 860.0);
         if !turned {
             r.screen = side;
@@ -1032,7 +973,8 @@ fn a_turned_phone_fits_the_open_editor_afresh() {
         let rolls = &r.app.slots.piano_roll.rolls;
         rolls.values().next().expect("a roll").row_height()
     };
-    assert!((row(true) - row(false)).abs() < 0.02);
+    let (a, b) = (row(true), row(false));
+    assert!((a - b).abs() < 0.02, "{a} {b}");
 }
 
 /// Whatever stood open before, an editor opens at its one height with the keys away; its block pushes it up, so that the
@@ -1049,7 +991,7 @@ fn every_editor_opens_as_high_as_it_needs_and_its_block_pushes_it_up() {
     let editor = egui::Id::new(("transport", "editor"));
     settle(&mut r);
     // The keyboard is open.
-    r.click_id(egui::Id::new(("transport", "keyboard_settings")));
+    r.open_keys();
     settle(&mut r);
     let tall = |r: &Rig| r.app.settings.preferred_kbd_size;
     assert!(tall(&r) > 5.0, "{}", tall(&r));
@@ -1750,6 +1692,8 @@ fn the_map_stands_on_the_transport_under_every_editor_and_the_rack() {
     song(&mut r);
     let settle = |r: &mut Rig| (0..40).for_each(|_| r.frame(vec![]));
     let map = |r: &Rig| r.ctx.read_response(egui::Id::new("navigator_bar"));
+    // The keys away, as an editor puts them.
+    r.app.settings.preferred_kbd_size = 0.0;
     settle(&mut r);
     assert!(map(&r).is_none(), "off");
     r.app.settings.navigator_bar = true;

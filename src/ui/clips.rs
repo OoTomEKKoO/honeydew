@@ -17,7 +17,7 @@
 //!   deselects a clip that was current and selected already, else selects it. A tap on the current clip released
 //!   < 0.3 s after the previous clip tap selects nothing: it opens the clip's editor, as `Edit` does (a double tap).
 //!   The timer starts at egui time 0, so it has run out 0.3 s after the app starts.
-//! - A long press on a clip selects it with its handles and row, the current clip unchanged.
+//! - A long press on a clip selects it with its handles, the current clip unchanged; a tap on it then shows its row.
 //! - A move's release (as the piano roll's) is neither a tap nor a long press: the moved clip or group stays selected,
 //!   the selection box pulsing, with its handles and row hidden (a quiet selection, whose handles take no touch and
 //!   whose group frame only its clips' touches reach; a tap on empty track space still only deselects it). A tap on a
@@ -1381,7 +1381,7 @@ impl Clips {
                 self.deselect()
             }
             Target::Clip(r, _) if tap => return self.tap_clip(app, r, &touch, now),
-            // A long press shows the touched clip's handles and row; the current clip stays.
+            // A long press shows the touched clip's handles (its row comes with a tap on it then); the current clip stays.
             Target::Clip(r, _) => (self.selected, self.quiet) = (Some(r), false),
             // A tap on a clip of the group: the group goes, and the clip takes the tap; elsewhere in its frame it only
             // deselects. A long press shows the group.

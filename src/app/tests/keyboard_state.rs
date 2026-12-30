@@ -9,7 +9,7 @@ use eframe::egui::Rect;
 use honeydew_audio::device::AudioRenderer;
 
 #[test]
-fn the_keyboard_starts_with_middle_c_centered_and_keeps_manual_scroll() {
+fn the_keyboard_starts_with_middle_cs_octave_and_keeps_manual_scroll() {
     for (width, scale, wheels) in [
         (480.0, 75, false),
         (1170.0, 100, true),
@@ -19,6 +19,8 @@ fn the_keyboard_starts_with_middle_c_centered_and_keeps_manual_scroll() {
         rig.app.main_screen = MainScreen::default();
         rig.app.settings.ui_scale = scale;
         rig.app.settings.show_wheels = wheels;
+        // The keys open: 5 U of them under the transport.
+        rig.app.settings.preferred_kbd_size = 7.0;
         rig.app
             .add_bare_channel(ChannelKind::Synth(SynthKind::MiniSynth), 0);
         let draw = |rig: &mut Rig| {
@@ -28,7 +30,10 @@ fn the_keyboard_starts_with_middle_c_centered_and_keeps_manual_scroll() {
             };
             rig.out = rig.ctx.run(raw, |ctx| rig.app.frame(ctx, |_, _| None));
         };
-        draw(&mut rig);
+        // The panel comes up.
+        for _ in 0..20 {
+            draw(&mut rig);
+        }
         // Outside a frame, read_response returns the preceding pass's geometry.
         draw(&mut rig);
         let rect = rig
@@ -45,9 +50,11 @@ fn the_keyboard_starts_with_middle_c_centered_and_keeps_manual_scroll() {
             None,
         );
         let middle_c = keys.iter().find(|k| k.midi == 60).unwrap().rect(rect);
+        // Its octave stands there whole, from the left edge.
+        let b = keys.iter().find(|k| k.midi == 71).unwrap().rect(rect);
         assert!(
-            (middle_c.center().x - rect.center().x).abs() < 0.01,
-            "width {width}, scale {scale}, wheels {wheels}: rect {rect:?}, key {middle_c:?}, view {:?}, U {}",
+            (middle_c.left() - rect.left()).abs() < 1.0 && b.right() <= rect.right() + 1.0,
+            "width {width}, scale {scale}, wheels {wheels}: rect {rect:?}, keys {middle_c:?} {b:?}, view {:?}, U {}",
             rig.app.main_screen.keys_view,
             m.u(1.0),
         );

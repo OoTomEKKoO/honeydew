@@ -12,8 +12,6 @@ use crate::history::Step;
 use crate::song::points::{self, Point, PointKey};
 use crate::song::{SamplerSlot, SlotFileState};
 use crate::ui::audio_editor::Action;
-use crate::ui::automation::geom::Frame;
-use crate::ui::main_screen::Regions;
 use crate::ui::region::{RegionOp, TimeRange};
 use crate::ui::save_dialog;
 
@@ -208,7 +206,8 @@ fn normalize_over_a_quiet_range_writes_a_float_wav_whose_peak_is_1() {
     // Through the editor: a ruler range over beats 1 … 2, its `+`, then `Normalize`.
     let grid = egui::Id::new("audio_editor").with("grid");
     let left = rig.ctx.read_response(grid).expect("the grid").rect.left();
-    let y = rig.text_rect("LOOP").center().y;
+    // On the time marks, under the loop's strip.
+    let y = rig.text_rect("LOOP").center().y + 27.0;
     let (a, b) = (pos2(left + 128.0, y), pos2(left + 256.0, y));
     rig.press(a);
     for _ in 0..5 {
@@ -216,9 +215,12 @@ fn normalize_over_a_quiet_range_writes_a_float_wav_whose_peak_is_1() {
     }
     rig.drag_to(b);
     rig.release(b);
-    rig.click(pos2(b.x, y + 45.0));
     rig.frame(vec![]);
-    rig.picture();
+    let plus = egui::Id::new("audio_editor").with("region").with("plus");
+    rig.click_id(plus);
+    for _ in 0..12 {
+        rig.frame(vec![]);
+    }
     let at = painted(&rig, "Normalize")
         .expect("the region menu")
         .center();

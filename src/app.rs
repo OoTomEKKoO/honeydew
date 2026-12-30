@@ -7476,12 +7476,12 @@ mod tests {
             !log.is_empty() && log.iter().all(|c| c.starts_with("SetParam ")),
             "{log:?}"
         );
-        // A strip's bottom cell (1.5 U over the panel) selects its channel for the bottom panel (the Drums channel's
-        // pads); the master's selects the master.
-        rig.click(pos2(64.0, PANEL_TOP - 0.75 * U));
+        // The name of a strip selects its channel (the Drums channel's pads show); the master's selects the master.
+        rig.tap_named("Master");
         assert_eq!(rig.app.selected_channel, 0);
-        rig.click(pos2(192.0, PANEL_TOP - 0.75 * U));
+        rig.tap_named("Drums");
         assert_eq!(rig.app.selected_channel, 1);
+        rig.open_keys();
         rig.press(pad_centre(0));
         rig.release(pad_centre(0));
         assert_eq!(rig.take(), ["NoteOn 1 48 127", "NoteOff 1 48"]);
@@ -7724,11 +7724,8 @@ mod tests {
     fn the_ctrl_menu_lists_its_six_items_disabled_and_a_tap_outside_closes_it() {
         let mut rig = Rig::with_synth();
         rig.click(CTRL);
-        // egui sizes the popup on its first frame and shows it on the next.
-        rig.frame(vec![]);
-        rig.frame(vec![]);
-        let dim =
-            crate::ui::popup::label_ink(&crate::theme::theme_by_id(0).colors).gamma_multiply(0.3);
+        rig.slide_split();
+        // No control was touched: a tap on one of the six does nothing.
         for item in [
             "Link to MIDI CC",
             "Link to Mod Wheel",
@@ -7737,14 +7734,14 @@ mod tests {
             "Link to recent control",
             "Fine tune control",
         ] {
-            assert_eq!(rig.color_of(item), Some(dim), "{item}");
+            let at = rig.text_rect(item).center();
+            rig.click(at);
+            rig.slide_split();
+            assert_eq!(rig.overlays(), [Overlay::CtrlMenu], "{item}");
+            assert!(rig.painted(item));
         }
-        // Standing on the CTRL button (x 669..725, on the panel's top), eight rows of 1.25 U: a disabled item (`Add
-        // automation track`, row 3) does nothing.
-        rig.click(pos2(697.0, PANEL_TOP - 4.5 * 40.0));
-        assert_eq!(rig.overlays(), [Overlay::CtrlMenu]);
         // A tap outside closes it and reaches nothing below.
-        rig.click(E4);
+        rig.click(pos2(600.0, 150.0));
         assert_eq!(rig.overlays(), []);
         assert_eq!(rig.take(), Vec::<String>::new());
     }

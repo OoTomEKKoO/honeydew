@@ -45,7 +45,12 @@ fn the_new_menu_opens_each_of_our_templates_and_it_plays() {
         rig.frame(vec![]);
         // The menu lists ours after its `Templates` header, by byte order.
         let texts = rig.texts();
-        let at = |t: &str| texts.iter().position(|x| x == t).unwrap_or(usize::MAX);
+        let at = |t: &str| {
+            texts
+                .iter()
+                .position(|x| x.eq_ignore_ascii_case(t))
+                .unwrap_or(usize::MAX)
+        };
         assert!(
             OURS.iter().all(|(n, _)| at("Templates") < at(n)),
             "{texts:?}"

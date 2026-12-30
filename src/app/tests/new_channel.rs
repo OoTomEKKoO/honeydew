@@ -120,10 +120,11 @@ fn a_plugin_pick_from_the_add_menu_creates_a_ready_instrument_track() {
         let steps = rig.app.history.steps();
         let at = if insert {
             rig.track_menu(1, (1, 3));
+            rig.slide_split();
             1
         } else {
             rig.click(center(&rig, Id::new("add_channel_button")));
-            rig.frame(vec![]);
+            rig.slide_split();
             2
         };
         let popup = if insert {
@@ -133,12 +134,9 @@ fn a_plugin_pick_from_the_add_menu_creates_a_ready_instrument_track() {
         };
         let sheet = Id::new(popup);
         rig.click(center(&rig, sheet.with("plugins line")));
+        rig.slide_split();
+        rig.tap_named(&item.label);
         rig.frame(vec![]);
-        let row = sheet
-            .with("plugins")
-            .with("list")
-            .with((item.col, item.row));
-        rig.click(center(&rig, row));
         let channel = &rig.app.song.channels[at];
         assert_eq!(channel.name, "Lemon Trio");
         assert_eq!(channel.lanes[0].clips.len(), 1);

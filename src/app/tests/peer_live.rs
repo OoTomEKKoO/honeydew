@@ -311,13 +311,15 @@ fn presence_is_in_song_terms_and_shows_the_others_through_this_view() {
     };
     rig.app.main_screen.clips.selected = Some(clip);
     // Half a U below the row's middle: the pointer is shared as that far down the row, not as the row.
-    let at = lane(1) + vec2(0.0, 0.5 * U);
+    let row = egui::Id::new(("track_header", 1_usize));
+    let row = rig.ctx.read_response(row).expect("the row").rect;
+    let at = pos2(lane(1).x, row.center().y + 0.5 * U);
     rig.frame(vec![egui::Event::PointerMoved(at)]);
     let mine = serde_json::to_value(rig.app.live_presence()).unwrap();
     assert_eq!(mine["view"], "playlist");
     assert_eq!(mine["pointer"]["track"], serde_json::json!([id, 0]));
     let y = mine["pointer"]["y"].as_f64().unwrap();
-    assert!((y - 0.76).abs() < 0.02, "{y}");
+    assert!((y - 0.76).abs() < 0.02, "{y} {row:?}");
     assert_eq!(mine["clips"], serde_json::json!([[id, 0, 1]]));
 
     // The others as the shell lists them. Bob shares this state: his arrow is where this person points, his outline
@@ -340,7 +342,7 @@ fn presence_is_in_song_terms_and_shows_the_others_through_this_view() {
     let (tips, outlines, _) = marks(&rig, bob);
     assert!(tips.len() == 1 && (tips[0] - at).length() < 1.0, "{tips:?}");
     assert!(
-        outlines.len() == 1 && (outlines[0].top() - ROWS - 2.0 * U).abs() < 1.0,
+        outlines.len() == 1 && (outlines[0].top() - row.top()).abs() < 1.0,
         "{outlines:?}"
     );
     for other in [1, 2] {

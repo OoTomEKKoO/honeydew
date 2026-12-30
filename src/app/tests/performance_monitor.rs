@@ -17,21 +17,13 @@ impl Rig {
         })
     }
 
-    /// Frames for the keyboard panel to slide to its place, where the transport bar's readout is; the centre of the
-    /// CPU/RAM slot there (one b = 1.75 U slot left of ↘'s, at the bar's right edge).
+    /// Frames for the panel to come to rest; the centre of the song's name on the head plate, which has the readout.
     fn settle(&mut self) -> Pos2 {
         for _ in 0..40 {
             self.frame(vec![]);
         }
-        let id = egui::Id::new(("transport", "meters"));
-        let at = self
-            .ctx
-            .read_response(id)
-            .expect("the readout")
-            .rect
-            .center();
-        assert!((at.x - (1170.0 - 1.5 * 1.75 * U)).abs() < 0.01, "{at:?}");
-        at
+        let name = self.ctx.read_response(egui::Id::new("head_name"));
+        name.expect("the readout").rect.center()
     }
 
     /// The footer the block shows: the app's memory from the `RAM` readout, as the app puts it.
@@ -64,13 +56,9 @@ impl Rig {
     }
 }
 
-/// The main menu's content area at U = 32.
+/// What PROJECT has under the menu's head.
 fn content() -> egui::Rect {
-    crate::ui::main_menu::shell_layout(
-        egui::Rect::from_min_size(Pos2::ZERO, vec2(1170.0, 540.0)),
-        &Metrics::from_pixels_per_point(1.0, DEFAULT_UI_SCALE),
-    )
-    .content
+    egui::Rect::from_min_max(pos2(0.0, 58.0), pos2(1170.0, 540.0))
 }
 
 #[test]
@@ -98,7 +86,11 @@ fn a_tap_on_cpu_or_ram_opens_project_with_the_performance_block_in_view() {
             content()
         );
         let status = rig.text_shape(&rig.status()).expect("status line").1;
-        assert!(content().contains_rect(status));
+        assert!(
+            content().contains_rect(status),
+            "{status:?} {:?}",
+            content()
+        );
     }
 }
 

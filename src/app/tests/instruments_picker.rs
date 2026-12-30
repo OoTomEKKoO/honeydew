@@ -66,14 +66,17 @@ fn the_add_channel_instrument_opens_it_titled_with_my_files_then_our_categories(
     assert_eq!(rig.overlays(), [open()]);
     rig.frame(vec![]);
     assert!(rig.painted("Instruments") && rig.painted("My Files"));
-    for name in CATEGORIES {
-        assert!(rig.painted(name), "{name}");
-    }
+    // Root order: `My Files`, then the categories, top to bottom; the last ones are reached by scrolling.
+    let ordered = |rig: &Rig, names: &[&str]| {
+        let tops: Vec<f32> = names.iter().map(|n| rig.text_rect(n).top()).collect();
+        assert!(tops.is_sorted(), "{names:?}: {tops:?}");
+    };
+    ordered(&rig, &[&["My Files"], &CATEGORIES[..4]].concat());
     // No `Default` row, and no store.
     assert!(!rig.painted("Default"));
-    // Root order: `My Files`, then the categories, top to bottom.
-    let tops: Vec<f32> = (0..8).map(|i| row(&mut rig, i).top()).collect();
-    assert!(tops.windows(2).all(|w| w[0] < w[1]), "{tops:?}");
+    rig.wheel(pos2(200.0, 300.0), -500.0);
+    ordered(&rig, &CATEGORIES[3..]);
+    assert!(!rig.painted("Default"));
 }
 
 #[test]
@@ -322,11 +325,12 @@ fn a_folder_renamed_in_the_picker_takes_the_open_songs_file_along() {
         channel: 1,
         target: PresetTarget::Instruments,
     }));
+    rig.slide_split();
     click_row(&mut rig, MY_FILES);
+    rig.slide_split();
     // `My Songs`, then `F` selected.
     click_row(&mut rig, 0);
-    let select = rig.text_rect("Select").center();
-    rig.click(select);
+    rig.click_id(Id::new(PICKER).with("select"));
     click_row(&mut rig, 0);
     options(&mut rig);
     let rename = rig.text_rect("Rename").center();
@@ -358,11 +362,9 @@ fn a_folder_renamed_in_the_picker_takes_the_open_songs_file_along() {
     assert!(!rig.app.unsaved());
 }
 
-/// Opens the picker's ≡ menu (the left column's third button) and lets its items show.
+/// Opens the picker's ≡ menu and lets its items show.
 fn options(rig: &mut Rig) {
-    let m = Metrics::from_pixels_per_point(1.0, DEFAULT_UI_SCALE);
-    let screen = Rect::from_min_size(Pos2::ZERO, vec2(1170.0, 540.0));
-    rig.click(crate::ui::modules_browser::layout(screen, 1.0, &m).button(2));
+    rig.click_id(Id::new(PICKER).with("options"));
     for _ in 0..30 {
         rig.frame(vec![]);
     }
@@ -385,7 +387,9 @@ fn in_the_instruments_pickers_bin_only_delete_permanently_removes_and_it_asks_fi
         channel: 1,
         target: PresetTarget::Instruments,
     }));
+    rig.slide_split();
     click_row(&mut rig, MY_FILES);
+    rig.slide_split();
     // `Recently Deleted`, whose crumb reads as the bin's note, cut in its middle on this
     // screen; then its `My Presets` selected.
     click_row(&mut rig, 0);
@@ -393,19 +397,16 @@ fn in_the_instruments_pickers_bin_only_delete_permanently_removes_and_it_asks_fi
         rig.frame(vec![]);
     }
     let header = (rig.out.shapes.iter()).find_map(|s| match &s.shape {
-        egui::Shape::Text(t) if t.galley.text().starts_with("     Instruments") => {
+        egui::Shape::Text(t) if t.galley.text().starts_with("RECENTLY DELETED") => {
             Some(t.galley.text().to_owned())
         }
         _ => None,
     });
     assert!(
-        header
-            .as_deref()
-            .is_some_and(|h| h.ends_with("after 30 days)")),
+        header.as_deref().is_some_and(|h| h.ends_with("DAYS)")),
         "{header:?}"
     );
-    let select = rig.text_rect("Select").center();
-    rig.click(select);
+    rig.click_id(Id::new(PICKER).with("select"));
     click_row(&mut rig, 0);
     options(&mut rig);
     assert!(rig.painted("Restore") && rig.painted("Delete permanently"));

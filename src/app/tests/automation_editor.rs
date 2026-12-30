@@ -18,7 +18,9 @@ fn editor_rig() -> Rig {
         lane: 0,
         id: 1,
     }));
-    rig.slide_split();
+    for _ in 0..40 {
+        rig.frame(vec![]);
+    }
     assert_eq!(rig.app.nav.view, View::AutomationEditor(0));
     rig
 }

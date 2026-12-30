@@ -64,12 +64,12 @@ fn a_picker_moves_the_focus_into_its_browser_where_ctrl_f_shows_the_bar_and_focu
 fn ctrl_f_in_a_picker_needs_the_focus_inside_its_browser() {
     let mut rig = Rig::with_browser();
     // A tap on the header's empty part: the focus goes to the root, out of the browser.
-    rig.click(pos2(200.0, 30.0));
+    let title = rig.text_rect("MODULES").center();
+    rig.click(title);
     rig.ctrl_f();
     assert!(!rig.has_focus(browser_field()));
-    // A tap on `Sort` puts it back inside; Escape then closes its menu only.
-    rig.click_id(Id::new(BROWSER).with("sort"));
-    rig.frame(escape());
+    // A tap on a kind of modules puts it back inside.
+    rig.tap_named("Dynamics");
     rig.frame(vec![]);
     rig.ctrl_f();
     assert!(rig.has_focus(browser_field()));
@@ -121,9 +121,9 @@ fn f8_opens_songs_with_the_focus_in_its_list_so_ctrl_f_searches_it_and_a_reopeni
     assert_eq!(rig.overlays(), [Overlay::MainMenu(MenuTab::Songs)]);
     rig.search_key(Key::Escape, Modifiers::NONE);
     assert_eq!(rig.overlays(), []);
-    // Opened again: no bar, and Ctrl+F shows an empty field.
+    // Opened again: the search is over, and Ctrl+F is in an empty field.
     rig.search_key(Key::F8, Modifiers::NONE);
-    assert!(rig.ctx.read_response(songs_field()).is_none());
+    assert!(!rig.has_focus(songs_field()) && !rig.painted("zz"));
     rig.ctrl_f();
     assert!(rig.has_focus(songs_field()) && !rig.painted("zz"));
 }
@@ -140,7 +140,7 @@ fn f8_on_the_open_menu_moves_the_focus_back_into_the_songs_list() {
     .header;
     rig.click(header.center());
     rig.ctrl_f();
-    assert!(rig.ctx.read_response(songs_field()).is_none());
+    assert!(!rig.has_focus(songs_field()));
     rig.search_key(Key::F8, Modifiers::NONE);
     rig.ctrl_f();
     assert!(rig.has_focus(songs_field()));

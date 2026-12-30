@@ -72,7 +72,9 @@ fn cancel_makes_no_song() {
     assert_eq!(rig.app.song, song);
     assert!(rig.app.history.can_undo());
     assert_eq!(rig.overlays(), [Overlay::MainMenu(MenuTab::Songs)]);
-    assert!(!rig.texts().contains(&TITLE.to_owned()));
+    rig.frame(vec![]);
+    let gone = egui::Id::new(ID).with("cancel");
+    assert!(rig.ctx.read_response(gone).is_none());
     assert_eq!(rig.take(), Vec::<String>::new());
 }
 

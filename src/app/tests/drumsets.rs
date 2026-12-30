@@ -212,8 +212,9 @@ fn a_kit_pick_keeps_the_picker_open_and_a_touch_on_its_row_plays_its_pads_left_t
         .read_response(Id::new(super::rack_wiring::PICKER).with(("row", 2_usize)))
         .expect("the row is drawn")
         .rect;
-    for (x, note) in [(dust.left() + 8.0, 48), (dust.right() - 8.0, 55)] {
-        let at = pos2(x, dust.center().y);
+    // The list's scroll bar takes the row's last bit.
+    for (pad, note) in [(0.5, 48), (4.5, 52), (7.2, 55)] {
+        let at = pos2(dust.left() + dust.width() * pad / 8.0, dust.center().y);
         rig.press(at);
         rig.frame(vec![]);
         assert_eq!(rig.take(), [format!("NoteOn 1 {note} 127")]);

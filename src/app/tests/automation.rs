@@ -1400,56 +1400,40 @@ fn a_lemon_knobs_create_automation_clip_adds_its_automation_track() {
     assert_eq!(rig.undos(), undos + 1);
 }
 
-// ---- the transport's pen and stairs ----
+// ---- drawing points and steps ----
 
-/// In an automation clip the transport bar has a pen: a tap turns draw mode on or off, a long press opens a popup
-/// with `Stepped` (stepped strokes); the editor always opens in the plain points mode.
+/// The rail under an automation clip: points by taps, drawn strokes, and stepped ones; the editor always opens in the
+/// plain points mode.
 #[test]
-fn the_transport_pen_sets_the_automation_editors_draw_mode_and_its_popup_the_style() {
+fn the_automation_editors_rail_sets_points_drawing_and_steps() {
     let mut rig = effects_rig();
     let drive = rig.text_rect("Drive").center();
     rig.touch_at(drive);
     rig.ctrl_pick("Add automation track");
     assert_eq!(rig.app.nav.view, View::AutomationEditor(2));
-    rig.frame(vec![]);
-    let at = |rig: &Rig, name: &str| {
-        (rig.ctx)
-            .read_response(egui::Id::new(("transport", name)))
-            .map(|r| r.rect.center())
-    };
+    // The rack gives the editor its room.
+    rig.click_id(egui::Id::new(("transport", "rack")));
+    rig.slide_rack();
     let editor = |rig: &Rig| {
         let e = &rig.app.slots.automation_editor.editor;
         (e.draw, e.stepped)
     };
-    // Points mode, and no separate stairs button.
     assert_eq!(editor(&rig), (false, false));
-    assert!(at(&rig, "stairs").is_none());
-    // With the rack open its steppers take the pen's room: the pen is not shown until the rack closes.
-    assert!(at(&rig, "pen").is_none(), "the pen gives way to the rack");
-    rig.click_id(egui::Id::new(("transport", "rack")));
-    rig.slide_rack();
-    let pen = at(&rig, "pen").expect("the pen shows beside the sample browser");
-    rig.click(pen);
-    assert_eq!(editor(&rig), (true, false));
-    rig.frame(vec![]);
-    // A long press opens the popup; its `Stepped` sets the style and the popup closes.
-    rig.press(pen);
-    for _ in 0..3 {
+    for (key, mode) in [
+        ("DRAW", (true, false)),
+        ("STEPS", (true, true)),
+        ("POINTS", (false, false)),
+        ("STEPS", (true, true)),
+    ] {
+        let at = rig.text_rect(key).center();
+        rig.click(at);
         rig.frame(vec![]);
+        assert_eq!(editor(&rig), mode, "{key}");
     }
-    rig.release(pen);
-    for _ in 0..2 {
-        rig.frame(vec![]);
-    }
-    assert_eq!(editor(&rig), (true, false), "a long press is not a tap");
-    let stepped = rig.text_rect("Stepped").center();
-    rig.click(stepped);
-    assert_eq!(editor(&rig), (true, true));
-    // Leaving the automation clip puts the modes back, and the pen goes.
+    // Leaving the automation clip puts the modes back.
     rig.app.nav.view = View::Playlist;
     for _ in 0..2 {
         rig.frame(vec![]);
     }
     assert_eq!(editor(&rig), (false, false));
-    assert!(rig.app.main_screen.pen.is_none());
 }

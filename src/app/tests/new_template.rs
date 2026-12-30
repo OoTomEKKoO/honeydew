@@ -45,7 +45,12 @@ fn a_template_makes_an_untitled_song_with_its_channels_and_tempo_and_no_history(
     rig.frame(vec![]);
     let texts = rig.texts();
     let menu = ["Empty", "Templates", "D&B", "Drift Phonk", "Drill"];
-    let at = |t: &str| texts.iter().position(|x| x == t).unwrap_or(usize::MAX);
+    let at = |t: &str| {
+        texts
+            .iter()
+            .position(|x| x.eq_ignore_ascii_case(t))
+            .unwrap_or(usize::MAX)
+    };
     assert!(menu.windows(2).all(|w| at(w[0]) < at(w[1])), "{texts:?}");
     // `Drift Phonk`.
     rig.click_id(songs_id("new").with((0_usize, 3_usize)));
