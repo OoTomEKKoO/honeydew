@@ -4,12 +4,11 @@
 
 use eframe::egui::Id;
 
-use super::rack_wiring::{instance_id, layout, with_effects};
+use super::rack_wiring::{instance_id, with_effects};
 use super::*;
-use crate::panels::{self, PanelState};
+
 use crate::song::AutomationTarget;
 use crate::ui::modules_browser::{InsertAt, add_module};
-use crate::ui::rack::content_rect;
 
 /// The ≡ button of `channel`'s first card, which only that channel's rack draws.
 fn card_button(rig: &Rig, channel: usize) -> Id {
@@ -153,11 +152,7 @@ fn a_clone_its_undo_and_deletes_take_the_rack_to_the_current_channel_down_to_the
 #[test]
 fn an_undo_mid_knob_drag_that_takes_the_racks_channel_away_ends_the_drag() {
     let mut rig = with_effects(&[6]);
-    let content = content_rect(layout(&rig, 2).cards[0], 5.5, U);
-    let module = rig.app.song.channels[2].rack.modules[0].clone();
-    let panel = panels::panel_for(6).unwrap();
-    let placed = panels::place(panel, &module, &PanelState::default(), content, U);
-    let drive = placed.iter().find(|(l, _)| l.id == 3).unwrap().1.center();
+    let drive = super::rack_wiring::control(&mut rig, 2, 0, 3).center();
     rig.press(drive);
     rig.drag_to(drive - vec2(0.0, 50.0));
     let synth = rig.app.song.channels[1].rack.clone();
@@ -236,7 +231,7 @@ fn a_drag_on_a_deleted_channels_rack_moves_nothing_on_the_channel_in_its_place()
     rig.app.song_edited(SongEdit::Final, 0);
     rig.app.selected_channel = 2;
     rig.frame(vec![]);
-    let drive = knob(&rig, 2, 0, 3);
+    let drive = knob(&mut rig, 2, 0, 3);
     rig.press(drive);
     rig.drag_to(drive - vec2(0.0, 50.0));
     rig.app.delete_channel(2, 0);
@@ -271,7 +266,7 @@ fn a_keyboard_switch_mid_drag_still_rebuilds_a_note_effects_edit() {
     let card = (rig.app.song.channels[2].rack.modules.iter())
         .position(|m| m.type_id == 49)
         .unwrap();
-    let velocity = knob(&rig, 2, card, 2);
+    let velocity = knob(&mut rig, 2, card, 2);
     rig.press(velocity);
     rig.drag_to(velocity - vec2(0.0, 50.0));
     // The keys back on the playlist grid, then `Select clip`: synth 1 is current mid-drag.
@@ -291,16 +286,6 @@ fn a_keyboard_switch_mid_drag_still_rebuilds_a_note_effects_edit() {
 }
 
 /// The centre of param `param`'s control on card `card` of `channel`'s open rack, unscrolled.
-fn knob(rig: &Rig, channel: usize, card: usize, param: u32) -> Pos2 {
-    let module = &rig.app.song.channels[channel].rack.modules[card];
-    let height = crate::ui::rack::ui_height(module.type_id).unwrap();
-    let content = content_rect(layout(rig, channel).cards[card], height, U);
-    let panel = panels::panel_for(module.type_id).unwrap();
-    let placed = panels::place(panel, module, &PanelState::default(), content, U);
-    placed
-        .iter()
-        .find(|(l, _)| l.id == param)
-        .unwrap()
-        .1
-        .center()
+fn knob(rig: &mut Rig, channel: usize, card: usize, param: u32) -> Pos2 {
+    super::rack_wiring::control(rig, channel, card, param).center()
 }

@@ -4,11 +4,10 @@ use eframe::egui::{Event, Id, Rect};
 
 use super::*;
 use crate::panels::cstm::settings_from_cstm;
-use crate::panels::{self, PanelState};
 use crate::project_files::SAMPLES_FOLDER;
 use crate::song::ModuleInstance;
 use crate::ui::modules_browser::add_module;
-use crate::ui::rack::{Flow, PresetTarget, card_height, content_rect, flow, rack_rect};
+use crate::ui::rack::{Flow, PresetTarget, card_height, flow, rack_rect};
 use crate::ui::views::preset_picker::{CHANNEL_LIMIT, join_workers};
 
 /// The rig's rack, open: 20 U at the content area's right (x 530..1170, down to the panel).
@@ -43,6 +42,17 @@ pub(super) fn layout(rig: &Rig, channel: usize) -> Flow {
     let heights: Vec<f32> = channel.rack.modules.iter().map(card_height).collect();
     let sends = channel.kind != ChannelKind::Master;
     flow(rack(), 0.0, U, false, &heights, sends)
+}
+
+/// Control `leaf` of the panel of module `index` in `channel`'s open rack, where it comes to rest.
+#[track_caller]
+pub(super) fn control(rig: &mut Rig, channel: usize, index: usize, leaf: u32) -> Rect {
+    let module = instance_id(rig, channel, index);
+    let id = rack_id(channel).with(("module panel", module)).with(leaf);
+    let Some(rect) = rig.settled(id) else {
+        rig.missing(&format!("control {leaf} of card {index}"))
+    };
+    rect
 }
 
 /// Opens the modules browser for the end of `channel`'s open rack: the `+` of the strip, which is always in view.
@@ -94,7 +104,13 @@ fn card_menu(rig: &mut Rig, channel: usize, index: usize, item: (usize, usize)) 
     rig.frame(vec![]);
     if rig.housed() {
         let names = [
-            ["Minimize", "Save preset", "Move up", "Move down", ""],
+            [
+                "Minimize",
+                "Save preset",
+                "Move up",
+                "Move down",
+                "Set Range",
+            ],
             ["Copy", "Insert above", "Insert below", "Replace", "Delete"],
         ];
         return rig.tap_named(names[item.0][item.1]);
@@ -207,8 +223,8 @@ fn insert_above_opens_the_browser_there_and_escape_closes_the_browser_only() {
     rig.frame(vec![]);
     // The search line is in sight but empty (it opens that way), so row 1 is `Rack Preset`, not the `Chorus` of the
     // last search: it opens the rack preset list in the browser's place.
-    rig.frame(vec![]);
-    rig.click_id(Id::new(BROWSER).with(("row", 1_usize)));
+    let list = browser_id(&rig, 1);
+    rig.click_id(list);
     let target = PresetTarget::ModulesRack(at);
     let picker = Overlay::PresetPicker { channel: 1, target };
     assert_eq!(rig.overlays(), [Overlay::Rack(1), picker]);
@@ -221,12 +237,8 @@ fn a_knob_drag_writes_the_song_sends_each_step_without_a_rebuild_and_saves_no_un
     rig.app.files.saved();
     let steps = rig.app.history.steps();
     let id = instance_id(&rig, 2, 0);
-    let content = content_rect(layout(&rig, 2).cards[0], 5.5, U);
-    let module = rig.app.song.channels[2].rack.modules[0].clone();
-    let panel = panels::panel_for(6).unwrap();
-    let placed = panels::place(panel, &module, &PanelState::default(), content, U);
     // Drive, from 0.25 up a quarter of its range: 200 points (a knob moves 0.24 per 192-point inch).
-    let drive = placed.iter().find(|(l, _)| l.id == 3).unwrap().1.center();
+    let drive = control(&mut rig, 2, 0, 3).center();
     rig.press(drive);
     for step in 1..=4 {
         rig.drag_to(drive - vec2(0.0, 200.0 * step as f32 / 4.0));
@@ -267,17 +279,9 @@ fn a_finger_turns_a_rack_knob_while_another_plays_the_rolls_keys() {
         .expect("the roll's keys")
         .rect
         .center();
-    let module = rig.app.song.channels[1].rack.modules[1].clone();
-    let content = content_rect(layout(&rig, 1).cards[1], 5.5, U);
-    let placed = panels::place(
-        panels::panel_for(6).unwrap(),
-        &module,
-        &PanelState::default(),
-        content,
-        U,
-    );
-    // Distortion's Drive.
-    let drive = placed.iter().find(|(l, _)| l.id == 3).unwrap().1.center();
+    let distortion = instance_id(&rig, 1, 1);
+    // Its Drive.
+    let drive = control(&mut rig, 1, 1, 3).center();
     let up = drive - vec2(0.0, 100.0);
     // A finger as Android reports it: its touch, with the pointer's events for the first finger down only.
     let finger = |id: u64, phase, pos: Pos2, pointer: bool| {
@@ -318,7 +322,7 @@ fn a_finger_turns_a_rack_knob_while_another_plays_the_rolls_keys() {
     let log = rig.take();
     assert!(
         log.iter()
-            .any(|c| c.starts_with(&format!("SetParam 1 {} 1 ", module.instance_id))),
+            .any(|c| c.starts_with(&format!("SetParam 1 {distortion} 1 "))),
         "{log:?}"
     );
     assert_eq!(kinds(log), ["NoteOn", "NoteOff"]);
@@ -372,99 +376,82 @@ fn moving_or_deleting_a_card_rebuilds_the_song() {
 }
 
 #[test]
-fn a_note_effect_slider_drag_is_sent_at_each_step_rebuilds_the_song_once_the_pointer_is_up_and_saves_no_undo_step()
+fn a_note_effect_knob_drag_is_sent_at_each_step_rebuilds_the_song_once_the_pointer_is_up_and_saves_no_undo_step()
  {
-    // Transpose (48), a note effect. No note effect has a panel yet: its level dialog's Mix slider (-2).
+    // Transpose (48), a note effect: its Semitone knob.
     let mut rig = with_effects(&[48]);
     let steps = rig.app.history.steps();
     let id = instance_id(&rig, 2, 0);
-    let mix_of = |rig: &Rig| {
+    let semitone_of = |rig: &Rig| {
         let modules = &rig.app.song.channels[2].rack.modules;
-        modules.first().and_then(|m| m.param(-2))
+        modules.first().and_then(|m| m.param(2))
     };
-    let before = mix_of(&rig);
-    let card = layout(&rig, 2).cards[0];
-    rig.click(pos2(card.left() + 2.25 * U, card.top() + 0.75 * U));
-    rig.frame(vec![]);
-    let slider = rack_id(2).with(("rack dialog", id)).with(-2_i32);
-    let mix = rig
-        .ctx
-        .read_response(slider)
-        .expect("the dialog is open")
-        .rect;
-    rig.press(mix.center());
+    let before = semitone_of(&rig);
+    let semitone = control(&mut rig, 2, 0, 2);
+    let at = semitone.center();
+    rig.press(at);
     let mut sent = Vec::new();
     for step in 1..=4 {
-        rig.drag_to(mix.center() - vec2(U * step as f32, 0.0));
+        rig.drag_to(at - vec2(0.0, 2.0 * U * step as f32));
         sent.extend(rig.take());
     }
     assert!(!sent.is_empty());
     assert!(
         sent.iter()
-            .all(|s| s.starts_with(&format!("SetParam 2 {id} -2 "))),
+            .all(|s| s.starts_with(&format!("SetParam 2 {id} 2 "))),
         "no rebuild mid-drag: {sent:?}"
     );
-    let value = rig.app.song.channels[2].rack.modules[0].param(-2).unwrap();
-    assert!(value < 1.0, "{value}");
+    let value = rig.app.song.channels[2].rack.modules[0].param(2).unwrap();
+    assert!(Some(value) > before, "{value}");
     assert_eq!(
         sent.last().unwrap(),
-        &format!("SetParam 2 {id} -2 {value:.3}")
+        &format!("SetParam 2 {id} 2 {value:.3}")
     );
-    rig.release(mix.center() - vec2(U * 4.0, 0.0));
+    rig.release(at - vec2(0.0, 8.0 * U));
     assert_eq!(rig.take(), ["ReplaceSong adopting no-resync"]);
     rig.frame(vec![]);
     assert_eq!(rig.take(), Vec::<String>::new());
-    // No undo step, and no undo or redo puts the old Mix back. Not under the level dialog: it closes first.
+    // No undo step, and no undo or redo puts the old Mix back.
     assert_eq!(rig.app.history.steps(), steps);
-    rig.frame(escape());
     undo_redo_the_track(&mut rig);
     assert_ne!(before, Some(value));
-    assert_eq!(mix_of(&rig), Some(value));
+    assert_eq!(semitone_of(&rig), Some(value));
 }
 
 #[test]
 fn a_note_effect_param_moved_in_the_frame_of_its_rebuild_makes_no_undo_step() {
-    // Regression: a touch on Transpose's Mix slider and Ctrl+− in one frame send SetParam and ReplaceSong
-    // together; the rebuild's step took the move in, and an undo put the old Mix back.
+    // Regression: a touch on Transpose's Semitone knob and Ctrl+− in one frame send SetParam and ReplaceSong
+    // together; the rebuild's step took the move in, and an undo put the old value back.
     let mut rig = with_effects(&[48]);
     let id = instance_id(&rig, 2, 0);
-    let mix_of = |rig: &Rig| rig.app.song.channels[2].rack.modules[0].param(-2);
-    let before = mix_of(&rig);
-    let card = layout(&rig, 2).cards[0];
-    rig.click(pos2(card.left() + 2.25 * U, card.top() + 0.75 * U));
-    rig.frame(vec![]);
-    let slider = rack_id(2).with(("rack dialog", id)).with(-2_i32);
-    let mix = (rig.ctx.read_response(slider))
-        .expect("the dialog is open")
-        .rect
-        .center();
+    let semitone_of = |rig: &Rig| rig.app.song.channels[2].rack.modules[0].param(2);
+    let before = semitone_of(&rig);
+    let semitone = control(&mut rig, 2, 0, 2);
+    let at = semitone.center();
     rig.take();
     let steps = rig.app.history.steps();
     let minus = key_event(
         egui::Key::Minus,
         egui::Modifiers::COMMAND | egui::Modifiers::SHIFT,
     );
-    rig.frame(vec![
-        Event::PointerMoved(mix),
-        button_event(mix, true),
-        button_event(mix, false),
-        minus,
-    ]);
+    rig.press(at);
+    let up = at - vec2(0.0, 4.0 * U);
+    rig.drag_to(up);
+    rig.frame(vec![button_event(up, false), minus]);
     rig.frame(vec![]);
     let sent = rig.take();
     let set = sent
         .iter()
-        .any(|c| c.starts_with(&format!("SetParam 2 {id} -2 ")));
+        .any(|c| c.starts_with(&format!("SetParam 2 {id} 2 ")));
     assert!(
         set && sent.iter().any(|c| c.starts_with("ReplaceSong")),
         "{sent:?}"
     );
-    let moved = mix_of(&rig);
+    let moved = semitone_of(&rig);
     assert_ne!(moved, before);
     assert_eq!(rig.app.history.steps(), steps);
-    rig.frame(escape());
     undo_redo_the_track(&mut rig);
-    assert_eq!(mix_of(&rig), moved);
+    assert_eq!(semitone_of(&rig), moved);
 }
 
 #[test]
@@ -1226,13 +1213,8 @@ fn the_wheel_scrolls_no_rack_under_the_main_menu() {
 // ---- Module settings ↔ `CSTM` ----
 
 /// The Tuner's `Reference` slider (#5) on the first card of `channel`'s open rack (not an audio input).
-fn tuner_reference(rig: &Rig, channel: usize) -> Pos2 {
-    let content = content_rect(layout(rig, channel).cards[0], 7.0, U);
-    let module = &rig.app.song.channels[channel].rack.modules[0];
-    let mut state = PanelState::default();
-    state.flags.insert(panels::flag::CHANNEL_KIND, 2);
-    let placed = panels::place(panels::panel_for(24).unwrap(), module, &state, content, U);
-    placed.iter().find(|(l, _)| l.id == 5).unwrap().1.center()
+fn tuner_reference(rig: &mut Rig, channel: usize) -> Pos2 {
+    control(rig, channel, 0, 5).center()
 }
 
 /// Drags `channel`'s Tuner `Reference` all the way up (its thumb follows the pointer) and lets go; returns the
@@ -1284,16 +1266,7 @@ fn a_panel_setting_saved_and_opened_again_is_in_the_modules_cstm() {
     rig.slide_rack();
     rig.frame(vec![]);
     // The DW Sampler's `PB Range` (SAMPLE page), up a quarter of its range.
-    let content = content_rect(layout(&rig, 1).cards[0], 7.5, U);
-    let module = rig.app.song.channels[1].rack.modules[0].clone();
-    let panel = panels::panel_for(1).unwrap();
-    let placed = panels::place(panel, &module, &PanelState::default(), content, U);
-    let knob = placed
-        .iter()
-        .find(|(l, _)| l.id == 11800)
-        .unwrap()
-        .1
-        .center();
+    let knob = control(&mut rig, 1, 0, 11800).center();
     rig.press(knob);
     rig.drag_to(knob - vec2(0.0, 200.0));
     rig.release(knob - vec2(0.0, 200.0));
@@ -1336,8 +1309,18 @@ pub(super) fn browser_row(rig: &mut Rig, i: usize) -> Option<Rect> {
         }
     };
     rig.frame(vec![]);
-    let row = rig.ctx.read_response(Id::new(BROWSER).with(("row", i)));
-    row.map(|r| r.rect)
+    // On the start page the ways to other lists are keys side by side.
+    let row = (rig.ctx.read_response(browser_id(rig, i))).map(|r| r.rect);
+    row.filter(|r| r.is_positive())
+}
+
+/// Row `i` of the open browser's list, or the key at that place of its start page.
+pub(super) fn browser_id(rig: &Rig, i: usize) -> Id {
+    let key = Id::new(BROWSER).with(("key", i));
+    match rig.ctx.read_response(key) {
+        Some(_) => key,
+        None => Id::new(BROWSER).with(("row", i)),
+    }
 }
 
 #[test]
@@ -1908,7 +1891,8 @@ fn load_rack_preset_replaces_the_racks_modules_staying_open_with_no_undo_step() 
 /// Clicks row `i` of a list shown in the Modules browser's panel (`Rack Preset`, `Instrument`), once it has drawn.
 pub(super) fn nested_row(rig: &mut Rig, i: usize) {
     browser_row(rig, i);
-    rig.click_id(Id::new(BROWSER).with(("row", i)));
+    let row = browser_id(rig, i);
+    rig.click_id(row);
     rig.frame(vec![]);
 }
 
@@ -1954,8 +1938,7 @@ fn the_browsers_rack_preset_lists_in_its_panel_and_each_pick_replaces_the_rack_s
 fn closing_the_picker_the_browser_gave_way_to_goes_back_to_the_rack() {
     let (mut rig, _) = with_web_files(&[6]);
     tap_add(&mut rig, 2);
-    browser_row(&mut rig, 1);
-    rig.click_id(Id::new(BROWSER).with(("row", 1_usize)));
+    nested_row(&mut rig, 1);
     let target = PresetTarget::ModulesRack(InsertAt::End);
     assert_eq!(rig.overlays(), [Overlay::Rack(2), picker(2, target)]);
     rig.frame(vec![]);
@@ -2664,16 +2647,7 @@ fn a_knob_move_sets_the_kept_init_value_a_save_writes() {
     rig.frame(vec![]);
     rig.take();
     // Attack (p1), dragged up, not recording: its init value follows; Release's stays.
-    let module = dw_module(&rig);
-    let content = content_rect(layout(&rig, DW).cards[0], 7.5, U);
-    let panel = panels::panel_for(1).unwrap();
-    let placed = panels::place(panel, &module, &PanelState::default(), content, U);
-    let slider = placed
-        .iter()
-        .find(|(l, _)| l.id == 11300)
-        .unwrap()
-        .1
-        .center();
+    let slider = control(&mut rig, DW, 0, 11300).center();
     rig.press(slider);
     for step in 1..=4 {
         rig.drag_to(slider - vec2(0.0, U * step as f32 / 4.0));
@@ -3755,11 +3729,7 @@ fn a_touched_rack_knob_takes_increment_and_decrement_with_no_undo_step() {
     // As the app sets it up (`setup_context`): Ctrl+= is no egui zoom.
     rig.ctx.options_mut(|o| o.zoom_with_keyboard = false);
     let id = instance_id(&rig, 2, 0);
-    let content = content_rect(layout(&rig, 2).cards[0], 5.5, U);
-    let module = rig.app.song.channels[2].rack.modules[0].clone();
-    let panel = panels::panel_for(6).unwrap();
-    let placed = panels::place(panel, &module, &PanelState::default(), content, U);
-    let drive_at = placed.iter().find(|(l, _)| l.id == 3).unwrap().1.center();
+    let drive_at = control(&mut rig, 2, 0, 3).center();
     let drive = |rig: &Rig| rig.app.song.channels[2].rack.modules[0].params[1];
     let cmd = egui::Modifiers::COMMAND;
     // Pressed and released: a key held over the next press makes that a repeat, which the focus actions ignore.
@@ -3949,13 +3919,8 @@ fn dragging_the_tremolos_max_below_min_lowers_min_in_the_song_live_with_no_undo_
     rig.app.files.saved();
     let steps = rig.app.history.steps();
     let id = instance_id(&rig, 2, 0);
-    let height = card_height(&rig.app.song.channels[2].rack.modules[0]);
-    let content = content_rect(layout(&rig, 2).cards[0], height, U);
-    let module = rig.app.song.channels[2].rack.modules[0].clone();
-    let panel = panels::panel_for(46).unwrap();
-    let placed = panels::place(panel, &module, &PanelState::default(), content, U);
     // The `Max` tag (#4) travels 0.88 of its height: from 0.8 down by 0.5.
-    let max = placed.iter().find(|(l, _)| l.id == 4).unwrap().1;
+    let max = control(&mut rig, 2, 0, 4);
     let travel = 0.88 * max.height();
     let at = pos2(
         max.center().x,

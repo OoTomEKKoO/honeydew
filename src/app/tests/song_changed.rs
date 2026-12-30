@@ -3,29 +3,14 @@
 
 use super::rack_wiring::with_effects;
 use super::*;
-use crate::panels::{self, PanelState};
+
 use crate::song::AutomationTarget;
 use crate::song::points::{self, Point, PointKey};
-use crate::ui::rack::{content_rect, flow, rack_rect};
 use honeydew_audio::device::AudioRenderer;
 
 /// The centre of control `id` of the first card of channel 2's rack (`with_effects`), as placed.
-fn control(rig: &Rig, id: u32) -> Pos2 {
-    let m = Metrics::from_pixels_per_point(1.0, DEFAULT_UI_SCALE);
-    let screen = egui::Rect::from_min_size(Pos2::ZERO, vec2(1170.0, 540.0));
-    let rack = rack_rect(Regions::new(screen, &m).area, 1.0, false, &m);
-    let module = rig.app.song.channels[2].rack.modules[0].clone();
-    let heights = [crate::ui::rack::card_height(&module)];
-    let card = flow(rack, 0.0, U, false, &heights, true).cards[0];
-    let panel = panels::panel_for(module.type_id).unwrap();
-    let placed = panels::place(
-        panel,
-        &module,
-        &PanelState::default(),
-        content_rect(card, 5.5, U),
-        U,
-    );
-    placed.iter().find(|(l, _)| l.id == id).unwrap().1.center()
+fn control(rig: &mut Rig, id: u32) -> Pos2 {
+    super::rack_wiring::control(rig, 2, 0, id).center()
 }
 
 #[test]
@@ -34,7 +19,7 @@ fn a_knob_reset_back_to_its_saved_value_still_asks() {
     let mut rig = with_effects(&[6]);
     rig.app.files.saved();
     let saved = rig.app.song.clone();
-    let drive = control(&rig, 3);
+    let drive = control(&mut rig, 3);
     let value = |rig: &Rig| rig.app.song.channels[2].rack.modules[0].params[1];
     rig.press(drive);
     rig.drag_to(drive - vec2(0.0, 200.0));
