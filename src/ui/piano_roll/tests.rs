@@ -1067,6 +1067,8 @@ mod component {
         all: Vec<PianoRollAction>,
         sounds: Vec<(u8, Option<f32>)>,
         texts: Vec<(String, Rect)>,
+        /// The playhead's lines, what shows of each.
+        rods: Vec<Rect>,
         /// The filled rects of the last frame.
         rects: Vec<Rect>,
         /// [`Self::rects`] with their fills, in paint order.
@@ -1107,6 +1109,7 @@ mod component {
                 all: Vec::new(),
                 sounds: Vec::new(),
                 texts: Vec::new(),
+                rods: Vec::new(),
                 rects: Vec::new(),
                 painted: Vec::new(),
                 handle: None,
@@ -1168,6 +1171,12 @@ mod component {
                 .collect();
             self.shapes.clear();
             self.visible.clear();
+            self.rods = (output.shapes.iter())
+                .flat_map(|c| {
+                    timeline::testing::rods(std::slice::from_ref(c))
+                        .map(|r| r.intersect(c.clip_rect))
+                })
+                .collect();
             for c in &output.shapes {
                 let group = match &c.shape {
                     egui::Shape::Vec(v) => v.clone(),
@@ -1295,10 +1304,45 @@ mod component {
 
         /// Centre of the text `label` drawn last frame.
         fn text(&self, label: &str) -> Option<Pos2> {
-            self.texts
-                .iter()
+            // The words of keys and menus are drawn as capitals; what lies on top is drawn last.
+            let is = |t: &str| t.to_uppercase() == label.to_uppercase();
+            (self.texts.iter().rev())
                 .find(|(t, _)| t == label)
+                .or_else(|| self.texts.iter().rev().find(|(t, _)| is(t)))
                 .map(|(_, r)| r.center())
+        }
+
+        /// The frames in which the floating row pops in.
+        fn settle(&mut self) {
+            for _ in 0..12 {
+                self.frame(vec![]);
+            }
+        }
+
+        /// Taps the key or item called `label` once it lies still (menus slide in).
+        fn pick(&mut self, label: &str) {
+            let mut at = None;
+            for n in 0..60 {
+                self.frame(vec![]);
+                let now = self.text(label);
+                if now.is_some() && now == at {
+                    break;
+                }
+                // Further down in a long menu: a turn of the wheel.
+                if now.is_none() && n % 10 == 9 {
+                    self.frame(vec![
+                        In::PointerMoved(pos2(585.0, 400.0)),
+                        In::MouseWheel {
+                            unit: MouseWheelUnit::Point,
+                            delta: vec2(0.0, -150.0),
+                            modifiers: Modifiers::NONE,
+                        },
+                    ]);
+                }
+                at = now;
+            }
+            let at = at.unwrap_or_else(|| panic!("`{label}` not drawn: {:?}", self.texts));
+            self.tap(at);
         }
 
         /// Selects `which` and shows the floating row where `Select All` anchors it, the grid's centre.
@@ -1331,21 +1375,17 @@ mod component {
         // starts t = 2 points on, at the line's centre (x 50).
         let mut rig = Rig::new(vec![]);
         rig.frame(vec![]);
-        let c = theme_by_id(0).colors;
         let grid = (rig
             .ctx
             .read_response(egui::Id::new("piano_roll").with("grid")))
         .unwrap()
         .rect;
-        // What shows of it reaches both sides of x 50, over the grid's height.
-        let both_sides = |fill: egui::Color32| {
-            (rig.visible.iter()).any(|&(r, f)| {
-                f == fill && r.y_range() == grid.y_range() && r.left() < 50.0 && r.right() > 50.0
-            })
-        };
-        assert!(both_sides(c.text.to_color32()), "the line, both halves");
-        let shadow = c.background.to_color32().gamma_multiply(0.3);
-        assert!(both_sides(shadow), "the shadow, both halves");
+        // What shows of it reaches both sides of x 50, over the grid's height, and so does the shadow at its sides.
+        let both = |r: &Rect| r.y_range() == grid.y_range() && r.left() < 50.0 && r.right() > 50.0;
+        assert!(rig.rods.iter().any(both), "the line: {:?}", rig.rods);
+        let shadow = egui::Color32::BLACK.gamma_multiply(0.4);
+        let shadows = |&(r, f): &(Rect, egui::Color32)| f == shadow && both(&r);
+        assert!(rig.visible.iter().any(shadows), "the shadow, both halves");
     }
 
     #[test]
@@ -1363,9 +1403,14 @@ mod component {
         let note = position(
             &|s| matches!(s, egui::Shape::Rect(r) if r.rect.contains(at(64.0, 70)) && r.fill != text),
         );
-        let line = position(
-            &|s| matches!(s, egui::Shape::Rect(r) if r.fill == text && r.rect.top() >= TOP && r.rect.width() < U && line_x(r.rect, 1.0) == x),
-        );
+        // The line is a rod of steel, a mesh.
+        let line = position(&|s| {
+            let r = s.visual_bounding_rect();
+            matches!(s, egui::Shape::Mesh(_))
+                && r.width() < U
+                && r.top() >= TOP
+                && line_x(r, 1.0) == x
+        });
         let handle = position(
             &|s| matches!(s, egui::Shape::Rect(r) if r.fill == text && r.corner_radius != egui::CornerRadius::ZERO),
         );
@@ -1539,12 +1584,13 @@ mod component {
         let mut rig = Rig::new(vec![n(128, 64.0, 70), n(256, 64.0, 60)]);
         rig.tap(at(140.0, 70));
         assert_eq!(rig.roll.selected, [true, false]);
+        rig.settle();
         for label in ["Copy", "Delete", "Snap", "More..."] {
             assert!(rig.text(label).is_some(), "no {label}");
         }
         rig.tap(at(140.0, 70));
         assert_eq!(rig.roll.selected, [false, false]);
-        assert_eq!(rig.text("Copy"), None);
+        assert!(!rig.roll.row.showing());
         // While a selection shows, a tap on another note only deselects too.
         rig.tap(at(140.0, 70));
         rig.tap(at(270.0, 60));
@@ -1599,13 +1645,13 @@ mod component {
         let mut rig = Rig::new(vec![n(128, 64.0, 70), n(256, 64.0, 60)]);
         let p = at(140.0, 70);
         rig.tap(p);
-        assert!(rig.text("Copy").is_some());
+        assert!(rig.roll.row.showing());
         // Held: the selection's row hides from the touch-down on; at the release it shows again, still selected.
         rig.hold(p);
-        assert_eq!(rig.text("Copy"), None);
+        assert!(!rig.roll.row.showing());
         rig.release(p);
         assert_eq!(rig.roll.selected, [true, false]);
-        assert!(rig.text("Copy").is_some());
+        assert!(rig.roll.row.showing());
         // On the other note: it becomes the selection.
         let q = at(270.0, 60);
         rig.hold(q);
@@ -1911,6 +1957,7 @@ mod component {
         rig.release(at(140.0, 70));
         assert_eq!(rig.roll.selected, [true, false]);
         assert!(rig.all.is_empty());
+        rig.settle();
         for label in ["Copy", "Delete", "Snap", "More..."] {
             assert!(rig.text(label).is_some(), "no {label}");
         }
@@ -1975,19 +2022,20 @@ mod component {
         rig.release(to);
         assert_eq!(rig.roll.selected, [true, true, false]);
         assert!(rig.all.is_empty());
-        assert!(rig.text("Copy").is_some());
+        assert!(rig.roll.row.showing());
         // A second box catching the same notes, the same outline: its release shows the row again.
         rig.hold(from);
         rig.frame(vec![In::PointerMoved(to)]);
         rig.release(to);
         assert_eq!(rig.roll.selected, [true, true, false]);
-        assert!(rig.text("Copy").is_some());
+        assert!(rig.roll.row.showing());
     }
 
     #[test]
     fn floating_copy_places_the_copies_after_the_selection() {
         let mut rig = Rig::new(vec![n(128, 64.0, 70)]);
         rig.select(vec![true]);
+        rig.settle();
         let copy = rig.text("Copy").unwrap();
         rig.tap(copy);
         assert_eq!(
@@ -2032,8 +2080,9 @@ mod component {
     }
 
     /// The first note's rect in the roll's current view, and where the shared rule puts the floating row over it
-    /// with the finger at `finger` (at U = 32 a 4-button row is 256 × 49.6, m 6.4).
+    /// with the finger at `finger` (at U = 32 a 4-button row is 256 × 49.6; m 6.4, and its metal frame's 6.4).
     fn shared_row(rig: &Rig, finger: Pos2) -> (Rect, Option<Rect>) {
+        let room = GRID.shrink2(vec2(1.4 * 6.4, 0.0));
         let g = rig.roll.geom(GRID.min, 32.0);
         let e = &rig.events()[0];
         let rect = g.note_rect(e).unwrap();
@@ -2046,7 +2095,7 @@ mod component {
         };
         (
             rect,
-            place_row(&sel, finger, GRID, vec2(4.0 * 64.0, 49.6), 6.4, 1.0),
+            place_row(&sel, finger, room, vec2(4.0 * 64.0, 49.6), 12.8, 1.0),
         )
     }
 
@@ -2058,7 +2107,7 @@ mod component {
         let p = middle(&rig);
         rig.tap(p);
         assert_eq!(rig.roll.selected, [true]);
-        assert!(rig.text("Copy").is_some());
+        assert!(rig.roll.row.showing());
         assert_row_near(rig.roll.row.rect(), shared_row(&rig, p).1);
         // The wheel scrolls: hidden, the note still in view.
         rig.frame(vec![
@@ -2074,18 +2123,18 @@ mod component {
         }
         assert_ne!(rig.roll.scroll, Some(vec2(0.0, SCROLL_Y)));
         assert!(GRID.contains(middle(&rig)));
-        assert_eq!(rig.text("Copy"), None);
+        assert!(!rig.roll.row.showing());
         // A long press on the selection: back, at the new place, the note still selected (a tap would deselect it).
         let p = middle(&rig);
         rig.hold(p);
         rig.release(p);
         assert_eq!(rig.roll.selected, [true]);
-        assert!(rig.text("Copy").is_some());
+        assert!(rig.roll.row.showing());
         assert_row_near(rig.roll.row.rect(), shared_row(&rig, p).1);
         // A pinch zooms: hidden again.
         rig.frame(vec![In::PointerMoved(pos2(600.0, 200.0)), In::Zoom(1.5)]);
         rig.frame(vec![]);
-        assert_eq!(rig.text("Copy"), None);
+        assert!(!rig.roll.row.showing());
         assert_eq!(rig.roll.selected, [true]);
         assert!(rig.all.is_empty(), "{:?}", rig.all);
     }
@@ -2110,14 +2159,15 @@ mod component {
             let row = row.unwrap();
             assert!(GRID.contains_rect(row), "key {key}");
             match side {
-                "above" => assert_eq!(row.bottom(), note.top() - 6.4, "key {key}"),
-                _ => assert_eq!(row.top(), note.bottom() + 6.4, "key {key}"),
+                "above" => assert_eq!(row.bottom(), note.top() - 12.8, "key {key}"),
+                _ => assert_eq!(row.top(), note.bottom() + 12.8, "key {key}"),
             }
             // The labels sit in the row's 64-point slots, left to right.
             for (i, label) in ["Copy", "Delete", "Snap", "More..."]
                 .into_iter()
                 .enumerate()
             {
+                rig.settle();
                 let at = rig.text(label).unwrap();
                 let slot = pos2(row.left() + 32.0 + 64.0 * i as f32, row.center().y);
                 assert!(
@@ -2132,6 +2182,7 @@ mod component {
     fn more_opens_the_note_menu_and_set_length_applies() {
         let mut rig = Rig::new(vec![n(128, 64.0, 70)]);
         rig.select(vec![true]);
+        rig.settle();
         let more = rig.text("More...").unwrap();
         rig.tap(more);
         rig.frame(vec![]);
@@ -2693,7 +2744,7 @@ mod component {
         assert!(rig.rects.contains(&Rect::from_two_pos(from, to)));
         rig.release(to);
         assert_eq!(rig.roll.selected, [true, true, false]);
-        assert!(rig.text("Copy").is_some());
+        assert!(rig.roll.row.showing());
         assert!(rig.all.is_empty());
     }
 
@@ -2897,7 +2948,7 @@ mod component {
         let mut rig = Rig::new(vec![n(128, 64.0, 70), n(600, 32.0, 70)]);
         rig.song.channels[1].lanes[0].clips[0].loop_len_beats = 8.0;
         rig.tap(at(610.0, 70));
-        rig.tap(rig.text("Delete").unwrap());
+        rig.pick("Delete");
         assert_eq!(spans(rig.events()), [(128, 64.0, 70)]);
         assert_eq!(rig.song.channels[1].lanes[0].clips[0].loop_len_beats, 4.0);
         assert_eq!(rig.all, [DONE]);
@@ -2929,7 +2980,7 @@ mod component {
         rig.song.channels[1].lanes[0].clips[0].loop_len_beats = 16.0;
         // More... → Select All, then the floating Snap on a note already on the grid.
         more(&mut rig, "Select All");
-        rig.tap(rig.text("Snap").unwrap());
+        rig.pick("Snap");
         assert_eq!(spans(rig.events()), [(128, 64.0, 70)]);
         assert_eq!(rig.song.channels[1].lanes[0].clips[0].loop_len_beats, 16.0);
         // Quantize re-syncs whatever it moved; no undo step, as nothing changed.
@@ -2943,11 +2994,11 @@ mod component {
         rig.frame(vec![]);
         // Select all through the note menu, after selecting the key 0 note.
         rig.select(vec![true, false]);
-        rig.tap(rig.text("More...").unwrap());
+        rig.pick("More...");
         rig.frame(vec![]);
-        rig.tap(rig.text("Select All").unwrap());
+        rig.pick("Select All");
         assert_eq!(rig.roll.selected, [true, false]);
-        rig.tap(rig.text("Copy").unwrap());
+        rig.pick("Copy");
         assert_eq!(
             spans(rig.events()),
             [(0, 64.0, 0), (64, 64.0, 200), (64, 64.0, 0)]
@@ -3009,9 +3060,9 @@ mod component {
     /// Selects every note, opens `More...` and taps `item`.
     fn more(rig: &mut Rig, item: &str) {
         rig.select(vec![true; rig.events().len()]);
-        rig.tap(rig.text("More...").unwrap());
+        rig.pick("More...");
         rig.frame(vec![]);
-        rig.tap(rig.text(item).unwrap());
+        rig.pick(item);
         // A dialog's popup, like any new egui area, is drawn from its second frame.
         rig.frame(vec![]);
         rig.frame(vec![]);
@@ -3048,12 +3099,12 @@ mod component {
     fn the_note_menus_transpose_steps_move_the_selection_an_undo_step_each() {
         let mut rig = Rig::new(vec![n(0, 64.0, 60), n(128, 64.0, 64)]);
         rig.select(vec![true, false]);
-        rig.tap(rig.text("More...").unwrap());
+        rig.pick("More...");
         rig.frame(vec![]);
-        rig.tap(rig.text("Transpose +12").unwrap());
+        rig.pick("Transpose +12");
         assert_eq!(keys(&rig), [72, 64]);
         rig.frame(vec![]);
-        rig.tap(rig.text("Transpose -1").expect("the menu stays open"));
+        rig.pick("Transpose -1");
         assert_eq!(keys(&rig), [71, 64]);
         assert_eq!(rig.all, [DONE, DONE]);
     }
@@ -3063,7 +3114,7 @@ mod component {
         // #62: a bar at 1/16 makes sixteen sixteenths covering it exactly; a note no longer than a piece stays whole.
         let mut rig = Rig::new(vec![n(0, 16.0, 64), n(0, 512.0, 60)]);
         more(&mut rig, "Slice...");
-        rig.tap(rig.text("1/16").unwrap());
+        rig.pick("1/16");
         let mut expect = vec![(0, 16.0, 64)];
         expect.extend((0..16).map(|i| (i * 32, 32.0, 60)));
         assert_eq!(spans(rig.events()), expect);
@@ -3072,7 +3123,7 @@ mod component {
         // Into 3: whole-tick cuts at round(i·512/3), so the parts sum to the bar.
         let mut rig = Rig::new(vec![n(0, 512.0, 60)]);
         more(&mut rig, "Slice...");
-        rig.tap(rig.text("3 parts").unwrap());
+        rig.pick("3 parts");
         assert_eq!(
             spans(rig.events()),
             [(0, 171.0, 60), (171, 170.0, 60), (341, 171.0, 60)]
@@ -3090,7 +3141,7 @@ mod component {
         assert!(rig.text("Apply").is_some(), "the panel shows");
         assert_eq!(rig.events(), &notes[..]);
         assert!(rig.all.is_empty());
-        rig.tap(rig.text("Apply").unwrap());
+        rig.pick("Apply");
         rig.frame(vec![]);
         // It re-syncs whatever it changed, and hides the selection.
         assert_eq!(rig.all, [PianoRollAction::Resync]);
@@ -3217,19 +3268,34 @@ mod component {
         let mut rig = Rig::new(vec![n(0, 64.0, 62), n(128, 64.0, 66), n(256, 64.0, 69)]);
         more(&mut rig, "Guess Scale...");
         assert!(
-            rig.text("Analysis results for \"Instrument\":").is_some(),
+            rig.text("Analysis results for \"Instrument\"").is_some(),
             "{:?}",
             rig.texts
         );
         let five = rows(&rig);
         assert_eq!(five.len(), 5);
         assert_eq!(five[0], "#1 D Major (All in scale, 1 root notes)");
-        rig.tap(rig.text("Show more").unwrap());
+        rig.pick("Show more");
         rig.frame(vec![]);
-        assert_eq!(rows(&rig).len(), 12);
+        rig.settle();
+        // Twelve now, the last ones a turn of the wheel down.
+        assert!(rows(&rig).len() > 5);
         assert_eq!(rows(&rig)[..5], five[..]);
-        rig.tap(rig.text("Show less").unwrap());
-        rig.frame(vec![]);
+        let wheel = |rig: &mut Rig, by: f32| {
+            rig.frame(vec![
+                In::PointerMoved(pos2(585.0, 400.0)),
+                In::MouseWheel {
+                    unit: MouseWheelUnit::Point,
+                    delta: vec2(0.0, by),
+                    modifiers: Modifiers::NONE,
+                },
+            ]);
+            rig.settle();
+        };
+        wheel(&mut rig, -900.0);
+        assert!(rows(&rig).last().unwrap().starts_with("#12"));
+        rig.pick("Show less");
+        rig.settle();
         assert_eq!(rows(&rig), five);
         assert!(rig.all.is_empty());
         // The key column under Chromatic: every key in range. F5's row (65), 7 rows under C6.
@@ -3260,66 +3326,40 @@ mod component {
         );
     }
 
-    /// The scale-guess result is on the dialog base: screen dim α 0.6, then the floating panel, from the first frame,
-    /// and no popup look (a popup sweeps open over 23 frames in a `text` fill). The animations are on, so a popup would
-    /// show: the dim and box are there at once, and no `text` fill ever lies under the rows.
     #[test]
-    fn the_scale_guess_result_is_on_the_dialog_base_the_dim_then_the_panel() {
+    fn the_scale_guess_result_is_a_sheet_with_its_rows_under_the_title() {
         let mut rig = Rig::new(vec![n(0, 64.0, 62), n(128, 64.0, 66), n(256, 64.0, 69)]);
         rig.select(vec![true; 3]);
-        rig.tap(rig.text("More...").unwrap());
-        rig.frame(vec![]);
-        // The menu is open; from here on the popups animate.
-        crate::ui::anim::enable(&rig.ctx);
-        rig.tap(rig.text("Guess Scale...").unwrap());
-        let colors = theme_by_id(0).colors;
+        rig.pick("More...");
+        rig.pick("Guess Scale...");
+        rig.settle();
         let screen = Rect::from_min_size(Pos2::ZERO, vec2(1170.0, 540.0));
-        let (panel_fill, text_fill) = (colors.menu_fill.to_color32(), colors.text.to_color32());
-        // The box: centred on the screen, the floating panel's `menuFill`.
-        let boxed_in = |rig: &Rig| {
-            (rig.painted.iter())
-                .find(|&&(r, f)| {
-                    f == panel_fill && r.width() > 100.0 && r.center() == screen.center()
-                })
-                .map(|p| p.0)
-        };
-        let mut boxed = None;
-        // The frame after the tap is the dialog's first; every frame from then on has the base, and no `text` fill wider
-        // than 100 (a popup's fill, or its bar once grown) meets the box.
-        for n in 0..26 {
-            rig.frame(vec![]);
-            let b =
-                boxed_in(&rig).unwrap_or_else(|| panic!("frame {n}: no box in {:?}", rig.painted));
-            boxed = Some(b);
-            crate::ui::dialog::assert_base(&rig.painted, &colors, screen, b);
-            let popup_fill = (rig.painted.iter())
-                .find(|&&(r, f)| f == text_fill && r.width() > 100.0 && r.intersects(b));
-            assert_eq!(popup_fill, None, "frame {n}: a popup's fill under the rows");
+        // The title, the five best rows and the two keys, in reading order on the screen.
+        let mut last = f32::MIN;
+        for start in ["ANALYSIS RESULTS", "#1", "#2", "#3", "#4", "#5", "DISABLE"] {
+            let (text, at) = (rig.texts.iter().rev())
+                .find(|(t, _)| t.to_uppercase().starts_with(start))
+                .unwrap_or_else(|| panic!("no {start} in {:?}", rig.texts));
+            assert!(screen.contains_rect(*at), "{text} {at:?}");
+            assert!(at.top() >= last, "{text} {at:?} under {last}");
+            last = at.top();
         }
-        let boxed = boxed.unwrap();
-        // The title, the rows and `Disable` are in it, drawn at once: no sweep.
-        let dialog = |t: &&(String, Rect)| {
-            t.0.starts_with("Analysis") || t.0.starts_with('#') || t.0 == "Disable"
-        };
-        let texts: Vec<_> = rig.texts.iter().filter(dialog).collect();
-        assert_eq!(texts.len(), 1 + 5 + 1, "{:?}", rig.texts);
-        assert!(texts.iter().all(|(_, r)| boxed.contains_rect(*r)));
     }
 
     #[test]
     fn guess_scale_needs_three_different_notes() {
         let mut rig = Rig::new(vec![n(0, 64.0, 60), n(128, 64.0, 72), n(256, 64.0, 67)]);
         rig.select(vec![true, true, false]);
-        rig.tap(rig.text("More...").unwrap());
+        rig.pick("More...");
         rig.frame(vec![]);
-        rig.tap(rig.text("Guess Scale...").unwrap());
+        rig.pick("Guess Scale...");
         rig.frame(vec![]);
         rig.frame(vec![]);
         assert!(
             rig.text("Please select at least three different notes.")
                 .is_some()
         );
-        rig.tap(rig.text("OK").unwrap());
+        rig.pick("OK");
         rig.frame(vec![]);
         assert_eq!(rig.text("OK"), None);
         assert!(rig.all.is_empty());
@@ -3333,19 +3373,17 @@ mod component {
         let minor = crate::song::chords::default_keyb(rig.song.key_scale);
         rig.song.file.keyboard.chord_json = minor.0;
         more(&mut rig, "Guess Scale...");
-        assert!(rig.text("No exact matches found.").is_some());
-        assert!(
-            rig.text("Press 'Choose' to manually select from closest options or 'Disable' to deactivate scale locking.")
-                .is_some()
-        );
+        let ask =
+            "No exact matches found. Choose one of the closest scales, or disable scale locking?";
+        assert!(rig.text(ask).is_some(), "{:?}", rig.texts);
         assert!(rows(&rig).is_empty());
-        rig.tap(rig.text("Choose").unwrap());
+        rig.pick("Choose");
         rig.frame(vec![]);
         assert_eq!(
             rows(&rig)[0],
             "#1 C Major Bebop (4 accidentals, 8 in scale, 1 root notes)"
         );
-        rig.tap(rig.text("Disable").unwrap());
+        rig.pick("Disable");
         assert_eq!(key_lock(&rig), (4, super::stored("Chromatic")));
         // The untouched chord set follows the scale: Chromatic's default is Major.
         let keyb = &rig.song.file.keyboard;
@@ -3466,7 +3504,7 @@ mod component {
         // The last value painted is the remembered note's V.
         assert_eq!(rig.roll.remembered.velocity, 1);
         // Pan = clamp(trunc(254 v), 0, 254): the middle is 127.
-        rig.tap(rig.text("Pan").unwrap());
+        rig.pick("Pan");
         let mid = at(140.0, 70).x;
         stroke(&mut rig, &[pos2(mid, lane_y(0.5)), pos2(mid, 0.0)]);
         rig.tap(pos2(last, lane_y(0.5)));
@@ -3481,7 +3519,7 @@ mod component {
             rig.roll.menu = Some(super::super::Menu::Snap);
             rig.frame(vec![]);
             rig.frame(vec![]);
-            rig.tap(rig.text(label).expect(label));
+            rig.pick(label);
         };
         // 0.31 up: Vel 79.05. At 10 % the nearest line is 30 %, 76.5 → 77; the MIDI steps' is k = 39, 39·255/127 =
         // 78.3 → 78, which a MIDI export writes as 39; off it is trunc(79.05) as before.
@@ -3494,7 +3532,7 @@ mod component {
         assert_eq!(at_vel(&mut rig, "MIDI"), 78);
         assert_eq!(at_vel(&mut rig, "Off"), 79);
         // Pan's own snap: left, centre or right; 0.85 up (215.9) lands on the right.
-        rig.tap(rig.text("Pan").unwrap());
+        rig.pick("Pan");
         pick(&mut rig, "L/C/R");
         rig.tap(pos2(at(10.0, 70).x, lane_y(0.85)));
         assert_eq!(values(&rig), [(79, 254)]);
@@ -3531,7 +3569,7 @@ mod component {
     #[test]
     fn a_lane_drag_that_ends_on_the_original_values_closes_its_edit_with_a_re_sync() {
         let mut rig = lane_rig(vec![n(0, 64.0, 70)]);
-        rig.tap(rig.text("Pan").unwrap());
+        rig.pick("Pan");
         rig.all.clear();
         let x = at(10.0, 70).x;
         // From the centre (127, no change) up to 254 and back to 127.
@@ -3685,7 +3723,7 @@ mod component {
     /// Selects `from..to` and taps the `+` under the released edge: the region menu opens.
     fn region(rig: &mut Rig, from: f64, to: f64) {
         select(rig, from, to);
-        rig.tap(rig.text("+").expect("the + button"));
+        rig.pick("+");
         rig.frame(vec![]);
     }
 
@@ -3707,7 +3745,7 @@ mod component {
         // The clip starts at song tick 0: content ticks are song ticks.
         assert_eq!(rig.song.play_loop, Some((128, 256)));
         assert_eq!(rig.text("Deselect"), None, "the menu waits for the +");
-        rig.tap(rig.text("+").unwrap());
+        rig.pick("+");
         rig.frame(vec![]);
         let rect = |label: &str| {
             (rig.texts.iter())
@@ -3720,11 +3758,11 @@ mod component {
             rect("Snap to Scale"),
             rect("Guess Scale..."),
         );
-        // Column 0, below `Trim selection`.
-        assert_eq!((snap.left(), guess.left()), (trim.left(), trim.left()));
-        assert!(trim.top() < snap.top() && snap.top() < guess.top());
+        // In reading order after `Trim selection`, whatever the menu's columns.
+        let place = |r: Rect| (r.top() as i32, r.left() as i32);
+        assert!(place(trim) < place(snap) && place(snap) < place(guess));
         assert!(rig.all.is_empty());
-        rig.tap(rig.text("Insert space").unwrap());
+        rig.pick("Insert space");
         assert_eq!(starts(&rig), [0, 256, 384, 512]);
         assert_eq!(rig.song.channels[1].lanes[0].clips[0].loop_len_beats, 8.0);
         assert_eq!(rig.all, [DONE]);
@@ -3760,7 +3798,7 @@ mod component {
         let mut rig = Rig::new(vec![n(0, 64.0, 61), n(128, 64.0, 61), n(256, 64.0, 61)]);
         (rig.song.key_root, rig.song.key_scale) = (0, super::stored("Major"));
         region(&mut rig, 256.0, 128.0);
-        rig.tap(rig.text("Snap to Scale").unwrap());
+        rig.pick("Snap to Scale");
         assert_eq!(keys(&rig), [61, 60, 61]);
         // It re-syncs whatever it changed.
         assert_eq!(rig.all, [PianoRollAction::Resync]);
@@ -3773,20 +3811,20 @@ mod component {
         let mut rig = Rig::new(vec![n(0, 64.0, 60), n(128, 64.0, 64), n(256, 64.0, 67)]);
         rig.knob_away();
         region(&mut rig, 0.0, 256.0);
-        rig.tap(rig.text("Guess Scale...").unwrap());
+        rig.pick("Guess Scale...");
         rig.frame(vec![]);
         rig.frame(vec![]);
         assert!(
             rig.text("Please select at least three different notes.")
                 .is_some()
         );
-        rig.tap(rig.text("OK").unwrap());
+        rig.pick("OK");
         region(&mut rig, 0.0, 384.0);
-        rig.tap(rig.text("Guess Scale...").unwrap());
+        rig.pick("Guess Scale...");
         rig.frame(vec![]);
         rig.frame(vec![]);
         assert!(
-            rig.text("Analysis results for \"Instrument\":").is_some(),
+            rig.text("Analysis results for \"Instrument\"").is_some(),
             "{:?}",
             rig.texts
         );
@@ -3801,15 +3839,15 @@ mod component {
             let mut rig = Rig::new(vec![n(128, 64.0, 62)]);
             rig.opts.playhead = playhead;
             region(&mut rig, 384.0, 128.0);
-            rig.tap(rig.text("Copy to playhead").unwrap());
-            rig.tap(rig.text("Move to playhead").unwrap());
+            rig.pick("Copy to playhead");
+            rig.pick("Move to playhead");
             assert!(rig.all.is_empty(), "{playhead:?}");
         }
         // Stopped at 0: the copy is inserted there, pushing the source on.
         let mut rig = Rig::new(vec![n(128, 64.0, 62)]);
         rig.opts.playhead = 0;
         region(&mut rig, 256.0, 128.0);
-        rig.tap(rig.text("Copy to playhead").unwrap());
+        rig.pick("Copy to playhead");
         assert_eq!(starts(&rig), [0, 256]);
         assert_eq!(rig.all, [DONE]);
     }
@@ -3850,7 +3888,7 @@ mod component {
         rig.roll.selected = vec![true, true];
         rig.knob_away();
         region(&mut rig, 0.0, 128.0);
-        rig.tap(rig.text("Delete space").unwrap());
+        rig.pick("Delete space");
         assert_eq!(starts(&rig), [0]);
         assert!(rig.roll.selected.iter().all(|s| !s));
     }

@@ -2172,7 +2172,9 @@ mod tests {
         for (ppp, scale) in [(1.0, DEFAULT_UI_SCALE), (2.0, SCALE_200)] {
             let mut rig = Rig::at(ppp, scale, WIDE_U);
             let mut sizes = Vec::new();
-            for r in rows_with_a_control() {
+            // ("Sound library" is the name of its page too, larger in the page's head.)
+            let rows = rows_with_a_control().into_iter();
+            for r in rows.filter(|r| !matches!(r.kind, Kind::InstallSounds)) {
                 rig.row(r.label);
                 let name = SettingsTab::shown_name(r.label);
                 let painted = rig.shapes.iter().find_map(|s| match &s.shape {

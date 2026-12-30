@@ -274,42 +274,6 @@ pub fn show<T: Copy>(
     )
 }
 
-/// A message box's items (`views::message`), in its own look: `text` labels on the `background` box the caller paints
-/// under them (in the popup's layer, `Order::Foreground` with `id`), without the popup's fill, sweep or dim. The items
-/// take input whether `drawn` or not.
-pub(crate) fn show_on_box<T: Copy>(
-    ctx: &Context,
-    id: Id,
-    center: Pos2,
-    bounds: Rect,
-    items: &[PopupItem<T>],
-    cx: &UiCtx,
-    drawn: bool,
-) -> PopupResult<T> {
-    let phase = if drawn { 3 } else { 0 };
-    show_as(
-        ctx,
-        id,
-        center,
-        bounds,
-        items,
-        cx,
-        Sweep { phase, a: 1.0 },
-        true,
-    )
-}
-
-/// The rect a popup of `items` centred on `center` takes inside `bounds`.
-pub(crate) fn popup_rect<T>(
-    ctx: &Context,
-    items: &[PopupItem<T>],
-    center: Pos2,
-    bounds: Rect,
-    m: &Metrics,
-) -> Rect {
-    geometry(ctx, items, center, bounds, m).0
-}
-
 /// [`show`] at sweep step `sweep`, or a message box's items when `on_box` ([`show_on_box`]; phase 0 while hidden).
 #[allow(clippy::too_many_arguments)]
 fn show_as<T: Copy>(

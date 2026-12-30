@@ -4104,6 +4104,7 @@ mod tests {
     use crate::song::{Event, LaneKind, Song, SynthKind};
     use crate::theme::{Rgba, theme_by_id};
     use crate::ui::clips::ClipRef;
+    use crate::ui::clips::Part;
     use crate::ui::offscreen::Offscreen;
     use crate::ui::views::{AppCtx, SongEdit};
 
@@ -5170,9 +5171,30 @@ mod tests {
             self.ctx.read_response(id).map(|r| r.rect)
         }
 
+        /// Where widget `id` comes to rest: menus slide in.
+        fn rest_of(&mut self, id: Id) -> Option<Rect> {
+            let mut at = None;
+            for _ in 0..30 {
+                let now = self.rect_of(id);
+                if now.is_some() && now == at {
+                    break;
+                }
+                at = now;
+            }
+            at
+        }
+
         fn click_id(&mut self, id: Id) -> (Option<SongEdit>, Option<Nav>) {
-            let rect = self.rect_of(id).expect("the widget was drawn");
+            let rect = self.rest_of(id).expect("the widget was drawn");
             self.click(rect.center())
+        }
+
+        /// Taps the clip at `pos` twice, no double tap: current and selected, its floating buttons show.
+        fn buttons(&mut self, pos: Pos2) {
+            self.click(pos);
+            self.frames(vec![vec![]; 3]);
+            self.click(pos);
+            self.frames(vec![vec![]; 3]);
         }
 
         /// Presses at `from`, moves to `to` in two steps and releases there. Returns each frame's edit.
@@ -5266,15 +5288,59 @@ mod tests {
             self.click_id(Id::new("playlist_region").with("plus"));
         }
 
-        /// Clicks the region menu's item in `row`, found from row 0 (a disabled item takes no input, so egui keeps
-        /// no rect for it); returns the strongest song edit.
+        /// Clicks the region menu's item in `row`; returns the strongest song edit. (A disabled one is there and takes no
+        /// tap.)
         fn region_item(&mut self, row: usize) -> Option<SongEdit> {
-            let first = Id::new("playlist_region")
-                .with("menu")
-                .with((0_usize, 0_usize));
-            let first = self.rect_of(first).expect("the region menu is open");
-            self.click(first.center() + vec2(0.0, row as f32 * first.height()))
-                .0
+            let item = Id::new("playlist_region").with("menu").with((0_usize, row));
+            self.click_id(item).0
+        }
+
+        /// The sheet of `(channel, lane)`'s track menu: its key for `op`, which reads as `label` if it has more than one.
+        fn track_key(&self, (channel, lane): (usize, usize), op: TrackOp) -> Id {
+            let items = crate::ui::track_menu::sheet_items(track_menu(&self.song, channel, lane));
+            let item = items
+                .iter()
+                .find(|i| i.id == Some(op))
+                .expect("on the menu");
+            Id::new("track_menu").with((item.col, item.row))
+        }
+
+        /// Clicks widget `id` at rest; the track menu's and the insert menu's picks.
+        fn pick(
+            &mut self,
+            id: Id,
+        ) -> (
+            Option<(usize, usize, TrackOp)>,
+            Option<(usize, AddChannelPick)>,
+        ) {
+            // A key below the sheet's foot comes up by the wheel.
+            let mut at = self.rest_of(id).expect("the key is there");
+            for _ in 0..4 {
+                let seen = self.ctx.read_response(id).map(|r| r.interact_rect);
+                if seen.is_some_and(|r| r.height() > 0.9 * at.height()) {
+                    break;
+                }
+                self.frame(vec![
+                    egui::Event::PointerMoved(at.center() - vec2(0.0, at.height())),
+                    egui::Event::MouseWheel {
+                        unit: egui::MouseWheelUnit::Point,
+                        delta: vec2(0.0, -at.height()),
+                        modifiers: egui::Modifiers::NONE,
+                    },
+                ]);
+                at = self.rest_of(id).expect("the key is there");
+            }
+            let at = at.center();
+            let (mut track, mut insert) = (None, None);
+            for events in [
+                vec![egui::Event::PointerMoved(at)],
+                vec![button(at, true)],
+                vec![button(at, false)],
+            ] {
+                let f = self.frame(events);
+                (track, insert) = (track.or(f.track), insert.or(f.insert));
+            }
+            (track, insert)
         }
     }
 
@@ -5500,39 +5566,26 @@ mod tests {
         assert_eq!(lines(&out.shapes, rect.y_range())[..9], want);
     }
 
-    /// The light outlines (a stroke t + 1 px = 3 px wide on its middle) the frame drew.
-    fn outlines(f: &Frame) -> Vec<Rect> {
-        (f.shapes.iter())
-            .filter_map(|s| match &s.shape {
-                egui::Shape::Rect(r)
-                    if r.stroke.width == 3.0 && r.stroke_kind == egui::StrokeKind::Middle =>
-                {
-                    Some(r.rect)
-                }
-                _ => None,
-            })
-            .collect()
-    }
-
     #[test]
-    fn only_the_current_tracks_current_clip_has_the_light_outline() {
-        // A one-bar Drums clip from beat 0 (x 50 … 203), and the MiniSynth's (x 203 … 357); the outline is 1.5t (3 px)
-        // out from a clip box (Y_r + 1 … Y_{r+1} − t − 1) on every side.
+    fn only_the_current_tracks_current_clip_has_the_rim() {
+        // A one-bar Drums clip from beat 0 (x 66 … 219), and the MiniSynth's (x 219 … 373).
         let mut song = song_with_a_clip();
         song.channels[1].lanes[0].add_clip(0, 4.0);
         let mut rig = Rig::new(song);
-        let lit = |x: [f32; 2], row: f32| {
-            let y_r = TOP + 64.0 * row;
-            Rect::from_min_max(
-                pos2(x[0] - 3.0, y_r + 1.0 - 3.0),
-                pos2(x[1] + 3.0, y_r + 64.0 - 3.0 + 3.0),
-            )
+        let rim = |rig: &mut Rig| {
+            rig.frame(vec![]);
+            rig.screen.clips.rim
         };
-        assert_eq!(outlines(&rig.frame(vec![])), []);
+        assert_eq!(rim(&mut rig), None);
         // A tap makes the MiniSynth's clip current, and its track the current track.
         rig.click(CLIP);
-        let synth = lit([219.0, 373.0], 2.0);
-        assert_eq!(outlines(&rig.frame(vec![])), [synth]);
+        let synth = rim(&mut rig).expect("a rim");
+        assert_eq!(
+            (synth.left(), synth.right()),
+            (219.0, 373.0),
+            "the clip's box"
+        );
+        assert!((TOP + 128.0..TOP + 192.0).contains(&synth.center().y));
         // A long press selects the Drums clip with its handles; the current clip stays the only one outlined.
         rig.long_press(pos2(80.0, 183.0));
         let drums = ClipRef {
@@ -5541,12 +5594,12 @@ mod tests {
             id: 1,
         };
         assert_eq!(rig.screen.clips.selected, Some(drums));
-        assert_eq!(outlines(&rig.frame(vec![])), [synth]);
+        assert_eq!(rim(&mut rig), Some(synth));
         // The Drums track made current (a tap on its empty space after the one that deselects): its track has no
         // current clip, and the MiniSynth's track is no longer current.
         rig.click(pos2(600.0, 183.0));
         rig.click(pos2(600.0, 183.0));
-        assert_eq!(outlines(&rig.frame(vec![])), []);
+        assert_eq!(rim(&mut rig), None);
     }
 
     /// The miniature bars (t = 2 px tall) on track row `row`, left to right: (x, colour).
@@ -5766,24 +5819,25 @@ mod tests {
         assert!(!asks(&rig));
     }
 
-    /// The selection handles' `text` bodies over the track rows, as drawn (rounded rects: the start and end capsules,
-    /// the audio bar).
-    fn handle_bodies(f: &Frame) -> Vec<Rect> {
-        let text = theme_colors().text.to_color32();
-        (f.shapes.iter())
-            .filter_map(|s| match &s.shape {
-                egui::Shape::Rect(r)
-                    if r.fill == text
-                        && r.corner_radius != egui::CornerRadius::ZERO
-                        && (4.0..60.0).contains(&r.rect.width())
-                        && r.rect.height() < 70.0
-                        && (40.0..380.0).contains(&r.rect.center().y) =>
-                {
-                    Some(r.rect)
-                }
-                _ => None,
-            })
+    /// The selection's grips as the last frame drew them: the start's, the end's, the bar's of an audio clip that can be
+    /// stretched. (The loop's key in the title comes from [`loop_key`].)
+    fn handle_bodies(rig: &Rig) -> Vec<Rect> {
+        let of = |part| (rig.screen.clips.grips.iter()).find(move |(p, _)| *p == part);
+        ([Part::Start, Part::End, Part::Scale].into_iter())
+            .filter_map(|part| of(part).map(|(_, r)| *r))
             .collect()
+    }
+
+    /// [`handle_bodies`] a frame on.
+    fn next_handles(rig: &mut Rig) -> Vec<Rect> {
+        rig.frame(vec![]);
+        handle_bodies(rig)
+    }
+
+    /// The key in a clip's title that repeats it.
+    fn loop_key(rig: &Rig) -> Option<Rect> {
+        let key = |(p, r): &(Part, Rect)| (*p == Part::Loop).then_some(*r);
+        rig.screen.clips.grips.iter().find_map(key)
     }
 
     /// [`song_with_a_clip`] with an Audio Clip channel (3) whose one-bar clip from beat 0 does not loop: row 3, x 50 …
@@ -5798,30 +5852,36 @@ mod tests {
     #[test]
     fn the_handles_are_a_start_and_an_end_capsule_and_a_bar_under_a_lone_audio_clip_that_does_not_loop()
      {
-        // A notes clip: the start capsule inside its left end, centred on the row; at its right end two short capsules, the loop
-        // handle at the top and the end handle at the bottom (Tag 4: polymeter).
+        // A notes clip: a grip on its rim in the middle of its left and right edge, taller than wide, and the key that
+        // repeats it inside its title at the right end.
         let mut rig = Rig::new(song_with_a_clip());
         rig.long_press(CLIP);
         rig.frames(vec![vec![]; 3]);
-        let h = handle_bodies(&rig.frame(vec![]));
-        assert_eq!(h.len(), 3);
+        let h = next_handles(&mut rig);
+        assert_eq!(h.len(), 2);
         let clip = Rect::from_x_y_ranges(219.6..=373.2, TOP + 128.0..=TOP + 192.0);
-        assert!(clip.x_range().contains(h[0].center().x) && h[2].left() > clip.right());
-        assert!((h[0].center().y - clip.center().y).abs() < 1e-3 && h[0].height() > h[0].width());
-        assert!(h[1].center().y < clip.center().y && h[2].center().y > clip.center().y);
-        assert!(h[1].height() > h[1].width() && h[2].height() > h[2].width());
+        for (grip, edge) in h.iter().zip([clip.left(), clip.right()]) {
+            assert!((grip.center().x - edge).abs() < 4.0, "{grip:?}");
+            assert!(grip.height() > grip.width() && clip.y_range().contains(grip.center().y));
+        }
+        let key = loop_key(&rig).expect("the key");
+        assert!(clip.contains_rect(key) && key.right() > clip.right() - 8.0);
+        assert!(key.bottom() < h[1].top(), "over the grip: {key:?} {h:?}");
         // An audio clip that does not loop: and the bar, wider than tall, under its right end.
         let mut rig = Rig::new(with_audio());
         rig.long_press(pos2(120.0, 311.0));
         rig.frames(vec![vec![]; 3]);
-        let h = handle_bodies(&rig.frame(vec![]));
+        let h = next_handles(&mut rig);
         assert_eq!(h.len(), 3);
+        assert_eq!(loop_key(&rig), None);
         assert!(
-            h[2].width() > h[2].height() && h[2].top() > 304.0 && h[2].x_range().contains(219.6)
+            h[2].width() > h[2].height() && h[2].center().y > 340.0,
+            "{h:?}"
         );
+        assert!(h[2].center().x < h[1].left() && h[2].center().x > h[0].right());
         // Looping, no bar.
         rig.song.channels[3].lanes[0].clips[0].visible_len_beats = 5.0;
-        assert_eq!(handle_bodies(&rig.frame(vec![])).len(), 2);
+        assert_eq!(next_handles(&mut rig).len(), 2);
         // Nor with two clips selected, even two audio clips that do not loop (the second from beat 5, x 242 … 395.6).
         let mut song = with_audio();
         song.channels[3].lanes[0].add_clip(5 * PPQ, 4.0);
@@ -5829,8 +5889,8 @@ mod tests {
         marquee(&mut rig, [pos2(414.8, 319.0), pos2(70.0, 339.0)]);
         assert_eq!(rig.screen.clips.group.len(), 2);
         rig.frames(vec![vec![]; 3]);
-        let h = handle_bodies(&rig.frame(vec![]));
-        assert!(h.len() == 2 && h[1].left() > 395.6, "{h:?}");
+        let h = next_handles(&mut rig);
+        assert!(h.len() == 2 && h[1].right() > 411.6, "{h:?}");
     }
 
     #[test]
@@ -5839,12 +5899,12 @@ mod tests {
         let mut rig = Rig::new(with_audio());
         rig.long_press(pos2(120.0, 311.0));
         rig.frames(vec![vec![]; 3]);
-        let all = handle_bodies(&rig.frame(vec![]));
+        let all = next_handles(&mut rig);
         let xs = |h: &[Rect]| h.iter().map(|r| r.center().x).collect::<Vec<f32>>();
         let shown = |rig: &mut Rig, at: Pos2| -> Vec<f32> {
             rig.frame(vec![egui::Event::PointerMoved(at)]);
             rig.frame(vec![button(at, true)]);
-            let held = xs(&handle_bodies(&rig.frame(vec![])));
+            let held = xs(&next_handles(rig));
             // Held past 0.3 s: a long press, which keeps the selection (a tap would toggle it).
             rig.frames(vec![vec![]; 3]);
             rig.frame(vec![button(at, false)]);
@@ -5857,6 +5917,10 @@ mod tests {
         assert_eq!(shown(&mut rig, bar), [bar.x]);
         assert_eq!(shown(&mut rig, start), [start.x, end.x, bar.x]);
         // A touch on the clip hides them all.
+        let mut rig = Rig::new(with_audio());
+        rig.long_press(pos2(120.0, 311.0));
+        rig.frames(vec![vec![]; 3]);
+        assert_eq!(next_handles(&mut rig).len(), 3);
         assert_eq!(shown(&mut rig, pos2(120.0, 311.0)), Vec::<f32>::new());
     }
 
@@ -5865,38 +5929,57 @@ mod tests {
         // The other editor handles' animations, e.g. the audio editor's stretch handle. The pop-in is the editors'
         // 1.0515·sin(1.885·(1 − a)), a ← 0.6·a a 60 Hz frame (the rig's frames are 0.1 s: 6 of them); held, a handle
         // grows by up to 10 px over 0.1 s; let go, it wobbles from there, 10·cos(2πs/0.12)·(1 − s/0.3) px for 0.3 s
-        // (the knob law), 5 % larger under the mouse. The end capsule is 15.44 wide (0.42 U + 2 px), its body 2 px
-        // less.
+        // (the knob law). The end grip is 8.64 wide (0.27 U).
         let a = |frames: u32| crate::ui::step_seq::pop_in(0.6, f64::from(frames) * 0.1);
-        let end = |f: &Frame| handle_bodies(f).get(1).map(|r| r.width());
+        let end = |rig: &Rig| handle_bodies(rig).get(1).map(|r| r.width());
         let near = |r: f32, want: f32| (r - want).abs() < 1e-3;
         let mut rig = Rig::new(song_with_a_clip());
         rig.long_press(CLIP);
         // Scale 0 on the first frame: nothing drawn yet.
-        assert_eq!(handle_bodies(&rig.frame(vec![])), []);
+        assert_eq!(next_handles(&mut rig), []);
         let scale = |k| crate::ui::automation::pop_scale(a(k));
-        let w = |k: f32, grown: f32| 15.44 * k + grown - 2.0;
-        assert!(near(end(&rig.frame(vec![])).unwrap(), w(scale(1), 0.0)));
-        let at = handle_bodies(&rig.frame(vec![]))[1].center();
+        let w = |k: f32, grown: f32| 8.64 * k + grown;
+        assert!(near(
+            {
+                rig.frame(vec![]);
+                end(&rig)
+            }
+            .unwrap(),
+            w(scale(1), 0.0)
+        ));
+        let at = next_handles(&mut rig)[1].center();
         // Held (a long press, which keeps the selection): +10 px from 0.1 s on.
         rig.frame(vec![egui::Event::PointerMoved(at)]);
         rig.frame(vec![button(at, true)]);
         for _ in 0..4 {
-            let held = end(&rig.frame(vec![])).unwrap();
+            let held = {
+                rig.frame(vec![]);
+                end(&rig).unwrap()
+            };
             assert!(near(held, w(1.0, 10.0)), "{held}");
         }
         rig.frame(vec![button(at, false)]);
         let wobble =
             |s: f64| (10.0 * (std::f64::consts::TAU * s / 0.12).cos() * (1.0 - s / 0.3)) as f32;
         for s in [0.1, 0.2, 0.3] {
-            let r = end(&rig.frame(vec![])).unwrap();
+            let r = {
+                rig.frame(vec![]);
+                end(&rig).unwrap()
+            };
             assert!(
-                near(r, w(1.05, wobble(s))),
+                near(r, w(1.0, wobble(s))),
                 "{s}: {r} vs {}",
-                w(1.05, wobble(s))
+                w(1.0, wobble(s))
             );
         }
-        assert!(near(end(&rig.frame(vec![])).unwrap(), w(1.05, 0.0)));
+        assert!(near(
+            {
+                rig.frame(vec![]);
+                end(&rig)
+            }
+            .unwrap(),
+            w(1.0, 0.0)
+        ));
     }
 
     #[test]
@@ -5917,7 +6000,7 @@ mod tests {
         // The only box is the marquee's own (`text` α 0.2).
         let marquee = Rect::from_two_pos(from, to);
         assert_eq!(selection_fills(&f), [(marquee, 51)]);
-        assert_eq!(handle_bodies(&f), []);
+        assert_eq!(handle_bodies(&rig), []);
         rig.frame(vec![button(to, false)]);
         let f = rig.frame(vec![]);
         let sbox = Rect::from_min_max(pos2(GRID_X, TOP + 64.0), pos2(373.2, TOP + 192.0));
@@ -5930,8 +6013,8 @@ mod tests {
             [(sbox, alpha.to_color32().to_srgba_unmultiplied()[3])]
         );
         // The handles pop in from scale 0: drawn from the next frame on.
-        assert_eq!(handle_bodies(&f), []);
-        assert_eq!(handle_bodies(&rig.frame(vec![])).len(), 2);
+        assert_eq!(handle_bodies(&rig), []);
+        assert_eq!(next_handles(&mut rig).len(), 2);
     }
 
     #[test]
@@ -5940,12 +6023,12 @@ mod tests {
         let mut rig = Rig::new(grouped());
         marquee(&mut rig, ACROSS);
         rig.frames(vec![vec![]; 3]);
-        assert_eq!(handle_bodies(&rig.frame(vec![])).len(), 2);
+        assert_eq!(next_handles(&mut rig).len(), 2);
         let p = pos2(300.0, 183.0);
         rig.frame(vec![egui::Event::PointerMoved(p)]);
         rig.frame(vec![button(p, true)]);
         let f = rig.frame(vec![]);
-        assert_eq!(handle_bodies(&f), []);
+        assert_eq!(handle_bodies(&rig), []);
         assert_eq!(selection_fills(&f).len(), 1);
     }
 
@@ -5957,7 +6040,7 @@ mod tests {
         rig.frames(vec![vec![]; 3]);
         assert_eq!(rig.current_clip(), Some(SYNTH_CLIP));
         // The current clip's end handle.
-        let end = |rig: &mut Rig| handle_bodies(&rig.frame(vec![]))[1].center();
+        let end = |rig: &mut Rig| next_handles(rig)[1].center();
         let at = end(&mut rig);
         rig.click(at);
         assert_eq!(rig.screen.clips.selected, None);
@@ -5998,7 +6081,7 @@ mod tests {
         let mut rig = Rig::new(song);
         rig.click(pos2(120.0, 311.0));
         rig.frames(vec![vec![]; 3]);
-        let third = handle_bodies(&rig.frame(vec![]))[2].center();
+        let third = next_handles(&mut rig)[2].center();
         let edits = rig.drag(third, third + vec2(2.0 * BEAT_PT, 0.0));
         USER_FILES.with_borrow_mut(Vec::clear);
         assert_eq!(edits.last(), Some(&Some(SongEdit::Final)));
@@ -6015,8 +6098,10 @@ mod tests {
         let mut rig = Rig::new(grouped());
         marquee(&mut rig, ACROSS);
         rig.frames(vec![vec![]; 3]);
-        let h = handle_bodies(&rig.frame(vec![]));
+        let h = next_handles(&mut rig);
         let (right, left) = (h[1].center(), h[0].center());
+        // The left grip lies half under the track heads, at the song's start: its touch reaches into the grid.
+        let left = pos2(GRID_X + 6.0, left.y);
         rig.drag(right, right + vec2(BEAT_PT, 0.0));
         let len = |rig: &Rig, c: usize| {
             rig.clips(c)
@@ -6151,14 +6236,21 @@ mod tests {
     }
 
     #[test]
-    fn a_tap_makes_a_clip_current_and_selected_and_a_second_tap_on_it_deselects_it() {
+    fn a_tap_selects_a_clip_a_second_one_shows_its_buttons_and_a_third_deselects_it() {
         let mut rig = Rig::new(song_with_a_clip());
         assert_eq!(rig.click(CLIP), (None, None));
         assert_eq!(rig.screen.clips.selected, Some(SYNTH_CLIP));
         assert_eq!(rig.current_clip(), Some(SYNTH_CLIP));
         assert_eq!(rig.selected, 2, "its channel takes the keyboard");
-        // Current and selected: the next tap (released 0.4 s later, no double tap) deselects it; it stays current.
+        // Current and selected: the next tap (released 0.4 s later, no double tap) brings its buttons.
+        let row = Id::new(("clip_button", 0_usize));
+        assert!(rig.rect_of(row).is_none());
         rig.frame(vec![]);
+        assert_eq!(rig.click(CLIP), (None, None));
+        assert_eq!(rig.screen.clips.selected, Some(SYNTH_CLIP));
+        assert!(rig.rect_of(row).is_some());
+        // A tap while they show deselects it; it stays current.
+        rig.frames(vec![vec![]; 3]);
         assert_eq!(rig.click(CLIP), (None, None));
         assert_eq!(rig.screen.clips.selected, None);
         assert_eq!(rig.current_clip(), Some(SYNTH_CLIP));
@@ -6296,9 +6388,13 @@ mod tests {
         assert_eq!(rig.screen.clips.selected, Some(drum_clip));
         assert_eq!(rig.current_clip(), Some(SYNTH_CLIP));
         assert_eq!(rig.selected, 2);
-        assert!(rig.rect_of(Id::new(("clip_button", 0_usize))).is_some());
-        // A long press on the selected clip keeps it selected.
+        rig.frames(vec![vec![]; 3]);
+        assert_eq!(handle_bodies(&rig).len(), 2);
+        // Its buttons wait for a touch on it once it is selected; a long press there keeps it selected.
+        let row = Id::new(("clip_button", 0_usize));
+        assert!(rig.rect_of(row).is_none());
         rig.long_press(drums);
+        assert!(rig.rect_of(row).is_some());
         assert_eq!(rig.screen.clips.selected, Some(drum_clip));
     }
 
@@ -6381,7 +6477,7 @@ mod tests {
         assert_eq!(rig.screen.clips.selected, None);
         assert_eq!(rig.screen.clips.group, [DRUM_CLIP, SYNTH_CLIP]);
         rig.frame(vec![button(to, false)]);
-        assert!(rig.rect_of(Id::new(("clip_button", 0_usize))).is_some());
+        assert!(rig.rest_of(Id::new(("clip_button", 0_usize))).is_some());
         // The group's Delete takes both, as one edit.
         assert_eq!(
             rig.click_id(Id::new(("clip_button", 2_usize))).0,
@@ -6832,7 +6928,7 @@ mod tests {
         // Two bars on the drums, under the MiniSynth clip's buttons.
         song.channels[1].lanes[0].add_clip(0, 8.0);
         let mut rig = Rig::new(song);
-        rig.click(CLIP);
+        rig.buttons(CLIP);
         let copy = rig.rect_of(Id::new(("clip_button", 0_usize))).unwrap();
         let edits = rig.drag(copy.center(), copy.center() + vec2(2.0 * BEAT_PT, 0.0));
         assert!(edits.iter().all(Option::is_none), "{edits:?}");
@@ -6893,13 +6989,13 @@ mod tests {
     }
 
     #[test]
-    fn the_loop_handle_at_the_top_repeats_the_clip_and_the_end_handle_below_only_lengthens_it() {
+    fn the_key_in_the_title_repeats_the_clip_and_its_end_grip_only_lengthens_it() {
         let mut rig = Rig::new(song_with_a_clip());
         rig.click(CLIP);
         let before = rig.clips(2)[0].clone();
         assert_eq!(before.loop_len_beats, 4.0);
-        // Both handles sit on the clip's end (x 373.2, 0.65 U past it); the loop handle in the upper half of the edge.
-        let top = pos2(373.2 + 20.8, TOP + 128.0 + 10.0);
+        rig.frames(vec![vec![]; 3]);
+        let top = loop_key(&rig).expect("the key").center();
         rig.drag(top, top + vec2(2.0 * BEAT_PT, 0.0));
         let clip = &rig.clips(2)[0];
         // Two beats on: 6 beats long, still looping every 4: the pattern repeats from the old end.
@@ -6907,7 +7003,8 @@ mod tests {
         // The end handle below lengthens without repeating: the loop grows with the clip.
         let mut rig = Rig::new(song_with_a_clip());
         rig.click(CLIP);
-        let bottom = pos2(373.2 + 20.8, TOP + 128.0 + 52.0);
+        rig.frames(vec![vec![]; 3]);
+        let bottom = handle_bodies(&rig)[1].center();
         rig.drag(bottom, bottom + vec2(2.0 * BEAT_PT, 0.0));
         let clip = &rig.clips(2)[0];
         assert_eq!((clip.visible_len_beats, clip.loop_len_beats), (6.0, 6.0));
@@ -6918,15 +7015,15 @@ mod tests {
     fn the_handles_of_the_selected_clip_resize_it() {
         let mut rig = Rig::new(song_with_a_clip());
         rig.click(CLIP);
-        // The right handle sits 0.65 U (20.8 points) right of the clip's end (x 373.2), the end one in the lower half of the
-        // edge (the loop handle is in the upper half).
-        let end = pos2(373.2 + 20.8, TOP + 128.0 + 52.0);
+        rig.frames(vec![vec![]; 3]);
+        let end = handle_bodies(&rig)[1].center();
         let edits = rig.drag(end, end + vec2(2.2 * BEAT_PT, 0.0));
         assert_eq!(edits.last(), Some(&Some(SongEdit::Final)));
         let clip = &rig.clips(2)[0];
         assert_eq!((clip.start_tick, clip.visible_len_beats), (512, 6.0));
         // The left one trims a beat off the start, the notes staying where they were.
-        let start = pos2(217.6, CLIP.y);
+        rig.frame(vec![]);
+        let start = handle_bodies(&rig)[0].center();
         rig.drag(start, start + vec2(BEAT_PT, 0.0));
         let clip = &rig.clips(2)[0];
         assert_eq!(
@@ -6940,7 +7037,7 @@ mod tests {
     fn copy_duplicate_snap_and_delete_edit_the_song_and_edit_opens_the_editor() {
         let button = |i: usize| Id::new(("clip_button", i));
         let mut rig = Rig::new(song_with_a_clip());
-        rig.click(CLIP);
+        rig.buttons(CLIP);
         rig.frame(vec![]);
         assert_eq!(rig.click_id(button(0)).0, None);
         assert_eq!(rig.clips(2).len(), 1);
@@ -6979,7 +7076,7 @@ mod tests {
         let mut song = song_with_a_clip();
         song.channels[2].lanes[0].clips[0].visible_len_beats = 6.0;
         let mut rig = Rig::new(song);
-        rig.click(CLIP);
+        rig.buttons(CLIP);
         rig.frame(vec![]);
         rig.click_id(Id::new(("clip_button", 5_usize)));
         rig.frame(vec![]);
@@ -6992,7 +7089,7 @@ mod tests {
     #[test]
     fn more_mutes_and_unmutes_the_clip_as_final_edits() {
         let mut rig = Rig::new(song_with_a_clip());
-        rig.click(CLIP);
+        rig.buttons(CLIP);
         let more = Id::new(("clip_button", 5_usize));
         let item = |row: usize| Id::new("clip_more").with((0_usize, row));
         rig.click_id(more);
@@ -7653,38 +7750,16 @@ mod tests {
         // Not a click: the rack stays shut and no track is picked.
         let f = secondary_click(&mut rig, header_at(2));
         assert_eq!((f.nav, f.track), (None, None));
-        // Column 1, row 1 of the MiniSynth's menu (below the Channel heading): `Channel Settings`.
-        rig.frame(vec![]);
-        let mut track = None;
-        let rect = rig.rect_of(track_item(1, 1)).expect("the menu is open");
-        for events in [
-            vec![egui::Event::PointerMoved(rect.center())],
-            vec![button(rect.center(), true)],
-            vec![button(rect.center(), false)],
-        ] {
-            track = track.or(rig.frame(events).track);
-        }
+        let settings = rig.track_key((2, 0), TrackOp::ChannelSettings);
+        let (track, _) = rig.pick(settings);
         assert_eq!(track, Some((2, 0, TrackOp::ChannelSettings)));
-        rig.frame(vec![]);
-        assert_eq!(rig.rect_of(track_item(1, 1)), None, "the menu closed");
+        rig.frames(vec![vec![]; 12]);
+        assert_eq!(rig.rect_of(settings), None, "the menu closed");
         // A disabled item (`Delete Track`, the only notes track) picks nothing and keeps the menu open.
         secondary_click(&mut rig, header_at(2));
-        // A disabled cell has no widget: `Delete Track` (row 4) sits a third of the way from `Hide track` (row 3)
-        // to `New group from track` (row 6, below the Group heading).
-        let (above, below) = (track_item(0, 3), track_item(0, 6));
-        let above = rig.rect_of(above).expect("the menu is open").center();
-        let below = rig.rect_of(below).expect("the menu is open").center();
-        let disabled = above + (below - above) / 3.0;
-        let mut track = None;
-        for events in [
-            vec![egui::Event::PointerMoved(disabled)],
-            vec![button(disabled, true)],
-            vec![button(disabled, false)],
-        ] {
-            track = track.or(rig.frame(events).track);
-        }
-        assert_eq!(track, None);
-        assert!(rig.rect_of(track_item(0, 3)).is_some(), "still open");
+        let delete = rig.track_key((2, 0), TrackOp::DeleteTrack);
+        assert_eq!(rig.pick(delete), (None, None));
+        assert!(rig.rect_of(settings).is_some(), "still open");
     }
 
     /// Presses `pos` with the mouse and holds it still, a frame every 0.1 s, until just before `secs`: the next
@@ -8023,34 +8098,17 @@ mod tests {
     fn insert_channel_shows_the_add_channel_popup_whose_pick_goes_in_at_the_track() {
         let mut rig = Rig::new(song_with_a_clip());
         secondary_click(&mut rig, header_at(1));
-        rig.frame(vec![]);
-        let rect = rig.rect_of(track_item(1, 3)).expect("Insert Channel");
-        let mut track = None;
-        for events in [
-            vec![egui::Event::PointerMoved(rect.center())],
-            vec![button(rect.center(), true)],
-            vec![button(rect.center(), false)],
-        ] {
-            track = track.or(rig.frame(events).track);
-        }
-        assert_eq!(track, None, "the screen handles it");
+        let insert = rig.track_key((1, 0), TrackOp::InsertChannel);
+        assert_eq!(rig.pick(insert), (None, None), "the screen handles it");
         // `Instrument` on the sheet.
         let item =
             add_channel_menu::key_id(Id::new("insert_channel_popup"), ChannelKind::Instrument);
-        let rect = rig.rect_of(item).expect("the add-channel popup is open");
-        let mut insert = None;
-        for events in [
-            vec![egui::Event::PointerMoved(rect.center())],
-            vec![button(rect.center(), true)],
-            vec![button(rect.center(), false)],
-        ] {
-            insert = insert.or(rig.frame(events).insert);
-        }
+        let (_, insert) = rig.pick(item);
         assert_eq!(
             insert,
             Some((1, AddChannelPick::Kind(ChannelKind::Instrument)))
         );
-        rig.frame(vec![]);
+        rig.frames(vec![vec![]; 12]);
         assert_eq!(rig.rect_of(item), None);
     }
 
@@ -8081,16 +8139,8 @@ mod tests {
         assert_eq!(rig.clips(2).len(), 1, "the primary's are untouched");
         // Its menu is the sub-track's: `Delete Track` is enabled (two notes tracks).
         secondary_click(&mut rig, header_at(3));
-        rig.frame(vec![]);
-        let mut track = None;
-        let rect = rig.rect_of(track_item(0, 4)).expect("the menu is open");
-        for events in [
-            vec![egui::Event::PointerMoved(rect.center())],
-            vec![button(rect.center(), true)],
-            vec![button(rect.center(), false)],
-        ] {
-            track = track.or(rig.frame(events).track);
-        }
+        let delete = rig.track_key((2, 1), TrackOp::DeleteTrack);
+        let (track, _) = rig.pick(delete);
         assert_eq!(track, Some((2, 1, TrackOp::DeleteTrack)));
     }
 
@@ -8511,7 +8561,6 @@ mod tests {
         // is drawn over it.
         let mut rig = Rig::new(song_with_a_clip());
         let f = rig.frame(vec![]);
-        let c = theme_colors();
         let mut shapes: Vec<(Rect, Color32)> = Vec::new();
         for s in &f.shapes {
             let group = match &s.shape {
@@ -8519,19 +8568,23 @@ mod tests {
                 shape => vec![shape.clone()],
             };
             for shape in group {
-                if let egui::Shape::Rect(r) = shape {
-                    shapes.push((r.rect.intersect(s.clip_rect), r.fill));
-                }
+                // The line's rod is a mesh: it has no fill here.
+                let fill = match &shape {
+                    egui::Shape::Rect(r) => r.fill,
+                    egui::Shape::Mesh(_) => Color32::TRANSPARENT,
+                    _ => continue,
+                };
+                let r = shape.visual_bounding_rect().intersect(s.clip_rect);
+                shapes.push((r, fill));
             }
         }
         let tracks = f.area.y_range();
         let on_x = |r: Rect| {
             r.y_range() == down(tracks) && r.left() >= 48.0 && r.x_range().contains(GRID_X)
         };
-        let line = (shapes.iter()).position(|&(r, fill)| fill == c.text.to_color32() && on_x(r));
-        let shadow = (shapes.iter()).position(|&(r, fill)| {
-            fill == c.background.to_color32().gamma_multiply(0.3) && on_x(r)
-        });
+        let line = (shapes.iter()).position(|&(r, fill)| fill == Color32::TRANSPARENT && on_x(r));
+        let shadow = (shapes.iter())
+            .position(|&(r, fill)| fill == Color32::BLACK.gamma_multiply(0.4) && on_x(r));
         // A track head's colour line.
         let header = (shapes.iter()).position(|&(r, _)| {
             (r.width() - 0.09 * 32.0).abs() < 0.01
@@ -8561,7 +8614,7 @@ mod tests {
         rig.screen.knob.dropped = Some((640, rig.time + 0.1));
         let f = rig.frame(vec![]);
         let text = theme_colors().text.to_color32();
-        // Flattened in paint order (the line is a group of two rects).
+        // Flattened in paint order (the line is a group: its shadows and a rod).
         let mut order = Vec::new();
         for s in &f.shapes {
             match &s.shape {
@@ -8570,7 +8623,12 @@ mod tests {
             }
         }
         let x = GRID_X + 5.0 * BEAT_PT;
-        let line = (order.iter()).position(|s| matches!(s, egui::Shape::Rect(r) if r.fill == text && r.rect.y_range() == down(f.area.y_range()) && (r.rect.center().x - x).abs() < 1.0));
+        let line = (order.iter()).position(|s| {
+            let r = s.visual_bounding_rect();
+            matches!(s, egui::Shape::Mesh(_))
+                && r.y_range() == down(f.area.y_range())
+                && (r.center().x - x).abs() < 1.0
+        });
         // The selection's chrome is its pulsing box (beats 4 … 8 of row 2) and its handles; the light outline is the
         // current clip's, drawn with it.
         let sbox = Rect::from_min_max(
@@ -8595,12 +8653,11 @@ mod tests {
         egui::Rangef::new(area.min, area.min + 3.0 * 64.0)
     }
 
-    /// The playlist's playhead line: the x of its `text` rect down the track area, if drawn.
+    /// The playlist's playhead line: the x of its rod down the track area, if drawn.
     fn line_x(f: &Frame) -> Option<f32> {
-        let text = theme_colors().text.to_color32();
-        (rects(f).into_iter())
-            .find(|&(r, fill)| fill == text && r.y_range() == down(f.area.y_range()))
-            .map(|(r, _)| crate::ui::timeline::testing::line_x(r, 1.0))
+        (timeline::testing::rods(&f.shapes))
+            .find(|r| r.y_range() == down(f.area.y_range()))
+            .map(|r| crate::ui::timeline::testing::line_x(r, 1.0))
     }
 
     /// `x` to a thousandth of a point.
@@ -8709,7 +8766,7 @@ mod tests {
         song.channels[2].lanes[0].clips[0].visible_len_beats = 6.0;
         let mut rig = Rig::new(song);
         rig.screen.snap = bar;
-        rig.click(CLIP);
+        rig.buttons(CLIP);
         rig.frame(vec![]);
         assert_eq!(rig.click_id(button(1)).0, Some(SongEdit::Final));
         assert_eq!(rig.clips(2)[1].start_tick, 512 + 1024);
@@ -8792,8 +8849,7 @@ mod tests {
         rig.right_click(EMPTY_2);
         assert!(rig.paste().is_some());
         // The clip copied (the clipboard alone), then deselected.
-        rig.click(CLIP);
-        rig.frame(vec![]);
+        rig.buttons(CLIP);
         assert_eq!(rig.click_id(Id::new(("clip_button", 0_usize))).0, None);
         rig.click(EMPTY_2 + vec2(BEAT_PT, 0.0));
         assert_eq!(rig.screen.clips.selected, None);

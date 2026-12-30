@@ -347,6 +347,11 @@ pub struct Clips {
     /// Several clips a marquee selected (none of them `selected`): one selection box with its handles, one floating row
     /// over them all.
     pub(crate) group: Vec<ClipRef>,
+    /// The selection's grips as the last frame drew them, and the current clip's box under its rim.
+    #[cfg(test)]
+    pub(crate) grips: Vec<(Part, Rect)>,
+    #[cfg(test)]
+    pub(crate) rim: Option<Rect>,
     /// The marquee from a long press on empty space: its selection is live.
     marquee: Option<Marquee>,
     /// A drag on the selected clip or the group.
@@ -800,6 +805,10 @@ impl Clips {
                 painter.rect_filled(row, 0.0, veil);
             }
         }
+        #[cfg(test)]
+        {
+            self.rim = outline.map(|(b, _)| b);
+        }
         if let Some((b, dimmed)) = outline {
             paint_outline(&painter, &app.cx, b, dimmed);
         }
@@ -850,6 +859,8 @@ impl Clips {
             true => grips(b, scale, split, m),
             false => handle_rects(b, scale, split, m),
         });
+        #[cfg(test)]
+        self.grips.clear();
         for (part, rect) in parts {
             // The right handle's drag hides the third, the third's the other two.
             let hidden = match self.held.map(|h| h.0) {
@@ -859,6 +870,12 @@ impl Clips {
             };
             if !body && !hidden {
                 let anim = self.handle_anim(part, now);
+                #[cfg(test)]
+                if anim.0 > 0.0 {
+                    let size = rect.size() * anim.0 + Vec2::splat(anim.1 / m.ppp());
+                    let drawn = Rect::from_center_size(rect.center(), size);
+                    self.grips.push((part, drawn));
+                }
                 match styled {
                     true => paint_grip(&painter, &app.cx, (part, rect), anim),
                     false => paint_handle(&painter, &app.cx, rect, anim, part == Part::Scale),
@@ -986,6 +1003,9 @@ impl Clips {
             }
             if down && !multi && !stale {
                 self.marquee = Some(marquee);
+            } else if marquee.dragged && !multi && !stale && !self.targets().is_empty() {
+                // As in the editors: a box that selected something shows the buttons at its release.
+                self.row.boxed(marquee.to);
             }
         }
         // The floating row over the selected clip or the group, also one scrolled out sideways (the row waits at the

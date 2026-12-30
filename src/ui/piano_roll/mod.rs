@@ -153,7 +153,6 @@ use crate::ui::automation::geom;
 use crate::ui::automation::value::{self, Pick, ValueGrid, ValueSnap};
 use crate::ui::automation::{GRID_ALPHA, GRID_GAP, value_label};
 use crate::ui::clips::{self, Part, TimeAxis};
-use crate::ui::dialog;
 use crate::ui::drum_grid::edit::{MARK_GAP, grid_lines, mark_spacing};
 use crate::ui::edit_keys::{self, EditKey};
 use crate::ui::graph_lane::{self, GraphLane, Prop};
@@ -2829,19 +2828,16 @@ impl PianoRoll {
                 button(&mut items, GuessItem::Ok, "OK", false);
             }
             Some(all) if all[0].accidentals > 0 && !closest => {
-                line(&mut items, "No exact matches found.".into());
-                line(
-                    &mut items,
-                    "Press 'Choose' to manually select from closest options or 'Disable' to deactivate scale \
-                     locking."
-                        .into(),
-                );
+                let ask = "No exact matches found. Choose one of the closest scales, or disable scale locking?";
+                line(&mut items, ask.into());
                 button(&mut items, GuessItem::Choose, "Choose", true);
                 button(&mut items, GuessItem::Disable, "Disable", false);
             }
             Some(all) => {
                 let name = song.channels.get(self.channel).map_or("", |c| &c.name);
                 line(&mut items, format!("Analysis results for \"{name}\":"));
+                // A list however few fit, never a question over its answers.
+                items[0].section = true;
                 // Exact fits lead the ranking, so they are its first rows.
                 let fits = all
                     .iter()
@@ -2862,12 +2858,8 @@ impl PianoRoll {
                 button(&mut items, GuessItem::Disable, "Disable", false);
             }
         }
-        // A dialog box: the screen dimmed at α 0.6 under the floating panel round the rows, from the first frame, whose
-        // rows are the popup's `text` items without its sweep or fill.
         let (bounds, id) = (ctx.content_rect(), id.with("guess"));
-        let rect = popup::popup_rect(ctx, &items, bounds.center(), bounds, cx.m).intersect(bounds);
-        dialog::paint_in_layers(ctx, id, (&cx.theme.colors, cx.m), bounds, rect);
-        let result = popup::show_on_box(ctx, id, bounds.center(), bounds, &items, cx, true);
+        let result = popup::show(ctx, id, bounds.center(), bounds, &items, cx);
         let lock = (song.key_root, song.key_scale);
         match result.selected {
             Some(GuessItem::Row(i)) => {
