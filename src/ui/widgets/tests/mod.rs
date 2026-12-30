@@ -376,6 +376,22 @@ impl Rig {
         self.changed = changed;
     }
 
+    /// Opens the control's parameter menu with a secondary click, and lets its sheet come up.
+    fn open_menu(&mut self) {
+        self.click_with(RECT.center(), PointerButton::Secondary);
+        for _ in 0..40 {
+            self.frame(vec![]);
+        }
+        assert!(self.popup_is_open());
+    }
+
+    /// Item `row` of the open parameter menu.
+    fn menu_item(&self, row: usize) -> Pos2 {
+        let id = self.menu_id().with((0_usize, row));
+        let item = self.ctx.read_response(id).expect("the item");
+        item.rect.center()
+    }
+
     fn popup_is_open(&self) -> bool {
         self.ctx
             .data(|d| d.get_temp::<Anchor>(self.menu_id()))
@@ -408,7 +424,7 @@ fn every_kit_widget_tells_accessibility_tools_its_role_and_name() {
         screen_rect: Some(SCREEN),
         ..Default::default()
     };
-    let output = ctx.run(raw, |ctx| {
+    let mut kit = |ctx: &Context| {
         egui::CentralPanel::default().show(ctx, |ui| {
             let (mut v, mut y, mut index) = (0.25, 0.5, 1);
             let show = |v: f32| format!("{v:.2}");
@@ -438,7 +454,19 @@ fn every_kit_widget_tells_accessibility_tools_its_role_and_name() {
             item_list_index(ui, &cx, &list, &mut index);
             xy_pad(ui, &cx, &c(14, "X · Y"), &mut v, &mut y);
         });
+    };
+    // The menu's sheet comes up.
+    let output = (0..40).fold(None, |_, n| {
+        let time = Some(f64::from(n) / 60.0);
+        Some(ctx.run(
+            RawInput {
+                time,
+                ..raw.clone()
+            },
+            &mut kit,
+        ))
     });
+    let output = output.expect("the frames");
     let update = output
         .platform_output
         .accesskit_update

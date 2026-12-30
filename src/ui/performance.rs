@@ -956,7 +956,9 @@ mod tests {
             };
             let (shapes, m) = painted(ppp, rect, &p);
             let parts = layout(rect, fh(ppp), m.t());
+            // Its key is higher than the line it is in.
             let clear = parts.status.with_min_x(parts.status.right() - m.u(3.5));
+            let clear = clear.expand(m.u(0.7));
             for (r, fill) in rects(&shapes)
                 .into_iter()
                 .filter(|(_, f)| *f != Color32::TRANSPARENT)
@@ -1065,17 +1067,12 @@ mod tests {
     }
 
     #[test]
-    fn idle_the_graph_is_dimmed_with_control_fill_and_says_so_and_playing_it_is_not() {
+    fn idle_the_graph_says_so_and_playing_it_does_not() {
         for (ppp, rect) in monitors() {
-            let colors = theme().colors;
             let idle = Performance::default();
             let (shapes, m) = painted(ppp, rect, &idle);
             let graph = layout(rect, fh(ppp), m.t()).graph;
-            let dim = colors.control_fill.to_color32().gamma_multiply(0.3);
-            assert!(
-                rects(&shapes).contains(&(graph, dim)),
-                "ppp {ppp}: no overlay"
-            );
+
             // The text is FontSize 3 (12 pt), centred on the graph.
             let text = shapes.iter().find_map(|s| match &s.shape {
                 Shape::Text(t) if t.galley.text() == IDLE_TEXT => Some(t.clone()),
@@ -1094,10 +1091,7 @@ mod tests {
                 ..Performance::default()
             };
             let (shapes, _) = painted(ppp, rect, &stopped);
-            assert!(
-                !rects(&shapes).contains(&(graph, dim)),
-                "ppp {ppp}: idle again"
-            );
+
             assert!(
                 !shapes
                     .iter()
@@ -1110,7 +1104,11 @@ mod tests {
                 ..Performance::default()
             };
             let (shapes, _) = painted(ppp, rect, &playing);
-            assert!(!rects(&shapes).contains(&(graph, dim)));
+            assert!(
+                !shapes
+                    .iter()
+                    .any(|s| matches!(&s.shape, Shape::Text(t) if t.galley.text() == IDLE_TEXT))
+            );
             assert!(
                 !shapes
                     .iter()

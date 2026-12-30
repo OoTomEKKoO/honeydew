@@ -180,7 +180,7 @@ impl CtrlMenu {
 mod tests {
     use super::*;
     use crate::ui::offscreen::{Offscreen, SCREEN};
-    use eframe::egui::{Pos2, pos2, vec2};
+    use eframe::egui::{Pos2, pos2};
 
     use CtrlAction::*;
 
@@ -415,29 +415,31 @@ mod tests {
             }
         }
 
-        /// The popup's rect, from the painted fill; `None` when nothing is painted.
-        fn popup_rect(&mut self) -> Option<Rect> {
-            let (menu, items) = (&mut self.menu, &self.items);
-            let shapes = self.screen.frame(vec![], &mut |ui, cx| {
-                menu.show(ui.ctx(), BUTTON, items, cx);
-            });
-            let fill = crate::ui::popup::panel_fill(&crate::theme::theme_by_id(0).colors);
-            shapes.iter().find_map(|s| match &s.shape {
-                eframe::egui::Shape::Rect(r) if r.fill == fill => Some(r.rect),
-                _ => None,
-            })
+        /// Lets the sheet come up or go.
+        fn settle(&mut self) {
+            (0..40).for_each(|_| self.frame_at(None));
+        }
+
+        /// Item `row` as it is drawn; `None` when the menu is gone.
+        fn item(&self, row: usize) -> Option<Rect> {
+            let id = Id::new("ctrl_menu").with((0_usize, row));
+            self.screen.ctx.read_response(id).map(|r| r.rect)
         }
     }
 
     #[test]
-    fn the_popup_stands_on_the_button_centred_on_it() {
+    fn its_items_stand_apart_on_a_sheet_over_the_button() {
         let mut rig = Rig::new(menu_items(None, None, &[]));
-        let r = rig.popup_rect().unwrap();
-        assert_eq!(r.bottom(), BUTTON.top());
-        assert!((r.center().x - BUTTON.center().x).abs() <= 1.0, "{r:?}");
-        // Eight rows of 1.25 U.
-        assert_eq!(r.height(), 8.0 * 40.0);
-        assert!(SCREEN.contains_rect(r));
+        rig.settle();
+        let items: Vec<Rect> = (0..8).map(|n| rig.item(n).expect("the item")).collect();
+        for (i, a) in items.iter().enumerate() {
+            assert!(SCREEN.contains_rect(*a), "{i}: {a:?}");
+            // As high as a finger needs.
+            assert!(a.height() >= 40.0, "{i}: {a:?}");
+            for b in &items[..i] {
+                assert!(!a.shrink(0.5).intersects(b.shrink(0.5)), "{a:?} {b:?}");
+            }
+        }
     }
 
     #[test]
@@ -445,9 +447,10 @@ mod tests {
         let mut items = menu_items(None, None, &[]);
         items[3].disabled = false;
         let mut rig = Rig::new(items);
-        let r = rig.popup_rect().unwrap();
+        rig.settle();
         // Row 3 of eight: Add automation track.
-        rig.frame_at(Some(pos2(r.center().x, r.top() + 3.5 * 40.0)));
+        let at = rig.item(3).expect("the item").center();
+        rig.frame_at(Some(at));
         assert_eq!(rig.picked, [AddAutomationTrack]);
         assert!(!rig.menu.open);
     }
@@ -455,12 +458,14 @@ mod tests {
     #[test]
     fn disabled_items_do_nothing_and_a_tap_outside_closes() {
         let mut rig = Rig::new(menu_items(None, None, &[]));
-        let r = rig.popup_rect().unwrap();
-        rig.frame_at(Some(pos2(r.center().x, r.top() + 0.5 * 40.0)));
+        rig.settle();
+        let first = rig.item(0).expect("the item");
+        rig.frame_at(Some(first.center()));
         assert!(rig.picked.is_empty() && rig.menu.open);
-        rig.frame_at(Some(r.left_top() - vec2(20.0, 20.0)));
+        rig.frame_at(Some(pos2(first.left(), SCREEN.top() + 10.0)));
         assert!(rig.picked.is_empty() && !rig.menu.open);
-        // Closed: nothing is drawn.
-        assert_eq!(rig.popup_rect(), None);
+        // Closed: nothing of it is there.
+        rig.settle();
+        assert_eq!(rig.item(0), None);
     }
 }

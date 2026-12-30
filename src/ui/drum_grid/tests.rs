@@ -1019,8 +1019,8 @@ fn a_tap_on_a_hit_selects_it_with_a_handle_and_copy_delete_snap_and_a_second_tap
     assert!(rig.actions.is_empty(), "{:?}", rig.actions);
     for label in OPS {
         let p = rig.text_at(label).unwrap_or_else(|| panic!("{label}"));
-        // Above the one-row selection.
-        assert!(p.y < Y0 + 64.0, "{label} at {p:?}");
+        // Clear of the selection's row.
+        assert!((p.y - at(1, 0.0).y).abs() > 40.0, "{label} at {p:?}");
     }
     // The handle: the end capsule past the hit's end.
     assert!(rig.handle_at(pos2(GRID_X + 96.0, at(1, 0.0).y)));
@@ -1464,28 +1464,19 @@ fn the_playhead_line_is_cut_at_the_header_columns_right_edge_and_at_beat_0_shows
     let mut rig = Rig::new(notes_lane(&[drum(0, 0, 32.0)]));
     rig.view.playhead = 0;
     rig.frame(vec![]);
-    let (text, shadow) = {
-        let c = theme_by_id(0).colors;
-        let shadow = c.background.to_color32().gamma_multiply(0.3);
-        (c.text.to_color32(), shadow)
-    };
     let column = 3.0 * 32.0;
-    let lines: Vec<(Rect, Rect)> = (rig.shapes.iter())
-        .filter_map(|s| match &s.shape {
-            egui::Shape::Rect(r) if [text, shadow].contains(&r.fill) && r.rect.top() == TOP => {
-                Some((r.rect, s.clip_rect))
-            }
-            _ => None,
-        })
-        .collect();
-    // The shadow and the line, centred on the grid's left (t right of the column), cut at the column.
-    assert_eq!(
-        lines
-            .iter()
-            .map(|(r, c)| (crate::ui::timeline::testing::line_x(*r, 1.0), c.left()))
-            .collect::<Vec<_>>(),
-        [(column + 2.0, column); 2]
+    let line = (rig.shapes.iter()).find_map(|s| {
+        let rod =
+            crate::ui::timeline::testing::rods(std::slice::from_ref(s)).find(|r| r.top() == TOP)?;
+        Some((rod, s.clip_rect))
+    });
+    let (line, clip) = line.expect("the line");
+    // About the grid's left (t right of the column), cut at the column.
+    assert!(
+        line.left() < column + 2.0 && line.right() > column + 2.0,
+        "{line:?}"
     );
+    assert_eq!(clip.left(), column);
 }
 
 #[test]

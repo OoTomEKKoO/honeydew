@@ -4130,44 +4130,24 @@ fn shut_keys_show_no_pads_and_a_press_there_plays_nothing() {
 /// The whole keyboard panel is `controlFill` (bar, keys and pads alike) under a 1 px `background` line at its top; over
 /// The pads, it shows in the 0.35 U gap above them.
 #[test]
-fn the_keyboard_panel_is_control_fill_under_a_light_edge_behind_the_piano_and_the_pads() {
-    let m = Metrics::from_pixels_per_point(1.0, DEFAULT_UI_SCALE);
-    let screen = egui::Rect::from_min_size(Pos2::ZERO, vec2(1170.0, 540.0));
-    let regions = Regions::sized(
-        screen,
-        crate::ui::keyboard_settings::PANEL_H * U,
-        crate::ui::main_screen::TRANSPORT_H,
-        &m,
-    );
-    let panel = Rect::from_min_max(regions.transport.min, regions.keyboard.max);
-    let on_top = |rig: &Rig, at: Pos2| {
-        (rig.out.shapes.iter().rev()).find_map(|s| match &s.shape {
-            Shape::Rect(r) if r.rect.contains(at) => Some(r.fill),
-            _ => None,
-        })
-    };
-    for (rig, what) in [(Rig::with_synth(), "piano"), (drum_rig(), "pads")] {
-        let colors = &rig.app.theme.colors;
-        let control = colors.control_fill.to_color32();
-        // The transport's plate, with light on its upper edge.
-        let edge = egui::Color32::from_white_alpha(38);
-        assert!(rig.rects(control).contains(&panel), "{what}");
-        let px = 1.0 / rig.ctx.pixels_per_point();
-        for x in [1.0, 300.0, 1100.0] {
-            assert_eq!(
-                on_top(&rig, pos2(x, panel.top() + 0.25 * px)),
-                Some(edge),
-                "{what} {x}"
-            );
-        }
+fn the_housings_metal_goes_on_behind_the_piano_and_the_pads_with_the_light_on_its_edge() {
+    for (mut rig, what) in [(Rig::with_synth(), "piano"), (drum_rig(), "pads")] {
+        rig.open_keys();
+        (0..40).for_each(|_| rig.frame(vec![]));
+        let panel = rig.app.main_screen.panel.expect("the panel");
+        let top = rig.screen.y - panel;
+        // One plate from the panel's edge down to the screen's end, nothing of the view behind shows.
+        let whole = Rect::from_min_max(pos2(0.0, top), rig.screen.to_pos2());
+        let plate = (rig.out.shapes.iter()).any(|s| {
+            matches!(&s.shape, Shape::Mesh(m) if m.calc_bounds() == whole
+                && m.vertices.iter().all(|v| v.color.is_opaque()))
+        });
+        assert!(plate, "{what}");
+        // The pads lie on it, under the transport.
         if what == "pads" {
-            // The gap above the pads: `controlFill` on top, every pad below it.
-            let gap = pos2(300.0, regions.keyboard.top() + 0.1 * U);
-            assert_eq!(on_top(&rig, gap), Some(control));
-            let apex = (pad_lights(&rig, regions.transport.bottom()).iter())
-                .map(|r| r.top())
-                .reduce(f32::min);
-            assert!(apex.is_some_and(|y| y > gap.y), "{apex:?}");
+            let names = rig.texts_in(whole.with_min_y(top + 2.0 * U));
+            let kick = names.iter().any(|n| n.eq_ignore_ascii_case("Kick"));
+            assert!(kick, "{names:?}");
         }
     }
 }

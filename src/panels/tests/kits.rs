@@ -406,22 +406,22 @@ fn a_menu_button_shows_its_item_and_edits_its_param_or_setting() {
     let mut rig = Rig::new(42, panel, RECT);
     assert!(rig.rect_of(8).contains(rig.text_rect("1/2").center()));
     assert!(rig.rect_of(9).contains(rig.text_rect("Minor").center()));
-    // The bound popup: four rows, so `Off` (0) and `3/4` (4) share a row, `3/4` one column right; picking the
-    // disabled `3/4` does nothing, `1 beat` (5) sets the param.
+    // The sheets come up and go.
+    let settle = |rig: &mut Rig| (0..40).for_each(|_| rig.frame(vec![]));
+    // Picking the disabled `3/4` does nothing, `1 beat` (5) sets the param.
     rig.click(rig.rect_of(8).right_center() - egui::vec2(10.0, 0.0));
-    rig.frame(vec![]);
-    let (off, three_quarters) = (rig.text_rect("Off"), rig.text_rect("3/4"));
-    assert!((off.center().y - three_quarters.center().y).abs() < 1.0);
-    assert!(three_quarters.center().x > off.center().x);
+    settle(&mut rig);
+    let three_quarters = rig.text_rect("3/4");
     rig.click(three_quarters.center());
     assert!(rig.changed.is_empty());
-    rig.frame(vec![]);
+    settle(&mut rig);
     rig.click(rig.text_rect("1 beat").center());
     assert_eq!(rig.module.params[4], crate::params::menu_value(5, 10));
     assert_eq!(rig.changed, [4]);
+    settle(&mut rig);
     // The unbound one keeps an item index: `Sus` is 2.
     rig.click(rig.rect_of(9).right_center() - egui::vec2(10.0, 0.0));
-    rig.frame(vec![]);
+    settle(&mut rig);
     rig.click(rig.text_rect("Sus").center());
     assert_eq!(rig.state.settings[&9], 2.0);
     assert!(rig.changed.is_empty());

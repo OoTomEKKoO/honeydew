@@ -677,6 +677,7 @@ mod tests {
             settings_tab::State::default(),
             MenuTab::Settings,
         );
+        tab_state.show_page_of("Input device:");
         let mut screen = Offscreen::new();
         let rescans = std::cell::Cell::new(0);
         let mut frame = |screen: &mut Offscreen, click: Option<egui::Pos2>| {
@@ -722,7 +723,7 @@ mod tests {
                 None => Offscreen::texts(&screen.frame(vec![], &mut f)),
             }
         };
-        frame(&mut screen, None);
+        (0..10).for_each(|_| drop(frame(&mut screen, None)));
         let row = egui::Id::new("settings_tab").with(1_usize);
         let at = screen
             .ctx
@@ -731,6 +732,7 @@ mod tests {
             .rect
             .center();
         frame(&mut screen, Some(at));
+        (0..40).for_each(|_| drop(frame(&mut screen, None)));
         let texts = frame(&mut screen, None);
         for label in ["<no midi input>", "Any available", "Keys 49", "Pad Box"] {
             assert!(texts.iter().any(|(t, _)| t == label), "{label}: {texts:?}");

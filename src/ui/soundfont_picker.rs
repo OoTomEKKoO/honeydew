@@ -400,18 +400,20 @@ mod tests {
             self.click(at)
         }
 
-        /// The header's breadcrumb (the text after its 5 spaces) and where it is drawn.
-        fn header(&self) -> (String, Rect) {
+        /// The panel's title.
+        fn title(&self) -> String {
             let texts = self.texts();
-            let crumb = texts.into_iter().find(|(t, _)| t.starts_with("     "));
-            crumb.unwrap_or_else(|| panic!("no breadcrumb: {:?}", self.texts()))
+            let top = texts.iter().min_by(|a, b| a.1.top().total_cmp(&b.1.top()));
+            top.expect("a title").0.clone()
         }
 
-        /// A click on the header's Back arrow.
+        /// A click on the head's key back.
         fn back(&mut self) -> Option<SoundFontAction> {
-            let screen = Rect::from_min_max(pos2(0.0, 0.0), pos2(1000.0, 800.0));
-            let m = Metrics::from_pixels_per_point(1.0, DEFAULT_UI_SCALE);
-            let back = crate::ui::modules_browser::layout(screen, 1.0, &m).back;
+            let id = Id::new("preset_picker").with("back");
+            // The body glides to its height first.
+            (0..10).for_each(|_| self.frame(vec![]));
+            let back = self.ctx.read_response(id).expect("the key back").rect;
+
             self.click(back.center())
         }
 
@@ -466,7 +468,8 @@ mod tests {
         assert!(rig.shows(MY_FILES) && rig.shows("BAS Gen"));
         assert_eq!(rig.click_text("BAS Gen"), None);
         // Titled with the SoundFont's name.
-        assert!(rig.shows("Upright") && rig.header().0 == "     BAS Gen");
+        assert!(rig.shows("Upright"));
+        assert_eq!(rig.title(), "BAS GEN");
         let pick = rig.click_text("Grand");
         assert!(
             matches!(&pick, Some(SoundFontAction::Patch { path, index: 1, .. }) if path == Path::new("Content/SoundFonts/BAS Gen.sf2")),
@@ -477,22 +480,19 @@ mod tests {
     #[test]
     fn my_files_then_a_soundfont_lists_its_patches_in_file_order_and_a_patch_is_the_pick() {
         let mut rig = Rig::new(picker());
-        assert!(rig.shows(TITLE) && rig.shows(MY_FILES) && !rig.shows("Default"));
+        assert!(rig.shows(&TITLE.to_uppercase()) && rig.shows(MY_FILES) && !rig.shows("Default"));
         assert_eq!(rig.click_text(MY_FILES), None);
         assert!(rig.shows("Keys") && rig.shows("Pad") && rig.shows("Broken"));
         assert!(!rig.shows("notes"));
         assert_eq!(rig.click_text("Keys"), None);
-        // Drilled in place: the header does not slide in again. The patches are titled with the SoundFont's name.
-        let title = rig.header().1.left();
+        // Drilled in place. The patches are titled with the SoundFont's name.
         assert_eq!(rig.click_text("Piano"), None);
-        let (crumb, at) = rig.header();
-        assert_eq!(at.left(), title);
-        assert_eq!(crumb, "     Piano");
+        assert_eq!(rig.title(), "PIANO");
         let ys: Vec<f32> = ["Upright", "Grand", "Bright"]
             .map(|p| rig.find(p).top())
             .to_vec();
         assert!(ys.is_sorted() && ys[0] < ys[2], "file order: {ys:?}");
-        // A patch row is in FontSize 4, as every side browser row.
+        // A patch row is in FontSize 3, as every side browser row.
         let size = rig.shapes.iter().find_map(|c| match &c.shape {
             egui::Shape::Text(t) if t.galley.text() == "Grand" => {
                 Some(t.galley.job.sections[0].format.font_id.size)
@@ -500,7 +500,7 @@ mod tests {
             _ => None,
         });
         let m = Metrics::from_pixels_per_point(1.0, DEFAULT_UI_SCALE);
-        assert_eq!(size, Some(m.font_id(FontSize::Pt18).size));
+        assert_eq!(size, Some(m.font_id(FontSize::Pt12).size));
         let pick = rig.click_text("Grand");
         let want = SoundFontAction::Patch {
             path: "My SoundFonts/Keys/Piano.sf2".into(),
@@ -554,7 +554,7 @@ mod tests {
             Some((path, patches, 1)),
         ));
         assert!(rig.shows("Upright") && rig.shows("Bright"));
-        assert_eq!(rig.header().0, "     Piano");
+        assert_eq!(rig.title(), "PIANO");
         // Back goes to the files, at their root.
         rig.back();
         assert!(rig.shows(MY_FILES) && !rig.shows("Upright"));

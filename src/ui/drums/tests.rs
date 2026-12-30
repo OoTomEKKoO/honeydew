@@ -284,12 +284,17 @@ impl Rig {
             .count()
     }
 
-    /// Whether something in lane `row`'s own colour is drawn round `at`: a chosen pad's edge.
-    fn edged(&self, row: usize, at: Pos2) -> bool {
-        let ink = lane_color(&self.kit, row);
+    /// Whether the name on the pad at `at` is lit from behind: the chosen pad's, and the one a carried pad would land on.
+    fn lit(&self, row: usize, at: Pos2) -> bool {
+        let (theme, m) = (theme_by_id(0), Metrics::from_pixels_per_point(1.0, 100));
+        let cx = UiCtx {
+            theme: &theme,
+            m: &m,
+        };
+        let ink = crate::ui::widgets::gear::key_ink(&cx, Some(lane_color(&self.kit, row)), 1.0);
         (self.shapes.iter()).any(|c| {
-            matches!(&c.shape, Shape::Rect(r)
-                if r.stroke.color == ink && r.stroke.width > 0.0 && r.rect.contains(at))
+            matches!(&c.shape, Shape::Text(t) if t.fallback_color == ink
+                && t.visual_bounding_rect().center().distance(at) < 20.0)
         })
     }
 
@@ -1135,8 +1140,8 @@ fn dropping_on_another_pad_swaps_the_two_and_anywhere_else_does_nothing() {
     let mut rig = Rig::new(View::Pads);
     carry(&mut rig, c[2]);
     rig.frame(vec![]);
-    // Outlined while it is under the finger's pad.
-    assert!(rig.edged(2, c[2]));
+    // Lit while it is under the finger's pad.
+    assert!(rig.lit(2, c[2]) && !rig.lit(1, c[1]));
     rig.frame(vec![touch(1, End, c[2])]);
     assert_eq!(rig.actions, [DrumsAction::Swap(0, 2)]);
     assert!(rig.state.fingers.is_empty());

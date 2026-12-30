@@ -961,12 +961,13 @@ mod tests {
     }
 
     #[test]
-    fn the_scale_picker_opens_in_three_columns_and_picks_a_scale() {
+    fn the_scale_picker_opens_under_its_headers_and_picks_a_scale() {
         let mut rig = Rig::new();
         let l = rig.layout();
         rig.click(l.scale.center() + vec2(0.0, 0.375 * metrics().u(1.0)));
-        // The headers are painted dimmed: the popup's ink at 30 %.
-        let ink = crate::ui::popup::label_ink(&crate::theme::theme_by_id(0).colors);
+        let settle = |rig: &mut Rig| (0..40).for_each(|_| rig.frame());
+        settle(&mut rig);
+        // The headers are painted dimmed, and pick nothing.
         let colors = Offscreen::texts(&rig.shapes);
         let color = |label: &str| {
             colors
@@ -976,12 +977,15 @@ mod tests {
                 .unwrap()
                 .1
         };
-        assert_eq!(color("Other"), ink.gamma_multiply(0.3));
-        assert_eq!(color("Dorian"), ink);
+        assert!(color("Other").a() < color("Dorian").a());
+        let other = rig.text_at("Other");
+        rig.click(other);
+        assert_eq!(rig.actions, []);
         let dorian = rig.text_at("Dorian");
         rig.click(dorian);
         assert_eq!(rig.settings.scale, 17);
         assert_eq!(rig.actions, [A::Scale(17)]);
+        settle(&mut rig);
         assert!(
             !rig.texts().iter().any(|t| t.eq_ignore_ascii_case("Other")),
             "the popup closed"

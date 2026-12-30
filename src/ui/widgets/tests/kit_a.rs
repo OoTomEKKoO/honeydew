@@ -161,15 +161,9 @@ fn fine_tune_control_ends_a_bound_menu_only_when_the_dialog_supports_it() {
 fn a_supported_knobs_fine_tune_control_is_signalled_as_its_pick() {
     let mut rig = Rig::new(Kind::Knob, 0.25);
     rig.fine_tune = true;
-    rig.click_with(RECT.center(), PointerButton::Secondary);
-    rig.frame(vec![]);
-    let menu = rig.menu_rect().expect("menu open");
+    rig.open_menu();
     // Reset, the four link and lane items, then Fine tune control: the sixth row.
-    let at = pos2(
-        menu.left() + 10.0,
-        menu.bottom() - 0.5 * menu.height() / 6.0,
-    );
-    rig.click(at);
+    rig.click(rig.menu_item(5));
     let want = Signal {
         pressed: false,
         pick: Some(CtrlAction::FineTune),
@@ -268,36 +262,23 @@ fn a_double_tap_resets_to_the_default() {
 fn the_menu_reset_item_resets_and_closes() {
     let mut rig = Rig::new(Kind::VSlider, 0.9);
     rig.default = 0.25;
-    rig.click_with(RECT.center(), PointerButton::Secondary);
-    rig.frame(vec![]);
-    let menu = rig.menu_rect().expect("menu open");
+    rig.open_menu();
     // Five rows: Reset, then the four link and automation items.
-    let row = |r: f32| {
-        pos2(
-            menu.left() + 10.0,
-            menu.top() + (r + 0.5) * menu.height() / 5.0,
-        )
-    };
     // Row 3 (Unlink from MIDI CC, no link) is disabled: nothing happens and the menu stays.
-    rig.click(row(3.0));
+    rig.click(rig.menu_item(3));
     assert_eq!(rig.value, 0.9);
-    assert!(rig.menu_rect().is_some());
+    assert!(rig.popup_is_open());
     // Row 0: Reset.
-    rig.click(row(0.0));
+    rig.click(rig.menu_item(0));
     assert_eq!(rig.value, 0.25);
     rig.frame(vec![]);
     assert!(!rig.popup_is_open(), "closed after Reset");
 }
 
 /// Opens the parameter menu with a secondary click and picks its `Add automation track` row: the last of `rows`.
-fn pick_add_automation(rig: &mut Rig, rows: f32) {
-    rig.click_with(RECT.center(), PointerButton::Secondary);
-    rig.frame(vec![]);
-    let menu = rig.menu_rect().expect("menu open");
-    let at = pos2(
-        menu.left() + 10.0,
-        menu.bottom() - 0.5 * menu.height() / rows,
-    );
+fn pick_add_automation(rig: &mut Rig, rows: usize) {
+    rig.open_menu();
+    let at = rig.menu_item(rows - 1);
     rig.frame(vec![Event::PointerMoved(at)]);
     rig.button(at, PointerButton::Primary, true);
     assert_eq!(rig.signal, Signal::default(), "not on the press");
@@ -339,7 +320,7 @@ fn unbound_or_disabled_controls_signal_nothing() {
 #[test]
 fn add_automation_track_is_signalled_and_closes_the_menu() {
     // A knob's menu: Reset and the four link and automation items; a toggle's: no Reset.
-    for (kind, rows) in [(Kind::Knob, 5.0), (Kind::Toggle, 4.0)] {
+    for (kind, rows) in [(Kind::Knob, 5), (Kind::Toggle, 4)] {
         let mut rig = Rig::new(kind, 0.25);
         pick_add_automation(&mut rig, rows);
         let add = Signal {
@@ -360,20 +341,14 @@ fn each_link_item_is_signalled_as_its_pick_and_unlink_only_when_linked() {
     use CtrlAction::*;
     // A knob's menu: Reset, then rows 1…4.
     for (row, pick, linked) in [
-        (1.0, LinkMidiCc, false),
-        (2.0, LinkModWheel, false),
-        (3.0, UnlinkMidiCc, true),
+        (1, LinkMidiCc, false),
+        (2, LinkModWheel, false),
+        (3, UnlinkMidiCc, true),
     ] {
         let mut rig = Rig::new(Kind::Knob, 0.25);
         rig.linked = linked;
-        rig.click_with(RECT.center(), PointerButton::Secondary);
-        rig.frame(vec![]);
-        let menu = rig.menu_rect().expect("menu open");
-        let at = pos2(
-            menu.left() + 10.0,
-            menu.top() + (row + 0.5) * menu.height() / 5.0,
-        );
-        rig.click(at);
+        rig.open_menu();
+        rig.click(rig.menu_item(row));
         let want = Signal {
             pressed: false,
             pick: Some(pick),

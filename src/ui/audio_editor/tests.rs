@@ -194,23 +194,17 @@ fn wave_color(song: &Song) -> Color32 {
 /// only what lies left of its right edge.
 #[test]
 fn at_beat_0_the_lines_left_half_shows_in_the_gap_after_the_value_column() {
-    let text = crate::theme::theme_by_id(0).colors.text.to_color32();
     let mut rig = Rig::new(song(), None);
     rig.t = Transport::default();
     rig.run(vec![]);
     let f = frame();
-    // Down the grid (the lane list's selection bar is `text` too, in the column).
-    let line = (rig.shapes.iter()).find_map(|s| match &s.shape {
-        Shape::Rect(r) if r.fill == text && r.rect.y_range() == f.grid.y_range() => {
-            Some((r.rect, s.clip_rect))
-        }
-        _ => None,
+    let line = (rig.shapes.iter()).find_map(|s| {
+        let rod = crate::ui::timeline::testing::rods(std::slice::from_ref(s)).next()?;
+        Some((rod, s.clip_rect))
     });
     let (rect, clip) = line.expect("the line at tick 0");
-    assert_eq!(
-        crate::ui::timeline::testing::line_x(rect, 1.0),
-        f.grid.left()
-    );
+    let at = f.grid.left();
+    assert!(rect.left() < at && at < rect.right(), "{rect:?}");
     // Clipped at the column's right edge, so its left half shows left of the grid.
     assert_eq!(clip.left(), f.column.right());
     let shown = rect.intersect(clip);
@@ -222,7 +216,6 @@ fn at_beat_0_the_lines_left_half_shows_in_the_gap_after_the_value_column() {
 /// as well as playing.
 #[test]
 fn the_playhead_line_shows_stopped_and_playing() {
-    let text = crate::theme::theme_by_id(0).colors.text.to_color32();
     let mut rig = Rig::new(song(), None);
     for playing in [false, true] {
         rig.t = Transport {
@@ -231,9 +224,10 @@ fn the_playhead_line_shows_stopped_and_playing() {
             ..Transport::default()
         };
         rig.run(vec![]);
+        // One rod down the whole grid.
         let grid = frame().grid;
-        let lines: Vec<Rect> = (rig.rects(text).into_iter())
-            .filter(|r| r.width() < 32.0 && r.y_range() == grid.y_range())
+        let lines: Vec<Rect> = crate::ui::timeline::testing::rods(&rig.shapes)
+            .filter(|r| r.top() <= grid.top() && r.bottom() >= grid.bottom())
             .collect();
         assert_eq!(lines.len(), 1, "playing {playing}");
     }
@@ -1006,13 +1000,29 @@ fn a_clip_on_a_project_made_wav_shows_its_waveform_and_a_vol_drag_is_one_undo_st
     };
     let (shapes, edit) = rig.frame(vec![]);
     assert_eq!(edit, None);
-    let wave = wave_color(&rig.song);
-    let quads = mesh_quads(shapes.iter().map(|s| &s.shape));
-    let columns = quads.iter().filter(|q| q.1 == wave).count();
-    // Half a second at 120 BPM: one beat, 128 columns.
-    assert_eq!(columns, 128);
-    // A tap adds a VOL point (one edit); a drag on it moves it: one final edit, at the release only.
+    // Half a second at 120 BPM: bars over one beat (128 points), all as high as the tone.
     let f = Frame::new(Regions::new(SCREEN, &metrics()).editor, &metrics());
+    let bars: Vec<Rect> = (shapes.iter())
+        .filter_map(|s| match &s.shape {
+            Shape::Rect(r) if r.rect.width() < 8.0 && r.corner_radius.ne > 0 => Some(r.rect),
+            _ => None,
+        })
+        .filter(|r| r.height() > 0.5 * f.value.height())
+        .collect();
+    let first = bars.first().expect("bars");
+    for b in &bars {
+        assert!((b.height() - first.height()).abs() < 1.0, "{b:?} {first:?}");
+        assert!((b.center().y - first.center().y).abs() < 1.0, "{b:?}");
+    }
+    let over = bars.iter().copied().reduce(Rect::union).expect("bars");
+    let step = 128.0 / bars.len() as f32;
+    assert!((2.0..8.0).contains(&step), "{step}");
+    assert!((over.left() - f.grid.left()).abs() < step, "{over:?}");
+    assert!((over.width() - 128.0).abs() < step, "{over:?}");
+    // The curve over it (`MORE`, `Level`).
+    rig.state.editor.curve = true;
+    rig.frame(vec![]);
+    // A tap adds a VOL point (one edit); a drag on it moves it: one final edit, at the release only.
     let at = pos2(f.grid.left() + 128.0, f.value.center().y);
     let edits: Vec<_> = [
         vec![egui::Event::PointerMoved(at)],

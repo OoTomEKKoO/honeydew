@@ -180,19 +180,20 @@ mod tests {
     }
 
     #[test]
-    fn a_dial_turn_rescales_them_on_every_frame_and_ends_where_one_change_would() {
+    fn a_pull_of_the_scale_rescales_them_on_every_frame_and_ends_where_one_change_would() {
         let mut rig = Rig::new();
-        let c = SCREEN.center();
-        // A full turn clockwise as seen, 32 points out (from 3 o'clock through 6, 9 and 12): +1 BPM.
-        let r = 32.0;
-        let offsets = [
-            vec2(-r, r),
-            vec2(-2.0 * r, 0.0),
-            vec2(-r, -r),
-            vec2(0.0, 0.0),
-        ];
-        rig.run(|s, f| s.drag(c + vec2(r, 0.0), &offsets, f));
-        assert!((rig.song.tempo_bpm - 141.0).abs() < 1e-9);
+        for _ in 0..30 {
+            rig.run(|s, f| {
+                s.frame(vec![], f);
+            });
+        }
+        rig.edits.clear();
+        let scale = egui::Id::new("tempo_editor").with("scale");
+        let scale = rig.screen.ctx.read_response(scale).expect("the scale").rect;
+        // To the left the faster tempos come.
+        let offsets = [1.0, 2.0, 3.0, 4.0].map(|n| vec2(-20.0 * n, 0.0));
+        rig.run(|s, f| s.drag(scale.center(), &offsets, f));
+        assert!(rig.song.tempo_bpm > 141.0, "{}", rig.song.tempo_bpm);
         // Ongoing frames, then the release's final one.
         let ongoing = rig
             .edits
