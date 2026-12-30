@@ -318,6 +318,28 @@ fn a_tapped_knob_goes_to_the_source_whose_plate_is_open() {
     picture(&mut r, "mod_tapped");
 }
 
+/// Held once more, a source is in the hand again, and a tap on a knob it moves takes it off that knob (owner, 30.12.).
+#[test]
+fn a_source_in_the_hand_lets_go_of_a_knob_it_moves() {
+    let (mut r, knob) = open();
+    let id = r.app.song.channels[1].id;
+    let lfo = ModSource::new(ModKind::Lfo, &[]);
+    r.app.song.channels[1].file.mods.push(lfo);
+    frames(&mut r, 3);
+    let before = r.app.song.channels[1].rack.clone();
+    let source = Id::new("mod bar").with(("source", id, 1));
+    let at = r.ctx.read_response(source).unwrap().rect.center();
+    for want in [1, 0, 1] {
+        rig_hold(&mut r, at);
+        tap(&mut r, knob);
+        assert_eq!(mods(&r)[0].targets.len(), want);
+    }
+    // Out of the hand, a tap is only a tap.
+    tap(&mut r, knob);
+    assert_eq!(mods(&r)[0].targets.len(), 1);
+    assert_eq!(r.app.song.channels[1].rack, before);
+}
+
 /// FM from the MOD bar bends the osc of its track: other partials, live and by the file.
 #[test]
 fn fm_bends_the_instrument_and_survives_a_file() {

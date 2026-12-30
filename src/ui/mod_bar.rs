@@ -387,7 +387,16 @@ impl ModBar {
             return;
         }
         let there = |t: &ModTarget| (t.channel, t.target) == (channel, target);
-        if source.targets.iter().any(there) || source.targets.len() >= MAX_TARGETS {
+        let place = source.targets.iter().position(there);
+        // In the hand it lets go of a knob that it moves already (owner, 30.12.); a plate that is only open does not.
+        if let Some(k) = place.filter(|_| self.armed.is_some()) {
+            source.targets.remove(k);
+            source_given(&mut self.armed);
+            self.armed = self.armed.filter(|a| a.held);
+            crate::haptics::toggle(ctx, false);
+            return app.song_edited(true);
+        }
+        if place.is_some() || source.targets.len() >= MAX_TARGETS {
             return crate::haptics::play(ctx, crate::haptics::Kind::Reject);
         }
         source.targets.push(ModTarget {
@@ -395,8 +404,9 @@ impl ModBar {
             target,
             depth: TAPPED,
         });
-        self.armed = None;
-        crate::haptics::play(ctx, crate::haptics::Kind::Confirm);
+        source_given(&mut self.armed);
+        self.armed = self.armed.filter(|a| a.held);
+        crate::haptics::toggle(ctx, true);
         app.song_edited(true);
     }
 
@@ -489,7 +499,7 @@ impl ModBar {
                         target,
                         depth,
                     });
-                    crate::haptics::strong(ctx);
+                    crate::haptics::toggle(ctx, true);
                     app.song_edited(true);
                     source_given(&mut self.armed);
                     continue;
@@ -499,7 +509,12 @@ impl ModBar {
                     continue;
                 }
             };
-            source.targets[place].depth = depth;
+            // Each twentieth of the way is felt, its middle and its ends clearly.
+            let was = std::mem::replace(&mut source.targets[place].depth, depth);
+            let notch = |d: f32| (20.0 * d).round() as i32;
+            if notch(was) != notch(depth) {
+                crate::haptics::step(ctx, matches!(notch(depth), -20 | 0 | 20));
+            }
             let (id, index) = (source.id, 32 + place as i32);
             self.send(app, c, id, index, 0.5 + 0.5 * depth);
             app.song_edited(false);

@@ -31,11 +31,83 @@ const STRIDE: usize = FRAME_LEN + 1;
 const INDEX_SHIFT: u32 = 32 - FRAME_LEN.trailing_zeros();
 const FRACTION: f32 = 1.0 / (1_u64 << INDEX_SHIFT) as f32;
 
+/// The groups of overtones BOOST weighs against each other, by the version that holds all up to a group's last: 1–2, 3–8,
+/// 9–32, 33–128, and the rest.
+pub const GROUPS: usize = 5;
+const GROUP_LEVELS: [usize; GROUPS - 1] = [9, 7, 5, 3];
+/// How loud each group is to be against the whole frame, in dB, and how much of the way there it goes.
+const GROUP_DB: [f32; GROUPS] = [-8.0, -6.0, -6.0, -7.0, -10.0];
+const GROUP_WAY: f32 = 0.85;
+/// The most a group is raised, and from where on down it counts as not there, in dB.
+const MOST_UP: f32 = 30.0;
+const NOT_THERE: f32 = -66.0;
+
+/// What BOOST makes of a frame: the gain of each group, and for each band-limited version what brings it back to the
+/// loudness it had.
+#[derive(Clone, Copy)]
+struct Lift {
+    gains: [f32; GROUPS],
+    hold: [f32; LEVELS],
+}
+
+impl Lift {
+    /// Of a frame whose overtones have the powers `power` (from the first on).
+    fn of(power: &[f64]) -> Self {
+        let mut groups = [0.0_f64; GROUPS];
+        let group = |h: usize| {
+            (GROUP_LEVELS.iter())
+                .position(|&l| h <= (FRAME_LEN / 2) >> l)
+                .unwrap_or(GROUPS - 1)
+        };
+        for (k, p) in power.iter().enumerate() {
+            groups[group(k + 1)] += p;
+        }
+        let all = groups.iter().sum::<f64>().max(1e-30);
+        let gains: [f32; GROUPS] = std::array::from_fn(|k| {
+            let db = (10.0 * (groups[k] / all).max(1e-12).log10()) as f32;
+            // What is all but silent stays so.
+            let there = ((db - NOT_THERE) / 12.0).clamp(0.0, 1.0);
+            let to = (GROUP_WAY * (GROUP_DB[k] - db)).min(MOST_UP) * there;
+            10.0_f32.powf(to / 20.0)
+        });
+        let hold = std::array::from_fn(|level| {
+            let (mut was, mut is) = (1e-30, 1e-30);
+            for (k, p) in power.iter().take((FRAME_LEN / 2) >> level).enumerate() {
+                was += p;
+                is += p * f64::from(gains[group(k + 1)]).powi(2);
+            }
+            (was / is).sqrt() as f32
+        });
+        Self { gains, hold }
+    }
+}
+
+/// A frame pair in the versions its groups end at, each group with a gain of its own.
+#[derive(Clone, Copy)]
+pub struct Lifted<'a> {
+    lows: [FramePair<'a>; GROUPS - 1],
+    gains: [f32; GROUPS],
+}
+
+impl Lifted<'_> {
+    /// The sample at `phase`, whose plain value is `full`.
+    pub fn read(&self, full: f32, phase: u32) -> f32 {
+        let (mut below, mut out) = (0.0, 0.0);
+        for (low, gain) in self.lows.iter().zip(&self.gains) {
+            let up_to = low.read(phase);
+            out += gain * (up_to - below);
+            below = up_to;
+        }
+        out + self.gains[GROUPS - 1] * (full - below)
+    }
+}
+
 /// A wavetable: its frames in all their band-limited versions.
 pub struct FrameTable {
     frames: usize,
     /// `frames × LEVELS × STRIDE` points, frame major.
     data: Box<[f32]>,
+    lifts: Box<[Lift]>,
 }
 
 /// Two neighbouring frames of one band-limited version, and how far the position has moved from the first to the
@@ -98,10 +170,15 @@ impl FrameTable {
             return None;
         }
         let mut data = vec![0.0_f32; cycles.len() * LEVELS * STRIDE].into_boxed_slice();
+        let mut lifts = Vec::with_capacity(cycles.len());
         for (n, cycle) in cycles.iter().enumerate() {
             let frame = resample(cycle);
             let (re, im) = spectrum(&frame);
             let gain = loudness_gain(&re, &im);
+            let power: Vec<f64> = (1..re.len())
+                .map(|k| re[k] * re[k] + im[k] * im[k])
+                .collect();
+            lifts.push(Lift::of(&power));
             for level in 0..LEVELS {
                 let table = band_limited(&re, &im, (FRAME_LEN / 2) >> level, gain);
                 let at = (n * LEVELS + level) * STRIDE;
@@ -112,6 +189,7 @@ impl FrameTable {
         Some(Self {
             frames: cycles.len(),
             data,
+            lifts: lifts.into_boxed_slice(),
         })
     }
 
@@ -156,9 +234,38 @@ impl FrameTable {
         }
     }
 
+    /// The gains of BOOST at `position` for a voice that reads the version `level`: at each of `amounts` once.
+    pub fn lift(&self, level: usize, position: f32, amounts: [f32; 2]) -> [f32; GROUPS] {
+        let x = position.clamp(0.0, 1.0) * (self.frames - 1) as f32;
+        let first = (x as usize).min(self.frames - 1);
+        let next = (first + 1).min(self.frames - 1);
+        let (a, b, level) = (&self.lifts[first], &self.lifts[next], level.min(LEVELS - 1));
+        std::array::from_fn(|k| {
+            let [a, b] = [a, b].map(|l| l.gains[k] * l.hold[level]);
+            let gain = a + (b - a) * (x - first as f32);
+            (amounts.iter()).fold(1.0, |g, amount| g * (1.0 + (gain - 1.0) * amount))
+        })
+    }
+
+    /// What reads the groups of overtones at `position` for a voice of the version `level`, each with its gain.
+    pub fn lifted(&self, level: usize, position: f32, gains: [f32; GROUPS]) -> Lifted<'_> {
+        Lifted {
+            lows: GROUP_LEVELS.map(|l| self.pair(l.max(level), position)),
+            gains,
+        }
+    }
+
     /// Frame `frame`'s full-bandwidth shape as `points` values over one cycle, for the pictures (the fine version, read
     /// at evenly spaced phases).
     pub fn outline(&self, frame: usize, points: usize) -> Vec<f32> {
+        self.outline_boosted(frame, points, [0.0; 2])
+    }
+
+    /// [`Self::outline`] with BOOST at `amounts`.
+    pub fn outline_boosted(&self, frame: usize, points: usize, amounts: [f32; 2]) -> Vec<f32> {
+        let position = frame as f32 / (self.frames - 1).max(1) as f32;
+        let gains = self.lift(0, position, amounts);
+        let lifted = self.lifted(0, position, gains);
         let table = self.frame(frame, 0);
         (0..points)
             .map(|i| {
@@ -167,7 +274,11 @@ impl FrameTable {
                     (phase >> INDEX_SHIFT) as usize,
                     (phase & ((1 << INDEX_SHIFT) - 1)) as f32 * FRACTION,
                 );
-                table[j] + (table[j + 1] - table[j]) * frac
+                let full = table[j] + (table[j + 1] - table[j]) * frac;
+                match amounts == [0.0; 2] {
+                    true => full,
+                    false => lifted.read(full, phase),
+                }
             })
             .collect()
     }

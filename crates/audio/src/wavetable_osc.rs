@@ -195,8 +195,6 @@ const SHUFFLE: usize = 3;
 const FOLD: usize = 5;
 const ODD_EVEN: usize = 7;
 const BOOST: usize = 9;
-/// How far to either side BOOST looks for what a point stands out of, in cycles.
-const AROUND: f32 = 1.0 / 14.0;
 /// Where SHUFFLE takes each eighth of the cycle from. The first and the last stay, so the wave stays closed.
 const SHUFFLED: [f32; 8] = [0.0, 5.0, 3.0, 1.0, 6.0, 4.0, 2.0, 7.0];
 /// The most unison voices.
@@ -394,15 +392,15 @@ struct Late {
     halves: [f32; 2],
     /// How hard the wave is driven into the fold, how loud it comes back and how much of it there is.
     fold: [f32; 3],
-    /// How far a point is pushed on away from those around it, how hard that is held back and how much of it there is.
-    boost: [f32; 3],
+    /// How far the quiet parts of the cycle come up to its loud ones, 0 … 1.
+    boost: f32,
 }
 
 impl Late {
     const NONE: Self = Self {
         halves: [1.0; 2],
         fold: [1.0, 1.0, 0.0],
-        boost: [0.0, 1.0, 0.0],
+        boost: 0.0,
     };
 
     fn of(mode: usize, amount: f32) -> Self {
@@ -419,9 +417,10 @@ impl Late {
                     ..Self::NONE
                 }
             }
-            // What stands out stands out more: peaks go up, dips go down, and the wave keeps its form between them.
+            // Quiet overtones come up and loud ones go down ([`FrameTable::lift`], before the value gets here), and so do
+            // the parts of the cycle.
             BOOST => Self {
-                boost: [5.0 * amount, 0.6 + 1.6 * amount, (6.0 * amount).min(1.0)],
+                boost: amount,
                 ..Self::NONE
             },
             _ => Self::NONE,
@@ -436,13 +435,12 @@ impl Late {
             let other = read((p + 0.5).fract());
             y = 0.5 * (halves[0] * (y - other) + halves[1] * (y + other));
         }
-        for [far, hard, much] in slots.map(|s| s.boost) {
+        for much in slots.map(|s| s.boost) {
             if much > 0.0 {
-                let around = 0.5 * (read((p + AROUND).fract()) + read((p - AROUND + 1.0).fract()));
-                let out = y + far * (y - around);
-                // As loud at the top as before, whatever comes there.
-                let held = (hard * out).tanh() / hard.tanh();
-                y += (held - y) * much;
+                // A sine keeps its top, all below it is raised, and it is brought back to about the loudness it had.
+                let k = 4.0 * much * much;
+                let top = std::f32::consts::SQRT_2 * crate::wavetable::FRAME_RMS;
+                y *= ((1.0 + k * top * top) / (1.0 + k * y * y)).sqrt() / (1.0 + 0.16 * much);
             }
         }
         for [drive, back, much] in slots.map(|s| s.fold) {
@@ -455,7 +453,18 @@ impl Late {
     }
 }
 
-/// The value at `p` of the wave `read` after both warp slots of a module with `params`, as the engine makes it: what the
+/// How much of BOOST both warp slots of a module with `params` have.
+pub fn boosts(params: &[f32]) -> [f32; 2] {
+    let at = |index: usize| params.get(index).copied().unwrap_or(0.0);
+    [(WARP1_MODE, WARP1_AMOUNT), (WARP2_MODE, WARP2_AMOUNT)].map(|(mode, amount)| {
+        match item(at(mode), WARP_MODES.len()) == BOOST {
+            true => at(amount),
+            false => 0.0,
+        }
+    })
+}
+
+/// The value at `p` of the wave `read` (with BOOST's part in the overtones, [`FrameTable::outline_boosted`]) after both warp slots of a module with `params`, as the engine makes it: what the
 /// card's picture shows.
 pub fn warped(params: &[f32], read: impl Fn(f32) -> f32, p: f32) -> f32 {
     let at = |index: usize| params.get(index).copied().unwrap_or(0.0);
@@ -1108,6 +1117,11 @@ impl WavetableOsc {
                 };
                 voice.position += position_step * (pos - voice.position);
                 let pair = table.pair(table_level, voice.position);
+                let boosts = bends.map(|b| b.boost);
+                let lift = (boosts != [0.0; 2]).then(|| {
+                    let gains = table.lift(table_level, voice.position, boosts);
+                    (gains, table.lifted(table_level, voice.position, gains))
+                });
                 voice.env = if !voice.gate {
                     (voice.env - release).max(0.0)
                 } else if voice.attacking {
@@ -1202,17 +1216,25 @@ impl WavetableOsc {
                         // what would come out above it folds back as notes nobody played.
                         let over = way.abs() * top_harmonic;
                         if over <= 1.0 {
+                            let one = |p: f32| {
+                                let (full, at) = (pair.read(place(p)), place(p));
+                                lift.map_or(full, |(_, l)| l.read(full, at))
+                            };
                             return match late {
-                                true => Late::read(&bends, |p| pair.read(place(p)), p),
+                                true => Late::read(&bends, one, p),
                                 false => pair.read(place(p)),
                             };
                         }
                         let level = table_level as f32 + over.log2();
                         let level = level.min((crate::wavetable::LEVELS - 1) as f32);
                         let pairs = [0, 1].map(|k| table.pair(level as usize + k, voice.position));
+                        let low = lift
+                            .map(|(g, _)| table.lifted(level.ceil() as usize, voice.position, g));
                         let both = |p: f32| {
-                            let [a, b] = pairs.map(|pair| pair.read(place(p)));
-                            a + (b - a) * level.fract()
+                            let at = place(p);
+                            let [a, b] = pairs.map(|pair| pair.read(at));
+                            let full = a + (b - a) * level.fract();
+                            low.map_or(full, |l| l.read(full, at))
                         };
                         Late::read(&bends, both, p)
                     };
@@ -1415,23 +1437,50 @@ mod voice_tests {
         assert!(power(220.0) > 0.5 * power(440.0));
     }
 
-    /// BOOST pushes what stands out further out, the small peaks too, and leaves the wave in its bounds.
+    /// BOOST is an upward and a downward compressor on the overtones: a dull saw opens up and does not get louder, and what
+    /// is not there is not made up.
     #[test]
-    fn boost_raises_the_peaks_and_deepens_the_dips() {
-        let wave = |p: f32| {
-            let a = std::f32::consts::TAU * p;
-            0.5 * a.sin() + 0.12 * (7.0 * a).sin()
+    fn boost_raises_quiet_overtones_and_keeps_the_loudness() {
+        let n = crate::wavetable::FRAME_LEN;
+        let tau = std::f32::consts::TAU;
+        let saw: Vec<f32> = (0..n)
+            .map(|i| {
+                let x = tau * i as f32 / n as f32;
+                (1..200)
+                    .map(|h| (h as f32 * x).sin() / (h as f32).powf(1.4))
+                    .sum()
+            })
+            .collect();
+        let table = Arc::new(FrameTable::from_cycles(&[saw]).unwrap());
+        let heard = |amount: f32| {
+            let mut osc = osc(&[
+                (WARP1_MODE, BOOST as f32 / (WARP_MODES.len() - 1) as f32),
+                (WARP1_AMOUNT, amount),
+            ]);
+            osc.table = Some(table.clone());
+            osc.note_on(45, 1.0, 0.5);
+            play(&mut osc, 24_000)[8_000..].to_vec()
         };
-        let ripple = |amount: f32| {
-            let slots = [Late::of(BOOST, amount), Late::NONE];
-            let at = |k: usize| Late::read(&slots, wave, k as f32 / 512.0);
-            let all: Vec<f32> = (0..512).map(at).collect();
-            assert!(all.iter().all(|y| y.abs() < 1.7), "{amount}");
-            // How far it goes up and down in all.
-            all.windows(2).map(|w| (w[1] - w[0]).abs()).sum::<f32>()
+        let part = |out: &[f32], from: f32| {
+            // What a high pass at `from` leaves of it, against all of it.
+            let k = 1.0 - (-tau * from / RATE).exp();
+            let (mut low, mut high, mut all) = ([0.0; 2], 0.0, 0.0);
+            for &x in out {
+                low[0] += k * (x - low[0]);
+                low[1] += k * (low[0] - low[1]);
+                high += (x - low[1]).powi(2);
+                all += x * x;
+            }
+            ((high / all).sqrt(), (all / out.len() as f32).sqrt())
         };
-        let [none, half, all] = [0.0, 0.5, 1.0].map(ripple);
-        assert!(half > 1.5 * none && all > 1.1 * half, "{none} {half} {all}");
+        let [none, half, full] = [0.0, 0.5, 1.0].map(|a| part(&heard(a), 3_000.0));
+        assert!(
+            half.0 > 1.4 * none.0 && full.0 > 1.8 * none.0,
+            "{none:?} {half:?} {full:?}"
+        );
+        for some in [half, full] {
+            assert!((some.1 / none.1 - 1.0).abs() < 0.2, "{none:?} {some:?}");
+        }
     }
 
     #[test]

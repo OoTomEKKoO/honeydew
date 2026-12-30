@@ -115,7 +115,7 @@ fn outline(
     if !warped(w::WARP1_MODE) && !warped(w::WARP2_MODE) {
         return table.outline(frame, POINTS);
     }
-    let source = table.outline(frame, SOURCE_POINTS);
+    let source = table.outline_boosted(frame, SOURCE_POINTS, w::boosts(params));
     let read = |phase: f32| {
         // Linear between two source points, wrapping at the end of the cycle.
         let at = phase * SOURCE_POINTS as f32;
