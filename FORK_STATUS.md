@@ -32,6 +32,14 @@ Kurz halten: nur, was jetzt gilt. Ist ein Auftrag erledigt und vom Besitzer best
 - **GRANULAR, CYCLES, SPECTRAL:** als Textur-Generator, oft SPRAY 0 %, hohe Dichte, sehr kurze Körner; danach im Sample „geile Stellen“ für Soundeffekte suchen und weiterverwenden (Resampling). **Weniger für Pads.**
 - Fragen zu EQ, Tonleiter und den fünf kleinen Punkten sind **noch nicht beantwortet**.
 
+### Gemessen am 30.12. (`examples/klang.rs`, `tools/fork/klang_messen.py`; noch nichts geändert)
+- **MOD-Envelope läuft in Stufen:** ein Wert je Audio-Block (`modulate` in `src/audio_engine/modulation.rs`; in der App bis 512 Samples, 10,7 ms), ebenso MSEG, LFO usw. Psybass gegen einen fein gerechneten Envelope: Abweichung −25 dB bei 128, −23 bei 256, −16 bei 512 Samples. Der eigene ENVELOPE im Filter One rechnet alle 16 Samples und ist bei jeder Blockgröße gleich.
+- **SAW hat oben ein Loch:** `Basic Shapes` hat nur 200 Obertöne (`PARTIALS` in `wavetable_factory.rs`). F1 endet bei rund 8,7 kHz, A1 bei 11 kHz. Höhere Töne enden bei rund 14 kHz, weil `level_for` in ganzen Oktaven abschneidet.
+- **FM mit SAW als Modulator, 1:1:** bei AMOUNT 30 % (dem Startwert!) fast stumm, −16 dB (Sinus) und −21 dB (Säge): die fallende Säge hält die Phase an. Rechnerisch richtig, musikalisch schlecht; eine steigende Säge hat das nicht und ist heller.
+- **FM mit Sinus rechnet richtig** (1:1 und 3:1 stimmen mit dem Ideal überein). Die Vermutung „der Schutz gegen Zischen macht den Wavetable stumpf“ ist damit **widerlegt**. Tabellen werden durch FM einander ähnlicher (Unterschied 11,6 → 7 bis 8,5 dB mit Sinus, 6,4 mit Säge). Es fehlen Wavetable als Modulator und Bewegung.
+- **Zufalls-Wavetables:** bei 32 von 60 steckt über die Hälfte der Energie im Grundton, 38 von 60 haben im Mittel unter 5 % über dem 16. Oberton, 21 an keiner Stelle mehr.
+- **GRANULAR (nur im Code gelesen):** Körner ab 10 ms, höchstens 200/s; bei 10 ms liegen also nur 2 übereinander. `alike` schiebt Körner dorthin, wo die Welle glatt weitergeht: gut für Töne, glättet aber Texturen.
+
 ## 1. Stand
 
 - **Zweig:** `claude/exciting-johnson-fcsrtx` (nicht `main`, siehe `CLAUDE.md`).
