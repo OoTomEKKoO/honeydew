@@ -22,6 +22,16 @@ Kurz halten: nur, was jetzt gilt. Ist ein Auftrag erledigt und vom Besitzer best
 
 **Umgang:** Der Besitzer achtet auf Zeit und Kontingent: vor großen Arbeiten Dauer und Kosten nennen, bei deutlich mehr nachfragen. Den Build notfalls in Teilen prüfen und sichern.
 
+## 0a. Rückmeldung zur Planung (Besitzer, 30.12., Chat): der Klang ist das Hauptproblem
+
+„Wir haben viel gebaut. Jetzt muss es richtig gut werden.“ Module mit vielseitigen Techniken und „schier unendlicher Klangvielfalt“, ohne alles studiomäßig aufzublähen.
+- **FM:** für Psytrance (Grid-Synths, FM-Leads). Tutorials (Projector u. a., Serum) nehmen zwei Wavetables, oft aber auch nur Sinus oder Säge als Modulator: „klingt bei uns richtig kacke und immer gleich“. Es sollen interessante Morphing-Klänge entstehen. Eigener Wavetable als Modulator ist nur ein Punkt: schon mit Sinus klingt es nicht gut.
+- **Zufällige Wavetables:** oft schlecht, z. B. Rechteck mit Sync gestapelt, kaum Unterschiede. Gewünscht: krasse Texturen, „happy accidents“.
+- **Psybass:** Wavetable Osc mit Filter One taugt nicht, auch mit einfacher SAW. In Serum klingt eine Säge schon „fett, warm“, und ein Filter mit Envelope „drückt richtig“, bei uns nicht.
+- **Modulator-Envelope und MSEG:** „viel zu sehr Spielzeug“, Optik 80 % gut, Funktionen nicht professionell. Das Gleiche gilt für GRANULAR.
+- **GRANULAR, CYCLES, SPECTRAL:** als Textur-Generator, oft SPRAY 0 %, hohe Dichte, sehr kurze Körner; danach im Sample „geile Stellen“ für Soundeffekte suchen und weiterverwenden (Resampling). **Weniger für Pads.**
+- Fragen zu EQ, Tonleiter und den fünf kleinen Punkten sind **noch nicht beantwortet**.
+
 ## 1. Stand
 
 - **Zweig:** `claude/exciting-johnson-fcsrtx` (nicht `main`, siehe `CLAUDE.md`).
