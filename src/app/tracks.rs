@@ -379,6 +379,13 @@ impl HoneydewApp {
                 let title = BURNING.into();
                 self.navigate(Nav::Open(Overlay::Busy { title }));
             }
+            TrackOp::Freeze => match ch.rack.frozen.is_some() {
+                true => {
+                    self.thaw(channel);
+                    self.song_edited(SongEdit::Untracked, tick);
+                }
+                false => self.freeze_track(channel),
+            },
             // Its pick is [`Self::automation`]'s.
             TrackOp::AddCcTrack => self.navigate(Nav::Open(Overlay::CcPicker(channel))),
             TrackOp::AddPitchTrack => {

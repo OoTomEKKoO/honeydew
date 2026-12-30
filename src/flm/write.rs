@@ -420,6 +420,17 @@ fn saved_cstm(module: &ModuleInstance) -> Option<Cow<'_, [u8]>> {
 }
 
 /// `CHNL`; `row` is the channel's playlist row.
+/// Channel `channel` as a song's file holds it, for [`Song::seal`].
+pub(crate) fn channel_bytes(channel: &Channel) -> Result<Vec<u8>, FlmError> {
+    let mut writer = ChunkWriter::default();
+    write_modules(&mut writer, &channel.rack.modules)?;
+    if let Some(kit) = &channel.drum_kit {
+        write_kit(&mut writer, kit)?;
+    }
+    write_channel(&mut writer, channel, 0)?;
+    Ok(writer.into_bytes())
+}
+
 fn write_channel(writer: &mut ChunkWriter, channel: &Channel, row: usize) -> Result<(), FlmError> {
     writer.u32(channel.kind.file_kind())?;
     writer.raw(&MAGIC_CH02)?;
@@ -559,6 +570,14 @@ fn write_channel(writer: &mut ChunkWriter, channel: &Channel, row: usize) -> Res
                 }
             }
             Ok(())
+        })?;
+    }
+    // Honeydew's own `Freeze track`: an `HDFz`, the audio's `CLIP`.
+    if let Some(frozen) = &channel.rack.frozen {
+        writer.chunk(*b"HDFz", |writer| {
+            writer.chunk(*b"CLIP", |writer| {
+                write_clip(writer, &frozen.clip, LaneKind::Audio, 0)
+            })
         })?;
     }
     write_raw(writer, &channel.file.channel_unknown_chunks)

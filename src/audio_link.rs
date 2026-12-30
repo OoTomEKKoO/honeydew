@@ -610,6 +610,9 @@ impl AudioLink {
         open: impl FnOnce(&Song, &SampleCache, u8) -> Option<Box<dyn AudioSink>>,
         low_latency: u8,
     ) {
+        // A frozen track is its audio ([`crate::song::freeze`]).
+        let played = song.as_played();
+        let song = played.as_ref().unwrap_or(song);
         self.low_latency = low_latency;
         if self.running() {
             return;
@@ -654,6 +657,9 @@ impl AudioLink {
 
     /// Changes the output buffer policy, reopening the current stream while preserving transport state.
     pub fn set_low_latency(&mut self, song: &Song, low_latency: u8) {
+        // A frozen track is its audio ([`crate::song::freeze`]).
+        let played = song.as_played();
+        let song = played.as_ref().unwrap_or(song);
         if self.low_latency == low_latency {
             return;
         }
@@ -674,6 +680,9 @@ impl AudioLink {
     /// went).
     #[cfg(target_os = "ios")]
     pub fn reopen(&mut self, song: &Song) {
+        // A frozen track is its audio ([`crate::song::freeze`]).
+        let played = song.as_played();
+        let song = played.as_ref().unwrap_or(song);
         let mode = self.buffer_mode();
         let Some(sink) = &mut self.sink else { return };
         (self.seeking, self.asleep) = (None, false);
@@ -693,6 +702,9 @@ impl AudioLink {
     }
 
     pub fn set_sound_mode(&mut self, song: &Song, sound_mode: u8) {
+        // A frozen track is its audio ([`crate::song::freeze`]).
+        let played = song.as_played();
+        let song = played.as_ref().unwrap_or(song);
         if self.sound_mode == sound_mode {
             return;
         }
@@ -863,6 +875,9 @@ impl AudioLink {
         read: &Reader<'_>,
         how: Handover,
     ) -> bool {
+        // A frozen track is its audio ([`crate::song::freeze`]).
+        let played = song.as_played();
+        let song = played.as_ref().unwrap_or(song);
         // A song at another project rate (PR #87: PROJECT's `Samplerate:`, a song opened, an undo) reopens the output
         // at it first, once: a device that falls back keeps its own rate until the song's rate changes again.
         if self.running() && self.requested_rate != Some(song.sample_rate) {

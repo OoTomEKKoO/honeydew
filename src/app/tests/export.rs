@@ -462,6 +462,7 @@ fn a_bounce_makes_an_audio_clip_on_a_new_channel_under_the_source() {
             channel: 1,
             start: 0,
             end: 2 * crate::song::PPQ,
+            freeze: false,
         },
     );
     for _ in 0..100_000 {
@@ -494,4 +495,85 @@ fn a_bounce_makes_an_audio_clip_on_a_new_channel_under_the_source() {
     // The source is muted by the bounce (and the new channel is not).
     assert_eq!(rig.app.song.channels[1].params.0[2], 1.0);
     assert_eq!(rig.app.song.channels[2].params.0[2], 0.0);
+}
+
+/// `Freeze track`: the track plays as before, as audio, its strip still its own; what changes it gives it back to itself,
+/// and its file goes.
+#[test]
+fn a_frozen_track_sounds_the_same_until_it_is_changed() {
+    use crate::ui::track_menu::TrackOp;
+    let dir = std::env::temp_dir().join(format!("honeydew-freeze-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let (mut rig, _mem) = Rig::exporting();
+    rig.no_device = true;
+    rig.app.files = ProjectFiles::on_disk(&dir);
+    let freeze = |rig: &mut Rig| {
+        rig.app.track_op(1, 0, TrackOp::Freeze, 0);
+        for _ in 0..100_000 {
+            rig.frame(vec![]);
+            if rig.app.bounce.is_none() {
+                break;
+            }
+        }
+    };
+    // A fader that is not at rest, so that it would be heard twice.
+    rig.app.song.channels[1].params.0[0] = 0.6;
+    rig.app.song.channels[1].params.0[1] = 0.3;
+    let heard = |rig: &mut Rig| -> Vec<f32> {
+        use honeydew_audio::device::AudioRenderer as _;
+        let song = rig.app.song.as_played().unwrap_or(rig.app.song.clone());
+        let read = crate::sample_cache::reader(&rig.app.files);
+        let mut samples = crate::sample_cache::SampleCache::default();
+        samples.load(&song, &read);
+        assert_eq!(samples.missing().count(), 0);
+        let mut engine =
+            crate::audio_engine::SongAudioEngine::with_samples(&song, 48_000.0, &samples).unwrap();
+        engine.play();
+        let mut out = vec![0.0_f32; 2 * 96_000];
+        out.chunks_mut(512).for_each(|c| engine.render(c, 2));
+        out
+    };
+    rig.app.song.sample_rate = 48_000;
+    let before = heard(&mut rig);
+    let loud = before.iter().fold(0.0_f32, |m, v| m.max(v.abs()));
+    assert!(loud > 0.01, "a silent track says nothing: {loud}");
+    freeze(&mut rig);
+    let frozen = rig.app.song.channels[1].rack.frozen.clone().expect("it is");
+    let played = rig.app.song.as_played().unwrap();
+    assert!(played.channels[1].rack.modules.is_empty());
+    let after = heard(&mut rig);
+    let off = (before.iter().zip(&after)).fold(0.0_f32, |m, (a, b)| m.max((a - b).abs()));
+    assert!(off < 0.01 * loud, "{off} of {loud}");
+
+    // In the file and out of it again.
+    let bytes = crate::flm::write(&rig.app.song).unwrap();
+    let read = crate::flm::read(&bytes).unwrap();
+    assert_eq!(
+        read.channels[1].rack.frozen.as_ref().unwrap().seal,
+        frozen.seal
+    );
+    // The fader is not the track.
+    rig.app.song.channels[1].params.0[0] = 0.7;
+    rig.app.song_edited(SongEdit::ChannelParam, 0);
+    assert!(rig.app.song.channels[1].rack.frozen.is_some());
+    // A knob of its rack is.
+    let files = || {
+        std::fs::read_dir(dir.join("My Recordings"))
+            .unwrap()
+            .count()
+    };
+    assert!(files() > 0);
+    rig.app.song.channels[1].rack.modules[0].params[1] += 0.01;
+    rig.app.song_edited(SongEdit::ChannelParam, 0);
+    assert!(rig.app.song.channels[1].rack.frozen.is_none());
+
+    // Again, and by hand; and the song's file finds its audio gone.
+    freeze(&mut rig);
+    assert!(rig.app.song.channels[1].rack.frozen.is_some());
+    freeze(&mut rig);
+    assert!(rig.app.song.channels[1].rack.frozen.is_none());
+    rig.app.song = read;
+    rig.app.thaw_missing();
+    assert!(rig.app.song.channels[1].rack.frozen.is_none());
+    std::fs::remove_dir_all(dir).unwrap();
 }

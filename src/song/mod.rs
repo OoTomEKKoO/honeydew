@@ -8,6 +8,7 @@ pub mod clip_ops;
 mod drum_kit;
 pub mod fades;
 mod file;
+pub mod freeze;
 mod lane;
 pub mod mods;
 pub mod plugin;
@@ -364,6 +365,8 @@ impl Song {
         // Its names are its own: the base name embeds the id.
         copy.file.names = Raw::default();
         copy.id = id;
+        // Its audio is its source's.
+        copy.rack.frozen = None;
         if copy.bus_id >= 1 {
             copy.bus_id = self.next_bus();
         }

@@ -21,6 +21,8 @@ pub struct BounceRequest {
     pub channel: usize,
     pub start: u32,
     pub end: u32,
+    /// `Freeze track`: the audio is the channel's own from now on ([`crate::song::freeze`]).
+    pub freeze: bool,
 }
 
 /// Asks the app to bounce `request` (in the frame's context memory, as the rack hands over other per-frame news).

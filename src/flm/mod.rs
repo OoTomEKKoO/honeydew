@@ -9,5 +9,6 @@ pub use read::{
     BUDGET_BASE, MAX_ID, preset_fits, preset_type, read, read_drumset, read_preset, read_rack,
     read_with_notices,
 };
+pub(crate) use write::channel_bytes;
 pub use write::{write, write_drumset, write_preset, write_rack};
 pub mod sf2d;

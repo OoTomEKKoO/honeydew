@@ -943,6 +943,10 @@ impl HoneydewApp {
                 self.song_loaded();
             }
         }
+        // An edit the engine has already, or does not get, may have been to a frozen track: it is heard as it is again.
+        if edit != SongEdit::Replaced && self.thaw_changed() {
+            self.rebuild_as(tick, Handover::Edit);
+        }
     }
 
     /// A whole new song ([`SongEdit::Replaced`]), which stops every live note: a finger still on the piano or on the
@@ -1033,6 +1037,7 @@ impl HoneydewApp {
     /// ([`preview::solo`]), at `tick`, playing if it was; a song edit's (`how`) may take over the playing engine
     /// ([`AudioLink::replace_song_keeping`]). A previewed clip that is gone turns Preview off.
     fn rebuild_as(&mut self, tick: u64, how: Handover) {
+        self.thaw_changed();
         let seek = self.reestimate(tick, how);
         let solo = self.solo();
         if solo.is_none() {

@@ -212,7 +212,9 @@ pub fn track_rows(song: &Song, show_hidden: bool) -> Vec<TrackRow> {
             rows.push(TrackRow {
                 channel,
                 lane,
-                icon: if lane == 0 {
+                icon: if lane == 0 && ch.rack.frozen.is_some() {
+                    IconId::Freeze
+                } else if lane == 0 {
                     kind_icon(ch.kind)
                 } else {
                     lane_icon(l.kind)

@@ -225,6 +225,9 @@ pub struct Rack {
     pub modules: Vec<ModuleInstance>,
     /// `RHED[4]`: the last allocated instance id; a new module gets this + 1. Never decreases.
     pub last_instance_id: i32,
+    /// `Freeze track`: the audio the channel plays in place of all this ([`super::freeze`]). It is kept here because it stands
+    /// and falls with the rack, and no undo takes either back.
+    pub frozen: Option<super::freeze::Frozen>,
 }
 
 impl Default for Rack {
@@ -233,6 +236,7 @@ impl Default for Rack {
         Self {
             modules: Vec::new(),
             last_instance_id: 1,
+            frozen: None,
         }
     }
 }

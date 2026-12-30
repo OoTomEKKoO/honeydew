@@ -153,6 +153,23 @@ impl ProjectFiles {
     /// together. The file is named after the channel and counts up: `Lead 1.wav`, `Lead 2.wav`, … nothing is overwritten.
     /// Names are cleaned of what a file name cannot hold. Returns where it is kept.
     pub fn keep_bounce(&mut self, title: &str, channel: &str, bytes: Vec<u8>) -> Option<PathBuf> {
+        let (kept, folder) = self.keep_render(title, channel, None, bytes)?;
+        self.flash = Some(format!("Bounce saved to {RECORDINGS_FOLDER}/{folder}"));
+        Some(kept)
+    }
+
+    /// A frozen track's audio, in a folder of its own beside the project's bounces ([`Self::keep_bounce`]).
+    pub fn keep_frozen(&mut self, title: &str, channel: &str, bytes: Vec<u8>) -> Option<PathBuf> {
+        Some(self.keep_render(title, channel, Some("Frozen"), bytes)?.0)
+    }
+
+    fn keep_render(
+        &mut self,
+        title: &str,
+        channel: &str,
+        within: Option<&str>,
+        bytes: Vec<u8>,
+    ) -> Option<(PathBuf, String)> {
         let base = match self.recordings_dir() {
             Some(Ok(dir)) => dir,
             _ => self
@@ -184,14 +201,14 @@ impl ProjectFiles {
         };
         let folder = clean(&project, "New Song");
         let channel = clean(channel, "Bounce");
-        let dir = base.join(&folder);
+        let mut dir = base.join(&folder);
+        dir.extend(within);
         // The first free number: `Lead 1`, then `Lead 2`, …
         let n = (1..)
             .find(|n| !self.taken(&dir.join(format!("{channel} {n}.wav"))))
             .expect("an unbounded range has a free number");
         let kept = self.keep_audio(&dir, Path::new(&format!("{channel} {n}.wav")), bytes)?;
-        self.flash = Some(format!("Bounce saved to {RECORDINGS_FOLDER}/{folder}"));
-        Some(kept)
+        Some((kept, folder))
     }
 
     /// An audio file dropped on the window (the web hands its bytes, the desktop its path), kept in the user's

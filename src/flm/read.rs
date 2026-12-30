@@ -58,7 +58,8 @@ pub fn read_with_notices(bytes: &[u8]) -> Result<(Song, Vec<String>), FlmError> 
         budget: BUDGET_BASE.saturating_add(bytes.len().saturating_mul(2)),
         notices: Vec::new(),
     };
-    let song = reader.song(bytes)?;
+    let mut song = reader.song(bytes)?;
+    song.seal_frozen();
     Ok((song, reader.notices))
 }
 
@@ -1045,6 +1046,17 @@ impl Reader {
                     }
                 }
                 // Honeydew's own MOD bar (`flm::write`), as far as it reads.
+                b"HDFz" => {
+                    let clip = (child.children().filter_map(Result::ok)).find(|c| c.id == *b"CLIP");
+                    if let Some(clip) = clip {
+                        let clip = self.clip(&clip, LaneKind::Audio, 0, &mut next_slot)?;
+                        // Sealed once the whole song is read.
+                        channel.rack.frozen = Some(crate::song::freeze::Frozen {
+                            clip: std::sync::Arc::new(clip),
+                            seal: 0,
+                        });
+                    }
+                }
                 b"HDMo" => {
                     let mut reader = child.reader();
                     let version = reader.u32_or(0);

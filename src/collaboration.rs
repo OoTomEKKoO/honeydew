@@ -313,6 +313,7 @@ fn merge_channel(
     // Allocators stay raised after an Undo: compare without them, then keep the highest below.
     let rack = |ch: &Channel| Rack {
         last_instance_id: 0,
+        frozen: None,
         ..ch.rack.clone()
     };
     out.rack = choose(&rack(b), &rack(c), &rack(e), &format!("{path}.rack"))?;

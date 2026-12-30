@@ -55,6 +55,7 @@ impl HoneydewApp {
 
     /// A new song's audio: a fresh engine, and whether audio files are missing (once per load).
     pub(super) fn song_audio(&mut self) {
+        self.thaw_missing();
         self.rebuild(0);
         // Looked up here too when no engine was built (no audio yet).
         let read = sample_cache::reader(&self.files);

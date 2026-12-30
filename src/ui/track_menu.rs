@@ -22,6 +22,8 @@ pub enum TrackOp {
     SaveMidi,
     /// `Burn Notes to Track`: the channel's notes as its note effects play them, on a new notes track.
     BurnNotes,
+    /// `Freeze track` / `Unfreeze track`: the channel played as audio, its rack at rest ([`crate::song::freeze`]).
+    Freeze,
     /// A track of the primary track's kind.
     AddTrack,
     /// The `Drumsets` picker over `My Drumsets`, whose pick replaces the channel's kit.
@@ -76,7 +78,8 @@ impl TrackOp {
             DeleteTrack | DeleteChannel | DeleteGroup | LeaveGroup => IconId::Close,
             ImportMidi | LoadDrumset => IconId::Import,
             SaveMidi | SaveDrumset => IconId::Download,
-            BurnNotes => IconId::Freeze,
+            BurnNotes => IconId::Piano,
+            Freeze => IconId::Freeze,
             AddStepSeqTrack => IconId::StepSeq,
             AddNotesTrack => IconId::Piano,
             AddCcTrack => IconId::Knob,
@@ -98,6 +101,7 @@ pub fn sheet_items(items: Vec<PopupItem<TrackOp>>) -> Vec<PopupItem<TrackOp>> {
             ChannelSettings => (0, 0, Some("Settings")),
             CloneChannel => (0, 1, Some("Clone")),
             InsertChannel => (0, 2, Some("Insert above")),
+            Freeze => (0, 3, None),
             FoldGroup => (0, 3, None),
             Ungroup => (0, 4, None),
             NewGroup => (0, 5, Some("New group")),
@@ -306,6 +310,16 @@ pub fn track_menu(song: &Song, channel: usize, lane: usize) -> Vec<PopupItem<Tra
     let mut row = 0;
     section(1, &mut row, "Channel", channel_items);
     section(1, &mut row, kind_title, kind);
+    let freeze = match ch.rack.frozen.is_some() {
+        true => e(Freeze, "Unfreeze", true),
+        false => e(Freeze, "Freeze track", ch.freezes()),
+    };
+    section(
+        1,
+        &mut row,
+        "Audio",
+        if generator { vec![freeze] } else { Vec::new() },
+    );
     items
 }
 

@@ -1886,6 +1886,7 @@ impl Clips {
                     channel: one.channel,
                     start: clip.start_tick,
                     end: end_tick(clip).ceil() as u32,
+                    freeze: false,
                 },
             );
         }
