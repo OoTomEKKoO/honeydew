@@ -141,6 +141,8 @@ pub fn show_housed(
 ) -> Vec<(usize, i32, f32)> {
     let m = cx.m;
     let base = ui.id().with("mixer");
+    #[cfg(test)]
+    ui.data_mut(|d| d.insert_temp(Id::new("mixer base"), base));
     // Nothing between the strips reaches the song under them.
     ui.interact(rect, base.with("plate"), Sense::click_and_drag());
     let head = rect.with_max_y(rect.top() + m.u(HEAD));

@@ -4100,6 +4100,9 @@ mod tests {
         out: egui::FullOutput,
         /// The next frame brings the window's close request (its close button).
         close_request: bool,
+        /// How far the key under the finger lies from where a constant had it, and whether the finger is down: a drag
+        /// from there goes as far as it always did.
+        shift: (egui::Vec2, bool),
         /// The screen the frames are laid out on: a rotation resizes it, as the surface is resized on a phone.
         screen: egui::Vec2,
     }
@@ -4211,6 +4214,7 @@ mod tests {
                 culls: false,
                 out: egui::FullOutput::default(),
                 close_request: false,
+                shift: (egui::Vec2::ZERO, false),
                 screen: vec2(1170.0, 540.0),
             };
             // Lets egui learn the widget rects before the first press.
@@ -4279,8 +4283,20 @@ mod tests {
         fn frame(&mut self, mut events: Vec<egui::Event>) {
             for event in &mut events {
                 use egui::Event::{PointerButton, PointerMoved, Touch};
+                let pressed = match event {
+                    PointerButton { pressed, .. } => Some(*pressed),
+                    _ => None,
+                };
                 if let PointerMoved(pos) | PointerButton { pos, .. } | Touch { pos, .. } = event {
-                    *pos = self.spot(*pos);
+                    let spot = self.spot(*pos);
+                    let (shift, down) = self.shift;
+                    let known = spot != *pos;
+                    match pressed {
+                        Some(true) => self.shift = (spot - *pos, true),
+                        Some(false) => self.shift = (egui::Vec2::ZERO, false),
+                        None => {}
+                    }
+                    *pos = if down && !known { *pos + shift } else { spot };
                 }
             }
             self.time += 0.1;
@@ -4333,7 +4349,32 @@ mod tests {
             if pos.y == LOW {
                 return self.piano_key(pos);
             }
-            if let Some(pad) = (0..8).find(|&i| pad_centre(i) == pos) {
+            let row = |rig: &Self, i: usize| {
+                let header = egui::Id::new(("track_header", i));
+                rig.ctx.read_response(header).map(|r| r.rect)
+            };
+            if pos.y == RULER_Y && self.app.nav.view != View::Mixer {
+                // On the time marks, right over the first track.
+                return row(self, 0).map_or(pos, |r| pos2(pos.x, r.top() - (ROWS - RULER_Y)));
+            }
+            if let Some(i) = (0..8).find(|&i| pos == header(i) || pos == lane(i)) {
+                return row(self, i).map_or(pos, |r| pos2(pos.x, r.center().y));
+            }
+            if pos.y == 100.0 && self.app.nav.view == View::Mixer {
+                // The faders of strips that were 128 points wide.
+                let strip = (0..8).find(|&i| pos.x == 64.0 + 128.0 * i as f32);
+                let base: Option<egui::Id> =
+                    (self.ctx).data(|d| d.get_temp(egui::Id::new("mixer base")));
+                if let Some((strip, base)) = strip.zip(base) {
+                    let id = base.with((strip, crate::ui::mixer::FADER));
+                    if let Some(fader) = self.settled(id) {
+                        return fader.center();
+                    }
+                }
+            }
+            if let Some(pad) =
+                (0..8).find(|&i| pad_centre(i) == pos || i < 4 && editor_wiring::pad(i) == pos)
+            {
                 return self.pad(pad);
             }
             let bar = |name: &'static str| egui::Id::new(("transport", name));

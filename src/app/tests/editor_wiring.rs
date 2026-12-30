@@ -26,7 +26,7 @@ fn strip(row: usize, ctl: Ctl) -> egui::Id {
 /// The keyboard band at the default panel height, where the drum view has its pads, and the centre of pad `index`
 /// there.
 const KEYBOARD: egui::Rect = egui::Rect::from_min_max(pos2(0.0, KEYS_TOP), pos2(1170.0, 540.0));
-fn pad(index: usize) -> Pos2 {
+pub(super) fn pad(index: usize) -> Pos2 {
     pad_in(crate::ui::keyboard_settings::PANEL_H, 4, index)
 }
 
