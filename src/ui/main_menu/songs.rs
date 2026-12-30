@@ -524,6 +524,8 @@ impl SongsTab {
         let modal = self.popup.is_some() || self.prompt.is_some() || self.new_song.is_some();
         if !modal && self.search.start_key(&ctx, browser_id, field) {
             self.searched();
+            // The field is always there and takes the keyboard itself.
+            ctx.memory_mut(|mem| mem.request_focus(field));
         }
         let mut action = None;
         if self.listing.is_none() {

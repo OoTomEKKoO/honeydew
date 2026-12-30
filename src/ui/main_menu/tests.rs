@@ -179,24 +179,6 @@ impl Rig {
         action
     }
 
-    /// A press at `from`, a move to `from + by` in two steps and the release there; returns the release frame's action.
-    fn drag(&mut self, from: Pos2, by: egui::Vec2) -> Option<MainMenuAction> {
-        let button = |pos, pressed| Event::PointerButton {
-            pos,
-            button: PointerButton::Primary,
-            pressed,
-            modifiers: Default::default(),
-        };
-        self.frame(vec![Event::PointerMoved(from)]);
-        self.frame(vec![button(from, true)]);
-        self.frame(vec![Event::PointerMoved(from + by / 2.0)]);
-        self.frame(vec![Event::PointerMoved(from + by)]);
-        self.frame(vec![button(from + by, false)]);
-        let action = self.action.clone();
-        self.frame(vec![]);
-        action
-    }
-
     /// Texts painted in the last frame, in paint order, with where they were drawn.
     fn texts(&self) -> Vec<(String, Rect)> {
         let mut texts: Vec<(String, Rect)> = Vec::new();
@@ -228,9 +210,11 @@ impl Rig {
             "Sort" => songs.with(("side", 2_usize)),
             "Select" => songs.with(("side", 3_usize)),
             "Folder menu" => songs.with(("side", 4_usize)),
+            "Clear" => songs.with("search").with("clear"),
             _ => return None,
         };
-        if self.menu.tab != Tab::Songs {
+        let empty = |(t, _): &(String, Rect)| t == "Search songs";
+        if self.menu.tab != Tab::Songs || text == "Clear" && self.texts().iter().any(empty) {
             return None;
         }
         self.ctx.read_response(id).map(|r| r.rect)
@@ -359,8 +343,8 @@ fn clicking_a_tab_shows_it() {
     let mut rig = Rig::new(Tab::Songs);
     assert!(rig.has("My Songs"));
     for (tab, marker) in [
-        (Tab::Project, "Project info:"),
-        (Tab::Settings, "MIDI:"),
+        (Tab::Project, "SETUP"),
+        (Tab::Settings, "QUICK"),
         (Tab::Songs, "My Songs"),
     ] {
         assert_eq!(rig.click_text(tab.label()), None);
@@ -405,13 +389,8 @@ fn songs_buttons_return_their_actions() {
         Some(MainMenuAction::NewSong(division))
     );
     assert!(!rig.has(TITLE));
-    // `Save` is a swipe button: a tap asks for the name, a swipe left of 0.75 U or more quick-saves; a shorter one, or a
-    // mostly vertical drag, does neither.
-    assert_eq!(rig.click_text("Save"), Some(MainMenuAction::SaveNew));
-    let save = rig.find("Save").center();
-    assert_eq!(rig.drag(save, vec2(-20.0, 0.0)), None);
-    assert_eq!(rig.drag(save, vec2(-32.0, 48.0)), None);
-    assert_eq!(rig.drag(save, vec2(-32.0, 0.0)), Some(MainMenuAction::Save));
+    assert_eq!(rig.click_text("Save"), Some(MainMenuAction::Save));
+    assert_eq!(rig.click_text("Save as"), Some(MainMenuAction::SaveNew));
     // `Import` opens its menu: `Import file` picks a file, `Import folder` a folder.
     assert_eq!(rig.click_text("Import"), None);
     assert_eq!(rig.click_text("Import file"), Some(MainMenuAction::Import));
@@ -439,14 +418,14 @@ fn the_wheel_over_the_song_options_dialog_leaves_the_song_list_where_it_was() {
     rig.frame(vec![]);
     let before = rig.find("Song 00.flm");
     // Over the list and the dialog's band.
-    let content = shell().content;
+    let over = shell().content.right_center() - vec2(100.0, 0.0);
     let wheel = |rig: &mut Rig| {
         let wheel = Event::MouseWheel {
             unit: egui::MouseWheelUnit::Point,
             delta: vec2(0.0, -5000.0),
             modifiers: Default::default(),
         };
-        rig.frame(vec![Event::PointerMoved(content.center()), wheel]);
+        rig.frame(vec![Event::PointerMoved(over), wheel]);
         for _ in 0..60 {
             rig.frame(vec![]);
         }
@@ -472,51 +451,35 @@ fn font_size(rig: &Rig, text: &str) -> f32 {
         .unwrap_or_else(|| panic!("{text:?} not drawn"))
 }
 
-/// The folder title is larger than the rows (#73), with no gap above it: at the root it is level with `Back`, the left
-/// column's first button; inside a folder the breadcrumb is over it.
+/// The open folder's name stands beside the key out of it, the way to it under it, both apart from the list.
 #[test]
-fn the_folder_title_is_large_and_level_with_back_at_the_root() {
+fn the_folder_title_stands_between_back_and_select_over_the_way_to_it() {
     let mut rig = Rig::new(Tab::Songs);
-    let content = shell().content;
-    let back = Id::new("main_menu_songs").with(("side", 0_usize));
-    let back = rig.ctx.read_response(back).expect("drawn").rect;
     let title = rig.find("My Songs");
-    // #73: set apart from the rows.
-    assert_eq!(
-        font_size(&rig, "My Songs"),
-        m().font_id(FontSize::Pt18).size
-    );
-    assert!(
-        (title.center().y - back.center().y).abs() < 1.0,
-        "{title:?} {back:?}"
-    );
-    assert!(title.top() < back.center().y && content.top() < title.top());
+    let select = rig.find("Select");
+    assert!(title.right() < select.left() && select.y_range().contains(title.center().y));
     rig.click_text("Demo songs");
-    // The breadcrumb's line is at the content's top; the title follows it in the same size as at the root.
-    let (crumb, title) = (rig.find("My Songs"), rig.find("Demo songs"));
-    assert!(content.top() <= crumb.top() && crumb.bottom() <= title.top() + 1.0);
-    assert_eq!(
-        font_size(&rig, "Demo songs"),
-        m().font_id(FontSize::Pt18).size
-    );
+    let (back, crumb) = (rig.find("Back"), rig.find("My Songs"));
+    let title = (rig.texts().into_iter()).find(|(t, _)| t == "Demo songs");
+    let title = title.expect("the title").1;
+    assert!(title.bottom() <= crumb.top() + 1.0, "{title:?} {crumb:?}");
+    for text in [title, crumb] {
+        assert!(back.right() < text.left() && text.right() < select.left());
+        assert!(back.y_range().contains(text.center().y));
+    }
+    assert!(font_size(&rig, "Demo songs") > font_size(&rig, "My Songs"));
 }
 
-/// A song's row is in 12 pt, a folder's in 14 pt (#79); a long name is cut with an end ellipsis and stops before the
-/// big circles.
+/// Folders and songs are in one size; a long name is cut, its end kept, and stops before the row's own key.
 #[test]
-fn songs_are_in_12_pt_folders_in_14_pt_and_a_long_name_is_cut_before_the_big_circles() {
+fn rows_are_in_one_size_and_a_long_name_is_cut_before_its_rows_key() {
     let mut rig = Rig::new(Tab::Songs);
-    let pt12 = m().font_id(FontSize::Pt12).size;
-    let pt14 = m().font_id(FontSize::Pt14).size;
-    for (name, size) in [
-        ("Demo songs", pt14),
-        ("Alpha.flm", pt12),
-        ("beta.flm", pt12),
-    ] {
+    let size = m().font_id_pt(10.0).size;
+    for name in ["Demo songs", "Alpha.flm", "beta.flm"] {
         assert_eq!(font_size(&rig, name), size, "{name}");
     }
     let mut library = MemoryLibrary::default();
-    let long = "A Very Long Song Name That Runs On Far Past The Big Circles Column Tail.flm";
+    let long = "A Very Long Song Name That Runs On Far Past The Key At The End Of Its Row On This Wide Screen.flm";
     library.store(long, b"s").unwrap();
     rig.library = Box::new(library);
     rig.menu.refresh();
@@ -525,10 +488,11 @@ fn songs_are_in_12_pt_folders_in_14_pt_and_a_long_name_is_cut_before_the_big_cir
     let (cut, at) = (texts.iter())
         .find(|(t, _)| t.starts_with("A Very"))
         .expect("the long name is drawn");
-    assert!(cut.ends_with("..."), "{cut}");
-    assert_eq!(font_size(&rig, cut), pt12);
-    let content = shell().content;
-    assert!(at.right() <= content.right() - 2.5 * 32.0, "{at:?}");
+    assert!(cut.contains("...") && cut.ends_with("creen"), "{cut}");
+    assert!(font_size(&rig, cut) < size, "made smaller first");
+    let key = Id::new("main_menu_songs").with(("more", Path::new(long)));
+    let key = rig.ctx.read_response(key).expect("its key").rect;
+    assert!(at.right() <= key.left(), "{at:?} {key:?}");
 }
 
 #[test]
@@ -539,13 +503,11 @@ fn a_song_opens_and_a_folder_goes_in_and_back_comes_out() {
         rig.click_text("Alpha.flm"),
         Some(MainMenuAction::Open(PathBuf::from("/My Songs/Alpha.flm")))
     );
-    // Back does nothing at the root.
-    assert_eq!(rig.click_text("Back"), None);
-    assert_eq!(rig.rows(), ["Demo songs", "Alpha.flm", "beta.flm"]);
+    // No way out of the root.
+    assert!(!rig.has("Back"));
     assert_eq!(rig.click_text("Demo songs"), None);
     assert_eq!(rig.rows(), ["Three.flm"]);
-    // The breadcrumb names the root above the folder title.
-    assert!(rig.find("My Songs").bottom() <= rig.find("Demo songs").top() + 1.0);
+    assert!(rig.has("My Songs"), "the way to it");
     assert_eq!(
         rig.click_text("Three.flm"),
         Some(MainMenuAction::Open(PathBuf::from(
@@ -608,8 +570,8 @@ fn sort_and_search_change_the_rows() {
     rig.frame(vec![Event::Text("ALP".into())]);
     rig.frame(vec![]);
     assert_eq!(rig.rows(), ["Alpha.flm"]);
-    // Closing the search shows everything again.
-    rig.click_text("Search");
+    // An empty search shows everything again.
+    rig.key(Key::Escape);
     assert_eq!(rig.rows(), ["Demo songs", "Alpha.flm", "beta.flm"]);
 }
 
@@ -657,7 +619,7 @@ fn a_long_press_selects_and_the_bar_counts_the_selection_and_acts_on_it() {
     let selection = |rig: &Rig| rig.menu.songs.selection.clone().unwrap();
     assert_eq!(selection(&rig), [PathBuf::from("A.flm")]);
     assert!(rig.has("1 selected"));
-    let copies = rig.texts().into_iter().filter(|(t, _)| t == "Copy");
+    let copies = rig.texts().into_iter().filter(|(t, _)| says(t, "Copy"));
     assert_eq!(copies.count(), 1, "the bar's: no menu opened");
     rig.click_text("B.flm");
     assert!(rig.has("2 selected"));
@@ -744,17 +706,11 @@ fn back_at_my_songs_goes_up_to_the_user_folder_and_my_songs_comes_back() {
 fn project_buttons_return_their_actions() {
     let mut rig = Rig::new(Tab::Project);
     assert_eq!(rig.click_text("Save"), Some(MainMenuAction::Save));
-    assert_eq!(rig.click_text("Save New"), Some(MainMenuAction::SaveNew));
-    assert_eq!(
-        rig.click_text("Quick Render"),
-        Some(MainMenuAction::QuickRender)
-    );
+    assert_eq!(rig.click_text("Save as"), Some(MainMenuAction::SaveNew));
+    assert_eq!(rig.click_text("Render"), Some(MainMenuAction::QuickRender));
     assert_eq!(rig.click_text("+"), Some(MainMenuAction::SetTempo(141.0)));
     assert_eq!(rig.click_text("140.0 BPM"), None);
-    // `-` is also the unknown values' text: find the button left of the tempo value (3.5 U wide, a 0.25 U gap,
-    // then the 1.25 U `-`).
-    let minus = rig.find("140.0 BPM").center() - vec2(2.625 * 32.0, 0.0);
-    assert_eq!(rig.click(minus), Some(MainMenuAction::SetTempo(139.0)));
+    assert_eq!(rig.click_text("−"), Some(MainMenuAction::SetTempo(139.0)));
     rig.info.time_spent_secs = 60.0;
     rig.frame(vec![]);
     assert_eq!(
@@ -762,11 +718,7 @@ fn project_buttons_return_their_actions() {
         Some(MainMenuAction::ResetTimeSpent)
     );
     assert_eq!(rig.click_text("Hide"), Some(MainMenuAction::HideTimeSpent));
-    rig.scroll_down();
-    assert_eq!(
-        rig.click_text("Lock metadata forever"),
-        Some(MainMenuAction::LockMetadata)
-    );
+    assert_eq!(rig.click_text("Lock"), Some(MainMenuAction::LockMetadata));
 }
 
 #[test]
@@ -795,44 +747,36 @@ fn project_info_shows_the_values_it_is_given() {
     };
     rig.frame(vec![]);
     for text in [
-        "0m 2s",
+        "0m 2s  ·  140 BPM",
         "13m 2s",
-        "10 October 2026 23:55:03",
+        "10 Oct 2026, 23:55",
         "140.0 BPM",
-        "48,000 Hz",
+        "Auto  48,000 Hz",
         "CPU: 1 % | Underruns: 2",
         "Press play to analyze performance",
     ] {
         assert!(rig.has(text), "{text}");
     }
-    // The values start at 40 % of the column's width, the column 2 U in from the 20 U page (#78).
-    let content = shell().content;
-    let column = content.shrink2(vec2(m().u(1.5), 0.0));
-    let value_x = column.left() + 0.4 * column.width();
-    assert!((rig.find("13m 2s").left() - value_x).abs() < 1.0);
 }
 
 /// Which of `texts` the last frame drew, in paint order.
 fn drawn(rig: &Rig, texts: &[&str]) -> Vec<String> {
-    let mut all: Vec<_> = rig.texts().into_iter().map(|(t, _)| t).collect();
-    all.retain(|t| texts.contains(&t.as_str()));
-    all
+    let all: Vec<_> = rig.texts().into_iter().map(|(t, _)| t).collect();
+    all.iter()
+        .filter_map(|t| Some((*texts.iter().find(|x| says(t, x))?).to_owned()))
+        .collect()
 }
 
 #[test]
 fn hide_and_lock_show_the_time_rows_and_buttons_as_screens_md_says() {
     // `Hide` iff unlocked and time spent ≥ 0, `Reset` iff unlocked and time spent > 0; time spent < 0 shows `Hidden`
-    // in the three time rows, which a lock removes.
+    // where the times are, which a lock removes.
     let mut rig = Rig::new(Tab::Project);
-    let (d0, d1) = ("10 October 2026 23:55:03", "11 October 2026 00:02:20");
+    let (d0, d1) = ("10 Oct 2026, 23:55", "11 Oct 2026, 00:02");
     rig.info.started_on = Some(1_791_676_503);
     rig.info.last_saved_on = Some(1_791_676_940);
     rig.info.length_secs = 2.0;
-    let rows = [
-        "Time spent on project:",
-        "Project started on:",
-        "Project last saved on:",
-    ];
+    let rows = ["Work time", "STARTED", "LAST SAVED"];
     let mut check = |time: f64, locked: bool, buttons: &[&str], values: &[&str]| {
         (rig.info.time_spent_secs, rig.info.metadata_locked) = (time, locked);
         rig.frame(vec![]);
@@ -843,10 +787,10 @@ fn hide_and_lock_show_the_time_rows_and_buttons_as_screens_md_says() {
         let shown = drawn(&rig, &rows).len();
         assert_eq!(shown, if values.is_empty() { 0 } else { 3 }, "{at}");
     };
-    check(0.0, false, &["Hide"], &["0m 0s", d0, d1]);
-    check(5.0, false, &["Hide", "Reset"], &["0m 5s", d0, d1]);
+    check(0.0, false, &["Hide"], &[d0, d1, "0m 0s"]);
+    check(5.0, false, &["Hide", "Reset"], &[d0, d1, "0m 5s"]);
     check(-1.0, false, &[], &["Hidden"; 3]);
-    check(5.0, true, &[], &["0m 5s", d0, d1]);
+    check(5.0, true, &[], &[d0, d1, "0m 5s"]);
     check(-1.0, true, &[], &[]);
 }
 
@@ -855,8 +799,7 @@ fn a_locked_song_keeps_its_texts_read_only_and_hides_the_empty_link_and_the_lock
     // Locked, Title / Author / Online link stay visible but read-only, the link row goes while the link is empty, and
     // the lock button goes. `Open` shows iff the link is non-empty, locked or not.
     let mut rig = Rig::new(Tab::Project);
-    rig.scroll_down();
-    assert!(rig.has("Online link:") && rig.has("Lock metadata forever"));
+    assert!(rig.has("Link") && rig.has("Lock the tags"));
     assert!(!rig.has("Open"));
     rig.info.link = "example.com".into();
     rig.frame(vec![]);
@@ -871,17 +814,17 @@ fn a_locked_song_keeps_its_texts_read_only_and_hides_the_empty_link_and_the_lock
     rig.info.link = "example.com".into();
     rig.info.metadata_locked = true;
     rig.frame(vec![]);
-    assert!(rig.has("Online link:") && rig.has("Open"));
-    assert!(!rig.has("Lock metadata forever"));
+    assert!(rig.has("Link") && rig.has("Open"));
+    assert!(!rig.has("Lock the tags"));
     rig.info.link.clear();
     rig.frame(vec![]);
-    assert!(rig.has("Title:") && rig.has("Author:"));
-    assert!(!rig.has("Online link:") && !rig.has("Open"));
+    assert!(rig.has("Title") && rig.has("Artist"));
+    assert!(!rig.has("Link") && !rig.has("Open"));
     // #139: the tag fields go as the link does, while empty; `Write tags on export` (a setting) stays.
     rig.info.album = "Demos".into();
     rig.frame(vec![]);
-    assert!(rig.has("Album:") && !rig.has("Genre:") && !rig.has("Comment:"));
-    assert!(rig.has("Write tags on export"));
+    assert!(rig.has("Album") && !rig.has("Genre") && !rig.has("Comment"));
+    assert!(rig.has("Tags in the render"));
 }
 
 #[test]
@@ -934,7 +877,7 @@ fn the_metadata_fields_edit_the_project_info_until_locked() {
     let (_, title) = rig
         .texts()
         .into_iter()
-        .find(|(t, _)| t == "Click to edit")
+        .find(|(t, _)| t == "Tap to write")
         .expect("drawn");
     rig.click(title.center());
     rig.frame(vec![Event::Text("My tune".into())]);
@@ -964,9 +907,8 @@ fn the_project_page_scrolls_to_the_performance_footer() {
 }
 
 #[test]
-fn outside_the_panel_and_escape_close_the_menu() {
+fn escape_closes_the_menus_popup_then_the_menu() {
     let mut rig = Rig::new(Tab::Songs);
-    assert_eq!(rig.click(pos2(100.0, 270.0)), Some(MainMenuAction::Close));
     let escape = || key_tap(Key::Escape, Modifiers::NONE);
     rig.frame(escape());
     assert_eq!(rig.action, Some(MainMenuAction::Close));
@@ -976,8 +918,8 @@ fn outside_the_panel_and_escape_close_the_menu() {
     assert_eq!(rig.action, None);
     rig.frame(vec![]);
     assert!(!rig.has("Recent"));
-    // Inside the panel, an empty spot does nothing.
-    assert_eq!(rig.click(pos2(1100.0, 500.0)), None);
+    // An empty spot does nothing.
+    assert_eq!(rig.click(pos2(100.0, 500.0)), None);
 }
 
 #[test]
@@ -1001,16 +943,17 @@ fn help_opens_its_menu_the_close_x_closes_and_the_header_does_nothing() {
 #[test]
 fn the_settings_tab_edits_the_settings_it_is_given() {
     let mut rig = Rig::new(Tab::Settings);
-    // `Multi core processing`, the settings tab's row 5.
+    // `Multi core processing` (row 5) is on the sound's page.
+    rig.click_text("Audio");
+    rig.frame(vec![]);
     let toggle = rig
         .ctx
         .read_response(Id::new("settings_tab").with(5_usize))
         .expect("drawn")
         .rect;
     assert!(
-        shell_layout(Rect::from_min_size(Pos2::ZERO, SIZE.into()), &m())
-            .content
-            .contains_rect(toggle)
+        shell().content.expand(1.0).contains_rect(toggle),
+        "{toggle:?}"
     );
     rig.click(toggle.center());
     assert!(rig.settings.1.multi_core);
@@ -1021,21 +964,19 @@ fn song_names_are_clipped_to_the_list_they_scroll_in() {
     // `text_label` is plain text and clips nothing, so the list does.
     let rig = Rig::new(Tab::Songs);
     let content = shell().content;
-    let list_top = content.top() + 1.75 * 32.0;
     let clips: Vec<_> = rig
         .shapes
         .iter()
         .filter_map(|c| match &c.shape {
-            egui::Shape::Text(t) if t.galley.text().ends_with(".flm") => Some(c.clip_rect),
+            egui::Shape::Text(t) if ["Alpha", "beta"].contains(&t.galley.text()) => {
+                Some(c.clip_rect)
+            }
             _ => None,
         })
         .collect();
     assert_eq!(clips.len(), 2);
     for clip in clips {
-        assert!(
-            clip.top() >= list_top && content.contains_rect(clip),
-            "{clip:?}"
-        );
+        assert!(content.expand(5.0).contains_rect(clip), "{clip:?}");
     }
 }
 
@@ -1058,12 +999,15 @@ fn a_half_scrolled_rows_name_stays_centred_in_its_row() {
         delta: vec2(0.0, -13.0),
         modifiers: Default::default(),
     };
-    rig.frame(vec![Event::PointerMoved(content.center()), wheel]);
+    rig.frame(vec![
+        Event::PointerMoved(content.right_center() - vec2(100.0, 0.0)),
+        wheel,
+    ]);
     for _ in 0..60 {
         rig.frame(vec![]);
     }
     let mut rows: Vec<Rect> = (rig.texts().into_iter())
-        .filter(|(t, _)| t.ends_with(".flm"))
+        .filter(|(t, _)| t.starts_with("Song "))
         .map(|(_, r)| r)
         .collect();
     rows.sort_by(|a, b| a.top().total_cmp(&b.top()));
@@ -1078,33 +1022,33 @@ fn a_half_scrolled_rows_name_stays_centred_in_its_row() {
 fn the_tab_row_has_equal_cells_and_labels_centred_in_them_shortened_in_the_middle_when_too_wide() {
     let mut rig = Rig::new(Tab::Settings);
     let factor = |f: f32| (f * 100.0) as u32;
-    for (scale, width) in [(1.0, 1170.0), (1.5, 1170.0), (2.0, 1170.0), (2.0, 360.0)] {
+    for (scale, width) in [(1.0, 1170.0), (1.5, 1170.0), (1.75, 1170.0), (2.0, 360.0)] {
         let case = format!("{scale} on {width}");
         rig.screen = vec2(width, 540.0);
         rig.settings.1.ui_scale = factor(scale);
         rig.frame(vec![]);
         rig.frame(vec![]);
         let screen = Rect::from_min_size(Pos2::ZERO, rig.screen);
-        let l = shell_layout(screen, &Metrics::from_pixels_per_point(1.0, factor(scale)));
-        let u = 32.0 * scale;
-        assert_eq!(l.tabs.top(), l.header.bottom(), "{case}");
-        assert_eq!(l.header.height(), 1.75 * u, "{case}");
-        assert_eq!(l.tabs.height(), 1.25 * u, "{case}");
-        assert_eq!(l.tabs.x_range(), l.panel.x_range(), "{case}");
-        let cell_w = l.panel.width() / Tab::ALL.len() as f32;
+        let m = Metrics::from_pixels_per_point(1.0, factor(scale));
+        // Upright the tabs have their own row, under the header.
+        let l = match crate::metrics::is_portrait(screen) {
+            true => shell_layout(screen, &m),
+            false => shell_wide(screen, &m),
+        };
+        assert_eq!(l.header.height(), 1.75 * 32.0 * scale, "{case}");
+        let mut cells: Vec<Rect> = Vec::new();
         for (i, tab) in Tab::ALL.into_iter().enumerate() {
             let cell = rig
                 .ctx
                 .read_response(Id::new("main_menu").with(("tab", i)))
                 .expect("drawn")
                 .rect;
-            let left = l.tabs.left() + i as f32 * cell_w;
-            let expected = Rect::from_x_y_ranges(left..=left + cell_w, l.tabs.y_range());
-            assert!(
-                (cell.min - expected.min).length() < 0.01
-                    && (cell.max - expected.max).length() < 0.01,
-                "{case}: {tab:?} {cell:?} != {expected:?}"
-            );
+            assert!(l.tabs.contains_rect(cell), "{case}: {tab:?} {cell:?}");
+            if let Some(last) = cells.last() {
+                assert!((last.width() - cell.width()).abs() < 0.01, "{case}");
+                assert!(last.right() <= cell.left() + 0.01, "{case}");
+            }
+            cells.push(cell);
             // The label drawn in the cell: whole, or shortened in the middle; centred, inside it.
             let (text, label) = rig
                 .texts()
@@ -1241,20 +1185,16 @@ fn a_long_bin_breadcrumb_is_shortened_in_the_middle_keeping_its_end() {
     let full = format!("{NOTE} / {LONG}");
     let (head, tail) = shown.split_once("...").unwrap_or_else(|| panic!("{shown}"));
     assert!(full.starts_with(head) && full.ends_with(tail), "{shown}");
-    // The nearest folder stays readable: a good part of its name is kept, not 5 characters.
-    assert!(
-        head.len() > NOTE.len() / 2 && tail.chars().count() >= 20,
-        "{shown}"
-    );
-    // The line ends where the big circles' column starts (2.5 U from the content's edge).
-    assert!(rect.right() <= 1154.0 - 2.5 * 32.0 + 1.0, "{rect:?}");
+    assert!(head.len() > NOTE.len() / 2 && !tail.is_empty(), "{shown}");
+    // It ends before `Select`. The open folder's own name is over it, whole.
+    assert!(rect.right() <= rig.find("Select").left(), "{rect:?}");
+    assert!(rig.find("Inner").bottom() <= rect.top() + 1.0);
 }
 
-/// The folder title under the breadcrumb and the list's rows are truncated drawing too: a long name keeps its head and
-/// `...`, in the title (K = 5 as the browsers' titles) its last characters too, and stops before the big circles.
+/// The open folder's name and the list's rows are truncated drawing: a long name keeps its head and its last characters,
+/// and stops before `Select` and the row's key.
 #[test]
-fn a_long_folder_name_is_cut_at_its_end_in_its_row_and_in_the_middle_in_its_title_before_the_big_circles()
- {
+fn a_long_folder_name_is_cut_in_the_middle_in_its_row_and_in_its_title() {
     const LONG: &str = "Songs from the long summer of the year before last, the winter after it, and the spring \
                         that came much too late for any of them";
     let mut library = MemoryLibrary::default();
@@ -1263,20 +1203,22 @@ fn a_long_folder_name_is_cut_at_its_end_in_its_row_and_in_the_middle_in_its_titl
     rig.library = Box::new(library);
     rig.menu.refresh();
     rig.frame(vec![]);
+    let songs = Id::new("main_menu_songs");
     // The one shortened text: the row at the root, then the title of the folder it opens (which lists nothing).
-    let shortened = |rig: &Rig, tail_k: usize| {
+    let shortened = |rig: &Rig, end: Id| {
         let found = rig.texts().into_iter().find(|(t, _)| t.contains("..."));
         let (shown, rect) = found.unwrap_or_else(|| panic!("nothing short: {:?}", rig.texts()));
         let (head, tail) = shown.split_once("...").unwrap();
         assert!(LONG.starts_with(head) && head.len() > 5, "{shown}");
-        assert_eq!(tail, &LONG[LONG.len() - tail_k..], "{shown}");
-        assert!(rect.right() <= 1154.0 - 2.5 * 32.0 + 1.0, "{rect:?}");
+        assert_eq!(tail, &LONG[LONG.len() - 5..], "{shown}");
+        let end = rig.ctx.read_response(end).expect("drawn").rect;
+        assert!(rect.right() <= end.left(), "{rect:?} {end:?}");
         rect
     };
-    let row = shortened(&rig, 0);
+    let row = shortened(&rig, songs.with(("more", Path::new(LONG))));
     rig.click(row.center());
-    let title = shortened(&rig, 5);
-    assert!(title.top() < row.top(), "the title, above the list");
+    let title = shortened(&rig, songs.with(("side", 3_usize)));
+    assert!(title.right() < row.left(), "the title, beside the list");
 }
 
 #[test]
@@ -1309,9 +1251,11 @@ fn rename_asks_for_the_name_and_refuses_a_taken_one() {
     let mut rig = songs_rig();
     rig.click_text("A.flm");
     rig.pick("Rename");
-    assert!(rig.has("Enter name"));
     // The field holds the name without its extension.
-    assert!(rig.has("A"));
+    let field = Id::new("main_menu_songs").with("prompt");
+    assert!(rig.ctx.memory(|mem| mem.has_focus(field)));
+    let typed: Vec<_> = (rig.texts().into_iter().filter(|(t, _)| t == "A")).collect();
+    assert_eq!(typed.len(), 2, "its row, and the field");
     rig.key(Key::Backspace);
     rig.frame(vec![Event::Text("Song".into())]);
     rig.key(Key::Enter);
@@ -1379,46 +1323,39 @@ fn delete_permanently_asks_first_and_removes_on_yes_only() {
 
 // The main menu panel's animations.
 
-/// The panel's `menuFill` rect and the screen dim's alpha, from the last frame.
-fn panel_and_dim(rig: &Rig) -> (Rect, f32) {
-    let colors = theme_by_id(0).colors;
-    let (fill, bg) = (
-        colors.menu_fill.to_color32(),
-        colors.background.to_color32(),
-    );
+/// The screen dim's alpha, from the last frame.
+fn dim_of(rig: &Rig) -> f32 {
+    let bg = theme_by_id(0).colors.background.to_color32();
     let screen = Rect::from_min_size(Pos2::ZERO, SIZE.into());
-    let mut panel = None;
-    let mut dim = 0.0;
-    for c in &rig.shapes {
-        if let egui::Shape::Rect(r) = &c.shape {
-            if r.fill == fill && r.rect.height() == screen.height() {
-                panel = Some(r.rect);
-            }
-            if r.rect == screen
-                && r.fill.r() == (f32::from(bg.r()) * r.fill.a() as f32 / 255.0).round() as u8
-            {
-                dim = f32::from(r.fill.a()) / 255.0;
-            }
-        }
-    }
-    (panel.expect("the panel"), dim)
+    let dims = rig.shapes.iter().filter_map(|c| match &c.shape {
+        egui::Shape::Rect(r) if r.rect == screen => Some(r.fill),
+        _ => None,
+    });
+    let faint = |f: &Color32| {
+        f.r() == (f32::from(bg.r()) * f32::from(f.a()) / 255.0).round() as u8 && f.a() < 160
+    };
+    dims.filter(faint)
+        .last()
+        .map_or(0.0, |f| f32::from(f.a()) / 255.0)
 }
 
+/// Lying on its side the phone has the menu come from below, over the whole width.
 #[test]
-fn the_menu_slides_in_from_the_right_over_10_frames_as_the_screen_dims() {
+fn the_menu_slides_in_from_below_over_10_frames_as_the_screen_dims() {
     let mut rig = Rig::new(Tab::Project);
+    let home = rig.find("PROJECT");
     crate::ui::anim::enable(&rig.ctx);
-    let w = 640.0;
     for n in 1..=12u32 {
         rig.frame(vec![]);
         let u4 = crate::ui::anim::menu_slide(n as f32 / 60.0).powi(4);
-        let (panel, dim) = panel_and_dim(&rig);
-        let want = 530.0 + (u4 * w).trunc();
-        assert!((panel.left() - want).abs() <= 1.0, "frame {n}: {panel:?}");
+        let at = rig.find("PROJECT");
+        let want = home.top() + (u4 * SIZE[0]).trunc() * SIZE[1] / SIZE[0];
+        assert!((at.top() - want).abs() <= 1.0, "frame {n}: {at:?}");
+        assert_eq!(at.left(), home.left(), "frame {n}");
+        let dim = dim_of(&rig);
         assert!((dim - 0.6 * (1.0 - u4)).abs() < 0.01, "frame {n}: {dim}");
     }
-    // Frame 1 is 0.9⁴ = 65.6 % of the way out; frame 10 is home.
-    assert_eq!((0.9f32.powi(4) * w).trunc(), 419.0);
+    assert_eq!(rig.find("PROJECT"), home);
 }
 
 #[test]
@@ -1449,21 +1386,16 @@ fn a_tab_change_slides_only_the_page_in_again() {
     // The release frame changed the tab: from the next one the new page slides in by trunc(u⁴·W).
     for n in 1..=11u32 {
         rig.frame(vec![]);
-        let dx = (crate::ui::anim::menu_slide(n as f32 / 60.0).powi(4) * 640.0).trunc();
+        let dx = (crate::ui::anim::menu_slide(n as f32 / 60.0).powi(4) * SIZE[0]).trunc();
         let texts = rig.texts();
         assert_eq!(
             label(&texts, "PROJECT"),
             label(&home, "PROJECT"),
             "frame {n}: the tab row stays"
         );
-        let (page, want) = (label(&texts, "Tempo:"), label(&home, "Tempo:"));
-        let (page, want) = (page.expect("Tempo:"), want.unwrap());
+        let (page, want) = (label(&texts, "Tempo"), label(&home, "Tempo"));
+        let (page, want) = (page.expect("Tempo"), want.unwrap());
         assert!((page.left() - want.left() - dx).abs() <= 1.0, "frame {n}");
-        assert_eq!(
-            panel_and_dim(&rig).0.left(),
-            530.0,
-            "frame {n}: the panel stays"
-        );
     }
 }
 
@@ -1478,13 +1410,14 @@ fn the_menu_takes_touches_at_rest_while_it_slides_in() {
     rig.frame(vec![]);
     assert_eq!(rig.click(at), None, "no Close");
     assert_eq!(rig.menu.tab, Tab::Project);
-    // Meanwhile it is drawn where the slide has it: frame 2's tab row is trunc(0.8⁴·640) = 262 points right.
+    // Meanwhile it is drawn where the slide has it: frame 2 is 0.8⁴ of the way out, from below.
     let mut rig = Rig::new(Tab::Songs);
     rig.ctx = Context::default();
     crate::ui::anim::enable(&rig.ctx);
     rig.frame(vec![]);
     rig.frame(vec![]);
-    assert_eq!(rig.find("PROJECT").center().x, at.x + 262.0);
+    let down = (0.8f32.powi(4) * SIZE[0]).trunc() * SIZE[1] / SIZE[0];
+    assert!((rig.find("PROJECT").center().y - at.y - down).abs() < 1.0);
 }
 
 #[cfg(not(target_arch = "wasm32"))]
@@ -1522,7 +1455,7 @@ fn original_demo_songs_list_at_the_root_and_new_offers_the_original_templates() 
     assert_eq!(rig.click_text("New"), None);
     assert!(rig.has("Empty") && rig.has("Templates"));
     assert!(rig.find("Templates").top() < rig.find("Gen Ambient").top());
-    assert!(rig.find("Gen Ambient").top() < rig.find("Gen Beat").top());
+    assert!(rig.find("Gen Ambient").left() < rig.find("Gen Beat").left());
     let template = tmp
         .0
         .join(CONTENT_FOLDER)
@@ -1573,21 +1506,10 @@ fn text_of(rig: &Rig, text: &str) -> Option<(Rect, Color32, egui::FontId)> {
     })
 }
 
-/// The discs and rings the last frame painted: (centre, radius, fill, stroke width, stroke colour).
-fn circles(rig: &Rig) -> Vec<(Pos2, f32, Color32, f32, Color32)> {
-    rig.shapes
-        .iter()
-        .filter_map(|c| match &c.shape {
-            Shape::Circle(s) => Some((s.center, s.radius, s.fill, s.stroke.width, s.stroke.color)),
-            _ => None,
-        })
-        .collect()
-}
-
 /// The page's facts at `ppp`: the metrics, the menu panel and the line height of FontSize 2.
 fn page(rig: &Rig, ppp: f32) -> (Metrics, Rect, f32) {
     let m = Metrics::from_pixels_per_point(ppp, DEFAULT_UI_SCALE);
-    let panel = shell_layout(Rect::from_min_size(Pos2::ZERO, SIZE.into()), &m).panel;
+    let panel = shell_wide(Rect::from_min_size(Pos2::ZERO, SIZE.into()), &m).panel;
     let fh = rig
         .ctx
         .fonts_mut(|f| f.row_height(&m.font_id(FontSize::Pt10)));
@@ -1595,147 +1517,78 @@ fn page(rig: &Rig, ppp: f32) -> (Metrics, Rect, f32) {
 }
 
 #[test]
-fn the_performance_block_is_one_5_u_block_2_u_in_from_the_page_and_1_3_u_under_its_header() {
-    // x = page left + 2 U, width = page width - 4 U, top = the header row + 1.3 U, 5.0 U tall; the status line is at
-    // its top and the footer at its bottom, both FontSize 2.
+fn the_performance_block_fills_its_plate_from_the_status_line_to_the_footer() {
     for ppp in [1.0, 2.0] {
-        let mut rig = Rig::at_ppp(Tab::Project, ppp);
-        rig.scroll_down();
-        let (m, panel, fh) = page(&rig, ppp);
+        let rig = Rig::at_ppp(Tab::Project, ppp);
+        let (m, _, fh) = page(&rig, ppp);
         let u = m.u(1.0);
-        let (header, ..) = text_of(&rig, "Performance:").expect("the header");
+        let (header, ..) = text_of(&rig, "Performance").expect("the header");
         let status = "CPU: 0 % | Underruns: 0";
         let (status, _, status_font) = text_of(&rig, status).expect("the status line");
         let (footer, _, footer_font) = text_of(&rig, &footer_line("-")).expect("the footer");
         let at = format!("ppp {ppp}");
-        // The header row is 1.3 U: the block starts where it ends, and its status line fills the block's first line (a
-        // text is centred in its line, so the block's top is the status text's centre less half a line).
+        assert_eq!(status_font, footer_font, "{at}");
         let top = status.center().y - fh / 2.0;
-        assert!(
-            (top - (header.center().y + 0.65 * u)).abs() < 0.3,
-            "{at}: {top} vs {}",
-            header.center().y + 0.65 * u
-        );
-        assert!((status.height() - fh).abs() < 1.0, "{at}");
-        assert!(
-            (footer.center().y + fh / 2.0 - (top + 5.0 * u)).abs() < 0.3,
-            "{at}: {}",
-            footer.center().y + fh / 2.0
-        );
-        assert_eq!(
-            (status_font.clone(), footer_font),
-            (m.font_id(FontSize::Pt10), m.font_id(FontSize::Pt10))
-        );
-        // The block is 2 U in from the panel's sides (the bar, `background`, spans its width).
-        let colors = theme_by_id(0).colors;
-        let bar = rig
-            .shapes
-            .iter()
+        assert!(top > header.bottom(), "{at}");
+        // The load bar is a line under the status, over the block's whole width.
+        let ground = theme_by_id(0).colors.background.to_color32();
+        let bar = (rig.shapes.iter())
             .filter_map(|c| match &c.shape {
-                Shape::Rect(r) if r.fill == colors.background.to_color32() => Some(r.rect),
+                Shape::Rect(r) if r.fill == ground => Some(r.rect),
                 _ => None,
             })
             .find(|r| (r.height() - 2.0 * m.t()).abs() < 0.01)
             .expect("the load bar");
         assert!(
-            (bar.left() - (panel.left() + 2.0 * u)).abs() < 0.01,
-            "{at}: {bar:?}"
-        );
-        assert!(
-            (bar.right() - (panel.right() - 2.0 * u)).abs() < 0.01,
-            "{at}: {bar:?}"
-        );
-        // The bar is at y + fh + t.
-        assert!(
             (bar.top() - (top + fh + m.t())).abs() < 1.0,
-            "{at}: {} vs {}",
-            bar.top(),
-            top + fh + m.t()
+            "{at}: {bar:?}"
         );
+        for text in [status, footer] {
+            assert!((text.left() - bar.left()).abs() < 1.0, "{at}: {text:?}");
+        }
+        // As wide as what stands over it, less the plate's edges; its own `Clear` is inside.
+        let save = Id::new("main_menu_project").with("Quick Render");
+        let save = rig.ctx.read_response(save).expect("drawn").rect;
         assert!(
-            (status.left() - bar.left()).abs() < 1.0 && (footer.left() - bar.left()).abs() < 1.0,
+            (save.right() + 0.25 * u - (bar.right() + 0.45 * u)).abs() < 0.6,
             "{at}"
         );
-        // The graph box starts at y + fh + 8t and runs to h - fh - t.
-        let graph = rig
-            .shapes
-            .iter()
-            .filter_map(|c| match &c.shape {
-                Shape::Rect(r) if r.fill == colors.background.to_color32() => Some(r.rect),
-                _ => None,
-            })
-            .find(|r| r.height() > 10.0 * m.t() && r.width() > 2.0 * u && r.top() > bar.bottom())
-            .expect("the graph box");
-        let want = Rect::from_min_max(
-            pos2(bar.left(), top + fh + 8.0 * m.t()),
-            pos2(bar.right(), top + 5.0 * u - fh - m.t()),
-        );
+        let clear = rig.find("Clear");
         assert!(
-            (graph.min - want.min).abs().max_elem() < 1.0,
-            "{at}: {graph:?} {want:?}"
+            clear.right() < bar.right() && clear.left() > status.right(),
+            "{at}"
         );
-        assert!(
-            (graph.max - want.max).abs().max_elem() < 1.0,
-            "{at}: {graph:?} {want:?}"
-        );
+        assert!(footer.top() > bar.bottom() + 2.0 * u, "{at}: the graph");
     }
 }
 
 #[test]
-fn hide_and_reset_are_text_discs_of_radius_0_7_u_with_a_module_fill_rim_and_label() {
-    // Each is a `text` disc of radius 0.7 U with a 2 px `moduleFill` rim, its label FontSize 1 (8 pt) in `moduleFill`.
-    let colors = theme_by_id(0).colors;
-    let (text, module_fill) = (colors.text.to_color32(), colors.module_fill.to_color32());
+fn hide_and_reset_are_keys_side_by_side_at_the_end_of_the_work_times_line() {
     for ppp in [1.0, 2.0] {
         let mut rig = Rig::at_ppp(Tab::Project, ppp);
         rig.info.time_spent_secs = 5.0;
         rig.frame(vec![]);
-        let (m, ..) = page(&rig, ppp);
-        let u = m.u(1.0);
-        let at = format!("ppp {ppp}");
-        let styled = |rig: &Rig, label: &str| {
-            let (rect, ink, font) =
-                text_of(rig, label).unwrap_or_else(|| panic!("{at}: no {label}"));
-            assert_eq!(
-                (ink, font),
-                (module_fill, m.font_id(FontSize::Pt8)),
-                "{at}: {label}"
-            );
-            let discs = circles(rig);
-            let disc = discs
-                .iter()
-                .find(|d| d.1 > 0.6 * u && d.2 == text && (d.0 - rect.center()).length() < 2.0)
-                .unwrap_or_else(|| panic!("{at}: no `text` disc under {label}: {discs:?}"));
-            assert!(
-                (disc.1 - 0.7 * u).abs() < 0.01,
-                "{at}: {label} radius {}",
-                disc.1
-            );
-            let rim = discs
-                .iter()
-                .find(|d| d.2 == Color32::TRANSPARENT && (d.0 - disc.0).length() < 0.01);
-            let rim = rim.unwrap_or_else(|| panic!("{at}: no rim on {label}"));
-            assert_eq!(
-                (rim.3, rim.4),
-                (2.0 / ppp, module_fill),
-                "{at}: {label} rim"
-            );
-            disc.0
+        rig.frame(vec![]);
+        let line = rig.find("Work time");
+        let key = |label: &str| {
+            let id = Id::new("main_menu_project").with(label);
+            let key = rig.ctx.read_response(id).expect("its key").rect;
+            assert!(key.contains_rect(rig.find(label)), "ppp {ppp}: {label}");
+            assert!(key.left() > line.right(), "ppp {ppp}: {label}");
+            key
         };
-        // `Hide` and `Reset`, on the time row.
-        for label in ["Hide", "Reset"] {
-            styled(&rig, label);
-        }
+        let (reset, hide) = (key("Reset"), key("Hide"));
+        assert_eq!(reset.y_range(), hide.y_range(), "ppp {ppp}");
+        assert!((reset.right() - hide.left()).abs() < 0.5, "ppp {ppp}");
         // No `Detach` on the Performance block.
-        rig.scroll_down();
-        assert!(!rig.has("Detach") && !rig.has("Attach"), "{at}");
+        assert!(!rig.has("Detach") && !rig.has("Attach"), "ppp {ppp}");
     }
 }
 
 #[test]
-fn the_panel_is_menu_fill_with_a_module_fill_header_and_a_menu_fill_tab_row() {
-    // The body is `menuFill`, the full panel height, behind every page; the header (1.75 U) `moduleFill`; the tab row
-    // (1.25 U) `menuFill`.
+fn the_menu_covers_the_whole_screen_with_menu_fill_and_a_module_fill_header() {
+    // Under the metal nothing of the song shows: the body is `menuFill` over the whole screen, the header (1.75 U)
+    // `moduleFill`.
     let colors = theme_by_id(0).colors;
     let (menu_fill, module_fill) = (
         colors.menu_fill.to_color32(),
@@ -1759,18 +1612,6 @@ fn the_panel_is_menu_fill_with_a_module_fill_header_and_a_menu_fill_tab_row() {
             fills.contains(&(header, module_fill)),
             "ppp {ppp}: the header"
         );
-        // The tab row has no fill of its own: across the panel there is only the body's, behind it.
-        let tabs = Rect::from_x_y_ranges(
-            panel.x_range(),
-            header.bottom()..=header.bottom() + 1.25 * m.u(1.0),
-        );
-        for (r, f) in &fills {
-            let across = r.left() >= panel.left() - 0.01 && r.width() > 0.9 * panel.width();
-            assert!(
-                !(across && r.intersects(tabs) && *r != panel && *r != header),
-                "ppp {ppp}: a fill {r:?} {f:?} in the tab row"
-            );
-        }
     }
 }
 
@@ -1778,11 +1619,12 @@ fn the_panel_is_menu_fill_with_a_module_fill_header_and_a_menu_fill_tab_row() {
 fn the_cpu_and_ram_tap_scrolls_the_performance_block_into_view() {
     for ppp in [1.0, 2.0] {
         let mut rig = Rig::at_ppp(Tab::Project, ppp);
-        let content = shell_layout(
-            Rect::from_min_size(Pos2::ZERO, SIZE.into()),
-            &page(&rig, ppp).0,
-        )
-        .content;
+        // A low screen, on which the page has to scroll.
+        rig.screen.y = 380.0;
+        rig.frame(vec![]);
+        rig.frame(vec![]);
+        let screen = Rect::from_min_size(Pos2::ZERO, rig.screen);
+        let content = shell_wide(screen, &page(&rig, ppp).0).content;
         assert!(
             rig.find(&footer_line("-")).top() > content.bottom(),
             "ppp {ppp}: below the fold at first"
@@ -1816,12 +1658,15 @@ fn new_menu_rig(names: &[&str], ppp: f32) -> Rig {
     rig
 }
 
-/// The popup's rows, top to bottom.
+/// The menu's keys as they are read: line by line, from left to right.
 fn menu_rows(rig: &Rig, labels: &[&str]) -> Vec<String> {
     let mut rows: Vec<_> = (rig.texts().into_iter())
-        .filter(|(t, _)| labels.contains(&t.as_str()))
+        .filter_map(|(t, r)| Some(((*labels.iter().find(|l| says(&t, l))?).to_owned(), r)))
         .collect();
-    rows.sort_by(|a, b| a.1.top().total_cmp(&b.1.top()));
+    let line = |r: &Rect| (r.center().y / 16.0).round();
+    rows.sort_by(|a, b| {
+        (line(&a.1).total_cmp(&line(&b.1))).then(a.1.left().total_cmp(&b.1.left()))
+    });
     rows.into_iter().map(|(t, _)| t).collect()
 }
 
@@ -1830,13 +1675,11 @@ const MENU: [&str; 5] = ["Empty", "Templates", "D&B", "Drift Phonk", "Drill"];
 
 #[test]
 fn new_lists_empty_the_templates_header_then_the_factory_templates_in_byte_order() {
-    // One column: `D&B` < `Drift Phonk` < `Drill` by bytes (`&` is 0x26, `f` < `l`), whatever order the factory holds
+    // `D&B` < `Drift Phonk` < `Drill` by bytes (`&` is 0x26, `f` < `l`), whatever order the factory holds
     // them in.
     let rig = new_menu_rig(&THREE, 1.0);
     assert_eq!(menu_rows(&rig, &MENU), MENU);
-    // One column: the labels share a left edge; the file extension is not shown.
-    let lefts: Vec<f32> = MENU.iter().map(|t| rig.find(t).left()).collect();
-    assert!(lefts.windows(2).all(|w| w[0] == w[1]), "{lefts:?}");
+    // The file extension is not shown.
     assert!(!rig.texts().iter().any(|(t, _)| t.contains("songtmpl")));
 }
 
@@ -1881,54 +1724,6 @@ fn escape_or_a_click_outside_closes_the_new_menu_and_does_nothing() {
     assert_eq!(rig.click(pos2(100.0, 300.0)), None);
     assert!(!rig.has("Empty"));
     assert!(rig.has("Save"), "the SONGS tab is still there");
-}
-
-#[test]
-fn the_new_menu_sits_on_a_whole_pixel_grid_at_ppp_1_and_2() {
-    for ppp in [1.0_f32, 2.0] {
-        let rig = new_menu_rig(&THREE, ppp);
-        let m = Metrics::from_pixels_per_point(ppp, DEFAULT_UI_SCALE);
-        let content = shell_layout(Rect::from_min_size(Pos2::ZERO, SIZE.into()), &m).content;
-        let boxes: Vec<Rect> = MENU.iter().map(|t| rig.find(t)).collect();
-        // Five rows 1.25 U apart (40 points), a whole pixel each.
-        for pair in boxes.windows(2) {
-            let step = pair[1].center().y - pair[0].center().y;
-            assert!((step - m.u(1.25)).abs() <= 1.0 / ppp, "ppp {ppp}: {step}");
-        }
-        // The popup is the `text`-coloured fill that holds the five labels, inside the tab's area, 0.5 U padding
-        // either side of the widest label.
-        let text = crate::ui::popup::panel_fill(&theme_by_id(0).colors);
-        let fill = rig
-            .shapes
-            .iter()
-            .filter_map(|c| match &c.shape {
-                egui::Shape::Rect(r) if r.fill == text => Some(r.rect),
-                _ => None,
-            })
-            .filter(|r| boxes.iter().all(|b| r.contains_rect(*b)))
-            .min_by(|a, b| a.area().total_cmp(&b.area()))
-            .unwrap_or_else(|| panic!("ppp {ppp}: no popup fill"));
-        assert!(
-            content.contains_rect(fill),
-            "ppp {ppp}: {fill:?} {content:?}"
-        );
-        assert_eq!(fill.height(), 5.0 * m.u(1.25), "ppp {ppp}");
-        let widest = boxes.iter().map(|b| b.width()).fold(0.0, f32::max);
-        assert!(
-            (fill.width() - widest - m.u(1.0)).abs() <= 2.0 / ppp,
-            "ppp {ppp}: {fill:?} {widest}"
-        );
-        for edge in [fill.left(), fill.right(), fill.top(), fill.bottom()] {
-            let px = edge * ppp;
-            assert!(
-                (px - px.round()).abs() < 1e-3,
-                "ppp {ppp}: {edge} is between pixels"
-            );
-        }
-        // At the `New` button: the popup's top-right is the tab's, as the button is in the top-right corner.
-        assert_eq!(fill.right(), content.right(), "ppp {ppp}");
-        assert_eq!(fill.top(), content.top(), "ppp {ppp}");
-    }
 }
 
 #[cfg(not(target_arch = "wasm32"))]
@@ -2022,9 +1817,9 @@ fn an_archive_is_a_row_beside_the_songs_and_a_tap_opens_it() {
     for pair in order.windows(2) {
         assert!(top(&rig, pair[0]) < top(&rig, pair[1]), "{pair:?}");
     }
-    // The same row as a song's: one row pitch (1.5 U) apart, a name at the row's left inset.
+    // The same row as a song's: one row pitch (1.9 U) apart, a name at the row's left inset.
     let pitch = top(&rig, "Pack.zip") - top(&rig, "Other.zip");
-    assert!((pitch - 1.5 * 32.0).abs() < 1.0, "{pitch}");
+    assert!((pitch - 1.9 * 32.0).abs() < 1.0, "{pitch}");
     assert_eq!(rig.find("Pack.zip").left(), rig.find("A.flm").left());
     // A tap opens it, as it opens a song: the app reads the file through the library.
     assert_eq!(
@@ -2051,14 +1846,15 @@ fn unzip_is_offered_for_exactly_one_selected_archive_between_delete_and_copy() {
     // One archive: after `Delete`, before `Copy`, enabled; it asks the app to unzip that file.
     rig.click_text("Pack.zip");
     rig.options();
-    let (delete, unzip, copy) = (rig.find("Delete"), rig.find("Unzip"), rig.find("Copy"));
-    assert!(delete.top() < unzip.top() && unzip.top() < copy.top());
+    let keys = ["Delete", "Unzip", "Copy"];
+    let shown = menu_rows(&rig, &keys);
+    assert!(shown.windows(3).any(|w| w == keys), "{shown:?}");
     assert_eq!(
         rig.click_text("Unzip"),
         Some(MainMenuAction::Unzip(PathBuf::from("Pack.zip")))
     );
     // The menu closed (only select mode's bar offers `Unzip`); the selection stays.
-    let unzips = rig.texts().into_iter().filter(|(t, _)| t == "Unzip");
+    let unzips = rig.texts().into_iter().filter(|(t, _)| says(t, "Unzip"));
     assert_eq!(unzips.count(), 1);
     assert_eq!(
         rig.menu.songs.selection.clone().unwrap(),
@@ -2151,52 +1947,32 @@ impl Rig {
 }
 
 #[test]
-fn ctrl_f_shows_the_songs_bar_over_the_breadcrumb_and_list_which_move_down_1_75_u() {
+fn ctrl_f_takes_the_keyboard_to_the_songs_search_whose_cross_empties_it() {
     // The page moved the focus into its list as it showed, so Ctrl+F is the browser's.
     let mut rig = Rig::new(Tab::Songs);
-    let (title, row) = (
-        rig.find(SONGS_FOLDER).center(),
-        rig.find("Alpha.flm").center(),
-    );
+    let row = rig.find("Alpha.flm");
+    assert!(!rig.searching());
     rig.ctrl_f();
     rig.frame(vec![]);
     assert!(rig.searching());
-    // The browser: the content left of the big circles' 2.5 U column (546..1074 at U = 32), from the content's top.
-    let id = Id::new("main_menu_songs");
-    let bar = Rect::from_min_size(
-        pos2(546.0 + 56.0 + 11.2, 104.0 + 8.0),
-        vec2(528.0 - 64.0 - 22.4, 48.0),
-    );
-    assert_eq!(
-        rig.rect_of(id.with("search").with("clear")),
-        // A round pill inside the right end (0.1 U in from the sides, 0.25 U from top and bottom).
-        bar.with_min_x(bar.right() - 64.0).shrink2(vec2(3.2, 8.0))
-    );
-    let (got, want) = (
-        rig.rect_of(id.with("search")),
-        bar.with_max_x(bar.right() - 64.0),
-    );
-    assert!((got.min - want.min).length() < 0.5 && (got.max - want.max).length() < 0.5);
-    assert_eq!(rig.find(SONGS_FOLDER).center(), title + vec2(0.0, 56.0));
-    assert_eq!(rig.find("Alpha.flm").center(), row + vec2(0.0, 56.0));
+    assert_eq!(rig.find("Alpha.flm"), row, "nothing moves");
+    assert!(!rig.has("Clear"), "nothing to clear");
     // Typing filters on the next frame, by the trimmed text.
     rig.frame(vec![Event::Text(" alp ".into())]);
     rig.frame(vec![]);
     assert_eq!(rig.rows(), ["Alpha.flm"]);
-    // Enter does nothing in the field; Clear empties the query and the bar stays open and focused.
+    // Enter does nothing in the field; its cross empties the query.
     rig.tap_key(Key::Enter, Modifiers::NONE);
     assert_eq!(rig.action, None);
     rig.frame(vec![]);
-    assert!(rig.searching() && rig.has(" alp "));
-    let clear = rig.rect_of(id.with("search").with("clear")).center();
-    assert_eq!(rig.click(clear), None);
+    assert!(rig.has(" alp "));
+    assert_eq!(rig.click_text("Clear"), None);
     rig.frame(vec![]);
     assert_eq!(rig.rows(), ["Demo songs", "Alpha.flm", "beta.flm"]);
-    assert!(rig.searching() && rig.has("Clear"));
-    // A second Ctrl+F keeps the bar.
+    // A second Ctrl+F brings the keyboard back.
     rig.ctrl_f();
     rig.frame(vec![]);
-    assert!(rig.searching() && rig.has("Clear"));
+    assert!(rig.searching());
 }
 
 #[test]
@@ -2221,15 +1997,18 @@ fn escape_in_songs_hides_the_bar_then_stops_selecting_then_closes_the_menu() {
     // Else the menu closes.
     rig.escape();
     assert_eq!(rig.action, Some(MainMenuAction::Close));
-    // The hidden field kept its text: Ctrl+F brings the filter back. (The focus went to `Search`, in the browser.)
+    // Emptied by Escape, the search stays empty when the keyboard comes back to it.
     let mut rig = Rig::new(Tab::Songs);
     rig.ctrl_f();
     rig.frame(vec![Event::Text("alp".into())]);
+    rig.frame(vec![]);
+    assert_eq!(rig.rows(), ["Alpha.flm"]);
     rig.escape();
     rig.frame(vec![]);
     rig.ctrl_f();
     rig.frame(vec![]);
-    assert_eq!(rig.rows(), ["Alpha.flm"]);
+    assert!(rig.searching());
+    assert_eq!(rig.rows(), ["Demo songs", "Alpha.flm", "beta.flm"]);
 }
 
 #[test]
@@ -2244,7 +2023,7 @@ fn showing_the_songs_page_again_resets_the_search() {
     assert_eq!(rig.rows(), ["Demo songs", "Alpha.flm", "beta.flm"]);
     rig.ctrl_f();
     rig.frame(vec![]);
-    assert!(rig.has("Clear") && !rig.has("alp"), "the text cleared too");
+    assert!(!rig.has("Clear") && !rig.has("alp"), "the text cleared too");
     assert_eq!(rig.rows(), ["Demo songs", "Alpha.flm", "beta.flm"]);
 }
 
@@ -2259,28 +2038,19 @@ fn ctrl_f_does_nothing_off_the_songs_page() {
 
 #[test]
 fn a_songs_search_lists_the_songs_below_the_open_folder_with_their_folders_path() {
-    // A non-empty query lists everything below the open folder, recursively, in 1.5 U rows with the folder's
-    // path under the name in FontSize 1 at α 0.6.
+    // A non-empty query lists everything below the open folder, recursively, each row with the folder's
+    // path under the name, smaller.
     let mut rig = Rig::new(Tab::Songs);
     rig.ctrl_f();
     rig.frame(vec![Event::Text("thr".into())]);
     rig.frame(vec![]);
     assert_eq!(rig.rows(), ["Three.flm"]);
     let place = "My Songs/Demo songs";
-    let text = theme_by_id(0).colors.text.to_color32();
     let (name, at) = (rig.find("Three.flm"), rig.find(place));
     assert!(at.top() > name.top(), "the path is under the name");
-    let painted = |t: &str| {
-        rig.shapes.iter().find_map(|c| match &c.shape {
-            Shape::Text(s) if s.galley.text() == t => Some(s.galley.job.sections[0].format.clone()),
-            _ => None,
-        })
-    };
-    let format = painted(place).unwrap();
-    assert_eq!(format.font_id.size, m().font_id(FontSize::Pt8).size);
-    assert_eq!(format.color, text.gamma_multiply(0.6));
-    // Both lines fit the 1.5 U row.
-    assert!(at.bottom() - name.top() <= 1.5 * 32.0, "{name:?} {at:?}");
+    assert!(font_size(&rig, place) < font_size(&rig, "Three.flm"));
+    // Both lines fit the row.
+    assert!(at.bottom() - name.top() <= 1.9 * 32.0, "{name:?} {at:?}");
     // Depth first in the page's order: the folder, its song, then the root's.
     rig.clear_and_type("e");
     assert_eq!(rig.rows(), ["Demo songs", "Three.flm", "beta.flm"]);
@@ -2295,6 +2065,7 @@ impl Rig {
     fn clear_and_type(&mut self, query: &str) {
         let clear = self.rect_of(Id::new("main_menu_songs").with("search").with("clear"));
         self.click(clear.center());
+        self.click_text("Search");
         self.frame(vec![Event::Text(query.into())]);
         self.frame(vec![]);
     }

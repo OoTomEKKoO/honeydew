@@ -126,6 +126,8 @@ impl SongsTab {
         let sort = row.with_min_x(row.right() - m.u(SORT_W));
         let find = row.with_max_x(sort.left() - m.u(GAP));
         let mut query = self.search.query().to_owned();
+        // One of the page's places for the keyboard: `startSearch` finds its way back to it.
+        focus::register(ui, field, find, focus::Kind::Container);
         if sheet::search_field(ui, cx, field, find, &mut query, "Search songs") {
             match query.is_empty() {
                 true => self.search.end(),
