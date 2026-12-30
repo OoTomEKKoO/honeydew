@@ -521,6 +521,31 @@ fn the_distortion_card_is_written_as_a_picture() {
     }
 }
 
+/// ROOM ONE's four pages, and presets on them.
+#[test]
+fn the_room_card_is_written_as_a_picture() {
+    let cards = [
+        ("echo", 0, "Wide Ping"),
+        ("fx", 1, "Dice Glitch"),
+        ("ladder", 1, "Star Ladder"),
+        ("room", 2, "Far Hall"),
+        ("out", 3, "Clear Eighths"),
+    ];
+    for (name, page, preset) in cards {
+        let mut module = crate::content::named(honeydew_audio::room_one::ROOM_ONE, preset);
+        PREVIEW_FLAGS.with(|p| *p.borrow_mut() = vec![("room page", page)]);
+        render_card(
+            &format!("room_{name}"),
+            &mut module,
+            "Room One",
+            panels::BLOCK,
+            None,
+            None,
+        );
+        PREVIEW_FLAGS.with(|p| p.borrow_mut().clear());
+    }
+}
+
 /// FILTER's card: at rest, and with a chord of saws going through it.
 #[test]
 fn the_filter_card_is_written_as_a_picture() {
@@ -6487,7 +6512,7 @@ fn the_audio_inspector_draft_is_written_as_pictures() {
 /// Every module's card with its real panel, for looking over the whole system at once.
 #[test]
 fn every_module_card_is_written_as_a_picture() {
-    let ids = (0..=60u16).chain(1000..=1020);
+    let ids = (0..=60u16).chain(1000..=1021);
     for id in ids {
         if panels::panel_for(id).is_none() {
             continue;

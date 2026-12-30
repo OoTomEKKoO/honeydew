@@ -1569,8 +1569,8 @@ fn replace_puts_the_pick_in_the_cards_place_with_no_undo_step() {
     let at = InsertAt::Replace(distortion);
     let browser = Overlay::ModulesBrowser { channel: 2, at };
     assert_eq!(rig.overlays(), [Overlay::Rack(2), browser]);
-    pick(&mut rig, "Tape D");
-    assert_eq!(types(&rig, 2), [18, 11]);
+    pick(&mut rig, "Tape S");
+    assert_eq!(types(&rig, 2), [42, 11]);
     assert!(
         instance_id(&rig, 2, 0) > instance_id(&rig, 2, 1),
         "a fresh id"

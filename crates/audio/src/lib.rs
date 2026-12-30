@@ -48,6 +48,7 @@ pub mod pitcher;
 pub mod pitcher2;
 pub mod playback;
 mod reverbs;
+pub mod room_one;
 pub mod sample;
 pub mod sample_edit;
 pub mod sampler;
@@ -138,6 +139,7 @@ pub fn effect_info(id: u16) -> Option<EffectInfo> {
         dual_filter::DUAL_FILTER => ("Dual Filter", dual_filter::PARAMS),
         filter::FILTER => ("Filter", filter::PARAMS),
         distortion::DISTORTION => ("Distortion One", distortion::PARAMS),
+        room_one::ROOM_ONE => ("Room One", room_one::PARAMS),
         denoise::DENOISE => ("Denoise", denoise::PARAMS),
         half_time::HALF_TIME => ("Half Time", half_time::PARAMS),
         ott::OTT => ("OTT", ott::PARAMS),
@@ -597,6 +599,13 @@ impl AudioEffect {
                 (
                     distortion::DEFAULTS.to_vec(),
                     Processor::DistortionOne(Box::new(state)),
+                )
+            }
+            room_one::ROOM_ONE => {
+                let state = room_one::RoomOneState::new(&room_one::DEFAULTS, sample_rate);
+                (
+                    room_one::DEFAULTS.to_vec(),
+                    Processor::RoomOne(Box::new(state)),
                 )
             }
             denoise::DENOISE => {
@@ -1093,6 +1102,7 @@ enum Processor {
     DualFilter(Box<dual_filter::DualFilterState>),
     FilterOne(Box<filter::FilterState>),
     DistortionOne(Box<distortion::DistortionState>),
+    RoomOne(Box<room_one::RoomOneState>),
     Denoise(Box<denoise::DenoiseState>),
     HalfTime(Box<half_time::HalfTimeState>),
     Ott(Box<ott::OttState>),
@@ -1145,6 +1155,7 @@ impl Processor {
             Self::DualFilter(state) => state.refresh(params, sample_rate),
             Self::FilterOne(state) => state.refresh(params, sample_rate),
             Self::DistortionOne(state) => state.refresh(params, sample_rate),
+            Self::RoomOne(state) => state.refresh(params, sample_rate),
             Self::Denoise(state) => state.refresh(params, sample_rate),
             Self::HalfTime(state) => state.refresh(params, sample_rate),
             Self::Ott(state) => state.refresh(params, sample_rate),
@@ -1172,6 +1183,7 @@ impl Processor {
             Self::Flanger(state) => state.prepare_block(context),
             Self::WowFlutter(state) => state.prepare_block(context),
             Self::TranceDelay(state) => state.prepare_block(context),
+            Self::RoomOne(state) => state.prepare_block(context),
             Self::TranceGate(state) => state.prepare_block(context),
             Self::Reverb(state) => state.prepare_block(context.tempo_bpm),
             Self::MultiFx(state) => {
@@ -1233,6 +1245,7 @@ impl Processor {
             Self::DualFilter(state) => state.process_frame(l, r),
             Self::FilterOne(state) => state.process_frame(l, r),
             Self::DistortionOne(state) => state.process_frame(l, r),
+            Self::RoomOne(state) => state.process_frame(l, r),
             Self::Denoise(state) => state.process_frame(l, r),
             Self::HalfTime(state) => state.process_frame(l, r),
             Self::Ott(state) => state.process_frame(l, r),
@@ -1301,6 +1314,7 @@ impl Processor {
             Self::DualFilter(state) => state.reset(),
             Self::FilterOne(state) => state.reset(),
             Self::DistortionOne(state) => state.reset(),
+            Self::RoomOne(state) => state.reset(),
             Self::Denoise(state) => state.reset(),
             Self::HalfTime(state) => state.reset(),
             Self::Ott(state) => state.reset(),

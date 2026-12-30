@@ -1,7 +1,7 @@
 use super::*;
 
 /// The Modules browser's list: `Paste`, `Rack Preset`, `Instrument`, then the sections. The NOTE EFFECT section's five entries are
-/// all the note effects of the registry. Lemon Reverb and Lemon Limiter are Honeydew's own (`honeydew_audio::lemon`), as is
+/// all the note effects of the registry. Lemon Limiter is Honeydew's own (`honeydew_audio::lemon`), as is
 /// the Dynamic EQ, the De-esser, Denoise and Half Time. The built-in plugins (`crate::plugins::builtin`) are LEMON STUDIO,
 /// last (#86): the instruments, then the effects, each by name.
 const SPEC: &[(&str, &[&str])] = &[
@@ -50,10 +50,7 @@ const SPEC: &[(&str, &[&str])] = &[
         ],
     ),
     ("DISTORTION", &["Distortion One"]),
-    (
-        "REVERB & DELAY",
-        &["Reverb", "Reverb 2", "Tape Delay", "Trance Delay"],
-    ),
+    ("REVERB & DELAY", &["Room One"]),
     (
         "MOVEMENT",
         &["Chorus", "Flanger", "Phaser", "Tremolo", "Wow & Flutter"],
@@ -85,7 +82,6 @@ const SPEC: &[(&str, &[&str])] = &[
             "Lemon Trio",
             "Lemon Balance",
             "Lemon Chorus",
-            "Lemon Delay",
             "Lemon Fast Distortion",
             "Lemon Filter",
             "Lemon Flanger",
@@ -94,7 +90,6 @@ const SPEC: &[(&str, &[&str])] = &[
             "Lemon Parametric EQ",
             "Lemon Peak Controller",
             "Lemon Phaser",
-            "Lemon Reverb",
             "Lemon Soft Clipper",
             "Lemon Stereo Enhancer",
             "Lemon Stereo Shaper",
@@ -165,7 +160,18 @@ fn every_current_effect_is_listed_once_and_legacy_ids_never() {
             _ => None,
         })
         .collect();
-    for legacy in [5, 6, 10, 12, 41] {
+    for legacy in [
+        5,
+        6,
+        10,
+        12,
+        16,
+        18,
+        32,
+        35,
+        41,
+        honeydew_audio::lemon::REVERB,
+    ] {
         assert!(!listed.contains(&legacy), "legacy id {legacy} is listed");
     }
     let mut listed_sorted = listed.clone();
@@ -183,9 +189,11 @@ fn every_current_effect_is_listed_once_and_legacy_ids_never() {
             &params::TRANCE_GATE,
             &params::FILTER_ONE,
             &params::DISTORTION_ONE,
+            &params::ROOM_ONE,
         ])
-        // Distortion One took the place of the Distortion and the Waveshaper; songs that have them play on.
-        .filter(|m| !m.legacy && ![6, 41].contains(&m.id))
+        // Distortion One and Room One took the place of these; songs that have them play on.
+        .filter(|m| !m.legacy && ![6, 41, 16, 18, 32, 35].contains(&m.id))
+        .filter(|m| m.id != honeydew_audio::lemon::REVERB)
         .map(|m| m.id)
         .collect();
     assert_eq!(listed_sorted, current);
@@ -199,10 +207,7 @@ fn every_current_effect_is_listed_once_and_legacy_ids_never() {
             })
             .unwrap()
     };
-    assert_eq!(
-        (id_of("Reverb"), id_of("Limiter"), id_of("Autoduck")),
-        (32, 28, 29)
-    );
+    assert_eq!((id_of("Limiter"), id_of("Autoduck")), (28, 29));
 }
 
 /// The SYNTH rows' module ids by display name.
@@ -268,7 +273,9 @@ fn where_no_instrument_goes_the_list_leaves_out_instrument_the_synths_and_the_no
         };
         let kept: Vec<_> = all.iter().filter(|n| !gone(n)).copied().collect();
         assert_eq!(some, kept, "{sort:?}");
-        assert!(all.contains(&"Instrument") && some.contains(&"Paste") && some.contains(&"Reverb"));
+        assert!(
+            all.contains(&"Instrument") && some.contains(&"Paste") && some.contains(&"Room One")
+        );
         // Issue #40: a drum channel's list keeps the note effects.
         let drums = names(&super::rows("", sort, Takes::NoteEffects));
         let kept: Vec<_> = (all.iter())
@@ -285,19 +292,14 @@ fn where_no_instrument_goes_the_list_leaves_out_instrument_the_synths_and_the_no
 fn search_keeps_matching_entries_and_hides_empty_sections() {
     assert_eq!(
         names(&rows("delay")),
-        [
-            "REVERB & DELAY",
-            "Tape Delay",
-            "Trance Delay",
-            "LEMON STUDIO",
-            "Lemon Delay"
-        ]
+        ["REVERB & DELAY", "Room One"],
+        "found by what it is, though its name does not say it"
     );
     // Case is ignored, on both sides.
     assert_eq!(names(&rows("DeLaY")), names(&rows("delay")));
     assert_eq!(
         names(&rows("echo")),
-        ["NOTE EFFECTS", "Note Echo"],
+        ["REVERB & DELAY", "Room One", "NOTE EFFECTS", "Note Echo"],
         "section labels are not searched"
     );
     assert_eq!(
@@ -331,8 +333,6 @@ fn search_keeps_matching_entries_and_hides_empty_sections() {
             "Transistor Bass",
             "DYNAMICS",
             "Trance Gate",
-            "REVERB & DELAY",
-            "Trance Delay",
             "MOVEMENT",
             "Tremolo",
             "NOTE EFFECTS",
@@ -745,18 +745,18 @@ fn the_rows_are_drawn_in_order_down_the_list() {
 
 #[test]
 fn picking_an_effect_returns_its_id() {
-    // REVERB & DELAY drilled into from its tile.
+    // EQ & FILTER drilled into from its tile.
     let scrolled = || {
         let mut rig = Rig::new();
-        rig.open_section("REVERB & DELAY");
+        rig.open_section("EQ & FILTER");
         rig
     };
     let mut rig = scrolled();
-    let at = rig.text_at("Reverb 2");
-    assert_eq!(rig.click(at), Some(BrowserAction::Pick(35)));
+    let at = rig.text_at("Dynamic EQ");
+    assert_eq!(rig.click(at), Some(BrowserAction::Pick(1004)));
     let mut rig = scrolled();
-    let at = rig.text_at("Reverb");
-    assert_eq!(rig.click(at), Some(BrowserAction::Pick(32)));
+    let at = rig.text_at("Equalizer");
+    assert_eq!(rig.click(at), Some(BrowserAction::Pick(3)));
 }
 
 #[test]
@@ -924,7 +924,7 @@ fn search_filters_as_you_type_and_hides_again_keeping_its_text() {
     rig.frame(vec![Event::Text("lay".into())]);
     rig.frame(vec![]);
     // The hits carry a pill naming their category.
-    assert!(rig.shows("Reverb & Delay") && rig.shows("Tape Delay") && rig.shows("Trance Delay"));
+    assert!(rig.shows("Reverb & Delay") && rig.shows("Room One"));
     for gone in ["Paste", "Instruments", "Reverb", "Dynamics"] {
         assert!(!rig.shows(gone), "{gone}");
     }
@@ -932,9 +932,9 @@ fn search_filters_as_you_type_and_hides_again_keeping_its_text() {
     let list = rig.layout().list;
     let query = rig.text_at("delay").y - list.top();
     assert!((query - 32.0).abs() <= 1.0, "{query}");
-    assert_eq!(rig.text_at("Tape Delay").y, list.top() + 56.0 + 24.0);
-    let at = rig.text_at("Trance Delay");
-    assert_eq!(rig.click(at), Some(BrowserAction::Pick(16)));
+    assert_eq!(rig.text_at("Room One").y, list.top() + 56.0 + 24.0);
+    let at = rig.text_at("Room One");
+    assert_eq!(rig.click(at), Some(BrowserAction::Pick(1021)));
 
     // Escape clears the filter: the start page is back, the line stays in sight, empty.
     let mut rig = Rig::new();
@@ -1006,8 +1006,6 @@ fn top_level_lists_the_actions_then_the_instruments_then_the_effects_each_by_typ
             "Flanger",
             "Phaser",
             "Stereoizer",
-            "Trance Delay",
-            "Tape Delay",
             "Leveller",
             "Tuner",
             "Pitcher",
@@ -1016,9 +1014,7 @@ fn top_level_lists_the_actions_then_the_instruments_then_the_effects_each_by_typ
             "Limiter",
             "Autoduck",
             "Tuned EQ",
-            "Reverb",
             "Spacer",
-            "Reverb 2",
             "Multiband Compressor",
             "Comb Filter",
             "Tape Stop",
@@ -1032,7 +1028,6 @@ fn top_level_lists_the_actions_then_the_instruments_then_the_effects_each_by_typ
             "Scale",
             "Arpeggiator",
             // Honeydew's own: 1002 … 1008, then the built-in plugin.
-            "Lemon Reverb",
             "Lemon Limiter",
             "Dynamic EQ",
             "Modulator",
@@ -1048,9 +1043,9 @@ fn top_level_lists_the_actions_then_the_instruments_then_the_effects_each_by_typ
             "Trance Gate",
             "Filter One",
             "Distortion One",
+            "Room One",
             "Lemon Balance",
             "Lemon Chorus",
-            "Lemon Delay",
             "Lemon Fast Distortion",
             "Lemon Filter",
             "Lemon Flanger",
@@ -1075,7 +1070,7 @@ fn top_level_lists_the_actions_then_the_instruments_then_the_effects_each_by_typ
             ModuleOrdering::TopLevel,
             Takes::Instruments
         )),
-        ["Trance Delay", "Tape Delay", "Lemon Delay"]
+        ["Room One"]
     );
 }
 
@@ -1088,10 +1083,7 @@ fn a_z_lists_every_entry_by_its_name_naturally_with_no_sections() {
     assert_eq!(az.len(), entries.count());
     assert_eq!(&az[..4], ["3x Osc", "Analyzer", "Arpeggiator", "Autoduck"]);
     let at = |name| az.iter().position(|n| *n == name).unwrap();
-    assert_eq!(
-        (at("Pitcher") + 1, at("Reverb") + 1),
-        (at("Pitcher 2"), at("Reverb 2"))
-    );
+    assert_eq!(at("Pitcher") + 1, at("Pitcher 2"));
     assert!(at("Note Echo") < at("Paste") && at("Paste") < at("Phaser"));
     assert!(at("Graphic EQ") < at("Instrument") && at("Instrument") < at("Lemon Limiter"));
     assert!(at("Pitcher 2") < at("Rack Preset") && at("Rack Preset") < at("Randomizer"));
@@ -1222,8 +1214,7 @@ fn a_narrower_query_clamps_the_scroll_to_the_shorter_list() {
     let list = rig.layout().list;
     rig.frame(vec![Event::Text("delay".into())]);
     rig.frame(vec![]);
-    assert_eq!(rig.text_at("Lemon Delay").y, list.top() + 56.0 + 24.0);
-    assert!(rig.shows("Tape Delay") && rig.shows("Trance Delay"));
+    assert_eq!(rig.text_at("Room One").y, list.top() + 56.0 + 24.0);
 }
 
 #[test]
@@ -1411,7 +1402,7 @@ fn ctrl_f_shows_the_bar_lit_moves_the_list_down_and_gives_the_field_the_keyboard
     // Typing goes to the field.
     rig.frame(vec![Event::Text("tape".into())]);
     rig.frame(vec![]);
-    assert!(rig.shows("tape") && rig.shows("Tape Delay") && !rig.shows("Paste"));
+    assert!(rig.shows("tape") && rig.shows("Tape Stop") && !rig.shows("Paste"));
 }
 
 #[test]
@@ -1423,7 +1414,7 @@ fn a_second_ctrl_f_keeps_the_bar_its_text_and_its_filter() {
     rig.ctrl_f();
     rig.frame(vec![]);
     assert!(rig.shows("Clear") && rig.shows("tape") && rig.typing());
-    assert!(rig.shows("Tape Delay") && !rig.shows("Paste"));
+    assert!(rig.shows("Tape Stop") && !rig.shows("Paste"));
 }
 
 #[test]
@@ -1479,7 +1470,7 @@ fn each_edit_refilters_on_the_next_frame_with_the_query_trimmed() {
         "the edit's own frame still shows the old rows"
     );
     rig.frame(vec![]);
-    assert!(rig.shows("Tape Delay") && !rig.shows("Paste"), "trimmed");
+    assert!(rig.shows("Tape Stop") && !rig.shows("Paste"), "trimmed");
 }
 
 #[test]
@@ -1491,7 +1482,7 @@ fn enter_in_the_field_does_nothing() {
     rig.key(Key::Enter, Modifiers::NONE);
     assert_eq!(rig.action, None);
     rig.frame(vec![]);
-    assert!(rig.typing() && rig.shows("tape") && rig.shows("Tape Delay"));
+    assert!(rig.typing() && rig.shows("tape") && rig.shows("Tape Stop"));
     assert!(!rig.shows("Paste"));
 }
 

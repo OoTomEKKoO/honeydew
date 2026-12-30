@@ -129,6 +129,7 @@ fn upper(
         let pictures = pick::Pictures {
             now: &now,
             of: &typical,
+            says: &|_| "",
         };
         let field = (id.with(param), at);
         let picked = pick::pick_pictured(ui, cx, field, cap, &NAMES, item, ink, Some(pictures));

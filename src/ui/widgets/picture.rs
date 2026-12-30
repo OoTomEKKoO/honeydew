@@ -15,6 +15,26 @@ pub(crate) enum Picture {
     Form(Arc<[f32]>),
     /// One turn of a wave before and after, −1 … 1 each, as lines.
     Turn(Arc<[[f32; 2]]>),
+    /// Strips side by side, as many across as the number says.
+    Strips(Arc<[Strip]>, usize),
+}
+
+/// A strip of a [`Picture::Strips`]: the how manieth across, and from where to where up, 0 … 1.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(crate) struct Strip {
+    pub x: usize,
+    pub from: f32,
+    pub to: f32,
+    pub tone: Tone,
+}
+
+/// What a strip stands for: what was there, the sound, what was added to it, and the hit it all comes from.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(crate) enum Tone {
+    Gone,
+    Body,
+    Tip,
+    Hit,
 }
 
 /// The quiet tone of what was taken away.
@@ -74,7 +94,27 @@ pub(crate) fn paint(painter: &Painter, cx: &UiCtx, hole: Rect, picture: &Picture
     match picture {
         Picture::Form(values) => form(painter, cx, r, values, ink),
         Picture::Turn(values) => turn(painter, cx, r, values, ink),
+        Picture::Strips(values, across) => strips(painter, cx, r, (values, *across), ink),
     }
+}
+
+fn strips(painter: &Painter, cx: &UiCtx, r: Rect, (of, across): (&[Strip], usize), ink: Color32) {
+    let glass = gear::shade(cx, -0.6);
+    let step = r.width() / across.max(1) as f32;
+    let mut bars = Bars::default();
+    for s in of {
+        let c = match s.tone {
+            Tone::Gone => gear::mix(glass, slate(cx), 0.95),
+            Tone::Body => gear::mix(glass, ink, 0.92),
+            Tone::Tip => bright(ink),
+            Tone::Hit => gear::ink(cx, 0.85),
+        };
+        let x = r.left() + step * s.x as f32;
+        let y = |v: f32| r.bottom() - v * r.height();
+        let at = Rect::from_x_y_ranges(x..=x + 0.72 * step, y(s.to)..=y(s.from));
+        bars.add(at, c, c);
+    }
+    bars.paint(painter);
 }
 
 /// Square lamps; the uppermost lit one of a column is the brightest.

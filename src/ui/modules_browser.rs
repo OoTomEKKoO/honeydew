@@ -151,10 +151,14 @@ impl Row {
     }
 }
 
+/// The plugin the browser no longer offers: Room One took its place, as it did the Lemon Reverb's (owner, 30.12.).
+const GONE: &str = "Lemon Delay";
+
 /// The Modules sections: [`SECTIONS`], then Lemon Studio's built-in plugins ([`crate::plugins::builtin`]), on every
 /// platform, in their own, LEMON STUDIO (#86): the instruments, then the effects, each by name.
 fn sections() -> Vec<(Option<&'static str>, Vec<Entry>)> {
     let mut lemon: Vec<_> = (crate::plugins::builtin::all().iter())
+        .filter(|plugin| plugin.name != GONE)
         .map(|plugin| PluginEntry {
             uid: plugin.uid,
             name: plugin.name,
@@ -162,11 +166,11 @@ fn sections() -> Vec<(Option<&'static str>, Vec<Entry>)> {
         })
         .collect();
     lemon.sort_by(|a, b| (b.instrument.cmp(&a.instrument)).then_with(|| natural(a.name, b.name)));
-    // Honeydew's own Lemon Reverb and Lemon Limiter are modules, not plugins, but they belong here and nowhere else
-    // (owner, 12.12.): they join the effects by name.
+    // Honeydew's own Lemon Limiter is a module, not a plugin, but it belongs here and nowhere else (owner, 12.12.): it
+    // joins the effects by name.
     let mut lemon: Vec<(bool, Entry)> = (lemon.into_iter())
         .map(|p| (p.instrument, Entry::Plugin(p)))
-        .chain([lemon::REVERB, lemon::LIMITER].map(|id| (false, M(id))))
+        .chain([(false, M(lemon::LIMITER))])
         .collect();
     lemon.sort_by(|a, b| (b.0.cmp(&a.0)).then_with(|| natural(a.1.name(), b.1.name())));
     let lemon = (
@@ -380,7 +384,12 @@ const SECTIONS: [(Option<&str>, &[Entry]); 12] = [
         Some("DISTORTION"),
         &[M(honeydew_audio::distortion::DISTORTION)],
     ),
-    (Some("REVERB & DELAY"), &[M(32), M(35), M(18), M(16)]),
+    // Room One is all of them; the old Reverb (32), Reverb 2 (35), Tape Delay (18) and Trance Delay (16) play on in songs
+    // that have them, and so do the Lemon ones ([`GONE`]; owner, 30.12.).
+    (
+        Some("REVERB & DELAY"),
+        &[M(honeydew_audio::room_one::ROOM_ONE)],
+    ),
     (Some("MOVEMENT"), &[M(11), M(13), M(14), M(46), M(43)]),
     (Some("STEREO"), &[M(34), M(44), M(15)]),
     (
@@ -465,7 +474,15 @@ pub enum Takes {
 /// orderings have no section rows.
 pub fn rows(query: &str, sort: ModuleOrdering, takes: Takes) -> Vec<Row> {
     let query = search_bar::Query::new(query);
-    let hit = |e: &&Entry| e.fits(takes) && query.matches(e.name());
+    // Room One is what one looks for under any of these; it carries none of them in its name.
+    let also = |e: &Entry| match e {
+        Entry::Module(honeydew_audio::room_one::ROOM_ONE) => ["Reverb", "Delay", "Echo", "Hall"],
+        _ => [""; 4],
+    };
+    let hit = |e: &&Entry| {
+        let named = |name: &&str| !name.is_empty() && query.matches(name);
+        e.fits(takes) && (query.matches(e.name()) || also(e).iter().any(named))
+    };
     let plugins = plugin_sections();
     let sections = sections();
     if sort != ModuleOrdering::Category {

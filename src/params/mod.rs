@@ -27,6 +27,7 @@ mod modulator;
 mod mseg;
 mod ott;
 mod random;
+mod room_one;
 mod sampler;
 mod snake;
 #[cfg(test)]
@@ -67,6 +68,8 @@ pub use mseg::MODULE as MSEG;
 /// The OTT, Honeydew's own multiband compressor (`honeydew_audio::ott`).
 pub use ott::MODULE as OTT;
 pub use random::MODULE as RANDOM;
+/// ROOM ONE, echo and room in one.
+pub use room_one::MODULE as ROOM_ONE;
 pub use sampler::MODULE as SAMPLER;
 /// Snake, Honeydew's own note effect (`honeydew_audio::snake`).
 pub use snake::MODULE as SNAKE;
@@ -366,6 +369,7 @@ pub fn module_spec(id: u16) -> Option<&'static ModuleSpec> {
             &DUAL_FILTER,
             &FILTER_ONE,
             &DISTORTION_ONE,
+            &ROOM_ONE,
         ])
         .find(|m| m.id == id)
 }

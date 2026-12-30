@@ -64,6 +64,7 @@ pub(super) mod modulator;
 pub(super) mod mseg;
 pub(super) mod ott;
 pub(super) mod random;
+pub(super) mod room_one;
 pub(super) mod sampler;
 pub(super) mod snake;
 pub(super) mod sting;

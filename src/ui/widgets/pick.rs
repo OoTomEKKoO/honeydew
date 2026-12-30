@@ -54,6 +54,8 @@ pub(crate) fn pick(
 pub(crate) struct Pictures<'a> {
     pub now: &'a Picture,
     pub of: &'a dyn Fn(usize) -> Picture,
+    /// A few words under each name of the list; none where they are empty.
+    pub says: &'a dyn Fn(usize) -> &'static str,
 }
 
 /// [`pick`] with a small picture in the trough beside the name, and one beside every name of the list.
@@ -75,7 +77,7 @@ pub(crate) fn pick_pictured(
         crate::haptics::fine(ui.ctx());
     }
     let picked = match &pictures {
-        Some(p) => super::spinner::pictured_popup(ui, cx, &c, items, p.of, current, ink),
+        Some(p) => super::spinner::pictured_popup(ui, cx, &c, items, p, current, ink),
         None => item_popup(ui, cx, &c, items, current),
     }
     .filter(|&k| k != current);

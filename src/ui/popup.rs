@@ -122,6 +122,11 @@ const SECTION_LINE: f32 = 0.35;
 const SECTION_INK: f32 = 0.65;
 const DANGER_INK: Color32 = crate::ui::sheet::DANGER;
 
+/// The font of an item's few small words ([`PopupItem::says`]).
+fn says_font(m: &Metrics) -> egui::FontId {
+    m.font_id(FontSize::Pt8)
+}
+
 /// How wide an item's picture is, in U.
 const PICTURE: f32 = 3.2;
 
@@ -147,6 +152,8 @@ pub struct PopupItem<T> {
     pub section: bool,
     /// A small picture at the right of the label, in its colour.
     pub(crate) picture: Option<(super::widgets::picture::Picture, Color32)>,
+    /// A few small words under the label: what the item is good for.
+    pub(crate) says: &'static str,
 }
 
 impl<T> PopupItem<T> {
@@ -170,6 +177,7 @@ impl<T> PopupItem<T> {
             danger: false,
             section: false,
             picture: None,
+            says: "",
         }
     }
 
@@ -444,8 +452,18 @@ fn show_as<T: Copy>(
                     dim(current_bar),
                 );
             }
+            let up = if item.says.is_empty() { 0.0 } else { m.u(0.2) };
+            if up > 0.0 {
+                painter.text(
+                    pos2(cell.left() + m.u(look.pad_x()), cell.center().y + m.u(0.34)),
+                    Align2::LEFT_CENTER,
+                    item.says,
+                    says_font(m),
+                    color.gamma_multiply(0.65),
+                );
+            }
             painter.text(
-                pos2(cell.left() + m.u(look.pad_x()), cell.center().y),
+                pos2(cell.left() + m.u(look.pad_x()), cell.center().y - up),
                 Align2::LEFT_CENTER,
                 item.label.trim_start_matches(NOTE),
                 look.font(item, m),
@@ -591,13 +609,15 @@ fn geometry_in<T>(
         .iter()
         .map(|item| {
             ctx.fonts_mut(|f| {
-                f.layout_no_wrap(
-                    item.label.to_string(),
-                    look.font(item, m),
-                    Color32::PLACEHOLDER,
-                )
-                .size()
-                .x
+                let mut wide = |text: String, font| {
+                    let galley = f.layout_no_wrap(text, font, Color32::PLACEHOLDER);
+                    galley.size().x
+                };
+                let label = wide(item.label.to_string(), look.font(item, m));
+                match item.says {
+                    "" => label,
+                    says => label.max(wide(says.to_owned(), says_font(m))),
+                }
             })
         })
         .collect();

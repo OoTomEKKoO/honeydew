@@ -91,14 +91,15 @@ pub(super) fn pictured_popup(
     cx: &UiCtx,
     c: &Control,
     items: &[&str],
-    pictures: &dyn Fn(usize) -> super::picture::Picture,
+    pictures: &super::pick::Pictures,
     current: usize,
     ink: eframe::egui::Color32,
 ) -> Option<usize> {
     grid_popup(ui, cx, c.id, || {
         let mut rows = popup_items(items, current, c.column_len, c.disabled_items);
         for (k, row) in rows.iter_mut().enumerate() {
-            row.picture = Some((pictures(k), ink));
+            row.picture = Some(((pictures.of)(k), ink));
+            row.says = (pictures.says)(k);
         }
         rows
     })

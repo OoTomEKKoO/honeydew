@@ -180,7 +180,11 @@ fn upper(
     let now = kept_shape(ui, id, &p);
     let of = |k: usize| typical(k, p[f::CHARACTER]);
     let field = (id.with("type"), left.with_max_x(left.right() - gap));
-    let pictures = pick::Pictures { now: &now, of: &of };
+    let pictures = pick::Pictures {
+        now: &now,
+        of: &of,
+        says: &|_| "",
+    };
     if let Some(k) = pick::pick_pictured(ui, cx, field, "TYPE", &TYPES, kind, ink, Some(pictures)) {
         module.params[f::TYPE] = k as f32 / (TYPES.len() - 1) as f32;
         // Its own knob and keys mean something else now.

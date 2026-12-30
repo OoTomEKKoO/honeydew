@@ -695,6 +695,7 @@ pub fn panel_for(type_id: u16) -> Option<&'static Panel> {
                 honeydew_audio::distortion::DISTORTION,
                 fx::distortion_one::panel(),
             ),
+            (honeydew_audio::room_one::ROOM_ONE, fx::room_one::panel()),
             (honeydew_audio::de_esser::DE_ESSER, fx::de_esser::panel()),
             (honeydew_audio::denoise::DENOISE, fx::denoise::panel()),
             (honeydew_audio::half_time::HALF_TIME, fx::half_time::panel()),
@@ -990,6 +991,11 @@ fn cc_links_id() -> Id {
 /// What [`set_cc_links`] lent.
 pub(crate) fn cc_links(ui: &Ui) -> Vec<CcLink> {
     ui.data(|d| d.get_temp(cc_links_id())).unwrap_or_default()
+}
+
+/// The song's tempo as [`set_text_env`] lent it, 0 until it did.
+pub(crate) fn tempo(ui: &Ui) -> f64 {
+    text_env(ui).tempo_bpm
 }
 
 /// The audio's sample rate as [`set_text_env`] lent it, 0 without audio: for the displays whose ballistics run per

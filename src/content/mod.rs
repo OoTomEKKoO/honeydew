@@ -29,6 +29,8 @@ mod demo;
 pub mod install;
 pub mod kits;
 mod presets;
+#[cfg(test)]
+pub(crate) use presets::named;
 mod samples;
 mod templates;
 pub mod web;

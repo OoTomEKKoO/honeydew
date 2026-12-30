@@ -5,6 +5,7 @@
 
 use honeydew_audio::distortion::DISTORTION;
 use honeydew_audio::filter::FILTER;
+use honeydew_audio::room_one::ROOM_ONE;
 use honeydew_audio::sampler::SAMPLER;
 use honeydew_audio::{dual_filter, fm_mod, mseg, ott, sting, trance_gate};
 
@@ -39,6 +40,30 @@ fn own(type_id: u16, name: &str) -> Option<&'static str> {
         }
         (DISTORTION, "Mix") => "Wie viel verzerrter Klang zum sauberen kommt.",
         (DISTORTION, "Low" | "High") => "Nur zwischen diesen beiden Tonhöhen wird verzerrt.",
+        (ROOM_ONE, "Time") => "Abstand der Echos, immer im Takt des Songs.",
+        (ROOM_ONE, "Repeats") => {
+            "Wie oft das Echo wiederkommt. Das erste Echo bleibt dabei immer gleich laut."
+        }
+        (ROOM_ONE, "L - R") => {
+            "Rechts kommt später oder früher als links: ein wenig macht breit, viel gibt einen eigenen Rhythmus."
+        }
+        (ROOM_ONE, "Echo Tone") => "Nach links wird jede Wiederholung dunkler, nach rechts dünner.",
+        (ROOM_ONE, "Echo Width") => "Wie weit die Echos links und rechts auseinander liegen.",
+        (ROOM_ONE, "Echo") => "Lautstärke der Echos, ganz links aus.",
+        (ROOM_ONE, "Length") => {
+            "Wie lange der Raum nachklingt. Jede Art hat ihren eigenen Bereich."
+        }
+        (ROOM_ONE, "Distance") => "Links steht der Klang nah vor dir, rechts weit hinten im Raum.",
+        (ROOM_ONE, "Bright") => "Wie hell der Raum klingt.",
+        (ROOM_ONE, "Motion") => "Der Raum schwebt leicht, das macht ihn lebendig.",
+        (ROOM_ONE, "Clear") => {
+            "Räumt auf: weniger Matsch unten, und der Raum weicht dem Klang aus, solange er spielt."
+        }
+        (ROOM_ONE, "Room") => "Lautstärke des Raums, ganz links aus.",
+        (ROOM_ONE, "Duck") => "Echo und Raum gehen zurück, solange der Klang selbst spielt.",
+        (ROOM_ONE, "Return") => "Wie schnell Echo und Raum danach wiederkommen.",
+        (ROOM_ONE, "Low Cut" | "High Cut") => "Schneidet Tiefen oder Höhen von Echo und Raum ab.",
+        (ROOM_ONE, "Mix") => "In der Mitte sind Klang und Effekt beide ganz da.",
         (FILTER, "Shape") => {
             "Der eigene Regler des gewählten Typs, zum Beispiel wie weit der Tiefpass zum Hochpass wird oder welcher Vokal klingt."
         }

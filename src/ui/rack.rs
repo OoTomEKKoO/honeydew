@@ -198,6 +198,7 @@ pub fn ui_height(type_id: u16) -> Option<f32> {
         | dual_filter::DUAL_FILTER
         | honeydew_audio::filter::FILTER
         | honeydew_audio::distortion::DISTORTION
+        | honeydew_audio::room_one::ROOM_ONE
         | ott::OTT
         | trance_gate::TRANCE_GATE => BLOCK,
         snake::SNAKE => crate::panels::BLOCK,
