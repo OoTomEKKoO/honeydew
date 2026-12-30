@@ -61,6 +61,12 @@ Gebaut (30.12.), wartet auf APK und Test:
 
 **Reihenfolge (Besitzer, 30.12.):** 1. Tests schneller machen (**erledigt 30.12.: 45 → 4 min**, alle Tests bleiben; Näheres in `CLAUDE.md` unter „Prüfen“), „aber nur wirklich ohne Qualitätsverlust“; was sicher ist, darf Claude umsetzen und danach berichten, Kritisches vorher abklären. 2. Aufräumen (Abschnitt 3, jeweils absprechen). 3. EQ One komplett (1e). Der Besitzer testet derweil die Room-One-APK. Artefakte und Hörproben-Seite findet er „wirklich super“, bitte beibehalten.
 
+**Für den nächsten Build mit aufnehmen (Besitzer, 30.12., beim Testen der Room-One-APK):**
+- [ ] Beim Aufklappen des neuen Modulmenüs springen die Fader für GAIN usw. Ursache suchen, Aufklappen im Test Bild für Bild prüfen.
+- [ ] Filter One: Wird CUTOFF moduliert, soll sich die Vorschau im Auswahlfenster entsprechend mitbewegen („hilft enorm“).
+
+**Aufräumen, entschieden (30.12.):** Tests **vor dem EQ** auf das echte Aussehen umstellen, dann alten Code entfernen. Altes App-Update und Lemon-Automatik raus. iPhone-Bau **nur ruhen lassen**, nicht löschen (vielleicht später). Pull Request Nr. 1 schließen.
+
 ## 1e. Nächster Auftrag: EQ One und der EQ im Mixer (Besitzer, 30.12.)
 
 **Stand:** erst PNG-Vorschläge zeigen und abstimmen, nicht bauen.
