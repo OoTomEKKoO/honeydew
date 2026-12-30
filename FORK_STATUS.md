@@ -72,12 +72,22 @@ Als Vorbild für Technik, nicht 1:1. **Filter One und Wavetable Osc schauen auf 
 - Fragt: „Ist das wirklich alles? Denke wirklich an alle wichtigen Punkte.“ Will ein **Klang-Artefakt mit vielen Beispielen**, um zu hören, was wirklich etwas bringt. (Entwürfe, App unverändert.)
 
 ### Hörseite alt gegen neu (30.12.): 28 Karten, 60 Klänge
-- Seite: `93246a40-964c-45f5-a446-a634900e9304` (https://claude.ai/artifact/KAr3dNzeRuitWDyHUbftyy), nur für den Besitzer. Antworten: Sammlung `answers` (`pick`, `note`; `_free` ist der Schlusstext). **Wartet auf sein „fertig“.**
+- Seite: `93246a40-964c-45f5-a446-a634900e9304` (https://claude.ai/artifact/KAr3dNzeRuitWDyHUbftyy), nur für den Besitzer. Antworten: Sammlung `answers` (`pick`, `note`; `_free` ist der Schlusstext). **Beantwortet.**
 - Rechnen: `cc -O2 -shared -fPIC -o <Ordner>/ladder.so tools/fork/klang/ladder.c -lm`, `neu.py prep <Ordner>`, `examples/klang6.rs <Ordner>`, `neu.py new`, `neu.py loop`, `seite.py <Ordner> cards.json <Ausgabe>`. `hits_new.st` ist `hits` mit der Probe `let on = false;` in `fm_tone.rs`.
 - „App“ kommt aus der echten Engine, „Entwurf“ aus `neu.py`/`ladder.c`. Alles gleich laut (K-Filter).
 - **Gelernt für den Build:** gleichmäßig verteilte Startphasen im Unisono löschen den Grundton aus (−9 dB, FM-Lead wurde hohl). Feste Phasen so wählen, dass die ersten Obertöne sich wie zufällig addieren (`PHASES` in `neu.py`, höchstens 2 dB daneben).
 - Säge als Modulator, umgedreht: bei kleinem AMOUNT kaum anders, bei großem bricht die heutige Richtung ein (−24 statt −10 dB). Kein Wundermittel.
 - Übersehen bisher und auf der Seite dabei: hartes Abschneiden lauter Akkorde (`clip`), Dichte an SIZE (`gran`). Noch offen, nicht auf der Seite: MONO und GLIDE mit FM, Bass im Unisono mono halten, Velocity auf FM, Rechenlast auf dem Handy, Start-Presets.
+
+### Antworten zur Hörseite, Runde 1 (Besitzer, 30.12.): 23 von 28 für das Neue
+- **Neu gewählt:** FM startet neu, FM folgt dem Osc, Säge umgedreht, Wavetable als Modulator, Ringmodulation, feste Startpunkte, Stimmen gespreizt, volle Säge, ATTACK 1 ms, Zufalls-Wavetables „Extrem“, drei neue WARPs, Psybass neu, Sättigung in jeder Stufe, AMOUNT über alles, Acid neu, Dichte passt zu SIZE, Dichte = Taste, Ton bleibt stehen (Formant), ENHANCE, SPECTRAL „Lebt“, RELEASE/DELAY je Frequenz, ganze Schleife neu.
+- **FAT:** „Neu ohne FAT“ gewinnt: das neue Filter ja, voller Bassausgleich nein.
+- **Heute besser:** Modulator mit WARP (Sinus bleibt schöner). „Wild geht gar nicht“ (Wavetable-FM mit zwei wilden Tabellen).
+- **FM mit 7 Stimmen:** „Neu klingt total verwaschen und hat kaum transient“. Unisono mit FM braucht einen gemeinsamen Anschlag.
+- **Limiter:** kaum ein Unterschied.
+- **Fließender Modulator-Envelope:** nicht zu beurteilen, „bei alt ist mehr transient drin, neu klingt dumpfer“; anderes Beispiel nehmen.
+- **CYCLES in Stereo:** schwer zu beurteilen, Notiz „keine automatische Bewegung“ (offen, ob er sie nicht will oder nicht gehört hat).
+- „Diese Art der Testung hilft mir sehr.“ Will weitere Vergleiche und den Sound „in vielen Bereichen auf ein neues Level heben“.
 
 ### Auftrag (Besitzer, 30.12., Chat): gründlich weitersuchen
 - **RAND steht bewusst auf 0**: FM-Leads müssen bei jedem Schlag gleich klingen. Unisono darf das nicht über Zufall lösen.
