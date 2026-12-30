@@ -32,6 +32,12 @@ Kurz halten: nur, was jetzt gilt. Ist ein Auftrag erledigt und vom Besitzer best
 - **GRANULAR, CYCLES, SPECTRAL:** als Textur-Generator, oft SPRAY 0 %, hohe Dichte, sehr kurze Körner; danach im Sample „geile Stellen“ für Soundeffekte suchen und weiterverwenden (Resampling). **Weniger für Pads.**
 - Fragen zu EQ, Tonleiter und den fünf kleinen Punkten sind **noch nicht beantwortet**.
 
+### Nachtrag (Besitzer, 30.12., Chat)
+- **Klang-Build zuerst: ja**, EQ One danach.
+- MSEG: Die Linien liegen nicht immer sauber an den Punkten.
+- Filter One, ENVELOPE: „klingt okay, aber trotzdem fehlt dem Sound was“. AMOUNT geht ganz voll nicht hoch genug. Darstellung des Envelope „sehr basic“.
+- Der Wavetable-Synth klingt auch allein „nicht so krass geil“. „Wir haben schon mehrmals versucht, das zu fixen“: die Ursachen vollständig suchen.
+
 ### Gemessen am 30.12. (`examples/klang.rs`, `tools/fork/klang_messen.py`; noch nichts geändert)
 - **MOD-Envelope läuft in Stufen:** ein Wert je Audio-Block (`modulate` in `src/audio_engine/modulation.rs`; in der App bis 512 Samples, 10,7 ms), ebenso MSEG, LFO usw. Psybass gegen einen fein gerechneten Envelope: Abweichung −25 dB bei 128, −23 bei 256, −16 bei 512 Samples. Der eigene ENVELOPE im Filter One rechnet alle 16 Samples und ist bei jeder Blockgröße gleich.
 - **SAW hat oben ein Loch:** `Basic Shapes` hat nur 200 Obertöne (`PARTIALS` in `wavetable_factory.rs`). F1 endet bei rund 8,7 kHz, A1 bei 11 kHz. Höhere Töne enden bei rund 14 kHz, weil `level_for` in ganzen Oktaven abschneidet.
@@ -39,6 +45,15 @@ Kurz halten: nur, was jetzt gilt. Ist ein Auftrag erledigt und vom Besitzer best
 - **FM mit Sinus rechnet richtig** (1:1 und 3:1 stimmen mit dem Ideal überein). Die Vermutung „der Schutz gegen Zischen macht den Wavetable stumpf“ ist damit **widerlegt**. Tabellen werden durch FM einander ähnlicher (Unterschied 11,6 → 7 bis 8,5 dB mit Sinus, 6,4 mit Säge). Es fehlen Wavetable als Modulator und Bewegung.
 - **Zufalls-Wavetables:** bei 32 von 60 steckt über die Hälfte der Energie im Grundton, 38 von 60 haben im Mittel unter 5 % über dem 16. Oberton, 21 an keiner Stelle mehr.
 - **GRANULAR (nur im Code gelesen):** Körner ab 10 ms, höchstens 200/s; bei 10 ms liegen also nur 2 übereinander. `alike` schiebt Körner dorthin, wo die Welle glatt weitergeht: gut für Töne, glättet aber Texturen.
+
+### Zweite Messrunde (30.12., `examples/klang2.rs`)
+- **RESO nimmt dem Filter One den Körper** (`give` / `v[POST]`, `v[PRE]` in `crates/audio/src/filter.rs`). Säge F1, CUTOFF Mitte, Grundton bei RESO 90 % gegen 0 %: Clean −11,7 dB, Warm −8,7, Ladder −3,6, Acid −6,3, Scream −17,5. Auch ganz offen ist es mit den Startwerten 2 bis 4 dB leiser.
+- **Ohne DRIVE sind die Charaktere fast ideal sauber:** Klirr mit Sinus 0,00 bis 1 %. Keine Sättigung, also keine Wärme.
+- **Unisono startet gleichphasig** (RAND ist 0): 7 Stimmen sind am Anfang 7 dB lauter als allein, fallen nach 250 ms auf 4 dB darunter. Mit RAND 100 % bleibt es in den ersten 240 ms bei ±1 dB.
+- **Kein Headroom:** Akkord aus 4 Tönen kommt auf Spitze 2,2, mit 7 Stimmen 3,9; `device.rs` schneidet bei 1,0 hart ab (leerer Song ohne Limiter, Regler auf Startwert).
+- **Anschlag:** Startwert ATTACK 4 ms, linear: in den ersten 4 ms 8 dB leiser.
+- **ENV AMOUNT:** höchstens 5 Oktaven (`ENV_OCTAVES`), der Bereich hat 10.
+- **MSEG-Linie:** `trace` tastet in gleichen Abständen ab, ohne die Stellen der Punkte (`src/ui/mod_window.rs`, `fine`); Spitzen werden abgeschnitten. SMOOTH zieht die Hauptlinie zusätzlich von den Punkten weg.
 
 ## 1. Stand
 
