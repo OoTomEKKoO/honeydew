@@ -53,5 +53,6 @@ assert not any(p.wait() for p in jobs)
 for c in all_:
     coded = lambda end: [b64encode((work / f"{v['f']}.{end}").read_bytes()).decode() for v in c['v']]
     (out / 'a' / f"{c['id']}.json").write_text(json.dumps({'p': coded('jpg'), 'a': coded('mp3')}))
-page = (Path(__file__).parent / 'page.html').read_text()
+# Each page keeps its own answers in the browser.
+page = (Path(__file__).parent / 'page.html').read_text().replace("'klang-v1'", f"'klang-{Path(cards).stem}'" if Path(cards).stem != 'cards' else "'klang-v1'")
 (out / 'index.html').write_text(page.replace('/*CARDS*/[]', json.dumps(all_, ensure_ascii=False).replace('<', '\\u003c')))

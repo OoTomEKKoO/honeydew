@@ -1,0 +1,41 @@
+# Today's side of the second listening page: name | modules | how. See examples/klang7.rs.
+d_tube_o | sampler{}@both.wav | distortion one{Type A=Tube,Drive A=0.55} | keys=60,step=159744,gate=1
+d_punch_o | sampler{}@drums.wav | distortion one{Type A=Clip,Drive A=0.55} | keys=60,step=159744,gate=1
+d_fuzz_o | sampler{}@lead.wav | distortion one{Type A=Fuzz,Drive A=0.6} | keys=60,step=159744,gate=1
+d_fold_o | sampler{}@sine.wav | distortion one{Type A=Fold,Drive A=0.35} | keys=60,step=159744,gate=1,lfo=Drive A:4:0.3
+d_bits_o | sampler{}@lead.wav | distortion one{Type A=Rate,Drive A=0.55} | keys=60,step=159744,gate=1
+d_amp_o | sampler{}@lead.wav | distortion one{Type A=Transistor,Drive A=0.7} | keys=60,step=159744,gate=1
+d_glue_o | sampler{}@mix.wav | distortion one{Type A=Tape,Drive A=0.45} | keys=60,step=159744,gate=1
+f_comb_o | sampler{}@drums.wav | filter one{Type=Comb,Cutoff=0.35,Resonance=0.8} | keys=60,step=159744,gate=1
+f_vowel_o | sampler{}@sawlong.wav | filter one{Type=Vowel,Cutoff=0.5,Resonance=0.6,Shape=0.5} | keys=60,step=159744,gate=1,lfo=Shape:3:0.5
+f_phaser_o | sampler{}@pad.wav | filter one{Type=Phaser,Cutoff=0.5,Resonance=0.6,Stereo=0.4} | keys=60,step=239616,gate=1,lfo=Cutoff:3:0.3
+f_reso_o | sampler{}@drums.wav | filter one{Type=Resonator,Cutoff=0.4,Resonance=0.6} | keys=60,step=159744,gate=1
+r_room_o | sampler{}@drums.wav | room one{Echo=0,Kind=Room,Length=0.25,Duck=0,Mix=0.75} | keys=60,step=159744,gate=1
+r_plate_o | sampler{}@snare.wav | room one{Echo=0,Kind=Plate,Duck=0,Mix=0.65} | keys=60,step=219648,gate=1
+r_hall_o | sampler{}@stab.wav | room one{Echo=0,Kind=Hall,Length=0.6,Duck=0} | keys=60,step=219648,gate=1
+r_cloud_o | sampler{}@one.wav | room one{Echo=0,Kind=Cloud,Length=0.7,Duck=0} | keys=60,step=229632,gate=1
+r_shim_o | sampler{}@one.wav | room one{Echo=0,Kind=Shimmer,Length=0.7,Duck=0} | keys=60,step=229632,gate=1
+r_gate_o | sampler{}@snare.wav | room one{Echo=0,Kind=Gated,Duck=0,Mix=0.65} | keys=60,step=219648,gate=1
+r_spring_o | sampler{}@stab.wav | room one{Echo=0,Kind=Spring,Duck=0} | keys=60,step=219648,gate=1
+e_tape_o | sampler{}@one.wav | room one{Room=0,Echo=0.7,Repeats=0.7,Sound=Tape,Duck=0} | keys=60,step=229632,gate=1
+e_soft_o | sampler{}@one.wav | room one{Room=0,Echo=0.7,Repeats=0.7,Sound=Clean,Duck=0} | keys=60,step=229632,gate=1
+g_cloud_o | sampler{Mode=Grains,Density=0.75,Grain Size=0.5,Spread=0.2,Grain Position=0.3,Grain Scan=0.56}@tex.wav | keys=60,step=240000,gate=1
+g_dive_o | sampler{Mode=Grains,Density=0.6,Grain Size=0.55,Spread=0.3,Grain Position=0.3,Grain Scan=0.56,Pitch Random=0.6}@tex.wav | keys=60,step=240000,gate=1
+g_voice_o | sampler{Mode=Grains,Density=0.7,Grain Size=0.55,Grain Scan=0.72,Spread=0.1}@voice.wav | keys=60,step=240000,gate=1
+g_back_o | sampler{Mode=Grains,Density=0.45,Grain Size=0.5,Spread=0.1,Grain Echo=0.7,Grain Position=0.3,Grain Scan=0.56}@tex.wav | keys=60,step=240000,gate=1
+g_hits_o | sampler{Mode=Grains,Density=0.45,Grain Size=0.5,Spread=0.6,Grain Scan=0.75}@drums.wav | keys=60,step=159744,gate=1
+g_swarm_o | sampler{Mode=Grains,Density=0.8,Grain Size=0.6,Spread=0.3,Grain Stereo=0.8,Grain Position=0.3,Grain Scan=0.56}@tex.wav | keys=60,step=240000,gate=1
+g_slow_o | sampler{Mode=Texture,Texture Speed=0.1,Texture Size=0.8}@voice.wav | keys=60,step=240000,gate=1
+k_bus_o | sampler{}@drums.wav | compressor{Thresh=0.3,Ratio=0.6,Attack=0.3,Release=0.4} | keys=60,step=159744,gate=1
+b_reese_o | supersaw{Osc. Unisono=4 Voices,Osc. Unisono Detune=0.35,Osc. Unisono Pan=0.6,Filter Cutoff=0.65,Filter Resonance=0.2,Osc. Sub Level=0.6} | keys=41 44 36 39,step=39936,gate=0.98
+b_string_o | supersaw{Osc. Unisono=2 Voices,Osc. Unisono Detune=0.1,Filter Cutoff=0.35,Filter EG Amount=0.8,Filter EG Decay=0.35,Filter EG Sustain=0,Level EG Decay=0.55,Level EG Sustain=0,Level EG Release=0.4} | keys=41 48 53 56 60 56 53 48 37 44 53 56 61 56 53 44,step=9984,gate=0.95,tail=19968
+m_gate_o | sampler{}@pad.wav | trance gate{} | keys=60,step=239616,gate=1
+m_chorus_o | sampler{}@pad.wav | chorus{} | keys=60,step=239616,gate=1
+m_flang_o | sampler{}@drums.wav | flanger{} | keys=60,step=159744,gate=1
+m_wide_o | sampler{}@m_wide_src.wav | spreader{Width=0.8,Mono Bass=1} | keys=60,step=159744,gate=1
+m_tape_o | sampler{}@pad.wav | wow & flutter{Wow Amount=0.5,Flutter Amount=0.4,Random Amount=0.5} | keys=60,step=239616,gate=1
+x_master_o | sampler{}@mix.wav | lemon limiter{Gain=0.65} | keys=60,step=159744,gate=1
+mix_o | sampler{}@mix.wav | keys=60,step=159744,gate=1
+f_high_o | sampler{}@drums.wav | filter one{Type=High Pass,Character=Scream,Cutoff=0.5,Resonance=0.75,Drive=0.3} | keys=60,step=159744,gate=1,lfo=Cutoff:3:0.35
+f_growl_o | sampler{}@sawlong.wav | filter one{Type=Low Pass,Character=Ladder,Cutoff=0.5,Resonance=0.6,Drive=0.4} | keys=60,step=159744,gate=1,lfo=Cutoff:9:0.25
+f_morph_o | sampler{}@pad.wav | filter one{Type=Band Pass,Cutoff=0.5,Resonance=0.45} | keys=60,step=239616,gate=1,lfo=Cutoff:4:0.25

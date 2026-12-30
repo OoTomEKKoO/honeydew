@@ -90,6 +90,8 @@ Als Vorbild für Technik, nicht 1:1. **Filter One und Wavetable Osc schauen auf 
 - „Diese Art der Testung hilft mir sehr.“ Will weitere Vergleiche und den Sound „in vielen Bereichen auf ein neues Level heben“.
 
 - **Runde 2 (Besitzer, 30.12.):** „nicht nochmal die gleichen Bereiche … komplett andere Bereiche der App“: Distortion, Filter, Room, Granular und eigene sinnvolle Ideen, „die deutlich was bringen könnten“. **50 Karten, nicht redundant.**
+  Seite: https://claude.ai/artifact/8pmuxca9LSUQFKUtmPTWP3 (slug `3f5b9b42-5910-44a6-a0ed-296954e27d42`, Antworten in `answers`). **Wartet auf sein „fertig“.**
+  Rechnen: `cc -O2 -shared -fPIC -o <F>/kerne.so tools/fork/klang/kerne.c -lm`, dazu `ladder.so`, `loop_new.st` und `psy_new.st` aus Runde 1; `klang7 kits <F>`; `neu2.py src <F>`; `klang7 <F> tools/fork/klang/liste2.txt`; `neu2.py new <F>`; `seite.py <F> tools/fork/klang/cards2.json <out>`. `klang7 dump` zeigt alle Module mit Knöpfen. Alle Entwürfe sind nur in Python/C, die CPU-Last am Handy ist ungemessen.
 
 ### Auftrag (Besitzer, 30.12., Chat): gründlich weitersuchen
 - **RAND steht bewusst auf 0**: FM-Leads müssen bei jedem Schlag gleich klingen. Unisono darf das nicht über Zufall lösen.
