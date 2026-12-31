@@ -149,6 +149,10 @@ struct Sound {
     drive: Option<(usize, f32, f32)>,
     drive_mix: f32,
     fx: Vec<Fx>,
+    /// What the notes strike: its kind, how long it rings (s), how much of it.
+    body_kind: Option<(Struck, f32, f32)>,
+    /// How the hits of a roll follow each other.
+    roll: Roll,
 }
 
 #[derive(Clone, Copy)]
@@ -193,8 +197,186 @@ impl Default for Sound {
             drive: None,
             drive_mix: 1.0,
             fx: vec![],
+            body_kind: None,
+            roll: Roll::First,
         }
     }
+}
+
+/// How a roll goes: as in the first round, every hit struck anew, rising, falling.
+#[derive(Clone, Copy, PartialEq)]
+enum Roll {
+    First,
+    Even,
+    Rising,
+    Falling,
+}
+
+/// What stands behind the filter and is struck by every note.
+#[derive(Clone, Copy, PartialEq)]
+enum Struck {
+    Steel,
+    Nylon,
+    Sitar,
+    Plate,
+    Bell,
+    Wood,
+}
+
+/// One struck string or bar: two strings a hair apart, or eight partials.
+struct Tone {
+    lines: [Comb; 2],
+    modes: [[f32; 2]; 8],
+    hz: f32,
+    /// The strike that is still going into it.
+    burst: f32,
+    hard: f32,
+    soft: Pole,
+    left: f32,
+}
+
+/// Four of them in turn, so that one note rings on into the next.
+struct Body {
+    tones: Vec<Tone>,
+    now: usize,
+    noise: u32,
+}
+
+impl Body {
+    fn new() -> Self {
+        let tone = |_| Tone {
+            lines: [Comb::new(0.06), Comb::new(0.06)],
+            modes: [[0.0; 2]; 8],
+            hz: 0.0,
+            burst: 0.0,
+            hard: 0.0,
+            soft: Pole::default(),
+            left: 0.0,
+        };
+        Self {
+            tones: (0..4).map(tone).collect(),
+            now: 0,
+            noise: 77,
+        }
+    }
+
+    fn strike(&mut self, hz: f32, hard: f32) {
+        self.now = (self.now + 1) % self.tones.len();
+        let tone = &mut self.tones[self.now];
+        (tone.hz, tone.burst, tone.hard, tone.left) = (hz, 1.0, hard, 1.0);
+    }
+
+    /// `hz` is where the line is now: the newest goes with its slides.
+    fn run(&mut self, kind: Struck, ring: f32, x: f32, hz: f32) -> [f32; 2] {
+        let mut out = [0.0; 2];
+        let now = self.now;
+        self.noise = self
+            .noise
+            .wrapping_mul(1_664_525)
+            .wrapping_add(1_013_904_223);
+        let white = (self.noise >> 8) as f32 / 8_388_608.0 - 1.0;
+        for (k, tone) in self.tones.iter_mut().enumerate() {
+            if tone.hz == 0.0 {
+                continue;
+            }
+            if k == now {
+                tone.hz = hz;
+            }
+            let hz = tone.hz;
+            // A strike is about a cycle long: the line's own sound and a scratch, the harder the brighter.
+            tone.burst *= (-hz.max(90.0) / FS * 1.6).exp();
+            let edge = 1200.0 + 7000.0 * tone.hard * tone.hard;
+            let hit = tone.burst * (0.35 + 0.65 * tone.hard);
+            let into = tone.soft.low((2.2 * x + 0.35 * white) * hit, edge, FS);
+            // And a little of the line all along, so that it goes on speaking.
+            let into = into + if k == now { 0.012 * x } else { 0.0 };
+            let modes: Option<&[(f32, f32, f32)]> = match kind {
+                Struck::Plate => Some(&[
+                    (1.0, 1.0, 1.0),
+                    (1.58, 0.8, 0.9),
+                    (2.24, 0.7, 0.8),
+                    (2.92, 0.7, 0.7),
+                    (4.16, 0.6, 0.5),
+                    (5.43, 0.5, 0.4),
+                    (6.79, 0.4, 0.3),
+                    (8.21, 0.35, 0.25),
+                ]),
+                Struck::Bell => Some(&[
+                    (0.5, 0.5, 1.6),
+                    (1.0, 1.0, 1.0),
+                    (1.19, 0.7, 0.9),
+                    (1.5, 0.5, 0.7),
+                    (2.0, 0.9, 0.6),
+                    (2.74, 0.4, 0.45),
+                    (4.07, 0.35, 0.3),
+                    (5.4, 0.2, 0.2),
+                ]),
+                Struck::Wood => Some(&[(1.0, 1.0, 0.35), (3.93, 0.6, 0.14), (9.2, 0.4, 0.07)]),
+                _ => None,
+            };
+            if let Some(modes) = modes {
+                for (n, &(times, much, long)) in modes.iter().enumerate() {
+                    let f = 2.0 * hz * times;
+                    if f > 15_000.0 {
+                        continue;
+                    }
+                    let keep = 0.001_f32.powf(1.0 / (ring * long * FS));
+                    let (sin, cos) = (TAU * f / FS).sin_cos();
+                    let [a, b] = tone.modes[n];
+                    tone.modes[n] = [
+                        flat(keep * (a * cos - b * sin) + into * much),
+                        flat(keep * (a * sin + b * cos)),
+                    ];
+                    let side = if n % 2 == 0 { 0.25 } else { -0.25 };
+                    let much = match kind {
+                        Struck::Bell => 0.006,
+                        Struck::Plate => 0.009,
+                        _ => 0.02,
+                    };
+                    out[0] += much * tone.modes[n][1] * (1.0 + side);
+                    out[1] += much * tone.modes[n][1] * (1.0 - side);
+                }
+                continue;
+            }
+            for (c, line) in tone.lines.iter_mut().enumerate() {
+                let f = 2.0 * hz * (1.0 + [0.0007, -0.0008][c]);
+                let (reach, long): (f32, f32) = match kind {
+                    Struck::Steel => (9500.0, 1.0),
+                    Struck::Nylon => (3000.0, 0.6),
+                    _ => (11_000.0, 1.3),
+                };
+                let g = (PI * reach / FS).tan();
+                // The loop's own low pass is late by so much.
+                let late = 1.0 / (2.0 * g);
+                let want = (FS / f - late).clamp(3.0, 2700.0);
+                line.now += (want - line.now) * if line.now == 0.0 { 1.0 } else { 0.01 };
+                let echo = line.read(line.now);
+                let mut echo = line.damp.low(echo, reach, FS);
+                if kind == Struck::Sitar {
+                    // The string lies on its bridge and buzzes as it swings.
+                    echo -= 0.22 * (echo.max(0.0) * 6.0).tanh() * echo.abs().min(0.4);
+                }
+                let keep = 0.001_f32.powf(1.0 / (ring * long * f));
+                // Plucked at a fifth of its length.
+                let bridge = line.read(line.now * 0.8);
+                line.put(flat(into + keep * echo));
+                let y = echo
+                    + if kind == Struck::Sitar {
+                        0.35 * (echo - bridge)
+                    } else {
+                        0.0
+                    };
+                out[c] += 0.42 * y;
+                out[1 - c] += 0.24 * y;
+            }
+        }
+        out
+    }
+}
+
+/// Nothing so small that it costs time.
+fn flat(x: f32) -> f32 {
+    if x.abs() < 1e-15 { 0.0 } else { x }
 }
 
 fn saw() -> &'static Arc<FrameTable> {
@@ -546,6 +728,8 @@ fn draft(steps: &[Step], play: Play, sound: &Sound, moves: Option<Turn>) -> Vec<
         d1::DistortionState::new(&p, FS)
     });
     let mut kept: Vec<Kept> = sound.fx.iter().map(|_| Kept::new()).collect();
+    let mut body = Body::new();
+    let mut hits_before = 0;
     let mut at_step = usize::MAX;
     let mut hold_before = false;
     for f in 0..n {
@@ -571,6 +755,9 @@ fn draft(steps: &[Step], play: Play, sound: &Sound, moves: Option<Turn>) -> Vec<
                         meg = 1.0;
                         veg = 1.0;
                         accent = now.accent;
+                        hits_before = 0;
+                        let hz = 440.0 * ((key - 81.0) / 12.0).exp2();
+                        body.strike(hz, 0.45 + 0.55 * accent);
                         if accent > 0.0 {
                             flash = accent;
                         }
@@ -585,8 +772,26 @@ fn draft(steps: &[Step], play: Play, sound: &Sound, moves: Option<Turn>) -> Vec<
         if now.note.is_some() && !hold_before {
             let hits = f32::from(now.hits);
             let part = (inside * hits).fract();
-            let on = part < gate;
-            if on && !open && now.hits > 1 {
+            let on = part
+                < if now.hits > 1 && sound.roll != Roll::First {
+                    0.62
+                } else {
+                    gate
+                };
+            let hit = (inside * hits) as u8;
+            if sound.roll != Roll::First && hit != hits_before && now.hits > 1 {
+                hits_before = hit;
+                let way = f32::from(hit) / (hits - 1.0);
+                // Every hit is a whole one, of its own strength.
+                let strong = match sound.roll {
+                    Roll::Rising => 0.45 + 0.55 * way,
+                    Roll::Falling => 1.0 - 0.6 * way,
+                    _ => 0.85,
+                };
+                (meg, veg) = (strong, strong);
+                body.strike(440.0 * ((target - 81.0) / 12.0).exp2(), 0.3 + 0.5 * strong);
+            }
+            if on && !open && now.hits > 1 && sound.roll == Roll::First {
                 veg = 0.7 + 0.3 * inside;
                 meg = meg.max(0.75);
             }
@@ -705,6 +910,13 @@ fn draft(steps: &[Step], play: Play, sound: &Sound, moves: Option<Turn>) -> Vec<
             }
             if half == 1 && sound.thick == 0.0 {
                 y[1] = y[0];
+            }
+        }
+        if let Some((kind, ring, much)) = sound.body_kind {
+            let hz = 440.0 * ((pitch - 81.0) / 12.0).exp2();
+            let struck = body.run(kind, ring, 0.5 * (y[0] + y[1]), hz);
+            for (y, s) in y.iter_mut().zip(struck) {
+                *y = (1.0 - 0.75 * much) * *y + much * s;
             }
         }
         if let Some(d) = &mut drive {

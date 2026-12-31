@@ -18,6 +18,24 @@ Kurz halten: nur, was jetzt gilt. Ist ein Auftrag erledigt und vom Besitzer best
 
 **Auftrag Sting (Besitzer, 31.12.), Entwurf fertig, wartet auf seine Antworten:** dieselbe Modernisierung wie zuletzt Wavetable Osc und FM, vor allem **Klang und Workflow**. Heute: eng gedrungen, schwer zu bedienen, sehr viele Parameter; Wellenformen, Akzente und Effekte klingen „noch nicht so rund“. Gewünscht: komplett prüfen, **viele Klangbeispiele** mit Verbesserungen, **Bilder zur deutlichen Vereinfachung** ohne riesigen Verlust im Sound, genau an unser Theme angepasst, **vor allem auch der Sequencer**. Noch nichts bauen.
 
+**Rückmeldung zum Sting-Entwurf (Besitzer, 31.12.), noch nichts bauen:**
+- **Klang: Hörseite fertig, „sehr zufrieden“.** Das neue Interface findet er „ziemlich gut“, „clean“, „durchdacht und fokussiert“.
+- **Das große Wavetable-Fenster in Sting ist ihm nicht wichtig:** Sting ist dafür da, Acid-Lines nach Gehör zu formen. Der Sound soll gut einstellbar bleiben, aber ohne komplexe eigene Seite.
+- **Sting nur als Noten-Effekt vor dem Wavetable Osc** (der dann Accent und Slide versteht)? Er ist unsicher, das eigene Synth-Modul findet er „schon ganz cool“.
+- **Sting 2.2 (Max for Live) genau ansehen:** Variationen, **Selective Randomness** (nur den Rhythmus neu würfeln, der Rest bleibt), verschiedene Engines für Bass, Leads und anderes.
+- **Resonator mit Saiten und Metall**, klang schon einmal bei einem Modul wie echte angeschlagene Saiten; mit Akzenten und Filter im Sting vermutlich stark.
+- **Gewünscht: zweiter Entwurf als Bilder**, dann entscheidet er zwischen beiden. Klang in Kurzform hinten anhängen, wenn Claude etwas einfällt.
+
+**Hörseite Sting, ausgewertet (47 Karten):** fast überall **Neu**, Drives, Effekte und ganze Lines alle Neu. Richtung **Rund** (Bissig nie gewählt), Sweep **Klar**, ACCENT-Mitte bei 50 richtig, neuer Drive **Tear**, Akzent-Echo **Mit**. **Nicht gut:** Rolls (beide), die Welle Lean (und SINE>SAW). „Acid-Line, Saw“: kaum ein Unterschied.
+
+**Sting 2 (Iftah, Max for Live 2.0 bis 2.2 und Plugin), aus Suchergebnissen, die Seiten selbst sind hier gesperrt:** vier Erzeuger Algo (Acid), Arp (spielt aus den gehaltenen Noten), Bass (findet den Grundton und baut einen Bass dazu), Counterpoint (zwei Linien, Akkorde, Bass auf vier Kanälen); Types (von zufällig bis klassisch Acid) und Density; Selective Randomness: Noten, Akzente, Gate, Oktaven einzeln vor dem Würfeln schützen; Begrenzung des Oktavbereichs; Tie; 8 Speicher, zu einer Kette verbunden (Plugin 16); Steps und Offset; Anzeige in Reitern je Spur.
+
+**Zweiter Sting-Entwurf (31.12.), wartet auf seine Wahl (Entwurf 1 oder 2) und „Fertig“ zur Hörseite:**
+- **Hörseite 2:** https://claude.ai/artifact/PFinvDcB4wqj7rn7ojCKze (slug `b43737e5-0be7-4259-b1a9-9765f74af3af`, Sammlung `answers`, 6 Karten: Saiten, Metall und Holz, Menge, Länge, mit Tear, Rolls; `cards7.json`).
+- **Bilder:** `sting_two_*` aus `prototypes/sting/draft.rs`. **SOUND** ohne Wavetable-Fenster: Filterkurve zum Ziehen (CUTOFF, RESO; blass, wie weit ein Akzent öffnet), WAVE nur eine Liste mit SHAPE, DRIVE eine Liste mit Knob. **SEQ:** Reihe RHYTHM/NOTE/ACCENT/SLIDE/ROLL und ein Würfel, der nur die gewählte Reihe würfelt. **DICE:** ENGINE (Acid, Bass, Lead, Arp), WILD, DENSITY, RANGE, ACCENT, SLIDE, Reihe CHANGE (leuchtet = wird gewürfelt), DICE, VARIATION (Abwandlung in den nächsten freien Platz), FILL, BACK, CHAIN. **FX:** STRING als fester erster Platz (Steel, Nylon, Sitar, Plate, Bell, Wood; RING, BRIGHT, ACCENT, MIX), dann zwei freie Plätze.
+- **Gegenüber Entwurf 1 ohne eigenen Platz:** ATTACK, VARY, SWING, HOLD (Halten durch Ziehen der Note), LOCK (dafür CHANGE), ein FX-Platz.
+- **Empfehlung zur Frage Synth oder Noten-Effekt:** Synth bleiben, eigene schlanke Stimme, nur die Tabellen mit dem Wavetable Osc teilen; später eine Taste, mit der Sting das nächste Instrument samt Accent und Slide spielt (ROADMAP „Sting als MIDI-Effekt“).
+
 **Sting geprüft (31.12.), in der App ist nichts geändert:**
 - **Hörseite** https://claude.ai/artifact/71g4VJfgQWfDWZ4gDQcJ5P (slug `30aee753-fd4e-49ac-98bb-c3765d84790a`, Sammlung `answers`, 47 Karten; `examples/klang9.rs`, `tools/fork/klang/cards6.json`). **Bilder:** `prototypes/sting/draft.rs` (oben steht, wie man sie wieder zeichnet). Schreibt er „Fertig“: Antworten lesen, dann Build abstimmen.
 - **Gefunden, Klang:** gebundene Noten fallen bis 40 dB ab, weil das Filter schon zu ist; CUTOFF reicht ohne Hüllkurve nur bis etwa 1 kHz; der Hochpass (205 Hz) macht Sting ab Werk dünn (BODY 0); Akzente sind ein kurzer Knall ohne Aufbau, nur an/aus; Filter ohne Sättigung; Unison mono; Sub läuft durchs Filter; Drives ohne Oversampling (Crush: Störtöne nur 11 dB leiser als der Ton); LFO stellt den Cutoff in Stufen von 64 Samples; Comb und Ring haben feste Tonhöhen; Widener löscht in Mono.

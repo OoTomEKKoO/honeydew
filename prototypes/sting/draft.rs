@@ -357,12 +357,16 @@ impl Pen<'_> {
             None,
         );
         y += 1.55;
-        // The chain: which pattern follows which.
+        self.chain(&p, y);
+    }
+
+    /// The chain: which pattern follows which.
+    fn chain(&self, p: &Painter, y: f32) {
         let r = self.at(0.15, y, W - 0.3, 1.45);
-        gear::trough(&p, self.cx, r);
+        gear::trough(p, self.cx, r);
         let name = r.shrink2(vec2(self.u(0.3), 0.0));
         gear::label(
-            &p,
+            p,
             self.cx,
             name,
             Align2::LEFT_CENTER,
@@ -374,7 +378,7 @@ impl Pen<'_> {
             let cell = self.at(2.5 + 2.0 * k as f32, y + 0.15, 1.86, 1.15);
             if *n == "+" {
                 gear::label(
-                    &p,
+                    p,
                     self.cx,
                     cell,
                     Align2::CENTER_CENTER,
@@ -384,7 +388,7 @@ impl Pen<'_> {
                 );
             } else {
                 gear::hit(
-                    &p,
+                    p,
                     self.cx,
                     cell,
                     self.u(0.14),
@@ -395,7 +399,7 @@ impl Pen<'_> {
                     ),
                 );
                 gear::label(
-                    &p,
+                    p,
                     self.cx,
                     cell,
                     Align2::CENTER_CENTER,
@@ -506,34 +510,39 @@ impl Pen<'_> {
     }
 
     fn fx(&self, ui: &mut Ui, y: f32) {
+        self.places(
+            ui,
+            y,
+            &[
+                (
+                    "FX 1",
+                    "Comb",
+                    [("TUNE", 0.5), ("RING", 0.7), ("ACCENT", 0.4), ("MIX", 0.45)],
+                ),
+                (
+                    "FX 2",
+                    "Ensemble",
+                    [("RATE", 0.3), ("DEPTH", 0.6), ("ACCENT", 0.0), ("MIX", 0.5)],
+                ),
+                (
+                    "FX 3",
+                    "Accent Echo",
+                    [
+                        ("TIME", 0.4),
+                        ("REPEAT", 0.55),
+                        ("ACCENT", 1.0),
+                        ("MIX", 0.35),
+                    ],
+                ),
+            ],
+        );
+    }
+
+    fn places(&self, ui: &mut Ui, y: f32, rows: &[(&str, &str, [(&str, f32); 4])]) {
         let p = ui.painter().clone();
         let list = 4.3;
         let w = (W - 0.3 - list) / 4.0;
-        for (row, (cap, value, knobs)) in [
-            (
-                "FX 1",
-                "Comb",
-                [("TUNE", 0.5), ("RING", 0.7), ("ACCENT", 0.4), ("MIX", 0.45)],
-            ),
-            (
-                "FX 2",
-                "Ensemble",
-                [("RATE", 0.3), ("DEPTH", 0.6), ("ACCENT", 0.0), ("MIX", 0.5)],
-            ),
-            (
-                "FX 3",
-                "Accent Echo",
-                [
-                    ("TIME", 0.4),
-                    ("REPEAT", 0.55),
-                    ("ACCENT", 1.0),
-                    ("MIX", 0.35),
-                ],
-            ),
-        ]
-        .iter()
-        .enumerate()
-        {
+        for (row, (cap, value, knobs)) in rows.iter().enumerate() {
             let y = y + 0.1 + 3.25 * row as f32;
             self.list(&p, self.at(0.25, y + 0.72, list - 0.45, 1.85), cap, value);
             for (k, (name, v)) in knobs.iter().enumerate() {
@@ -545,6 +554,241 @@ impl Pen<'_> {
                 );
             }
         }
+    }
+
+    /// Where the filter stands and how far an accent opens it: the finger drags the point, by ear.
+    fn pad(&self, p: &Painter, r: Rect) {
+        let cx = self.cx;
+        let hole = self.window(p, r);
+        let glass = gear::shade(cx, -0.44);
+        let p = &p.with_clip_rect(hole);
+        let curve = |cutoff: f32, reso: f32| -> Vec<egui::Pos2> {
+            (0..=160)
+                .map(|i| {
+                    let t = i as f32 / 160.0;
+                    // Ten octaves across, a ladder of four poles.
+                    let x = ((t - cutoff) * 10.0).exp2();
+                    let a = 4.0 * x.atan();
+                    let m = (1.0 + x * x).powi(2);
+                    let h = ((m * a.cos() + reso).powi(2) + (m * a.sin()).powi(2)).sqrt();
+                    let db = 20.0 * ((1.0 + reso * 0.5) / h).log10();
+                    let y = hole.top() + hole.height() * (0.46 - db / 52.0);
+                    pos2(hole.left() + hole.width() * t, y)
+                })
+                .collect()
+        };
+        for (cutoff, bright) in [(0.80, 0.30), (0.68, 0.48)] {
+            let line = egui::Stroke::new(self.u(0.09), gear::mix(glass, self.color, bright));
+            p.add(egui::Shape::line(curve(cutoff, 3.2), line));
+        }
+        let now = curve(0.52, 3.2);
+        for pair in now.windows(2) {
+            let under = [
+                pair[0],
+                pair[1],
+                pos2(pair[1].x, hole.bottom()),
+                pos2(pair[0].x, hole.bottom()),
+            ];
+            p.add(egui::Shape::convex_polygon(
+                under.to_vec(),
+                gear::mix(glass, self.color, 0.22),
+                egui::Stroke::NONE,
+            ));
+        }
+        p.add(egui::Shape::line(
+            now.clone(),
+            egui::Stroke::new(self.u(0.14), self.color),
+        ));
+        let top = now.iter().min_by(|a, b| a.y.total_cmp(&b.y)).unwrap();
+        p.circle_filled(*top, self.u(0.34), Color32::WHITE);
+        p.circle_filled(*top, self.u(0.2), self.color);
+        let row = hole
+            .with_max_y(hole.top() + self.u(0.9))
+            .shrink2(vec2(self.u(0.25), 0.0));
+        gear::label(
+            p,
+            cx,
+            row,
+            Align2::LEFT_CENTER,
+            "LP 24",
+            10,
+            gear::ink(cx, 1.0),
+        );
+        gear::label(
+            p,
+            cx,
+            row,
+            Align2::RIGHT_CENTER,
+            "ACCENT",
+            8,
+            gear::ink(cx, 0.55),
+        );
+    }
+
+    fn die(&self, p: &Painter, r: Rect) {
+        gear::glass(p, self.cx, r, self.u(0.18));
+        gear::key_cap(p, self.cx, r.shrink(self.u(0.05)), None, false);
+        let ink = gear::key_ink(self.cx, None, 0.8);
+        crate::panels::draft_die(p, self.cx, r.center(), ink, self.color);
+    }
+
+    fn row(&self, p: &Painter, x: f32, y: f32, w: f32, knobs: &[(&str, f32)]) {
+        for (k, (name, v)) in knobs.iter().enumerate() {
+            self.knob(p, self.at(x + w * k as f32, y, w, KNOBS), name, *v);
+        }
+    }
+
+    fn seq_two(&self, ui: &mut Ui, y: f32, h: f32, lane: usize) {
+        self.seq(ui, y, h, lane);
+        // The lanes make room for the die: it throws only the lane that is up.
+        let p = ui.painter().clone();
+        let r = self.at(0.15, y + h - 2.98, W - 0.3, 1.45);
+        p.rect_filled(r.expand(self.u(0.07)), 0.0, gear::shade(self.cx, 0.0));
+        let names = ["RHYTHM", "NOTE", "ACCENT", "SLIDE", "ROLL"];
+        let keys = self.at(0.15, y + h - 2.98, W - 2.35, 1.45);
+        self.rail(
+            ui,
+            keys,
+            &names,
+            lane + 1,
+            Some(&[1.2, 0.9, 1.1, 0.9, 0.85]),
+        );
+        self.die(&p, self.at(W - 2.05, y + h - 2.98, 1.9, 1.45));
+    }
+
+    fn dice_two(&self, ui: &mut Ui, y: f32) {
+        let p = ui.painter().clone();
+        self.steps(&p, self.at(0.15, y, W - 0.3, 2.15), true, None);
+        let list = 3.3;
+        self.list(
+            &p,
+            self.at(0.25, y + 2.97, list - 0.35, 1.85),
+            "ENGINE",
+            "Acid",
+        );
+        let w = (W - 0.3 - list) / 5.0;
+        let knobs = [
+            ("WILD", 0.25),
+            ("DENSITY", 0.7),
+            ("RANGE", 0.4),
+            ("ACCENT", 0.45),
+            ("SLIDE", 0.25),
+        ];
+        self.row(&p, 0.15 + list, y + 2.25, w, &knobs);
+        // What the die may change: lit is thrown, dark stays.
+        let y = y + 5.25;
+        let r = self.at(0.15, y, 2.4, 1.45);
+        gear::label(
+            &p,
+            self.cx,
+            r,
+            Align2::CENTER_CENTER,
+            "CHANGE",
+            9,
+            gear::engraved(self.cx, 0.8),
+        );
+        let keys: Vec<_> = [
+            ("RHYTHM", true),
+            ("NOTE", false),
+            ("ACCENT", false),
+            ("SLIDE", false),
+            ("ROLL", false),
+        ]
+        .iter()
+        .map(|&(n, on)| gear::Key::new(n, on.then_some(self.color)))
+        .collect();
+        gear::rail(
+            ui,
+            self.cx,
+            Id::new("change"),
+            self.at(2.6, y, W - 2.75, 1.45),
+            &keys,
+        );
+        self.rail(
+            ui,
+            self.at(0.15, y + 1.55, W - 0.3, 1.45),
+            &["DICE", "VARIATION", "FILL", "BACK"],
+            9,
+            None,
+        );
+        self.chain(&p, y + 3.1);
+    }
+
+    fn sound_two(&self, ui: &mut Ui, y: f32) {
+        let p = ui.painter().clone();
+        self.pad(&p, self.at(0.15, y, W - 0.3, 3.8));
+        let w = (W - 0.3) / 6.0;
+        let knobs = [
+            ("CUTOFF", 0.52),
+            ("RESO", 0.8),
+            ("ENV", 0.6),
+            ("DECAY", 0.4),
+            ("ACCENT", 0.7),
+            ("BITE", 0.3),
+        ];
+        self.row(&p, 0.15, y + 3.95, w, &knobs);
+        let (y, list) = (y + 3.95 + KNOBS + 0.02, 2.9);
+        let w = (W - 0.3 - 2.0 * list) / 5.0;
+        self.list(
+            &p,
+            self.at(0.25, y + 0.72, list - 0.2, 1.85),
+            "WAVE",
+            "Acid",
+        );
+        self.row(
+            &p,
+            0.15 + list,
+            y,
+            w,
+            &[
+                ("SHAPE", 0.0),
+                ("SUB", 0.2),
+                ("THICK", 0.15),
+                ("GLIDE", 0.5),
+            ],
+        );
+        let x = 0.15 + list + 4.0 * w;
+        self.list(
+            &p,
+            self.at(x + 0.1, y + 0.72, list - 0.2, 1.85),
+            "DRIVE",
+            "Tube",
+        );
+        self.row(&p, x + list, y, w, &[("DRIVE", 0.35)]);
+    }
+
+    fn fx_two(&self, ui: &mut Ui, y: f32) {
+        self.places(
+            ui,
+            y,
+            &[
+                (
+                    "STRING",
+                    "Steel",
+                    [
+                        ("RING", 0.5),
+                        ("BRIGHT", 0.6),
+                        ("ACCENT", 0.7),
+                        ("MIX", 0.6),
+                    ],
+                ),
+                (
+                    "FX 1",
+                    "Ensemble",
+                    [("RATE", 0.3), ("DEPTH", 0.6), ("ACCENT", 0.0), ("MIX", 0.5)],
+                ),
+                (
+                    "FX 2",
+                    "Accent Echo",
+                    [
+                        ("TIME", 0.4),
+                        ("REPEAT", 0.55),
+                        ("ACCENT", 1.0),
+                        ("MIX", 0.35),
+                    ],
+                ),
+            ],
+        );
     }
 }
 
@@ -630,6 +874,25 @@ fn the_new_sting_is_drawn() {
         card(&format!("sting_new_fx{end}"), BLOCK, theme, &|p, ui| {
             p.tabs(ui, TOP, 3);
             p.fx(ui, page);
+        });
+    }
+    // The second round: no wavetable window, a die for each lane, engines, a struck string.
+    for (theme, end) in [(THEME_ID, ""), (LIGHT, "_light")] {
+        card(&format!("sting_two_seq{end}"), BLOCK, theme, &|p, ui| {
+            p.tabs(ui, TOP, 0);
+            p.seq_two(ui, page, rest, 0);
+        });
+        card(&format!("sting_two_dice{end}"), BLOCK, theme, &|p, ui| {
+            p.tabs(ui, TOP, 1);
+            p.dice_two(ui, page);
+        });
+        card(&format!("sting_two_sound{end}"), BLOCK, theme, &|p, ui| {
+            p.tabs(ui, TOP, 2);
+            p.sound_two(ui, page);
+        });
+        card(&format!("sting_two_fx{end}"), BLOCK, theme, &|p, ui| {
+            p.tabs(ui, TOP, 3);
+            p.fx_two(ui, page);
         });
     }
     // The other way: two blocks, the steps always there and the pages under them.

@@ -1,0 +1,145 @@
+[
+ {
+  "id": "s2_strings",
+  "g": "Resonator",
+  "t": "Saiten",
+  "x": "Jede Note von Sting schlägt eine echte, gestimmte Saite an. Akzente schlagen fester und heller. Slides ziehen die Saite mit.",
+  "v": [
+   {
+    "n": "Ohne",
+    "f": "b_dry",
+    "k": "Entwurf"
+   },
+   {
+    "n": "Steel",
+    "f": "b_steel",
+    "k": "Entwurf"
+   },
+   {
+    "n": "Nylon",
+    "f": "b_nylon",
+    "k": "Entwurf"
+   },
+   {
+    "n": "Sitar",
+    "f": "b_sitar",
+    "k": "Entwurf"
+   }
+  ]
+ },
+ {
+  "id": "s2_metal",
+  "g": "Resonator",
+  "t": "Metall und Holz",
+  "x": "Dieselbe Line, statt der Saite wird ein Körper angeschlagen.",
+  "v": [
+   {
+    "n": "Ohne",
+    "f": "b_dry",
+    "k": "Entwurf"
+   },
+   {
+    "n": "Plate",
+    "f": "b_plate",
+    "k": "Entwurf"
+   },
+   {
+    "n": "Bell",
+    "f": "b_bell",
+    "k": "Entwurf"
+   },
+   {
+    "n": "Wood",
+    "f": "b_wood",
+    "k": "Entwurf"
+   }
+  ]
+ },
+ {
+  "id": "s2_mix",
+  "g": "Resonator",
+  "t": "In einer Acid-Line",
+  "x": "Wie viel davon soll es sein? Das wäre der Knob MIX.",
+  "v": [
+   {
+    "n": "Ohne",
+    "f": "b_acid",
+    "k": "Entwurf"
+   },
+   {
+    "n": "Saite halb",
+    "f": "b_half",
+    "k": "Entwurf"
+   },
+   {
+    "n": "Saite viel",
+    "f": "b_long",
+    "k": "Entwurf"
+   }
+  ]
+ },
+ {
+  "id": "s2_ring",
+  "g": "Resonator",
+  "t": "Kurz oder lang",
+  "x": "Der Knob RING: wie lange die Saite nachklingt.",
+  "v": [
+   {
+    "n": "Kurz",
+    "f": "b_short",
+    "k": "Entwurf"
+   },
+   {
+    "n": "Lang",
+    "f": "b_long",
+    "k": "Entwurf"
+   }
+  ]
+ },
+ {
+  "id": "s2_drive",
+  "g": "Resonator",
+  "t": "Saite mit Drive",
+  "x": "Die Saite läuft danach in den neuen Drive Tear.",
+  "v": [
+   {
+    "n": "Ohne Drive",
+    "f": "b_half",
+    "k": "Entwurf"
+   },
+   {
+    "n": "Mit Tear",
+    "f": "b_drive",
+    "k": "Entwurf"
+   }
+  ]
+ },
+ {
+  "id": "s2_roll",
+  "g": "Rolls",
+  "t": "Rolls, zweiter Versuch",
+  "x": "In der ersten Runde war keiner gut. Neu schlägt jeder Treffer ganz neu an: gleichmäßig, lauter werdend oder leiser werdend.",
+  "v": [
+   {
+    "n": "Runde 1",
+    "f": "roll_n",
+    "k": "Entwurf"
+   },
+   {
+    "n": "Gleichmäßig",
+    "f": "r_even",
+    "k": "Entwurf"
+   },
+   {
+    "n": "Steigend",
+    "f": "r_up",
+    "k": "Entwurf"
+   },
+   {
+    "n": "Fallend",
+    "f": "r_down",
+    "k": "Entwurf"
+   }
+  ]
+ }
+]

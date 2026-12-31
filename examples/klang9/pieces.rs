@@ -220,6 +220,25 @@ fn pieces(jobs: &mut Jobs) {
     both(jobs, "x_wide", ACID, high, f(Fx::Wide(0.8)), space(3, 0.3, 0.5, 0.8));
     k(jobs, "x_throw_n", SPARE, high, f(Fx::Throw(3.0, 0.55, 0.8)));
     k(jobs, "x_throw_d", SPARE, high, Sound { cutoff: 0.68, ..b() });
+    // The second round: what the notes strike.
+    let struck = |kind: Struck, ring: f32, much: f32| Sound {
+        body_kind: Some((kind, ring, much)),
+        cutoff: 0.55,
+        ..b()
+    };
+    const PLUCKS: &str = "0! - 7 - 12' - 10 7 0! - 3 - 15! - 12~ 10";
+    k(jobs, "b_dry", PLUCKS, high, Sound { cutoff: 0.55, ..b() });
+    for (name, kind, ring) in [("steel", Struck::Steel, 2.5), ("nylon", Struck::Nylon, 1.8), ("sitar", Struck::Sitar, 3.0), ("plate", Struck::Plate, 1.6), ("bell", Struck::Bell, 2.2), ("wood", Struck::Wood, 1.2)] {
+        k(jobs, &format!("b_{name}"), PLUCKS, high, struck(kind, ring, 0.85));
+    }
+    k(jobs, "b_half", ACID, high, struck(Struck::Steel, 1.5, 0.45));
+    k(jobs, "b_acid", ACID, high, Sound { cutoff: 0.55, ..b() });
+    k(jobs, "b_short", ACID, high, struck(Struck::Steel, 0.35, 0.8));
+    k(jobs, "b_long", ACID, high, struck(Struck::Steel, 4.0, 0.8));
+    k(jobs, "b_drive", ACID, high, Sound { drive: Some((d1::TEAR, 0.35, 0.3)), ..struck(Struck::Steel, 1.5, 0.7) });
+    for (name, roll) in [("r_even", Roll::Even), ("r_up", Roll::Rising), ("r_down", Roll::Falling)] {
+        k(jobs, name, HITS, high, Sound { roll, decay: 0.25, cutoff: 0.5, ..b() });
+    }
     // A quick wobble of the cutoff.
     {
         let at = s::LFO_TARGETS.iter().position(|t| t.0 == 2).expect("the cutoff");
