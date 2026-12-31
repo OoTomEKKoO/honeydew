@@ -33,6 +33,12 @@ Kurz halten: nur, was jetzt gilt. Ist ein Auftrag erledigt und vom Besitzer best
 - **Browser, wenn er über ein Instrument geöffnet wird (Preset, Sample, Wavetable):** Tipp lädt den Sound sofort ins Instrument, die Sequenz läuft damit weiter; kein normales Vorhören. Der Play-Knopf wird zum OK-Knopf, sobald ein anderer Sound probiert wird. OK behält und schließt. Schließen ohne OK (runterschieben, Pfeil) stellt den alten Sound wieder her. Über SAMPLES in der Transportplatte bleibt alles wie bisher, Wavetables sweepen dort einmal durch.
 - **Rack-Presets:** beim Speichern automatisch in einen Ordner mit dem Namen des Hauptinstruments (das erste Instrument im Rack; Note-Effekte davor zählen nicht).
 
+**Entschieden (31.12., Fragen-Panel):**
+- Ablauf: **erst Hörseite (FM-Wavetables heute gegen neu) und Bilder** (FM-Platte, Browser mit OK), dann bauen. Bis dahin nichts am Code ändern.
+- Sparmodus: **ECO SOUND** (Filter One und FM beim Abspielen 2x statt 4x) und **ECO SCREEN** (weniger Bilder je Sekunde), beide normal aus, **eindeutig unter den Sound-Einstellungen der App**. Am normalen Modus darf nichts kaputtgehen; Export und Freeze immer voll.
+- FM-Liste: **nur Wavetables** (Basic Shapes und die neuen, ohne NOISE). Alte Songs behalten ihre Welle.
+- Notizen dürfen auf den Arbeitszweig hochgeladen werden (gilt nur für Notizen).
+
 **Dazu gemessen (31.12., Cloud):**
 - **Multicore bringt fast nichts:** 6 Spuren mit Wavetable Osc und Filter One: ein Kern 29 %, mehrere 23 %. **Bewegt sich ein MOD-ENVELOPE, ist es ganz aus** (26 gegen 34 %): dann rechnet die Engine in Stücken von 64 Frames (`FINE` in `mod_sources.rs`), und mehrere Kerne gibt es erst ab 128 (`run_racks` in `src/audio_engine/mod.rs`). Eine einzelne Spur läuft immer auf einem Kern, auf Android höchstens 4 Arbeiter.
 - **GPU:** zeichnet die Oberfläche (glow/OpenGL), der Klang rechnet auf der CPU. So richtig: die GPU antwortet für Echtzeit-Klang zu langsam.
