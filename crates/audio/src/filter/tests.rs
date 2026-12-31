@@ -8,7 +8,7 @@ fn menu(i: usize, count: usize) -> f32 {
 
 fn params(kind: usize, character: usize, option: usize) -> [f32; PARAMS] {
     let mut p = DEFAULTS;
-    p[TYPE] = menu(kind, TYPES.len());
+    set_kind(&mut p, kind);
     p[CHARACTER] = menu(character, CHARACTERS.len());
     p[OPTION] = menu(option, 3);
     p[SHAPE] = shape_rest(kind);
@@ -37,7 +37,7 @@ fn measured(p: &[f32; PARAMS], hz: f32, height: f32) -> f32 {
 /// Every type on its own thread: it is much to compute.
 fn each_type(test: impl Fn(usize) + Sync) {
     std::thread::scope(|scope| {
-        for kind in 0..TYPES.len() {
+        for kind in 0..KINDS.len() {
             let test = &test;
             scope.spawn(move || test(kind));
         }
@@ -58,7 +58,7 @@ fn the_picture_is_the_sound() {
                 for hz in [90.0, 700.0, 1013.0, 2300.0, 9000.0] {
                     let (seen, heard) = (setup.db(hz), measured(&p, hz, 1e-4));
                     if seen > -70.0 {
-                        let name = (TYPES[kind], character_name, option, hz);
+                        let name = (KINDS[kind], character_name, option, hz);
                         assert!(
                             (seen - heard).abs() < 0.5,
                             "{name:?}: {seen} drawn, {heard} heard"
@@ -97,7 +97,7 @@ fn nothing_runs_away() {
                     top = top.max(l.abs()).max(r.abs());
                 }
             }
-            let name = (TYPES[kind], character_name);
+            let name = (KINDS[kind], character_name);
             assert!(top.is_finite() && top < 60.0, "{name:?}: {top}");
             let mut later = || {
                 let end = (0..80_000).map(|_| state.process_frame(0.0, 0.0).0);
@@ -217,7 +217,7 @@ fn it_follows_the_keys_and_the_window_hears_it() {
 #[test]
 #[ignore = "a benchmark"]
 fn cost() {
-    for (kind, name) in TYPES.iter().enumerate() {
+    for (kind, name) in KINDS.iter().enumerate() {
         let line: Vec<String> = (0..CHARACTERS.len())
             .map(|character| {
                 let mut p = params(kind, character, 1);
@@ -235,4 +235,67 @@ fn cost() {
             .collect();
         println!("{:10} {}", name, line.join("  "));
     }
+}
+
+/// GROWL bends the cut-off as quick as a tone: the partials it makes stand at the key's own pitch, and every note begins the
+/// same.
+#[test]
+fn growl_is_in_tune_and_every_note_alike() {
+    let mut p = params(LOW_PASS, LADDER, 1);
+    (p[CUTOFF], p[RESO], p[GROWL], p[GROWL_PITCH]) = (0.55, 0.4, 0.6, 0.25);
+    let mut state = FilterState::new(&p, SR);
+    let hz = 440.0 * 2.0_f32.powf((45.0 - 69.0) / 12.0);
+    let mut play = |hit: u32| -> Vec<f32> {
+        state.reset();
+        state.set_notes(1 << 45, hit);
+        state.set_notes(1 << 45, hit + 1);
+        (0..48_000)
+            .map(|t| 0.4 * (f64::from(TAU * 4.0 * hz / SR) * t as f64).sin() as f32)
+            .map(|x| state.process_frame(x, x).0)
+            .collect()
+    };
+    let (one, two) = (play(0), play(5));
+    assert_eq!(one, two);
+    // The sine at four times the key gets neighbours a key's pitch away.
+    let (own, beside) = (spectrum_line(&one, 4.0 * hz), spectrum_line(&one, 5.0 * hz));
+    let between = spectrum_line(&one, 4.5 * hz);
+    assert!(beside > own - 30.0 && beside > between + 25.0, "{own} {beside} {between}");
+}
+
+/// DROPS turn a click into a fall: the high comes first and what lies at the cut-off last, as loud as it went in.
+#[test]
+fn drops_draw_a_click_out() {
+    let mut p = params(DROPS, CLEAN, 1);
+    (p[CUTOFF], p[RESO]) = (0.4, 0.5);
+    let mut state = FilterState::new(&p, SR);
+    let y: Vec<f32> = (0..24_000)
+        .map(|t| state.process_frame(f32::from(t == 0), 0.0).0)
+        .collect();
+    let power = |part: &[f32]| part.iter().map(|y| y * y).sum::<f32>();
+    let all = power(&y);
+    assert!((0.7..1.1).contains(&all), "{all}");
+    assert!(power(&y[..200]) < 0.97 * all && power(&y[12_000..]) < 1e-3 * all);
+}
+
+/// HOLD keeps the envelope up, a module of before has none, and AMOUNT goes over the whole range only in a new one.
+#[test]
+fn hold_and_the_wide_amount_are_a_new_modules_only() {
+    let mut p = DEFAULTS;
+    (p[ENV_AMOUNT], p[ATTACK], p[DECAY], p[SUSTAIN], p[HOLD]) = (1.0, 0.0, 0.2, 0.0, 0.5);
+    let after = |p: &[f32; PARAMS], frames: usize| {
+        let mut state = FilterState::new(p, SR);
+        state.set_notes(1 << 60, 0);
+        state.set_notes(1 << 60, 1);
+        (0..frames).for_each(|_| {
+            state.process_frame(0.0, 0.0);
+        });
+        state.octaves()
+    };
+    let held = crate::wavetable_osc::envelope_seconds(0.5) * SR;
+    assert!((after(&p, held as usize) - 10.0).abs() < 0.01);
+    upgrade(&mut p, 17);
+    assert_eq!((p[HOLD], p[RANGE]), (0.0, 0.0));
+    let was = after(&p, held as usize);
+    assert!(was < 3.0, "{was}");
+    assert_eq!(env_octaves(&p), 5.0);
 }

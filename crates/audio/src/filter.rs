@@ -1,8 +1,8 @@
-//! FILTER (type 1019): one filter with ten types, each played in five characters. It takes the place of the Dual Filter
+//! FILTER (type 1019): one filter with twelve types, each played in five characters. It takes the place of the Dual Filter
 //! ([`crate::dual_filter`]), which old songs keep.
 //!
 //! Everything is made of a few cells that solve their feedback within the sample (topology-preserving state variable
-//! filters, a four-pole ladder, a comb), and runs at two (CLEAN) or four times the sample rate: DRIVE and the characters
+//! filters, a four-pole ladder, a comb), and runs at two or four times the sample rate: DRIVE and the characters
 //! bend the signal inside the filter, and what they add above the range is gone before it can fold back.
 //!
 //! [`Setup`] is what the knobs come to: the audio runs on it, and the card's window reads [`Setup::response`] off the same
@@ -16,7 +16,7 @@ use crate::biquad::flush;
 
 pub const FILTER: u16 = 1019;
 
-pub const PARAMS: usize = 17;
+pub const PARAMS: usize = 25;
 pub const ENABLE: usize = 0;
 pub const TYPE: usize = 1;
 pub const CHARACTER: usize = 2;
@@ -37,6 +37,18 @@ pub const RELEASE: usize = 14;
 pub const KEY: usize = 15;
 /// The envelope's bend: straight in the middle, quick at first towards 1.
 pub const CURVE: usize = 16;
+/// How long the envelope stays at its top (owner, 30.12.: without it a smooth envelope has no knock).
+pub const HOLD: usize = 17;
+/// The types that came after the ten [`TYPE`] has room for: none, MORPH, DROPS. A param of its own, so that an older song's
+/// type and its automation stay where they are.
+pub const MORE: usize = 18;
+/// GROWL moves the cut-off as quick as a tone, at the key's pitch times [`growl_ratio`].
+pub const GROWL: usize = 19;
+pub const GROWL_PITCH: usize = 20;
+/// How far AMOUNT goes: the five octaves of older songs, or the whole range.
+pub const RANGE: usize = 21;
+/// How attack, decay and release bend, on top of [`CURVE`].
+pub const BENDS: [usize; 3] = [22, 23, 24];
 
 pub const TYPES: [&str; 10] = [
     "Low Pass",
@@ -60,6 +72,64 @@ pub const COMB: usize = 6;
 pub const PHASER: usize = 7;
 pub const VOWEL: usize = 8;
 pub const RESONATOR: usize = 9;
+pub const MORPH: usize = 10;
+pub const DROPS: usize = 11;
+
+/// Every type there is: [`TYPES`], and what [`MORE`] adds.
+pub const KINDS: [&str; 12] = [
+    "Low Pass",
+    "Band Pass",
+    "High Pass",
+    "Notch",
+    "Bell",
+    "Tilt",
+    "Comb",
+    "Phaser",
+    "Vowel",
+    "Resonator",
+    "Morph",
+    "Drops",
+];
+
+/// The type `params` name.
+pub fn kind_of(params: &[f32]) -> usize {
+    let at = |i: usize| params.get(i).copied().unwrap_or(DEFAULTS[i]);
+    match step(at(MORE), 3) {
+        0 => type_of(at(TYPE)),
+        k => TYPES.len() + k - 1,
+    }
+}
+
+/// Makes `params` name type `kind`.
+pub fn set_kind(params: &mut [f32], kind: usize) {
+    let last = TYPES.len() - 1;
+    // MORPH and DROPS leave TYPE at the nearest there was: a low pass, a phaser.
+    let (first, more) = match kind {
+        MORPH => (LOW_PASS, 0.5),
+        DROPS => (PHASER, 1.0),
+        k => (k.min(last), 0.0),
+    };
+    params[TYPE] = first as f32 / last as f32;
+    params[MORE] = more;
+}
+
+/// GROWL's pitches against the key's.
+pub const GROWL_RATIOS: [f32; 9] = [0.25, 0.5, 1.0, 1.5, 2.0, 3.0, 4.0, 5.0, 7.0];
+
+pub fn growl_ratio(v: f32) -> f32 {
+    GROWL_RATIOS[step(v, GROWL_RATIOS.len())]
+}
+
+/// Gives a module saved with `saved` params what it was without the later ones.
+pub fn upgrade(p: &mut [f32], saved: usize) {
+    for which in [HOLD, RANGE] {
+        if saved <= which
+            && let Some(v) = p.get_mut(which)
+        {
+            *v = 0.0;
+        }
+    }
+}
 
 pub const CHARACTERS: [&str; 5] = ["Clean", "Warm", "Ladder", "Acid", "Scream"];
 pub const CLEAN: usize = 0;
@@ -70,6 +140,7 @@ pub const SCREAM: usize = 4;
 
 pub const DEFAULTS: [f32; PARAMS] = [
     1.0, 0.0, 0.0, 0.566, 0.2, 0.0, 0.0, 0.0, 0.666_667, 0.5, 0.5, 0.2, 0.55, 0.3, 0.5, 0.0, 0.5,
+    0.27, 0.0, 0.0, 0.25, 1.0, 0.5, 0.5, 0.5,
 ];
 
 /// What a type's own knob does.
@@ -81,6 +152,8 @@ pub fn shape_name(kind: usize) -> &'static str {
         COMB => "DAMP",
         PHASER => "SPREAD",
         VOWEL => "VOWEL",
+        MORPH => "MORPH",
+        DROPS => "MIX",
         _ => "STRETCH",
     }
 }
@@ -89,7 +162,8 @@ pub fn shape_name(kind: usize) -> &'static str {
 pub fn shape_rest(kind: usize) -> f32 {
     match kind {
         BELL | TILT => 0.75,
-        BAND_PASS | NOTCH | COMB => 0.25,
+        BAND_PASS | NOTCH | COMB | MORPH => 0.25,
+        DROPS => 1.0,
         PHASER => 0.4,
         _ => 0.0,
     }
@@ -104,6 +178,7 @@ pub fn options(kind: usize) -> &'static [&'static str] {
         PHASER => &["2", "4", "6"],
         VOWEL => &["A", "E", "I", "O", "U"],
         RESONATOR => &["STRING", "BAR", "DRUM"],
+        DROPS => &["SHORT", "MID", "LONG"],
         _ => &["12 dB", "24 dB", "48 dB"],
     }
 }
@@ -135,11 +210,22 @@ pub fn level_db(v: f32) -> f32 {
     -24.0 + 36.0 * v.clamp(0.0, 1.0)
 }
 
-/// How many octaves the envelope at full depth moves the cut-off, and STEREO the two sides against each other.
-pub const ENV_OCTAVES: f32 = 5.0;
-const STEREO_OCTAVES: f32 = 1.2;
+/// How many octaves the envelope at full depth moves the cut-off: from one end of its way to the other.
+pub const ENV_OCTAVES: f32 = 10.0;
 
-const CELLS: usize = 8;
+/// What AMOUNT comes to in octaves.
+pub fn env_octaves(params: &[f32]) -> f32 {
+    let at = |i: usize| params.get(i).copied().unwrap_or(DEFAULTS[i]);
+    (2.0 * at(ENV_AMOUNT) - 1.0) * ENV_OCTAVES * (0.5 + 0.5 * at(RANGE))
+}
+
+/// How many octaves STEREO moves the two sides against each other, and GROWL the cut-off to either side.
+const STEREO_OCTAVES: f32 = 1.2;
+const GROWL_OCTAVES: f32 = 2.5;
+
+const CELLS: usize = 24;
+/// The most all-passes DROPS has in a row.
+const DROPLETS: usize = 48;
 /// A cell's numbers: its gain g, its damping, and how much of its low, band and high output it gives.
 type Cell = [f32; 5];
 const THROUGH: Cell = [0.1, 1.4, 1.0, 1.4, 1.0];
@@ -154,7 +240,20 @@ enum Shape {
     Bank(usize),
     /// `n` all-pass cells in a ring, against the signal.
     Phaser(usize),
+    /// As many all-passes in a row, all like the first cell.
+    Drops(usize),
     Comb,
+}
+
+impl Shape {
+    /// How many cells it uses.
+    fn cells(self) -> usize {
+        match self {
+            Self::Chain(n) | Self::Ladder(n) | Self::Bank(n) | Self::Phaser(n) => n,
+            Self::Drops(_) => 1,
+            Self::Comb => 0,
+        }
+    }
 }
 
 /// What a filter is now. Numbers only, so that one can glide into another of the same [`Shape`].
@@ -166,8 +265,8 @@ pub struct Setup {
     rate: f32,
     over: usize,
     cells: [Cell; CELLS],
-    /// The gain in front, the feedback, the ladder's 2-pole share, the comb's delay in samples and its damping's
-    /// coefficient, the gain behind, DRIVE's gain, its level match and its share.
+    /// The gain in front, the feedback, the ladder's 2-pole share (a bank's dry one, DROPS' MIX), the comb's delay in
+    /// samples and its damping's coefficient, the gain behind, DRIVE's gain, its level match and its share.
     v: [f32; 9],
 }
 
@@ -202,42 +301,33 @@ fn bell(rate: f32, hz: f32, q: f32, db: f32) -> Cell {
 /// The first `n` stages' qualities of a flat pass of 12, 24 or 48 dB.
 const FLAT: [&[f32]; 3] = [&[0.707], &[0.541, 1.307], &[0.51, 0.601, 0.9, 2.563]];
 
-/// The first four formants of a sung a, e, i, o and u in Hz, and how loud each is in dB.
-const FORMANTS: [[(f32, f32); 4]; 5] = [
-    [
-        (650.0, 0.0),
-        (1080.0, -5.0),
-        (2650.0, -8.0),
-        (3300.0, -14.0),
-    ],
-    [
-        (400.0, 0.0),
-        (1700.0, -9.0),
-        (2600.0, -10.0),
-        (3400.0, -15.0),
-    ],
-    [
-        (290.0, 0.0),
-        (1950.0, -11.0),
-        (2800.0, -13.0),
-        (3500.0, -18.0),
-    ],
-    [
-        (430.0, 0.0),
-        (800.0, -7.0),
-        (2600.0, -15.0),
-        (3100.0, -18.0),
-    ],
-    [
-        (330.0, 0.0),
-        (600.0, -13.0),
-        (2700.0, -18.0),
-        (3100.0, -20.0),
-    ],
+/// The first five formants of a, e, i, o and u in Hz; how loud each is, and how wide in Hz.
+const FORMANTS: [[f32; 5]; 5] = [
+    [700.0, 1150.0, 2600.0, 3300.0, 4200.0],
+    [400.0, 2000.0, 2750.0, 3400.0, 4300.0],
+    [280.0, 2250.0, 2950.0, 3500.0, 4400.0],
+    [420.0, 800.0, 2500.0, 3200.0, 4100.0],
+    [310.0, 700.0, 2400.0, 3100.0, 4000.0],
+];
+const FORMANT_GAINS: [f32; 5] = [1.0, 0.7, 0.45, 0.28, 0.15];
+const FORMANT_WIDTHS: [f32; 5] = [80.0, 95.0, 130.0, 150.0, 200.0];
+
+/// The partials of a drum's skin (the zeros of the Bessel functions against the first).
+const DRUM: [f32; CELLS] = [
+    1.0, 1.594, 2.136, 2.296, 2.653, 2.918, 3.156, 3.501, 3.600, 3.652, 4.060, 4.154, 4.231, 4.601,
+    4.610, 4.832, 4.903, 5.084, 5.131, 5.412, 5.541, 5.553, 5.651, 5.977,
 ];
 
-const BAR: [f32; CELLS] = [1.0, 2.756, 5.404, 8.933, 13.34, 18.64, 24.81, 31.87];
-const DRUM: [f32; CELLS] = [1.0, 1.594, 2.136, 2.296, 2.653, 2.918, 3.156, 3.501];
+/// Partial `i` (from 0) of the RESONATOR's body `option`, against the first.
+fn partial(option: usize, i: usize) -> f32 {
+    match option {
+        0 => (i + 1) as f32,
+        // A bar that lies free: odd numbers squared, the first a little off.
+        1 if i == 0 => 1.0,
+        1 => ((2 * i + 3) as f32 / 3.0112).powi(2),
+        _ => DRUM[i],
+    }
+}
 
 /// The most the resonance rings, by character.
 const RINGS: [f32; 5] = [30.0, 12.0, 22.0, 45.0, 200.0];
@@ -246,9 +336,14 @@ impl Setup {
     /// What `params` come to with the cut-off moved by `octaves`.
     pub fn new(params: &[f32; PARAMS], octaves: f32, sample_rate: f32) -> Self {
         let p = params;
-        let (kind, character) = (type_of(p[TYPE]), character_of(p[CHARACTER]));
+        let (kind, character) = (kind_of(p), character_of(p[CHARACTER]));
         let option = option_of(p[OPTION]);
-        let over = if character == CLEAN { 2 } else { 4 };
+        // The two with many cells bend nothing in them.
+        let over = if character == CLEAN || matches!(kind, RESONATOR | DROPS) {
+            2
+        } else {
+            4
+        };
         let rate = sample_rate * over as f32;
         let hz = (cutoff_hz(p[CUTOFF]) * octaves.exp2()).clamp(MIN, MAX);
         let (res, shape) = (p[RESO].clamp(0.0, 1.0), p[SHAPE].clamp(0.0, 1.0));
@@ -434,32 +529,56 @@ impl Setup {
                 let at = shape * (FORMANTS.len() - 1) as f32;
                 let from = (at as usize).min(FORMANTS.len() - 2);
                 let t = at - from as f32;
-                for (i, cell_) in cells.iter_mut().take(4).enumerate() {
-                    let ((a, la), (b, lb)) = (FORMANTS[from][i], FORMANTS[from + 1][i]);
-                    let f = a * (b / a).powf(t) * size;
-                    let gain = 10.0_f32.powf((la + (lb - la) * t) / 20.0)
-                        * if i % 2 == 0 { 1.0 } else { -1.0 };
-                    let q = (3.0 + i as f32) * (rings / 5.0).max(3.0).powf(res);
-                    *cell_ = cell(rate, near(f), q, |d| [0.0, d * gain, 0.0]);
+                for (i, cell_) in cells.iter_mut().take(5).enumerate() {
+                    let (a, b) = (FORMANTS[from][i], FORMANTS[from + 1][i]);
+                    let own = a * (b / a).powf(t);
+                    // RESO: from a mumble to a whistle; in the middle as narrow as a voice has it.
+                    let q = own / FORMANT_WIDTHS[i] * 0.3 * 11.0_f32.powf(res);
+                    let gain = FORMANT_GAINS[i];
+                    *cell_ = cell(rate, near(own * size), q, |d| [0.0, d * gain, 0.0]);
                 }
-                v[POST] = 1.5 * 2.2_f32.powf(res);
-                Shape::Bank(4)
+                v[POST] = 1.3 * 2.4_f32.powf(res);
+                Shape::Bank(5)
+            }
+            MORPH => {
+                let m = 2.0 * shape;
+                let (to_low, to_high) = ((1.0 - m).max(0.0), (m - 1.0).max(0.0));
+                let to_band = 1.0 - to_low - to_high;
+                for (i, flat) in steep.iter().enumerate() {
+                    let last = i + 1 == steep.len();
+                    let q = if last { quality(*flat) } else { *flat };
+                    cells[i] = cell(rate, near(hz), q, |d| {
+                        // Its ring stands out of a band too, but not as far as it does out of a low pass.
+                        let band = if last { 0.3 + 0.7 * d } else { d };
+                        [to_low, to_band * band, to_high]
+                    });
+                }
+                v[POST] = give;
+                Shape::Chain(steep.len())
+            }
+            DROPS => {
+                // PINCH: how much of the turning lies at one pitch.
+                let q = 0.4 * 12.0_f32.powf(res);
+                cells[0] = cell(rate, near(hz), q, |d| [1.0, -d, 1.0]);
+                v[TWO] = shape;
+                Shape::Drops([12, 28, DROPLETS][option])
             }
             _ => {
-                let q = 6.0 * (rings.max(60.0) * 1.5 / 6.0).powf(res);
+                // Each partial dies in its own time, the high ones sooner.
+                let secs = 0.03 * 40.0_f32.powf(res);
                 for (i, cell_) in cells.iter_mut().enumerate() {
-                    let of = match option {
-                        0 => (i + 1) as f32,
-                        1 => BAR[i],
-                        _ => DRUM[i],
-                    };
-                    let f = hz * of.powf(1.0 + 0.7 * shape);
+                    let f = hz * partial(option, i).powf(1.0 + 0.5 * shape);
+                    let q = (PI * f * secs / (1.0 + 0.12 * i as f32)).clamp(4.0, 900.0);
                     // What does not fit stays away instead of piling up at the end.
-                    let fits = ((0.45 * sample_rate - f) / (0.05 * sample_rate)).clamp(0.0, 1.0);
-                    let gain = fits / ((i + 1) as f32).powf(0.4);
-                    *cell_ = cell(rate, near(f), q * of.powf(0.35), |d| [0.0, d * gain, 0.0]);
+                    let fits = ((0.42 * sample_rate - f) / (0.05 * sample_rate)).clamp(0.0, 1.0);
+                    // Uneven, as a body is: no two alike, and not all on one side.
+                    let own = 0.4 + 0.6 * (0.5 + 0.5 * (7.3 * i as f32 + 1.0).sin());
+                    let side = if i % 3 == 1 { -1.0 } else { 1.0 };
+                    let gain = side * own * fits / (1.0 + 0.05 * i as f32);
+                    *cell_ = cell(rate, near(f), q, |d| [0.0, d * gain, 0.0]);
                 }
-                v[POST] = 1.0 + 2.5 * res;
+                v[TWO] = 0.5;
+                v[POST] = 1.0 + 1.5 * res;
                 Shape::Bank(CELLS)
             }
         };
@@ -488,7 +607,11 @@ impl Setup {
             Shape::Chain(n) => row(&self.cells[..n]),
             Shape::Bank(n) => self.cells[..n]
                 .iter()
-                .fold((0.0, 0.0), |all, c| add(all, of(c))),
+                .fold((v[TWO], 0.0), |all, c| add(all, of(c))),
+            Shape::Drops(n) => {
+                let turned = (0..n).fold((1.0, 0.0), |all, _| mul(all, of(&self.cells[0])));
+                add((1.0 - v[TWO], 0.0), scale(turned, v[TWO]))
+            }
             Shape::Ladder(n) => {
                 let pole = |i: usize| div((1.0, 0.0), (1.0, t / self.cells[i][0]));
                 let two = mul(pole(0), pole(1));
@@ -513,6 +636,12 @@ impl Setup {
                     (v[DAMP], 0.0),
                     (1.0 - (1.0 - v[DAMP]) * one.0, -(1.0 - v[DAMP]) * one.1),
                 );
+                let still = 30.0 / self.rate;
+                let stands = div(
+                    (still, 0.0),
+                    (1.0 - (1.0 - still) * one.0, -(1.0 - still) * one.1),
+                );
+                let damp = mul(damp, add((1.0, 0.0), scale(stands, -1.0)));
                 let ring = scale(mul(line, damp), -v[FEEDBACK]);
                 div((1.0, 0.0), add((1.0, 0.0), ring))
             }
@@ -524,13 +653,25 @@ impl Setup {
         20.0 * self.response(hz).max(1e-6).log10()
     }
 
+    /// How high the window stands at `hz`, dB: DROPS, which leave every pitch as loud as it is, show how late it comes.
+    pub fn shown(&self, hz: f32) -> f32 {
+        let Shape::Drops(n) = self.shape else {
+            return self.db(hz);
+        };
+        let [g, d, ..] = self.cells[0];
+        let x = (PI * hz / self.rate).tan() / g;
+        // The turning of an all-pass by the octave, against the most of the longest at its sharpest.
+        let late = x * d * (1.0 + x * x) / ((1.0 - x * x).powi(2) + (d * x).powi(2));
+        -40.0 + 14.0 * (1.0 + late * n as f32 * self.v[TWO]).log2()
+    }
+
     /// A step of `share` of the way to `to`.
     fn glide(&mut self, to: &Self, share: f32) {
-        let pairs = self
-            .cells
+        let used = self.shape.cells();
+        let pairs = self.cells[..used]
             .as_flattened_mut()
             .iter_mut()
-            .zip(to.cells.as_flattened());
+            .zip(to.cells[..used].as_flattened());
         for (a, b) in pairs.chain(self.v.iter_mut().zip(&to.v)) {
             *a += (b - *a) * share;
         }
@@ -608,11 +749,15 @@ const HOLDS: [(f32, f32, f32); 5] = [
 #[derive(Clone)]
 struct Side {
     cells: [[f32; 2]; CELLS],
+    droplets: [[f32; 2]; DROPLETS],
     /// The ladder's first four poles are the cells' first numbers. The ring's last output, the comb's damping, DRIVE's
     /// rest.
     ring: f32,
     damp: f32,
     lean: f32,
+    /// The ladder's last input, and what of the comb's ring stands still.
+    inside: f32,
+    still: f32,
     line: Vec<f32>,
     at: usize,
     /// To twice the rate, and from there to four times: there is nothing near the edge any more.
@@ -623,13 +768,16 @@ struct Side {
 impl Side {
     fn clear(&mut self) {
         self.cells = [[0.0; 2]; CELLS];
+        self.droplets = [[0.0; 2]; DROPLETS];
         (self.ring, self.damp, self.lean) = (0.0, 0.0, 0.0);
+        (self.inside, self.still) = (0.0, 0.0);
         self.line.fill(0.0);
     }
 
     #[inline]
-    fn cell(&mut self, i: usize, c: &Cell, holds: (f32, f32, f32), x: f32) -> f32 {
+    fn cell(&mut self, i: usize, c: &Cell, by: f32, holds: (f32, f32, f32), x: f32) -> f32 {
         let [g, d, low, band, high] = *c;
+        let g = moved(g, by);
         let [s1, s2] = self.cells[i];
         let d = if holds.0 > 0.0 {
             let side = if s1 < 0.0 { holds.2 } else { 1.0 };
@@ -645,9 +793,9 @@ impl Side {
         low * l + band * b + high * h
     }
 
-    /// One sample at the filter's own rate.
+    /// One sample at the filter's own rate, its cut-off `by` times as high as `s` has it.
     #[inline]
-    fn run(&mut self, s: &Setup, x: f32) -> f32 {
+    fn run(&mut self, s: &Setup, x: f32, by: f32) -> f32 {
         let v = &s.v;
         let holds = HOLDS[s.character];
         let mut x = x;
@@ -660,50 +808,82 @@ impl Side {
             Shape::Chain(n) => {
                 let mut y = x;
                 for i in 0..n {
-                    y = self.cell(i, &s.cells[i], holds, y);
+                    y = self.cell(i, &s.cells[i], by, holds, y);
                 }
                 y
             }
-            Shape::Bank(n) => (0..n).map(|i| self.cell(i, &s.cells[i], holds, x)).sum(),
+            Shape::Bank(n) => {
+                let ring: f32 = (0..n)
+                    .map(|i| self.cell(i, &s.cells[i], by, holds, x))
+                    .sum();
+                v[TWO] * x + ring
+            }
+            Shape::Drops(n) => {
+                let [g, d, ..] = s.cells[0];
+                let g = moved(g, by);
+                let over = 1.0 / (1.0 + g * (d + g));
+                let mut y = x;
+                for z in &mut self.droplets[..n] {
+                    let h = (y - (d + g) * z[0] - z[1]) * over;
+                    let b = g * h + z[0];
+                    let l = g * b + z[1];
+                    *z = [flush(g * h + b), flush(g * b + l)];
+                    y = l - d * b + h;
+                }
+                x + v[TWO] * (y - x)
+            }
             Shape::Ladder(n) => {
+                // Every stage bends what goes through it, not only the first (owner, 30.12.): each is a transistor pair
+                // whose gain falls as it is driven. How much it falls is taken from where the stage stands; with that the
+                // ring is solved within the sample.
                 let k = v[FEEDBACK];
-                let g: [f32; 4] = std::array::from_fn(|i| s.cells[i][0] / (1.0 + s.cells[i][0]));
-                // What the poles hold, seen at the last one: the ring is solved within the sample.
-                let held = (0..4).fold(0.0, |h, i| h * g[i] + (1.0 - g[i]) * self.cells[i][0]);
-                let u = (x * v[PRE] - k * held) / (1.0 + k * g[0] * g[1] * g[2] * g[3]);
-                let u = match s.character {
-                    ACID if u < 0.0 => 1.1 * soft(u / 1.1),
-                    ACID => 1.9 * soft(u / 1.9),
-                    _ => 1.6 * soft(u / 1.6),
-                };
-                let mut y = u;
+                let push = if s.character == ACID { 1.5 } else { 1.15 };
+                let f: [f32; 4] = std::array::from_fn(|i| moved(s.cells[i][0], by));
+                let z: [f32; 4] = std::array::from_fn(|i| self.cells[i][0]);
+                let u = x * v[PRE];
+                let gain = give(push * (0.5 * (u + self.inside) - k * z[3]), s.character);
+                self.inside = u;
+                let t = z.map(|z| give(push * z, LADDER));
+                let g: [f32; 4] = std::array::from_fn(|i| 1.0 / (1.0 + f[i] * t[i]));
+                // What the last stage would give for nothing, and for one, at the input.
+                let mut held = 0.0;
+                let mut through = gain;
+                for i in 0..4 {
+                    // A stage takes what the one before gives away: its height times how far it still opens.
+                    let into = if i == 0 { 1.0 } else { t[i - 1] };
+                    held = g[i] * (z[i] + f[i] * into * held);
+                    through *= g[i] * f[i] * into;
+                }
+                let last = (held + through * u) / (1.0 + k * through);
+                let mut give_ = gain * (u - k * last);
+                let mut y = 0.0;
                 let mut two = 0.0;
-                for (i, g) in g.into_iter().enumerate() {
-                    let z = self.cells[i][0];
-                    let t = (y - z) * g;
-                    y = t + z;
-                    self.cells[i][0] = flush(y + t);
+                for i in 0..4 {
+                    let stands = g[i] * (z[i] + f[i] * give_);
+                    self.cells[i][0] = flush(z[i] + 2.0 * f[i] * (give_ - t[i] * stands));
+                    give_ = t[i] * stands;
                     if i == 1 {
-                        two = y;
+                        two = stands;
                     }
+                    y = stands;
                 }
                 y += v[TWO] * (two - y);
                 for i in 4..n {
-                    y = self.cell(i, &s.cells[i], holds, y);
+                    y = self.cell(i, &s.cells[i], by, holds, y);
                 }
                 y
             }
             Shape::Phaser(n) => {
                 let mut y = x + v[FEEDBACK] * hold(s.character, self.ring);
                 for i in 0..n {
-                    y = self.cell(i, &s.cells[i], (0.0, 1.0, 1.0), y);
+                    y = self.cell(i, &s.cells[i], by, (0.0, 1.0, 1.0), y);
                 }
                 self.ring = flush(y);
                 0.5 * (x + y)
             }
             Shape::Comb => {
                 let n = self.line.len();
-                let delay = v[DELAY].clamp(1.0, (n - 2) as f32);
+                let delay = (v[DELAY] / by).clamp(1.0, (n - 2) as f32);
                 let whole = delay as usize;
                 let part = delay - whole as f32;
                 let read = |back: usize| {
@@ -715,7 +895,9 @@ impl Side {
                 };
                 let echo = read(whole) * (1.0 - part) + read(whole + 1) * part;
                 self.damp = flush(self.damp + v[DAMP] * (echo - self.damp));
-                let y = x + v[FEEDBACK] * hold(s.character, self.damp);
+                // What stands still in the ring drains away, or it pushes the ring to one side.
+                self.still = flush(self.still + (self.damp - self.still) * 30.0 / s.rate);
+                let y = x + v[FEEDBACK] * hold(s.character, self.damp - self.still);
                 self.line[self.at] = flush(y);
                 self.at = if self.at + 1 == n { 0 } else { self.at + 1 };
                 y
@@ -727,8 +909,13 @@ impl Side {
     /// One sample of the song: up, through the filter against the signal itself, and down again. The dry share goes the
     /// same way round, so that the two never stand against each other.
     #[inline]
-    fn frame(&mut self, s: &Setup, x: f32, wet: f32, gain: f32) -> f32 {
-        let go = |side: &mut Self, x: f32| x + wet * (gain * side.run(s, x) - x);
+    fn frame(&mut self, s: &Setup, x: f32, wet: f32, gain: f32, by: [f32; 2]) -> f32 {
+        // GROWL's way from the last sample to this one, a step at a time.
+        let (mut now, step) = (by[0], (by[1] - by[0]) / s.over as f32);
+        let mut go = |side: &mut Self, x: f32| {
+            now += step;
+            x + wet * (gain * side.run(s, x, now) - x)
+        };
         let [a, b] = self.outer.up(x);
         let pair = if s.over == 2 {
             [go(self, a), go(self, b)]
@@ -743,11 +930,34 @@ impl Side {
     }
 }
 
+/// A cell's gain with its cut-off `by` times as high, no higher than it holds.
+#[inline]
+fn moved(g: f32, by: f32) -> f32 {
+    if by == 1.0 { g } else { (g * by).min(6.0) }
+}
+
+/// How much of `x` a transistor pair lets through: all of a little, ever less of more. The acid box's gives way sooner on
+/// one side.
+#[inline]
+fn give(x: f32, character: usize) -> f32 {
+    let x = if character == ACID && x < 0.0 {
+        1.5 * x
+    } else {
+        x
+    };
+    let x = x.abs();
+    if x < 3.0 {
+        (27.0 + x * x) / (27.0 + 9.0 * x * x)
+    } else {
+        1.0 / x
+    }
+}
+
 /// How a character bends what a ring brings back.
 #[inline]
 fn hold(character: usize, x: f32) -> f32 {
     match character {
-        CLEAN => x.clamp(-16.0, 16.0),
+        CLEAN => 2.5 * soft(x / 2.5),
         WARM => 1.5 * soft(x / 1.5),
         LADDER => soft(x),
         ACID if x < 0.0 => 0.5 * soft(x / 0.5),
@@ -843,12 +1053,18 @@ pub struct FilterState {
     up: f32,
     env: f32,
     attacking: bool,
+    /// Frames it still stays at its top.
+    held: f32,
     gate: bool,
     released_from: f32,
     hit: bool,
     seen_hits: Option<u32>,
     key: f32,
     octaves: f32,
+    /// Where GROWL's wave is, how far it goes a frame, and how much higher it has the cut-off.
+    growl: f32,
+    growl_step: f32,
+    by: f32,
     /// The numbers glide in this tick, and LEVEL's gain.
     moves: bool,
     gain: f32,
@@ -862,9 +1078,12 @@ impl FilterState {
         let params = taken(params);
         let side = Side {
             cells: [[0.0; 2]; CELLS],
+            droplets: [[0.0; 2]; DROPLETS],
             ring: 0.0,
             damp: 0.0,
             lean: 0.0,
+            inside: 0.0,
+            still: 0.0,
             line: vec![0.0; (4.0 * sample_rate / MIN) as usize + 8],
             at: 0,
             outer: Half::new(0.02),
@@ -882,12 +1101,16 @@ impl FilterState {
             up: 1.0,
             env: 0.0,
             attacking: false,
+            held: 0.0,
             gate: false,
             released_from: 0.0,
             hit: false,
             seen_hits: None,
             key: 60.0,
             octaves: 0.0,
+            growl: 0.0,
+            growl_step: 0.0,
+            by: 1.0,
             moves: false,
             gain: 10.0_f32.powf(level_db(params[LEVEL]) / 20.0),
             mix: (1.0, 1.0),
@@ -912,6 +1135,7 @@ impl FilterState {
         self.wet = self.mix.0;
         (self.env, self.attacking, self.gate, self.hit) = (0.0, false, false, false);
         (self.released_from, self.seen_hits) = (0.0, None);
+        (self.held, self.growl, self.by) = (0.0, 0.0, 1.0);
     }
 
     /// The WET and the gain every module has. The filter mixes itself: its way through the higher rate turns the phase a
@@ -942,7 +1166,7 @@ impl FilterState {
 
     fn work_out(&mut self) {
         let same = |a: usize, b: f32, c: f32| step(b, a) == step(c, a);
-        let turns = !(same(TYPES.len(), self.now[TYPE], self.params[TYPE])
+        let turns = !(kind_of(&self.now) == kind_of(&self.params)
             && same(
                 CHARACTERS.len(),
                 self.now[CHARACTER],
@@ -956,7 +1180,7 @@ impl FilterState {
             }
         }
         let share = 1.0 - (-(TICK as f32) / (FOLLOW * self.sample_rate)).exp();
-        for i in (0..PARAMS).filter(|i| ![TYPE, CHARACTER, OPTION].contains(i)) {
+        for i in (0..PARAMS).filter(|i| ![TYPE, MORE, CHARACTER, OPTION].contains(i)) {
             let left = self.params[i] - self.now[i];
             self.now[i] = if left.abs() < 1e-5 {
                 self.params[i]
@@ -967,7 +1191,12 @@ impl FilterState {
         let way = if turns && self.up > 0.0 { -1.0 } else { 1.0 };
         self.up = (self.up + way * TICK as f32 / TURN).clamp(0.0, 1.0);
         let p = self.params;
-        let bend = [p[CURVE], 1.0 - p[CURVE], 1.0 - p[CURVE]];
+        let own = BENDS.map(|k| p[k] - 0.5);
+        let bend = [
+            (p[CURVE] + own[0]).clamp(0.0, 1.0),
+            (1.0 - p[CURVE] + own[1]).clamp(0.0, 1.0),
+            (1.0 - p[CURVE] + own[2]).clamp(0.0, 1.0),
+        ];
         let env = crate::wavetable_osc::shaped_level(
             self.env,
             self.attacking,
@@ -976,8 +1205,9 @@ impl FilterState {
             p[SUSTAIN],
             bend,
         );
-        self.octaves = (self.now[ENV_AMOUNT] * 2.0 - 1.0) * ENV_OCTAVES * env
-            + (self.key - 60.0) / 12.0 * self.now[KEY];
+        self.octaves = env_octaves(&self.now) * env + (self.key - 60.0) / 12.0 * self.now[KEY];
+        let hz = 440.0 * ((self.key - 69.0) / 12.0).exp2() * growl_ratio(p[GROWL_PITCH]);
+        self.growl_step = hz / self.sample_rate;
         self.goals = sides(&self.now, self.octaves, self.sample_rate);
         if self.goals[0].shape != self.setups[0].shape
             || self.goals[0].character != self.setups[0].character
@@ -1000,6 +1230,8 @@ impl FilterState {
         self.wet += (self.mix.0 - self.wet) * 0.002;
         let wet = self.wet;
         let gain = self.gain * self.up * self.mix.1;
+        let by = [self.by, self.growls()];
+        self.by = by[1];
         let mut out = [l, r];
         for (((side, setup), goal), x) in self
             .sides
@@ -1011,15 +1243,27 @@ impl FilterState {
             if self.moves {
                 setup.glide(goal, share);
             }
-            *x = side.frame(setup, *x, wet, gain);
+            *x = side.frame(setup, *x, wet, gain, by);
         }
         out.into()
+    }
+
+    /// How many times as high GROWL has the cut-off in this frame.
+    fn growls(&mut self) -> f32 {
+        self.growl = (self.growl + self.growl_step).fract();
+        let much = self.now[GROWL];
+        if much <= 0.0 {
+            return 1.0;
+        }
+        (much * GROWL_OCTAVES * (TAU * self.growl).sin()).exp2()
     }
 
     fn step_envelope(&mut self) {
         let frames = |v: f32| crate::wavetable_osc::envelope_seconds(v) * self.sample_rate;
         if std::mem::take(&mut self.hit) {
             self.attacking = true;
+            // Every note growls alike.
+            self.growl = 0.0;
         }
         self.env = if !self.gate {
             self.attacking = false;
@@ -1030,7 +1274,14 @@ impl FilterState {
         } else if self.attacking {
             let rising = self.env + 1.0 / frames(self.params[ATTACK]);
             self.attacking = rising < 1.0;
+            self.held = match self.params[HOLD] {
+                v if v > 0.0 => frames(v),
+                _ => 0.0,
+            };
             rising.min(1.0)
+        } else if self.held >= 1.0 {
+            self.held -= 1.0;
+            1.0
         } else {
             let rate = (4.6 / frames(self.params[DECAY])).min(1.0);
             self.env + (self.params[SUSTAIN] - self.env) * rate
