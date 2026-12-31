@@ -1,16 +1,15 @@
 //! The Sampler's window: over it a rail with the grips, in it the sound as this way of playing has it, and what plays now.
 //! SAMPLE is the sound with what START, LOOP and END leave of it, GRAINS lights in it the piece each grain plays, CYCLES is
 //! the landscape of the turns as WARP and the others bend them, SPECTRAL what comes out, by its height. Cut, the slices lie
-//! under the sound; on AMP its envelope over it, true to scale. A knob shows itself in these or in the sound alone: nothing
+//! under the sound. On the pages of an envelope it is that envelope. A knob shows itself in these or in the sound alone: nothing
 //! comes over them.
 
 use std::ops::Range;
 use std::sync::Arc;
 
-use eframe::egui::{Align2, Mesh, Painter, Pos2, Shape, Stroke, StrokeKind, pos2};
+use eframe::egui::{Align2, Painter, Stroke, StrokeKind, pos2};
 use honeydew_audio::sample::SampleData;
 use honeydew_audio::sample_edit::peaks;
-use honeydew_audio::wavetable_osc::envelope_seconds;
 
 use super::*;
 use crate::audio_engine::slicer::module_data;
@@ -18,6 +17,7 @@ use crate::audio_engine::slicer_data::SliceData;
 use crate::flm::chunk::ContentPath;
 use crate::panels::inst::slicer as old;
 use crate::ui::timeline::slim_grip;
+use crate::ui::widgets::envelope;
 
 const LEFT: Align2 = Align2::LEFT_CENTER;
 const RIGHT: Align2 = Align2::RIGHT_CENTER;
@@ -175,21 +175,6 @@ fn count(r: Rect, cx: &UiCtx) -> usize {
     (r.width() / cx.m.u(gear::WAVE_STEP)) as usize
 }
 
-/// The area between `line` and `floor`.
-fn area(p: &Painter, line: &[Pos2], floor: f32, ink: Color32) {
-    let mut mesh = Mesh::default();
-    for (k, q) in line.iter().enumerate() {
-        mesh.colored_vertex(*q, ink);
-        mesh.colored_vertex(pos2(q.x, floor), ink);
-        if k > 0 {
-            let i = 2 * k as u32;
-            mesh.add_triangle(i - 2, i - 1, i);
-            mesh.add_triangle(i - 1, i, i + 1);
-        }
-    }
-    p.add(Shape::mesh(mesh));
-}
-
 /// What the right side says of the sound: how long it is, and how fast.
 fn told(beats: Option<f64>, seconds: f64) -> String {
     let Some(beats) = beats else {
@@ -237,63 +222,6 @@ fn position(look: Look) -> Option<usize> {
     }
 }
 
-/// The envelope of the level over the sound, in its own time: the key is held as long as the sound lets it.
-struct Envelope {
-    /// Seconds of attack, hold, decay and release, and how long the key is held.
-    parts: [f32; 4],
-    held: f32,
-    sustain: f32,
-}
-
-impl Envelope {
-    fn of(p: &[f32], seconds: f32) -> Self {
-        let long = |i: usize| {
-            if p[i] > 0.0 {
-                envelope_seconds(p[i])
-            } else {
-                0.0
-            }
-        };
-        let parts = [s::ATTACK, s::HOLD, s::DECAY, s::RELEASE].map(long);
-        let [a, h, d, r] = parts;
-        let held = (seconds - r).max((a + h + d).min(0.6 * seconds));
-        Self {
-            parts,
-            held,
-            sustain: p[s::SUSTAIN],
-        }
-    }
-
-    /// Its level at `t` seconds, by the voice's own laws: up in a line, down as sounds fade.
-    fn at(&self, t: f32) -> f32 {
-        let [a, h, d, r] = self.parts;
-        let down = |t: f32, long: f32| (-4.6 * t / long.max(1e-4)).exp();
-        let held = |t: f32| match t {
-            t if t < 0.0 => 0.0,
-            t if t < a => t / a,
-            t if t < a + h => 1.0,
-            t => self.sustain + (1.0 - self.sustain) * down(t - a - h, d),
-        };
-        match t > self.held {
-            true => held(self.held) * down(t - self.held, r),
-            false => held(t),
-        }
-    }
-}
-
-/// How fast the sound goes by on its own key.
-fn speed(p: &[f32]) -> f32 {
-    let speed = match s::item(p[s::MODE], s::MODES.len()) {
-        s::REPITCH => s::tape_speed(p[s::SPEED]),
-        s::TEXTURE => s::texture_speed(p[s::T_SPEED]),
-        s::SPECTRAL => s::spectral_speed(p).abs(),
-        s::GRAINS => s::grains_speed(p).abs(),
-        _ => s::cycles_speed(p).abs(),
-    };
-    // While the head stands, a slice lasts as long as it is.
-    if speed == 0.0 { 1.0 } else { speed.max(0.05) }
-}
-
 /// The parts of the window.
 struct Places {
     rail: Rect,
@@ -339,6 +267,9 @@ pub(super) fn show(
         empty(ui, cx, id, rect, state, ink);
         return Vec::new();
     };
+    if let Some(changed) = envelope_window(ui, cx, id, rect, module, state, ink) {
+        return changed;
+    }
     let at = Places::of(rect, cx);
     // The grips' trough, milled as the audio editor's.
     gear::glass(ui.painter(), cx, at.rail, m.u(0.14));
@@ -406,36 +337,10 @@ pub(super) fn show(
     let body = at.body(cx);
     match look {
         Look::Sound => {
-            let envelope = (page == AMP).then(|| {
-                let [a, _, b] = flags(&module.params);
-                scene.envelope(&module.params, a..b)
-            });
-            if envelope.is_some() {
-                says.clear();
-            }
-            match envelope {
-                None => sound(&clipped, cx, body, &module.params, &scene, None),
-                Some(_) => shape(&clipped, cx, body, &module.params, &scene),
-            }
+            sound(&clipped, cx, body, &module.params, &scene);
         }
         Look::Cuts => {
-            let part = scene.slice(scene.chosen);
-            let frames = sample.frames() as f64;
-            let envelope = (page == AMP).then(|| {
-                let set = module_data(module).settings_of(scene.chosen);
-                let (lo, hi, ..) = old::slice_edges(part.start as u32, part.end as u32, &set);
-                let part = f64::from(lo) / frames..f64::from(hi) / frames;
-                scene.envelope(&module.params, part)
-            });
-            cuts(
-                &clipped,
-                cx,
-                (at.field, body),
-                module,
-                state,
-                &scene,
-                envelope,
-            );
+            cuts(&clipped, cx, (at.field, body), module, state, &scene);
         }
         Look::Turns => {
             let p = &module.params;
@@ -477,6 +382,71 @@ pub(super) fn show(
     rail(&clipped, cx, at.rail, look, module, &scene);
     head(ui, cx, id, at.field, &name, &says, state);
     changed
+}
+
+/// The window as an envelope, where the page is that of one: the level's on VOL ENV, the filter's on FILTER.
+fn envelope_window(
+    ui: &mut Ui,
+    cx: &UiCtx,
+    id: Id,
+    rect: Rect,
+    module: &mut ModuleInstance,
+    state: &PanelState,
+    ink: Color32,
+) -> Option<Vec<usize>> {
+    use honeydew_audio::wavetable_osc::{fall, rise};
+    const LEVEL: [usize; 8] = [
+        s::ATTACK,
+        s::HOLD,
+        s::DECAY,
+        s::SUSTAIN,
+        s::RELEASE,
+        s::BENDS[0],
+        s::BENDS[1],
+        s::BENDS[2],
+    ];
+    // The filter's has no release: its last two places are never looked at.
+    const CUT: [usize; 8] = [
+        s::F_ATTACK,
+        s::F_HOLD,
+        s::F_DECAY,
+        s::F_SUSTAIN,
+        s::RELEASE,
+        s::F_BENDS[0],
+        s::F_BENDS[1],
+        s::BENDS[2],
+    ];
+    let filter = match (page_of(state), half_of(state)) {
+        (AMP, 0) => false,
+        (FILTER, 1) => true,
+        _ => return None,
+    };
+    let places = if filter { CUT } else { LEVEL };
+    let playing = crate::panels::live_analysis_fast(ui, module.instance_id)
+        .map_or_else(s::Playing::default, |l| s::Playing::read(&l, 0));
+    let look = envelope::Look {
+        secs: &crate::panels::fx::filter_one::stage_seconds,
+        way: &|stage, bend, t| match stage {
+            0 => rise(t, bend),
+            _ => 1.0 - fall((-4.6 * t).exp(), bend),
+        },
+        // It moves the cut-off down with ENV below its middle, and its line hangs then.
+        reach: match filter && module.params[s::F_ENV] < 0.5 {
+            true => (1.0, 0.0),
+            false => (0.0, 1.0),
+        },
+        ink,
+        release: !filter,
+        now: playing.places[usize::from(filter)],
+    };
+    let mut v = places.map(|k| module.params[k]);
+    let id = id.with(("envelope", filter));
+    let moved = envelope::edit(ui, cx, (id, rect), &mut v, &look);
+    let moved = moved.into_iter().map(|k| {
+        module.params[places[k]] = v[k];
+        places[k]
+    });
+    Some(moved.collect())
 }
 
 /// The window before there is a sound: a quiet wave in the glass and what to do. A tap anywhere asks for one.
@@ -589,48 +559,6 @@ impl Scene<'_> {
     fn values(&self, r: Rect, cx: &UiCtx) -> Vec<(f32, f32)> {
         bars(self.sample, self.summary, self.view, count(r, cx))
     }
-
-    /// The envelope over the `part` of the sound that plays, and how many seconds after its start a place in it is heard.
-    fn envelope(&self, p: &[f32], part: Range<f64>) -> (Envelope, Range<f64>, f32) {
-        let per_share = self.seconds / speed(p);
-        let long = (part.end - part.start) as f32 * per_share;
-        (Envelope::of(p, long), part, per_share)
-    }
-}
-
-type Shaped = Option<(Envelope, Range<f64>, f32)>;
-
-/// How loud the envelope leaves the place `share`.
-fn left_by(e: &Shaped, share: f64) -> f32 {
-    e.as_ref()
-        .map_or(1.0, |(e, part, per_share)| match part.contains(&share) {
-            true => e.at((share - part.start) as f32 * per_share),
-            false => 0.0,
-        })
-}
-
-/// The line of the envelope over the sound it shapes. It keeps clear of the ends of its part, as thick as it is: it never
-/// reaches over the slice's frame, nor out of the window.
-fn line_of(painter: &Painter, cx: &UiCtx, body: Rect, scene: &Scene, e: &Shaped) {
-    let Some((_, part, _)) = e else {
-        return;
-    };
-    let m = cx.m;
-    let (a, b) = (scene.x(body, part.start), scene.x(body, part.end));
-    let clear = (m.u(0.05) + 1.6 * m.t()).min(0.3 * (b - a));
-    let (a, b) = (a + clear, b - clear);
-    let points = (0..=320).map(|k| f64::from(k) / 320.0);
-    let line = points
-        .map(|t| {
-            // The very last place is still heard.
-            let share = part.start + (part.end - part.start) * t;
-            let v = left_by(e, share.min(part.end - 1e-9));
-            let y = body.center().y - 0.47 * body.height() * v;
-            pos2(a + (b - a) * t as f32, y)
-        })
-        .collect();
-    let painter = painter.with_clip_rect(painter.clip_rect().intersect(body));
-    painter.add(gear::wire(line, 1.2 * m.t(), gear::ink(cx, 0.95)));
 }
 
 /// Where the window is on its way to after a double tap: the first place seen and how much, as shares of the sound.
@@ -1005,7 +933,7 @@ fn rail(p: &Painter, cx: &UiCtx, r: Rect, look: Look, module: &ModuleInstance, s
 }
 
 /// The sound, with what START and END leave out of it dim.
-fn sound(p: &Painter, cx: &UiCtx, body: Rect, params: &[f32], scene: &Scene, e: Shaped) {
+fn sound(p: &Painter, cx: &UiCtx, body: Rect, params: &[f32], scene: &Scene) {
     beats(p, cx, body, scene);
     let [a, _, b] = flags(params);
     // TEXTURE's grains light it, as those of GRAINS.
@@ -1017,61 +945,9 @@ fn sound(p: &Painter, cx: &UiCtx, body: Rect, params: &[f32], scene: &Scene, e: 
             false => scene.ink.gamma_multiply(0.25),
             true => gear::mix(scene.ink, hot, lit(t)),
         };
-        (ink, if e.is_some() { left_by(&e, share) } else { 1.0 })
+        (ink, 1.0)
     });
-    line_of(p, cx, body, scene, &e);
     heads(p, cx, body, scene);
-}
-
-/// The envelope of the level as the Wavetable Osc has it: its stages large and named, the sound faint behind it.
-fn shape(p: &Painter, cx: &UiCtx, body: Rect, params: &[f32], scene: &Scene) {
-    let m = cx.m;
-    let base = body.bottom() - m.u(0.55);
-    let r = body.with_min_y(body.top() + m.u(0.2)).with_max_y(base);
-    wave(p, r, &scene.values(r, cx), |_| {
-        (scene.ink.gamma_multiply(0.11), 1.0)
-    });
-    let e = Envelope::of(params, 60.0);
-    let [a, h, d, rel] = e.parts;
-    let sustain = e.sustain.clamp(0.0, 1.0);
-    // Squeezed by square roots, so that a short attack and a long release both show.
-    let held = 0.4 * (a + h + d + rel).max(0.05).sqrt();
-    let wide = [a, h, d].map(f32::sqrt);
-    let wide = [wide[0], wide[1], wide[2], held, rel.sqrt()];
-    let total: f32 = wide.iter().sum();
-    let mut ends = [0.0_f32; 6];
-    for k in 0..5 {
-        ends[k + 1] = ends[k] + wide[k] / total;
-    }
-    let at = |x: f32, v: f32| pos2(r.left() + x * r.width(), base - v * (r.height() - m.u(0.1)));
-    let mut line = vec![at(0.0, 0.0), at(ends[1], 1.0), at(ends[2], 1.0)];
-    let down = |t: f32| (-4.6 * t).exp();
-    let steps = (1..=32).map(|k| k as f32 / 32.0);
-    line.extend(steps.clone().map(|t| {
-        at(
-            ends[2] + t * (ends[3] - ends[2]),
-            sustain + (1.0 - sustain) * down(t),
-        )
-    }));
-    line.push(at(ends[4], sustain));
-    line.extend(steps.map(|t| {
-        let v = sustain * (down(t) - down(1.0)) / (1.0 - down(1.0));
-        at(ends[4] + t * (1.0 - ends[4]), v)
-    }));
-    area(p, &line, base, scene.ink.gamma_multiply(0.3));
-    let bright = gear::mix(scene.ink, Color32::WHITE, 0.6);
-    p.add(gear::wire(line, 1.6 * m.t(), bright));
-    let faint = Stroke::new(0.5 * m.t(), gear::ink(cx, 0.16));
-    for (k, name) in ["A", "H", "D", "S", "R"].into_iter().enumerate() {
-        let (from, to) = (at(ends[k], 0.0).x, at(ends[k + 1], 0.0).x);
-        if k > 0 && to - from > 1.0 {
-            p.vline(from, r.y_range(), faint);
-        }
-        if to - from > m.u(0.35) {
-            let cell = Rect::from_x_y_ranges(from..=to, base..=body.bottom());
-            gear::label(p, cx, cell, MID, name, 8, gear::ink(cx, 0.7));
-        }
-    }
 }
 
 /// The beats, when the sound has any; the bars stronger.
@@ -1214,7 +1090,6 @@ fn cuts(
     module: &ModuleInstance,
     state: &PanelState,
     scene: &Scene,
-    e: Shaped,
 ) {
     let m = cx.m;
     let ink = scene.ink;
@@ -1275,11 +1150,6 @@ fn cuts(
             return (ink.gamma_multiply(0.18), 1.0);
         }
         let heard = rise(f - lo, a) * rise(hi - f, b) * set.gain;
-        let heard = if own && e.is_some() {
-            heard * left_by(&e, share)
-        } else {
-            heard
-        };
         (
             if own {
                 gear::mix(ink, Color32::WHITE, 0.3)
@@ -1289,7 +1159,6 @@ fn cuts(
             heard,
         )
     });
-    line_of(p, cx, body, scene, &e);
     // Numbers, keys and what is done to them lie over the sound, as much of it as there is room for.
     for k in 0..scene.slices.len() {
         let part = scene.slice(k);
@@ -1344,21 +1213,6 @@ fn cuts(
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    /// The envelope stands over the sound in its own time: a second of attack is a second of the sound.
-    #[test]
-    fn the_envelope_is_true_to_scale() {
-        let mut p = s::DEFAULTS;
-        (p[s::ATTACK], p[s::SUSTAIN], p[s::DECAY]) = (0.6, 0.5, 0.3);
-        let attack = envelope_seconds(0.6);
-        let e = Envelope::of(&p, 20.0);
-        assert!((e.at(0.5 * attack) - 0.5).abs() < 1e-3);
-        assert!((e.at(attack) - 1.0).abs() < 1e-3);
-        assert!((e.at(10.0) - 0.5).abs() < 0.02);
-        let release = envelope_seconds(p[s::RELEASE]);
-        assert!((e.held + release - 20.0).abs() < 1e-3);
-        assert!(e.at(20.0) < 0.01);
-    }
 
     /// Which window belongs to a way to play, and to the pages that have their own.
     #[test]

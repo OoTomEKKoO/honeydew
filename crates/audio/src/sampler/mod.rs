@@ -632,6 +632,8 @@ pub const VOICES: usize = 16;
 pub const LIVE_GRAINS: usize = 48;
 /// The bars of what SPECTRAL puts out ([`Playing::bars`]), from [`BARS_HZ`] up, each as high over the last.
 pub const LIVE_BARS: usize = 72;
+/// All that [`Instrument::analysis`] tells: the voices, the grains, the bars, and where the newest note is in its envelopes.
+pub const LIVE: usize = 2 + 2 * VOICES + 4 * LIVE_GRAINS + LIVE_BARS + 2;
 pub const BARS_HZ: [f32; 2] = [40.0, 18_000.0];
 /// A block is worked in pieces this long; what moves the filter and the pitch is looked at once in each.
 const PIECE: usize = 32;
@@ -646,6 +648,9 @@ pub struct Playing {
     pub grains: Vec<[f32; 4]>,
     /// The loudest of what SPECTRAL puts out in each of its bands, 0 … about 1; empty while nothing does.
     pub bars: Vec<f32>,
+    /// Where the newest note is in the envelope of its level and in the filter's: whole numbers are the stages (rise, hold,
+    /// fall, held, release), the rest the way in them.
+    pub places: [Option<f32>; 2],
 }
 
 impl Playing {
@@ -662,6 +667,10 @@ impl Playing {
                 .map(|h| (h[0].fract(), h[1])),
         );
         let (grains, bars) = grains.split_at(grains.len().min(1 + 4 * LIVE_GRAINS));
+        let (bars, places) = bars.split_at(bars.len().min(LIVE_BARS));
+        if let [level, filter] = *places {
+            out.places = [level, filter].map(|v| (v >= 0.0 && heads[0] > 0.0).then_some(v));
+        }
         if bars.iter().any(|&b| b > 1e-4) {
             out.bars.extend(bars);
         }
@@ -824,7 +833,7 @@ impl Sampler {
             rng: 0x2545_f491,
             tail: [0.0; 2],
             tempo: 120.0,
-            live: vec![0.0; 2 + 2 * VOICES + 4 * LIVE_GRAINS + LIVE_BARS],
+            live: vec![0.0; LIVE],
             smear: Smear::new(rate),
             circle: after::Circle::new(rate),
             space: None,
@@ -1351,7 +1360,21 @@ impl Sampler {
         let own = self.source.as_ref().map_or(1, |s| s.frames);
         let (heads, grains) = self.live.split_at_mut(1 + 2 * VOICES);
         let (grains, bars) = grains.split_at_mut(1 + 4 * LIVE_GRAINS);
+        let (bars, places) = bars.split_at_mut(LIVE_BARS);
         bars.copy_from_slice(&self.scratch.bars);
+        let long = |i: usize| envelope_seconds(self.now[i]) * self.rate;
+        let env = voice::Times {
+            stages: [ATTACK, HOLD, DECAY, RELEASE].map(long),
+            filter: [F_ATTACK, F_HOLD, F_DECAY].map(long),
+            pitch: 0.0,
+        };
+        let filtered = item(self.now[FILTER], FILTERS.len()) > 0;
+        let newest = self
+            .voices
+            .iter()
+            .filter(|v| v.sounds())
+            .max_by_key(|v| v.age);
+        places.copy_from_slice(&newest.map_or([-1.0; 2], |v| v.places(&env, filtered)));
         let (mut h, mut g) = (0, 0);
         for v in self.voices.iter().filter(|v| v.sounds()) {
             let more = zones.get(v.zone).and_then(|(_, s)| s.as_ref());

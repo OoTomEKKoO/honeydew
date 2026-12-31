@@ -1576,7 +1576,9 @@ pub(super) fn slider(
     let t = m.t();
     let area = c.rect.shrink2(vec2(m.u(0.3), 0.0));
     // A low row has no room for words over the track: the name stands before it and the value after it.
-    let low = area.height() < m.u(1.45);
+    // A row just that high is not low, however its edges are rounded: on a plate that rises they are others in each frame,
+    // and the fader jumped between the two (owner, 28.12.).
+    let low = area.height() < m.u(1.44);
     let line = if c.own_scale {
         c.strips(m).1.center().y
     } else if low {

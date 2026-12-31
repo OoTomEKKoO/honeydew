@@ -75,6 +75,15 @@ pub(super) fn saved(song: &Song) -> Vec<(usize, i32, u32, f32)> {
     let mut out = Vec::new();
     for (channel, ch) in song.channels.iter().enumerate() {
         for module in &ch.rack.modules {
+            if module.type_id == honeydew_audio::sampler::SAMPLER {
+                let notes = f32::from(crate::song::scales::notes_of(song));
+                out.push((
+                    channel,
+                    module.instance_id,
+                    honeydew_audio::sampler::LIVE_SCALE,
+                    notes,
+                ));
+            }
             let read = |blob: &[u8]| settings_from_cstm(module.type_id, blob);
             let new = || cstm_from_settings(module.type_id, &HashMap::new(), None);
             let blob = module.file.custom_data.as_deref();
@@ -146,6 +155,25 @@ mod tests {
     use super::super::SongAudioEngine;
     use crate::panels::cstm::{MULTIBAND_SOLO_BAND, cstm_from_settings};
     use crate::song::{ChannelKind, Song, SynthKind};
+
+    /// The Sampler is told the notes of the song's scale, and again when it changes.
+    #[test]
+    fn a_sampler_knows_the_notes_of_the_song() {
+        use honeydew_audio::sampler::{LIVE_SCALE, SAMPLER};
+        let mut song = Song::default();
+        song.add_channel(ChannelKind::Synth(SynthKind::MiniSynth));
+        let id = 5;
+        let module = crate::song::ModuleInstance::new(SAMPLER, id);
+        song.channels[1].rack.modules = vec![module];
+        let told = |song: &Song| {
+            let all = super::saved(song);
+            let own = all.iter().find(|s| s.2 == LIVE_SCALE).copied();
+            own.map(|s| (s.0, s.1, s.3 as u16))
+        };
+        assert_eq!(told(&song), Some((1, id, 0xFFF)));
+        song.key_scale = 1;
+        assert_eq!(told(&song), Some((1, id, 0b1010_1011_0101)));
+    }
 
     const RATE: f32 = 8_000.0;
     /// Channel 1's modules: its MiniSynth is 2, then the Pitcher and the Multiband.

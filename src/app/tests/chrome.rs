@@ -1089,7 +1089,7 @@ fn the_wheels_show_over_keys_of_3_25_u_narrow_the_piano_and_drive_pitch_and_cc_1
     let bent = rig.app.song.channels[1].params.0[4];
     assert!((bent - 0.75).abs() < 0.01, "{bent}");
     let moved = format!("SetParam 1 0 4 {bent:.3}");
-    assert_eq!(rig.take(), [moved.clone()]);
+    assert_eq!(rig.take(), std::slice::from_ref(&moved));
     assert!(rig.app.files.modified());
     assert!(
         rig.app.params_moved && !rig.app.param_gesture,

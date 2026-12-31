@@ -132,6 +132,14 @@ pub fn scale_from_stored(id: i32) -> usize {
         .unwrap_or(CHROMATIC)
 }
 
+/// The notes of the song's key and scale, the twelve of an octave from C as bits, C the lowest.
+pub fn notes_of(song: &super::Song) -> u16 {
+    let mask = SCALE_MASKS[scale_from_stored(song.key_scale)];
+    (0..12)
+        .filter(|k| mask >> (11 - k) & 1 == 1)
+        .fold(0, |all, k| all | 1 << (song.key_root + k).rem_euclid(12))
+}
+
 /// The stored key-lock scale id of [`SCALES`] index `index` (`Chromatic`'s, 0, past the end).
 pub fn scale_to_stored(index: usize) -> i32 {
     let name = SCALES.get(index).copied().unwrap_or("Chromatic");
@@ -144,6 +152,16 @@ pub fn scale_to_stored(index: usize) -> i32 {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// D Major: D E F# G A B C#.
+    #[test]
+    fn the_notes_of_a_song_stand_from_c() {
+        let mut song = crate::song::Song::default();
+        assert_eq!(notes_of(&song), 0xFFF);
+        (song.key_root, song.key_scale) = (2, 1);
+        let all = [2, 4, 6, 7, 9, 11, 1].iter().fold(0, |a, k| a | 1 << k);
+        assert_eq!(notes_of(&song), all);
+    }
 
     #[test]
     fn stored_scale_ids_are_the_round_23_table() {

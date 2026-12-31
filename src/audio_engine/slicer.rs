@@ -340,7 +340,10 @@ pub(super) fn sampler(
     let of = sample.as_ref().map(Arc::as_ptr);
     let turns =
         sampler::item(module.params[sampler::MODE], sampler::MODES.len()) == sampler::CYCLES;
-    (&module.file.custom_data, of, turns).hash(origin);
+    // SPECTRAL's SPACE takes some memory: only a module that plays that way has it.
+    let space =
+        sampler::item(module.params[sampler::MODE], sampler::MODES.len()) == sampler::SPECTRAL;
+    (&module.file.custom_data, of, turns, space).hash(origin);
     for (_, other) in &more {
         (other.frames() > 0)
             .then_some(Arc::as_ptr(other))
@@ -351,10 +354,10 @@ pub(super) fn sampler(
     let sampler = Sampler::new(sample_rate, sample.as_ref(), &slices)
         .with_slices(&data.settings, &data.fx)
         .with_zones(zones.own, &more);
-    if turns {
-        sampler.with_cycles()
-    } else {
-        sampler
+    match (turns, space) {
+        (true, _) => sampler.with_cycles(),
+        (_, true) => sampler.with_space(),
+        _ => sampler,
     }
 }
 

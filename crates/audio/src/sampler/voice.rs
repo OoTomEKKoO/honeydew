@@ -638,6 +638,33 @@ impl Voice {
         self.env * self.velocity
     }
 
+    /// Where it is in the envelope of its level and in the filter's: whole numbers are the stages (rise, hold, fall, held,
+    /// release), the rest the way in them.
+    pub fn places(&self, s: &Times, filter_on: bool) -> [f32; 2] {
+        let part = |t: f32| t.clamp(0.0, 0.999);
+        let fallen = || part(-self.way_in.max(1e-6).ln() / 4.6);
+        let level = match self.stage {
+            Stage::Attack => part(self.way_in),
+            Stage::Hold => 1.0 + part(self.stage_time / s.stages[1].max(1.0)),
+            Stage::Decay => match fallen() {
+                t if t < 0.99 => 2.0 + t,
+                _ => 3.0,
+            },
+            Stage::Release => 4.0 + fallen(),
+            Stage::Cut | Stage::Idle => -1.0,
+        };
+        let [attack, hold, decay] = s.filter;
+        let after = self.time - attack - hold;
+        let filter = match self.time {
+            _ if !filter_on => -1.0,
+            t if t < attack => t / attack,
+            t if t < attack + hold => 1.0 + part((t - attack) / hold),
+            _ if after < decay => 2.0 + part(after / decay),
+            _ => 3.0,
+        };
+        [level, filter]
+    }
+
     pub fn grains(&self) -> usize {
         self.grains.iter().filter(|g| g.on && self.sounds()).count()
     }

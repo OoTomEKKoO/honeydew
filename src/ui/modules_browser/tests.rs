@@ -656,8 +656,8 @@ impl Rig {
     /// The lowest row laid out, as far as it goes.
     fn last_row(&self) -> Rect {
         let row = |i: usize| Id::new("modules_browser").with(("row", i));
-        let drawn = (0..200).filter_map(|i| self.ctx.read_response(row(i)));
-        drawn.last().expect("rows").rect
+        let mut drawn = (0..200).filter_map(|i| self.ctx.read_response(row(i)));
+        drawn.next_back().expect("rows").rect
     }
 
     /// Where the key `name` in the head is.

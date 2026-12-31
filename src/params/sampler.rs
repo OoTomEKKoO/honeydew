@@ -166,6 +166,30 @@ static PARAM_SPECS: [P; s::PARAMS] = {
         Display::linear(0.0, 100.0, 0, " %"),
     );
     p[s::X_SCAN] = scan("Spectral Scan", s::X_SCAN);
+    p[s::G_PACK] = choice("Grain Density", s::G_PACK, &s::PACKS);
+    p[s::G_OVERLAP] = P::cont(
+        "Grain Overlap",
+        s::DEFAULTS[s::G_OVERLAP],
+        Display::exp(1.0, 16.0, 1, " x"),
+    );
+    p[s::G_GLIDE] = sides("Grain Glide", 30.0, "");
+    p[s::G_EVEN] = percent("Grain Even", s::G_EVEN);
+    p[s::G_SWARM] = percent("Swarm", s::G_SWARM);
+    p[s::G_FEEDBACK] = percent("Grain Feedback", s::G_FEEDBACK);
+    p[s::G_FORMANT] = sides("Grain Formant", 12.0, "");
+    p[s::G_HITS] = choice("Grain Hits", s::G_HITS, &OFF_ON);
+    p[s::X_LIFE] = percent("Life", s::X_LIFE);
+    p[s::X_RELEASE] = percent("Space Release", s::X_RELEASE);
+    p[s::X_DELAY] = P::cont("Space Delay", 0.0, Display::linear(0.0, 640.0, 0, " ms"));
+    p[s::X_TILT] = sides("Space Low / High", 100.0, "");
+    p[s::X_FEEDBACK] = percent("Space Feedback", s::X_FEEDBACK);
+    p[s::BENDS[0]] = sides("Attack Curve", 100.0, "");
+    p[s::BENDS[1]] = sides("Decay Curve", 100.0, "");
+    p[s::BENDS[2]] = sides("Release Curve", 100.0, "");
+    p[s::F_HOLD] = time("Filter Hold", s::F_HOLD);
+    p[s::F_SUSTAIN] = percent("Filter Sustain", s::F_SUSTAIN);
+    p[s::F_BENDS[0]] = sides("Filter Attack Curve", 100.0, "");
+    p[s::F_BENDS[1]] = sides("Filter Decay Curve", 100.0, "");
     p
 };
 

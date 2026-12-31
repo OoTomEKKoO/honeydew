@@ -5302,6 +5302,7 @@ mod tests {
             Id::new("track_menu").with((item.col, item.row))
         }
 
+        #[expect(clippy::type_complexity)]
         /// Clicks widget `id` at rest; the track menu's and the insert menu's picks.
         fn pick(
             &mut self,

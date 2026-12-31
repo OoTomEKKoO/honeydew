@@ -79,7 +79,30 @@ fn own(type_id: u16, name: &str) -> Option<&'static str> {
         (SAMPLER, "Spectral Position") => "Die Stelle im Klang, an der der Ton beginnt.",
         (SAMPLER, "Grain Edge") => "Wie hart jedes Korn beginnt und endet.",
         (SAMPLER, "Grain Timing") => "Körner gleichmäßig wie ein Uhrwerk oder zufällig verteilt.",
-        (SAMPLER, "Grain Color") => "Jedes Korn klingt verschieden hell.",
+        (SAMPLER, "Grain Color") => {
+            "Jedes Korn bekommt sein eigenes Filter: keins klingt wie das andere."
+        }
+        (SAMPLER, "Grain Density") => {
+            "FREE: DENSITY zählt die Körner. NO GAPS: sie überlappen immer. KEY: die Taste bestimmt, wie viele es sind, sie werden selbst zum Ton."
+        }
+        (SAMPLER, "Grain Overlap") => {
+            "Wie viele Körner übereinander liegen: 1 lässt sie hart aufeinander folgen, viele werden dicht und weich."
+        }
+        (SAMPLER, "Grain Glide") => {
+            "Jedes Korn rutscht in der Tonhöhe, nach links hinunter, nach rechts hinauf."
+        }
+        (SAMPLER, "Grain Even") => "Macht leise Körner so laut wie die lauten.",
+        (SAMPLER, "Swarm") => "Vier Wolken statt einer, die auseinander ziehen: breit und dicht.",
+        (SAMPLER, "Grain Feedback") => "Schickt die Körner im Kreis zurück in sich selbst.",
+        (SAMPLER, "Grain Formant") => "Färbt dunkler oder heller, der Ton bleibt stehen.",
+        (SAMPLER, "Grain Hits") => "Körner beginnen nur auf den Anschlägen im Klang.",
+        (SAMPLER, "Life") => "Hält den stehenden Klang lebendig, 0 friert ihn ganz ein.",
+        (SAMPLER, "Space Release") => "Wie lange die Töne nachklingen.",
+        (SAMPLER, "Space Delay") => "Hohe und tiefe Teile kommen verschieden spät.",
+        (SAMPLER, "Space Low / High") => {
+            "Ob eher die Tiefen oder eher die Höhen in den Raum gehen."
+        }
+        (SAMPLER, "Space Feedback") => "Wie viel davon wiederkehrt.",
         (SAMPLER, "Spread") => "Wie weit um POSITION herum die Körner geholt werden.",
         (SAMPLER, "Form Punch") => "Hebt jeden Anschlag im Sample hervor.",
         (SAMPLER, "Robot") => "Alle Stimmen sprechen auf einem Ton, wie ein Roboter.",

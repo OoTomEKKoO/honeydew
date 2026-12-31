@@ -6698,7 +6698,7 @@ fn sampler_card(
     };
     PREVIEW_SOUND.with(|p| *p.borrow_mut() = Some(sound));
     // One voice, and in the grains some of them.
-    let mut slab = vec![0.0; 2 + 2 * s::VOICES + 4 * s::LIVE_GRAINS + s::LIVE_BARS];
+    let mut slab = vec![0.0; s::LIVE];
     slab[..3].copy_from_slice(&[1.0, 0.31, 0.9]);
     let at = 1 + 2 * s::VOICES;
     slab[at] = grains as f32;
@@ -6712,7 +6712,10 @@ fn sampler_card(
         ]);
     }
     if mode == s::SPECTRAL {
-        for (k, bar) in slab[at + 1 + 4 * s::LIVE_GRAINS..].iter_mut().enumerate() {
+        for (k, bar) in slab[at + 1 + 4 * s::LIVE_GRAINS..][..s::LIVE_BARS]
+            .iter_mut()
+            .enumerate()
+        {
             let hz = 40.0 * 450.0_f32.powf(k as f32 / s::LIVE_BARS as f32);
             let near = ((hz / 110.0).fract() - 0.5).abs() * 2.0;
             *bar = 0.5 * (110.0 / hz).min(1.0) * near.powi(2) + 0.004;
@@ -6784,6 +6787,7 @@ fn the_sampler_is_written_with_its_filter_and_its_envelope() {
     use honeydew_audio::sampler as s;
     let mut module = set_sampler(s::REPITCH, &WORKED_ON);
     sampler_card("sampler_filter", &mut module, (3, 0), 0);
+    sampler_card("sampler_filter_envelope", &mut module, (3, 1), 0);
     sampler_card("sampler_shaper", &mut module, (3, 2), 0);
     sampler_card("sampler_amp", &mut module, (4, 0), 0);
     sampler_card("sampler_touch", &mut module, (4, 1), 0);
@@ -6795,6 +6799,9 @@ fn the_sampler_is_written_in_grains() {
     let mut module = set_sampler(s::GRAINS, &[(s::G_POSITION, 0.42), (s::G_SPREAD, 0.24)]);
     sampler_card("sampler_grains", &mut module, (0, 0), 14);
     sampler_card("sampler_grains_form", &mut module, (1, 0), 0);
+    sampler_card("sampler_grains_tone", &mut module, (1, 1), 0);
+    module.params[s::G_PACK] = s::place(s::BY_KEY, s::PACKS.len());
+    sampler_card("sampler_grains_key", &mut module, (0, 0), 14);
 }
 
 #[test]
@@ -6813,6 +6820,7 @@ fn the_sampler_is_written_in_spectral() {
     let mut module = set_sampler(s::SPECTRAL, &[]);
     sampler_card("sampler_spectral", &mut module, (0, 0), 0);
     sampler_card("sampler_spectral_form", &mut module, (1, 0), 0);
+    sampler_card("sampler_spectral_space", &mut module, (1, 1), 0);
 }
 
 /// Cut in eight, some with effects.

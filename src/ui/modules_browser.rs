@@ -1422,10 +1422,8 @@ impl SidePanel {
                         },
                         None => {}
                     }
-                } else {
-                    if self.head(ui, cx, &at, chrome) {
-                        click = Some(PanelClick::Close);
-                    }
+                } else if self.head(ui, cx, &at, chrome) {
+                    click = Some(PanelClick::Close);
                 }
 
                 // The browser: the left buttons, the search bar and the list.

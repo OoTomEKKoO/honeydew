@@ -1335,7 +1335,7 @@ fn dim_of(rig: &Rig) -> f32 {
         f.r() == (f32::from(bg.r()) * f32::from(f.a()) / 255.0).round() as u8 && f.a() < 160
     };
     dims.filter(faint)
-        .last()
+        .next_back()
         .map_or(0.0, |f| f32::from(f.a()) / 255.0)
 }
 

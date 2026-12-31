@@ -1694,3 +1694,62 @@ fn the_samplers_sound_outlives_a_close_without_a_save() {
     }
     assert!(sounds(&next, &next.app.song, 60));
 }
+
+/// The pages under FORM, and what they show: GRAINS has GRAIN and TONE and its key HITS, SPECTRAL has SPACE. The point of an
+/// envelope is pulled in its window.
+#[test]
+fn the_samplers_pages_under_form_are_a_tap_away() {
+    use honeydew_audio::sampler as s;
+    let mut rig = with_loaded_sampler();
+    let rest = |rig: &mut Rig| (0..30).for_each(|_| rig.frame(vec![]));
+    let tap = |rig: &mut Rig, word: &str| {
+        let at = place_of(rig, word);
+        rig.click(at);
+        rest(rig);
+    };
+    let play_as = |rig: &mut Rig, mode: usize| {
+        let module = rig.app.song.channels[CHANNEL].rack.get_mut(SLICER).unwrap();
+        module.params[s::MODE] = s::place(mode, s::MODES.len());
+        rig.app.song_edited(SongEdit::Final, 0);
+        rest(rig);
+    };
+    play_as(&mut rig, s::GRAINS);
+    // A new one leaves no gaps; on the beat there is a number of them.
+    assert!(rig.painted("OVERLAP") && !rig.painted("ENHANCE"));
+    tap(&mut rig, "TO BEAT");
+    assert!(!rig.painted("OVERLAP") && rig.painted("FREEZE"));
+    tap(&mut rig, "FORM");
+    assert!(rig.painted("JITTER") && !rig.painted("FREEZE"));
+    tap(&mut rig, "TONE");
+    assert!(rig.painted("SWARM") && rig.painted("SCALE") && !rig.painted("JITTER"));
+    tap(&mut rig, "HITS");
+    assert_eq!(slicer(&rig).params[s::G_HITS], 1.0);
+    assert!(sounds(&rig, &rig.app.song, 60));
+    play_as(&mut rig, s::SPECTRAL);
+    tap(&mut rig, "SPACE");
+    assert!(rig.painted("LIFE") && rig.painted("LOW / HIGH"));
+    assert!(sounds(&rig, &rig.app.song, 60));
+    // The end of the attack is pulled to the right: it takes longer.
+    tap(&mut rig, "VOL ENV");
+    assert!(rig.painted("UP") && !rig.painted("Dust Break 84"));
+    let was = slicer(&rig).params[s::ATTACK];
+    let id = Id::new(("rack", CHANNEL))
+        .with(("module panel", SLICER))
+        .with(2)
+        .with(("envelope", false));
+    let r = rig.ctx.read_response(id).expect("the envelope").rect;
+    let top = (0..40).map(|k| pos2(r.left() + 6.0 + k as f32 * 4.0, r.top() + 0.18 * r.height()));
+    for from in top {
+        rig.frame(vec![egui::Event::PointerMoved(from), press(from, true)]);
+        for k in 1..6 {
+            let to = from + vec2(12.0 * k as f32, 0.0);
+            rig.frame(vec![egui::Event::PointerMoved(to)]);
+        }
+        rig.frame(vec![press(from + vec2(60.0, 0.0), false)]);
+        rest(&mut rig);
+        if slicer(&rig).params[s::ATTACK] > was {
+            return;
+        }
+    }
+    panic!("the attack stays at {was}");
+}

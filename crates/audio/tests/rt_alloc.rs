@@ -620,6 +620,89 @@ fn dw_sampler_never_allocates_on_the_audio_thread() {
     assert_eq!(calls, 0, "allocator calls on the audio thread");
 }
 
+/// Plays `synth` through `rounds` blocks while each of its params is moved to another place, and counts what is allocated.
+fn moved_all_over(
+    synth: &mut dyn honeydew_audio::instrument::Instrument,
+    params: usize,
+    rounds: usize,
+    keep: &[usize],
+) -> usize {
+    let (mut left, mut right) = (vec![0.0; 1024], vec![0.0; 1024]);
+    allocator_calls(|| {
+        for round in 0..rounds {
+            let index = round * 7 % params;
+            if !keep.contains(&index) {
+                synth.set_parameter(index, (round * 13 % 11) as f32 / 10.0);
+            }
+            match round % 5 {
+                0 | 1 => synth.note_on(40 + (round * 5 % 36) as u8, 0.9, 0.4),
+                2 => synth.note_off(40 + (round * 5 % 36) as u8),
+                3 if round % 90 == 3 => synth.all_notes_off(),
+                _ => {}
+            }
+            let frames = BLOCKS[round % BLOCKS.len()].min(256);
+            let context = ProcessContext {
+                sample_rate: SAMPLE_RATE,
+                tempo_bpm: 128.0,
+                start_beat: round as f64 * 0.01,
+                playing: round % 4 != 0,
+            };
+            synth.process(&mut left[..frames], &mut right[..frames], context);
+            assert!(left[..frames].iter().all(|x| x.is_finite()), "{round}");
+        }
+    })
+}
+
+/// The Sampler in each way to play, with all it can do moved while it plays.
+#[test]
+fn the_sampler_never_allocates_on_the_audio_thread() {
+    use honeydew_audio::instrument::Instrument;
+    use honeydew_audio::sample::SampleData;
+    use honeydew_audio::sampler as s;
+    use std::sync::Arc;
+    let wave = |hz: f32| -> Arc<[f32]> {
+        let turn = std::f32::consts::TAU * hz / SAMPLE_RATE;
+        (0..24_000).map(|n| 0.4 * (turn * n as f32).sin()).collect()
+    };
+    let sample = Arc::new(SampleData {
+        sample_rate: SAMPLE_RATE as u32,
+        left: wave(220.0),
+        right: Some(wave(221.0)),
+        ..Default::default()
+    });
+    std::thread::scope(|all| {
+        for mode in 0..s::MODES.len() {
+            let sample = &sample;
+            all.spawn(move || {
+                let mut sampler = s::Sampler::new(SAMPLE_RATE, Some(sample), &[0, 6000, 12_000]);
+                sampler = match mode {
+                    s::CYCLES => sampler.with_cycles(),
+                    s::SPECTRAL => sampler.with_space(),
+                    _ => sampler,
+                };
+                sampler.set_parameter(s::MODE, s::place(mode, s::MODES.len()));
+                let calls = moved_all_over(&mut sampler, s::PARAMS, s::PARAMS * 4, &[s::MODE]);
+                assert_eq!(calls, 0, "{mode}");
+            });
+        }
+    });
+}
+
+/// The Wavetable Osc in every warp, the new ones too.
+#[test]
+fn the_wavetable_osc_never_allocates_in_any_warp() {
+    use honeydew_audio::instrument::Instrument;
+    use honeydew_audio::wavetable_osc as w;
+    let last = w::WARP_MODES.len() - 1;
+    let mut osc = w::WavetableOsc::new(SAMPLE_RATE);
+    for mode in 0..=last {
+        osc.set_parameter(w::WARP1_MODE, mode as f32 / last as f32);
+        osc.set_parameter(w::WARP2_MODE, (last - mode) as f32 / last as f32);
+        let calls = moved_all_over(&mut osc, w::PARAMS, 70, &[w::WARP1_MODE, w::WARP2_MODE]);
+        assert_eq!(calls, 0, "{mode}");
+    }
+}
+
 /// The 3x Osc scheduler's fixed pools drop what does not fit, without panicking or allocating: 60 keys × 10 echoes ask
 /// for 600 pending echoes and get [`ECHO_SLOTS`]; 40 keys on a fixed chord ask for 40 arps and get [`MAX_ARPS`].
 #[test]

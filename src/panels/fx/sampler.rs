@@ -77,10 +77,10 @@ fn knob_cell(id: u32, label: &'static str) -> Part {
         .margins(0.05, 0.05, 0.0, 0.05)
 }
 
-type Dials = [(&'static str, usize); 6];
+type Dials = &'static [(&'static str, usize)];
 
 fn knobs(base: u32, of: Dials) -> Part {
-    hstack((0u32..).zip(of).map(|(k, (label, param))| {
+    hstack((0u32..).zip(of).map(|(k, &(label, param))| {
         let part = knob_cell(base + k, label).p(param);
         match param {
             s::X_SHIFT => part.value_fn(|v| format!("{:+.0} Hz", s::shift_hz(v))),
@@ -92,16 +92,53 @@ fn knobs(base: u32, of: Dials) -> Part {
                 0.0 => "0 %".to_owned(),
                 x => format!("{:+.0} %", 100.0 * x),
             }),
+            s::X_RELEASE => part.value_fn(|v| match s::space_seconds(v) {
+                0.0 => "0".to_owned(),
+                t if t < 1.0 => format!("{:.0} ms", 1000.0 * t),
+                t => format!("{t:.1} s"),
+            }),
             s::C_UNISON => part.value_fn(|v| s::unison(v).to_string()),
             _ => part,
         }
     }))
 }
 
-/// The six knobs of each way to play: on PLAY, and on FORM.
+/// FORM of GRAINS and SPECTRAL has a page more: what is done to all that sounds (TONE, SPACE).
+const TONE: Dials = &[
+    ("FILTER", s::G_COLOR),
+    ("EVEN", s::G_EVEN),
+    ("SWARM", s::G_SWARM),
+    ("FEEDBACK", s::G_FEEDBACK),
+    ("FORMANT", s::G_FORMANT),
+];
+const SPACE: Dials = &[
+    ("LIFE", s::X_LIFE),
+    ("RELEASE", s::X_RELEASE),
+    ("DELAY", s::X_DELAY),
+    ("LOW / HIGH", s::X_TILT),
+    ("FEEDBACK", s::X_FEEDBACK),
+];
+
+/// The knobs of GRAINS on PLAY; the fourth is the one its DENSITY means: how many grains there are, how many lie over each
+/// other, or, where the key counts them, the tone's colour.
+const fn grains_play(fourth: (&'static str, usize)) -> [(&'static str, usize); 6] {
+    [
+        ("POSITION", s::G_POSITION),
+        ("SCAN", s::G_SCAN),
+        ("SIZE", s::G_SIZE),
+        fourth,
+        ("SPRAY", s::G_SPREAD),
+        ("PITCH RND", s::G_PITCH),
+    ]
+}
+const COUNTED: [(&str, usize); 6] = grains_play(("DENSITY", s::DENSITY));
+const PACKED: [(&str, usize); 6] = grains_play(("OVERLAP", s::G_OVERLAP));
+const KEYED: [(&str, usize); 6] = grains_play(("FORMANT", s::G_FORMANT));
+
+/// The knobs of each way to play: on PLAY, and on FORM.
 fn own(mode: usize, form: bool) -> Dials {
     match (mode, form) {
-        (s::REPITCH, false) => [
+        (s::REPITCH, false) => &[
             ("SPEED", s::SPEED),
             ("DRIVE", s::DRIVE),
             ("WOBBLE", s::WOBBLE),
@@ -109,7 +146,7 @@ fn own(mode: usize, form: bool) -> Dials {
             ("TONE", s::TONE),
             ("LEVEL", s::LEVEL),
         ],
-        (s::REPITCH, true) => [
+        (s::REPITCH, true) => &[
             ("PUNCH", s::R_PUNCH),
             ("FOLD", s::R_FOLD),
             ("CRUSH", s::R_CRUSH),
@@ -117,7 +154,7 @@ fn own(mode: usize, form: bool) -> Dials {
             ("SMEAR", s::R_SMEAR),
             ("MIX", s::R_MIX),
         ],
-        (s::CYCLES, false) => [
+        (s::CYCLES, false) => &[
             ("POSITION", s::C_POSITION),
             ("SCAN", s::C_SCAN),
             ("WIDTH", s::C_WIDTH),
@@ -125,7 +162,7 @@ fn own(mode: usize, form: bool) -> Dials {
             ("ODD / EVEN", s::C_EVEN),
             ("LEVEL", s::LEVEL),
         ],
-        (s::CYCLES, true) => [
+        (s::CYCLES, true) => &[
             ("WARP 2", s::C_WARP2),
             ("FM", s::C_FM),
             ("FOLD", s::C_FOLD),
@@ -133,7 +170,7 @@ fn own(mode: usize, form: bool) -> Dials {
             ("DETUNE", s::C_DETUNE),
             ("STEREO", s::C_STEREO),
         ],
-        (s::SPECTRAL, false) => [
+        (s::SPECTRAL, false) => &[
             ("POSITION", s::X_POSITION),
             ("SCAN", s::X_SCAN),
             ("FORMANT", s::X_FORMANT),
@@ -141,7 +178,7 @@ fn own(mode: usize, form: bool) -> Dials {
             ("BLUR", s::X_BLUR),
             ("TO NOTE", s::X_NOTE),
         ],
-        (s::SPECTRAL, true) => [
+        (s::SPECTRAL, true) => &[
             ("ROBOT", s::X_ROBOT),
             ("THIN", s::X_GATE),
             ("SCRAMBLE", s::X_SCATTER),
@@ -149,7 +186,7 @@ fn own(mode: usize, form: bool) -> Dials {
             ("SHIFT", s::X_SHIFT),
             ("STRETCH", s::X_STRETCH),
         ],
-        (s::TEXTURE, _) => [
+        (s::TEXTURE, _) => &[
             ("SPEED", s::T_SPEED),
             ("SIZE", s::T_SIZE),
             ("SCATTER", s::T_SCATTER),
@@ -157,20 +194,13 @@ fn own(mode: usize, form: bool) -> Dials {
             ("WIDTH", s::T_WIDTH),
             ("LEVEL", s::LEVEL),
         ],
-        (_, false) => [
-            ("POSITION", s::G_POSITION),
-            ("SCAN", s::G_SCAN),
-            ("SIZE", s::G_SIZE),
-            ("DENSITY", s::DENSITY),
-            ("SPRAY", s::G_SPREAD),
-            ("PITCH RND", s::G_PITCH),
-        ],
-        (_, true) => [
+        (_, false) => &COUNTED,
+        (_, true) => &[
             ("EDGE", s::G_EDGE),
-            ("TIMING", s::G_TIMING),
-            ("COLOR", s::G_COLOR),
+            ("JITTER", s::G_TIMING),
             ("REVERSE", s::G_REVERSE),
             ("BURST", s::G_BURST),
+            ("GLIDE", s::G_GLIDE),
             ("STEREO", s::G_STEREO),
         ],
     }
@@ -181,7 +211,7 @@ const SHARED: [(usize, usize, Dials); 6] = [
     (
         PITCH,
         0,
-        [
+        &[
             ("SEMI", s::SEMI),
             ("FINE", s::FINE),
             ("ENV", s::PITCH_ENV),
@@ -193,7 +223,7 @@ const SHARED: [(usize, usize, Dials); 6] = [
     (
         FILTER,
         0,
-        [
+        &[
             ("CUTOFF", s::CUTOFF),
             ("RESO", s::RESO),
             ("ENV", s::F_ENV),
@@ -205,19 +235,19 @@ const SHARED: [(usize, usize, Dials); 6] = [
     (
         FILTER,
         1,
-        [
-            ("CUTOFF", s::CUTOFF),
-            ("RESO", s::RESO),
+        &[
             ("ENV", s::F_ENV),
             ("ATTACK", s::F_ATTACK),
+            ("HOLD", s::F_HOLD),
             ("DECAY", s::F_DECAY),
+            ("SUSTAIN", s::F_SUSTAIN),
             ("VELOCITY", s::F_VELOCITY),
         ],
     ),
     (
         FILTER,
         2,
-        [
+        &[
             ("DRIVE", s::S_DRIVE),
             ("BIAS", s::S_BIAS),
             ("CRUSH", s::S_CRUSH),
@@ -229,7 +259,7 @@ const SHARED: [(usize, usize, Dials); 6] = [
     (
         AMP,
         0,
-        [
+        &[
             ("ATTACK", s::ATTACK),
             ("HOLD", s::HOLD),
             ("DECAY", s::DECAY),
@@ -241,7 +271,7 @@ const SHARED: [(usize, usize, Dials); 6] = [
     (
         AMP,
         1,
-        [
+        &[
             ("VELOCITY", s::VELOCITY),
             ("HIT", s::PUNCH),
             ("PAN", s::PAN),
@@ -252,13 +282,33 @@ const SHARED: [(usize, usize, Dials); 6] = [
     ),
 ];
 
+/// The grains always overlap: OVERLAP says how much. On the beat there is a number of them again.
+const PACKS_FULL: Show = Show::All(&[Show::Item(s::G_PACK, s::NO_GAPS), Show::Item(s::TO_BEAT, 0)]);
+const KEY_OFF: Show = Show::Not(&Show::Item(s::G_PACK, s::BY_KEY));
+
 pub(in crate::panels) fn panel() -> Panel {
     let ways = (0..s::MODES.len()).flat_map(|mode| {
         [false, true].map(|form| {
             let base = 100 + 20 * mode as u32 + if form { 10 } else { 0 };
             let page = if form { FORM } else { PLAY };
-            layer([knobs(base, own(mode, form)).show(Show::Item(s::MODE, mode))])
-                .show(Show::Flag(PAGE, page))
+            let of = own(mode, form);
+            let all = match (mode, form) {
+                (s::GRAINS, false) => vec![
+                    knobs(base, &COUNTED).show(Show::All(&[Show::Not(&PACKS_FULL), KEY_OFF])),
+                    knobs(600, &PACKED).show(PACKS_FULL),
+                    knobs(610, &KEYED).show(Show::Not(&KEY_OFF)),
+                ],
+                (s::GRAINS | s::SPECTRAL, true) => {
+                    let more = if mode == s::GRAINS { TONE } else { SPACE };
+                    vec![
+                        knobs(base, of).show(Show::Flag(HALF, 0)),
+                        knobs(620 + 10 * mode as u32, more).show(Show::Flag(HALF, 1)),
+                    ]
+                }
+                _ => vec![knobs(base, of)],
+            };
+            let one = layer([layer(all).show(Show::Item(s::MODE, mode))]);
+            one.show(Show::Flag(PAGE, page))
         })
     });
     let shared = SHARED.iter().zip(0u32..).map(|(&(page, half, of), k)| {
@@ -397,6 +447,9 @@ fn pages(
     menu(ui, mode_id, field, s::MODE);
     if let Some(k) = pick::pick(ui, cx, (mode_id, field), "MODE", &words, now, ink) {
         module.params[s::MODE] = s::place(WAYS[k].1, s::MODES.len());
+        if page_of(state) == FORM {
+            state.flags.insert(HALF, 0);
+        }
         changed.push(s::MODE);
         // What the three characters were of GRAINS has fields of its own now.
         if WAYS[k].1 == s::GRAINS && module.params[s::CHARACTER] > 0.0 {
@@ -460,9 +513,10 @@ fn keys(
         list(ui, cx, id, field, module, what, items, ink)
     };
     let mut changed = match (page, mode) {
-        (PLAY, s::GRAINS) => field_of(ui, ("SHAPE", s::G_SHAPE), &s::SHAPES),
+        (PLAY, s::GRAINS) => field_of(ui, ("DENSITY", s::G_PACK), &s::PACKS),
+        (FORM, s::GRAINS) if half == 0 => field_of(ui, ("SHAPE", s::G_SHAPE), &s::SHAPES),
         (FORM, s::GRAINS) => {
-            let mut changed = field_of(ui, ("GRAIN NOTES", s::G_NOTES), &s::GRAIN_NOTES);
+            let mut changed = field_of(ui, ("SCALE", s::G_NOTES), &s::GRAIN_NOTES);
             if !changed.is_empty() && module.params[s::CHARACTER] > 0.0 {
                 module.params[s::CHARACTER] = 0.0;
                 changed.push(s::CHARACTER);
@@ -488,6 +542,12 @@ fn keys(
     };
     let looped = s::item(module.params[s::LOOP], s::LOOPS.len());
     let all: &[(&str, Do)] = match page {
+        FORM if mode == s::GRAINS => &[
+            ("GRAIN", Do::Half(0)),
+            ("TONE", Do::Half(1)),
+            ("HITS", Do::Flip(s::G_HITS)),
+        ],
+        FORM if mode == s::SPECTRAL => &[("SHAPE", Do::Half(0)), ("SPACE", Do::Half(1))],
         FILTER => &[
             ("FILTER", Do::Half(0)),
             ("ENVELOPE", Do::Half(1)),

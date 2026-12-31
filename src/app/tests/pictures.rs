@@ -2405,6 +2405,19 @@ fn the_editors_sign_is_dark_on_light_metal() {
     assert!(edge.r() < 90 && low.r() < 90, "{edge:?} {low:?}");
 }
 
+/// How far under the top of `row` the word for its value is painted, in whole pixels.
+fn thumb_under(rig: &Rig, row: egui::Rect) -> Option<i32> {
+    (rig.out.shapes.iter()).find_map(|c| match &c.shape {
+        egui::Shape::Text(t) if t.galley.text().ends_with("dB") => {
+            let y = t.visual_bounding_rect().center().y;
+            row.y_range()
+                .contains(y)
+                .then(|| (y - row.top()).round() as i32)
+        }
+        _ => None,
+    })
+}
+
 /// The ≡ menu of a module has its levels over its actions, and a tap on its name does nothing.
 #[test]
 fn a_modules_menu_has_its_levels_and_its_actions() {
@@ -2427,10 +2440,19 @@ fn a_modules_menu_has_its_levels_and_its_actions() {
         assert!(!open(&rig) && !rig.painted("Post Gain"), "{part}");
     }
     rig.click_id(card.with("menu"));
+    // While the plate rises the faders ride on it: each stays as far under the first as it is at the end.
+    let mut faders = Vec::new();
     for _ in 0..40 {
         rig.frame(vec![]);
+        let Some(row) = rig.ctx.read_response(menu.with(-1_i32)) else {
+            continue;
+        };
+        faders.push(thumb_under(&rig, row.rect));
     }
     assert!(open(&rig));
+    let rest = *faders.last().unwrap();
+    assert!(rest.is_some());
+    assert!(faders.iter().all(|f| *f == rest), "{faders:?}");
     picture(&mut rig, "app_module_menu");
     // Each of the three is moved by a drag, and is heard as that param.
     for (index, was) in [(-1_i32, 0.5_f32), (-2, 1.0), (-3, 0.5)] {
