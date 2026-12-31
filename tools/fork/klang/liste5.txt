@@ -1,0 +1,7 @@
+# Today's side of cards5.json: OTT, DROPS and SPACE in the app.
+o_mix_o | sampler{}@mix_twice.wav | ott{} | keys=60,step=319488,gate=1
+o_lead_o | sampler{}@lead_twice.wav | ott{} | keys=60,step=319488,gate=1
+o_pad_o | sampler{}@pad_twice.wav | ott{} | keys=60,step=479232,gate=1
+d_drums_o | sampler{}@drums_twice.wav | filter one{Type 2=Drops,Type=Phaser,Cutoff=0.4,Shape=1} | keys=60,step=319488,gate=1
+d_lead_o | sampler{}@lead_twice.wav | filter one{Type 2=Drops,Type=Phaser,Cutoff=0.4,Shape=1} | keys=60,step=319488,gate=1
+s_o | sampler{Mode=Spectral,Spectral Scan=0.75,Life=0,Space Release=0.45,Space Delay=0.8,Space Feedback=0.55}@stab.wav | keys=60,step=219648,gate=1,tail=48000

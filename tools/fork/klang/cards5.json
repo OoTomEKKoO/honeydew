@@ -1,0 +1,321 @@
+[
+{
+"id": "ott_mix",
+"g": "OTT",
+"t": "Ganzer Mix",
+"x": "Drums und Bass zusammen. Heute hält OTT alles unten fest und hebt danach nichts wieder an: Es wird 7 dB leiser. Hier sind alle gleich laut gemacht, damit du nur den Klang vergleichst.",
+"v": [
+{
+"n": "Ohne OTT",
+"f": "o_mix_dry",
+"k": "Original"
+},
+{
+"n": "Heute",
+"f": "o_mix_o",
+"k": "App"
+},
+{
+"n": "Neu: Punch",
+"f": "o_mix_punch",
+"k": "Entwurf"
+},
+{
+"n": "Neu: Fett",
+"f": "o_mix_fat",
+"k": "Entwurf"
+}
+]
+},
+{
+"id": "ott_lead",
+"g": "OTT",
+"t": "Lead",
+"x": "Punch lässt den Anschlag durch und presst erst danach. Fett sättigt zusätzlich jedes der drei Bänder ein wenig.",
+"v": [
+{
+"n": "Ohne OTT",
+"f": "o_lead_dry",
+"k": "Original"
+},
+{
+"n": "Heute",
+"f": "o_lead_o",
+"k": "App"
+},
+{
+"n": "Neu: Punch",
+"f": "o_lead_punch",
+"k": "Entwurf"
+},
+{
+"n": "Neu: Fett",
+"f": "o_lead_fat",
+"k": "Entwurf"
+}
+]
+},
+{
+"id": "ott_pad",
+"g": "OTT",
+"t": "Pad",
+"x": "Hier zählt, wie dicht und offen die Fläche wird.",
+"v": [
+{
+"n": "Ohne OTT",
+"f": "o_pad_dry",
+"k": "Original"
+},
+{
+"n": "Heute",
+"f": "o_pad_o",
+"k": "App"
+},
+{
+"n": "Neu: Punch",
+"f": "o_pad_punch",
+"k": "Entwurf"
+},
+{
+"n": "Neu: Fett",
+"f": "o_pad_fat",
+"k": "Entwurf"
+}
+]
+},
+{
+"id": "drops_drums",
+"g": "DROPS",
+"t": "Trommeln",
+"x": "Der Schlag wird zum fallenden Tropfen. Langer Fall zieht alle Höhen auseinander, nicht nur eine Stelle. Mit Echo kommt der Tropfen mehrmals wieder und klingt nach.",
+"v": [
+{
+"n": "Ohne",
+"f": "d_drums_dry",
+"k": "Original"
+},
+{
+"n": "Heute",
+"f": "d_drums_o",
+"k": "App"
+},
+{
+"n": "Neu: Langer Fall",
+"f": "d_drums_long",
+"k": "Entwurf"
+},
+{
+"n": "Neu: Mit Echo",
+"f": "d_drums_back",
+"k": "Entwurf"
+}
+]
+},
+{
+"id": "drops_lead",
+"g": "DROPS",
+"t": "Lead",
+"x": "Hier hast du gesagt, es klingt wie parallel zum Original. Achte darauf, ob die neuen den Ton wirklich verändern.",
+"v": [
+{
+"n": "Ohne",
+"f": "d_lead_dry",
+"k": "Original"
+},
+{
+"n": "Heute",
+"f": "d_lead_o",
+"k": "App"
+},
+{
+"n": "Neu: Langer Fall",
+"f": "d_lead_long",
+"k": "Entwurf"
+},
+{
+"n": "Neu: Mit Echo",
+"f": "d_lead_back",
+"k": "Entwurf"
+}
+]
+},
+{
+"id": "basic5",
+"g": "Basic Shapes",
+"t": "Basic Shapes, Lead",
+"x": "Fünfmal dieselbe Figur, jedes Mal mit der nächsten Welle als FM: Sinus, Triangle, Saw, Square, Pulse. Rund hat weiche Kanten statt harter. Voll ist aus einem Sinus gebogen und behält immer Bauch.",
+"v": [
+{
+"n": "Heute",
+"f": "b_lead_old",
+"k": "App"
+},
+{
+"n": "Neu: Rund",
+"f": "b_lead_round",
+"k": "Entwurf"
+},
+{
+"n": "Neu: Voll",
+"f": "b_lead_full",
+"k": "Entwurf"
+}
+]
+},
+{
+"id": "basic5b",
+"g": "Basic Shapes",
+"t": "Basic Shapes, Bass",
+"x": "Fünfmal dieselbe Figur, jedes Mal mit der nächsten Welle als FM: Sinus, Triangle, Saw, Square, Pulse. Dieselben drei Fassungen, tief gespielt.",
+"v": [
+{
+"n": "Heute",
+"f": "b_bass_old",
+"k": "App"
+},
+{
+"n": "Neu: Rund",
+"f": "b_bass_round",
+"k": "Entwurf"
+},
+{
+"n": "Neu: Voll",
+"f": "b_bass_full",
+"k": "Entwurf"
+}
+]
+},
+{
+"id": "stairs5",
+"g": "Neue FM-Welle",
+"t": "Ersatz für Bit Crush und Stairs",
+"x": "Rollender Bass, POSITION fährt einmal durch. Chop schneidet den Sinus nach und nach in kleine Tonstücke. Twist wickelt zwei Töne umeinander.",
+"v": [
+{
+"n": "Heute: Bit Crush",
+"f": "st_old",
+"k": "App"
+},
+{
+"n": "Neu: Chop",
+"f": "st_chop",
+"k": "Entwurf"
+},
+{
+"n": "Neu: Twist",
+"f": "st_twist",
+"k": "Entwurf"
+}
+]
+},
+{
+"id": "dice5_1",
+"g": "Würfel",
+"t": "Wurf 1",
+"x": "Der Wavetable Osc allein, ohne FM. POSITION fährt langsam hin und her. Es ist jedes Mal derselbe Wurf, nur mit weniger feinem Rauschen in der Welle.",
+"v": [
+{
+"n": "Heute",
+"f": "di1_old",
+"k": "App"
+},
+{
+"n": "Etwas glatter",
+"f": "di1_half",
+"k": "Entwurf"
+},
+{
+"n": "Deutlich glatter",
+"f": "di1_soft",
+"k": "Entwurf"
+}
+]
+},
+{
+"id": "dice5_2",
+"g": "Würfel",
+"t": "Wurf 2",
+"x": "Der Wavetable Osc allein, ohne FM. POSITION fährt langsam hin und her. Es ist jedes Mal derselbe Wurf, nur mit weniger feinem Rauschen in der Welle.",
+"v": [
+{
+"n": "Heute",
+"f": "di2_old",
+"k": "App"
+},
+{
+"n": "Etwas glatter",
+"f": "di2_half",
+"k": "Entwurf"
+},
+{
+"n": "Deutlich glatter",
+"f": "di2_soft",
+"k": "Entwurf"
+}
+]
+},
+{
+"id": "dice5_3",
+"g": "Würfel",
+"t": "Wurf 3",
+"x": "Der Wavetable Osc allein, ohne FM. POSITION fährt langsam hin und her. Es ist jedes Mal derselbe Wurf, nur mit weniger feinem Rauschen in der Welle.",
+"v": [
+{
+"n": "Heute",
+"f": "di3_old",
+"k": "App"
+},
+{
+"n": "Etwas glatter",
+"f": "di3_half",
+"k": "Entwurf"
+},
+{
+"n": "Deutlich glatter",
+"f": "di3_soft",
+"k": "Entwurf"
+}
+]
+},
+{
+"id": "dice5_4",
+"g": "Würfel",
+"t": "Wurf 4",
+"x": "Der Wavetable Osc allein, ohne FM. POSITION fährt langsam hin und her. Es ist jedes Mal derselbe Wurf, nur mit weniger feinem Rauschen in der Welle.",
+"v": [
+{
+"n": "Heute",
+"f": "di4_old",
+"k": "App"
+},
+{
+"n": "Etwas glatter",
+"f": "di4_half",
+"k": "Entwurf"
+},
+{
+"n": "Deutlich glatter",
+"f": "di4_soft",
+"k": "Entwurf"
+}
+]
+},
+{
+"id": "space5",
+"g": "SPACE",
+"t": "FORM › SPACE im SPECTRAL",
+"x": "Ein Akkord-Schlag. Heute hast du kaum einen Unterschied gehört. Neu kommt jede Tonhöhe für sich im Takt zurück, breit verteilt, und klingt aus.",
+"v": [
+{
+"n": "Heute",
+"f": "s_o",
+"k": "App"
+},
+{
+"n": "Neu",
+"f": "s_new",
+"k": "Entwurf"
+}
+]
+}
+]

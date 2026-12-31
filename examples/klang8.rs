@@ -1,5 +1,6 @@
 //! The listening page for FM's wavetables: today's against new ones, played by the app's own engine.
 //! `cargo run --profile test --example klang8 -- <folder>`; the folder gets stereo f32 at 48 kHz for `tools/fork/klang/seite.py`.
+//! With `second` after it: the second round, Basic Shapes, what takes the place of the stairs, and the die.
 use honeydew::audio_engine::SongAudioEngine;
 use honeydew::song::mods::{self, ModKind, ModSource};
 use honeydew::song::{ChannelKind, Song, TableData};
@@ -320,12 +321,244 @@ fn tune(kind: usize) -> Tune {
     }
 }
 
+/// The spectrum of `re` and `im`, or back from it.
+fn fft(re: &mut [f64], im: &mut [f64], inverse: bool) {
+    let n = re.len();
+    if n == 1 {
+        return;
+    }
+    let half =
+        |x: &[f64], at: usize| -> Vec<f64> { x.iter().skip(at).step_by(2).copied().collect() };
+    let (mut a, mut b) = (half(re, 0), half(im, 0));
+    let (mut c, mut d) = (half(re, 1), half(im, 1));
+    fft(&mut a, &mut b, inverse);
+    fft(&mut c, &mut d, inverse);
+    let way = if inverse { 1.0 } else { -1.0 };
+    for k in 0..n / 2 {
+        let (s, o) = (way * TAU * k as f64 / n as f64).sin_cos();
+        let (x, y) = (o * c[k] - s * d[k], o * d[k] + s * c[k]);
+        (re[k], im[k]) = (a[k] + x, b[k] + y);
+        (re[k + n / 2], im[k + n / 2]) = (a[k] - x, b[k] - y);
+    }
+}
+
+/// Takes the fizz out of a cycle: above the 16th partial none is louder than a saw's of that height would be, `loose` times,
+/// and from the `top`th on it falls once more as quick. An edge stays an edge; only what is grass between them goes.
+fn mown(cycle: &[f32], loose: f64, top: f64) -> Vec<f32> {
+    let n = cycle.len();
+    let mut re: Vec<f64> = cycle.iter().map(|v| f64::from(*v)).collect();
+    let mut im = vec![0.0; n];
+    fft(&mut re, &mut im, false);
+    let loud = |re: &[f64], im: &[f64], h: usize| re[h].hypot(im[h]);
+    // The power of the low ones, as a saw would share it out.
+    let low: f64 = (1..=16)
+        .map(|h| loud(&re, &im, h).powi(2))
+        .sum::<f64>()
+        .sqrt()
+        / 1.26;
+    for h in 17..n / 2 {
+        let x = h as f64;
+        let most = loose * low / x * (top / x).min(1.0);
+        let g = (most / loud(&re, &im, h).max(1e-12)).min(1.0);
+        for k in [h, n - h] {
+            re[k] *= g;
+            im[k] *= g;
+        }
+    }
+    fft(&mut re, &mut im, true);
+    re.iter().map(|v| (*v / n as f64) as f32).collect()
+}
+
+/// Five waves, eight frames apart, each blended into the next.
+fn five(wave: fn(usize, f64) -> f64) -> TableData {
+    let all: Vec<Vec<f32>> = (0..5)
+        .map(|k| {
+            let y: Vec<f64> = (0..POINTS)
+                .map(|n| wave(k, n as f64 / POINTS as f64))
+                .collect();
+            let mean = y.iter().sum::<f64>() / POINTS as f64;
+            let rms = (y.iter().map(|v| (v - mean).powi(2)).sum::<f64>() / POINTS as f64).sqrt();
+            y.iter().map(|v| ((v - mean) / rms) as f32).collect()
+        })
+        .collect();
+    let cycles: Vec<Vec<f32>> = (0..FRAMES)
+        .map(|i| {
+            let (k, part) = ((i / 8).min(3), i as f32 / 8.0 - (i / 8).min(3) as f32);
+            all[k]
+                .iter()
+                .zip(&all[k + 1])
+                .map(|(a, b)| a + (b - a) * part)
+                .collect()
+        })
+        .collect();
+    data(&cycles)
+}
+
+/// The known waves with their edges rounded, so that FM does not click at them.
+fn round(k: usize, p: f64) -> f64 {
+    let soft = |h: usize| (-(h as f64 / 22.0).powf(1.5)).exp();
+    let pulse = |w: f64| {
+        (1..=80).map(move |h| {
+            let x = std::f64::consts::PI * h as f64;
+            soft(h) * (x * w).sin() / h as f64 * (TAU * h as f64 * (p - w / 2.0)).cos()
+        })
+    };
+    match k {
+        0 => sin(p),
+        1 => (0..20)
+            .map(|i| (2 * i + 1, 1.0 - 2.0 * (i % 2) as f64))
+            .map(|(h, s)| s * sin(h as f64 * p) / (h * h) as f64)
+            .sum(),
+        2 => (1..=80)
+            .map(|h| -soft(h) * sin(h as f64 * p) / h as f64)
+            .sum(),
+        3 => pulse(0.5).sum(),
+        _ => pulse(0.25).sum(),
+    }
+}
+
+/// The same five as an old synth bends them out of a sine: all belly, never thin.
+fn full(k: usize, p: f64) -> f64 {
+    match k {
+        0 => sin(p),
+        1 => {
+            (1.35 * sin(p)).sin() * 0.6
+                + 0.4 * (1.0 - 4.0 * ((p + 0.25).fract() - 0.5).abs()) * -1.0
+        }
+        2 => NEW[0].1(0.9, p),
+        3 => (3.2 * sin(p)).tanh(),
+        _ => (3.6 * (sin(p) - 0.45)).tanh() + 0.5 * sin(p),
+    }
+}
+
+/// What takes the place of the stairs. A sine cut into pieces that turn round, one after the other.
+fn chop(z: f64, p: f64) -> f64 {
+    let many = 8.0;
+    let piece = (p * many).floor();
+    // Every other piece, from the end of the cycle on, plays a higher tone.
+    let there = rise(
+        z,
+        (1.0 - (piece + 1.0) / many) * 0.8,
+        (1.0 - (piece + 1.0) / many) * 0.8 + 0.2,
+    );
+    let x = (p * many).fract();
+    let bell = (std::f64::consts::PI * x).sin().powi(2);
+    let high = 1.0 + piece % 3.0;
+    sin(p) * (1.0 - 0.75 * there * bell) + 0.95 * there * bell * sin(high * x)
+}
+
+/// A sine and its third wound round each other, ever tighter.
+fn twist(z: f64, p: f64) -> f64 {
+    let (a, b) = (0.42 * z, 0.16 * rise(z, 0.35, 1.0));
+    sin(p + a * sin(2.0 * p + 0.15) + b * sin(7.0 * p)) + 0.45 * z * sin(3.0 * p + a * sin(p))
+}
+
+/// The Wavetable Osc alone with `table`, POSITION all the way.
+fn alone(cycles: &[Vec<f32>]) -> Vec<f32> {
+    let mut song = Song {
+        tempo_bpm: 144.0,
+        ..Song::default()
+    };
+    song.add_channel(ChannelKind::Rack);
+    let id = song.channels[1].rack.add(w::WAVETABLE_OSC);
+    let m = song.channels[1].rack.get_mut(id).unwrap();
+    m.params[w::TABLE] = w::table_value(w::CUSTOM_TABLE);
+    (m.params[w::SUSTAIN], m.params[w::RELEASE]) = (1.0, 0.3);
+    m.file.tables[0] = TableData::new(
+        "x",
+        cycles[0].len(),
+        honeydew_audio::wavetable::quantize(cycles),
+    );
+    let mut e = SongAudioEngine::new(&song, 48_000.0).unwrap();
+    let mut all = Vec::new();
+    let keys = [41, 53, 36, 48];
+    for (i, key) in keys.into_iter().enumerate() {
+        e.note_on(1, key, 1.0);
+        for n in 0..12 * STEP / 128 {
+            let part = n as f32 / (12 * STEP / 128) as f32;
+            e.set_param(
+                1,
+                id,
+                w::POSITION as i32,
+                if i % 2 == 0 { part } else { 1.0 - part },
+            );
+            if n == 11 * STEP / 128 {
+                e.note_off(1, key);
+            }
+            let mut out = vec![0.0; 256];
+            e.render(&mut out, 2);
+            all.extend(out);
+        }
+    }
+    all
+}
+
+/// The page of the second round.
+fn second(put: &(dyn Fn(&str, Vec<f32>) + Sync)) {
+    let steps = |kind: usize, wave: &Wave| {
+        let mut all = Vec::new();
+        for k in 0..5 {
+            let mut t = tune(kind);
+            t.keys = t.keys[..16].to_vec();
+            t.way = (0.25 * k as f32, 0.25 * k as f32);
+            all.extend(play(&t, wave));
+        }
+        all
+    };
+    let (soft, belly) = (five(round), five(full));
+    let (chop, twist) = (shaped(chop), shaped(twist));
+    let crush = honeydew_audio::wavetable_factory::NAMES
+        .iter()
+        .position(|n| *n == "Bit Crush")
+        .unwrap();
+    std::thread::scope(|s| {
+        for (name, kind) in [("lead", 0), ("bass", 1)] {
+            for (end, wave) in [
+                ("old", Wave::Old(w::BASIC_TABLE)),
+                ("round", Wave::New(&soft)),
+                ("full", Wave::New(&belly)),
+            ] {
+                let steps = &steps;
+                s.spawn(move || put(&format!("b_{name}_{end}"), steps(kind, &wave)));
+            }
+        }
+        for (end, wave) in [
+            ("old", Wave::Old(2 * crush)),
+            ("chop", Wave::New(&chop)),
+            ("twist", Wave::New(&twist)),
+        ] {
+            s.spawn(move || put(&format!("st_{end}"), play(&tune(1), &wave)));
+        }
+        for seed in 1..=4u64 {
+            s.spawn(move || {
+                let (_, old) = honeydew_audio::wavetable_factory::random_table(1000 + seed, None);
+                let cut = |a: f64, b: f64| -> Vec<Vec<f32>> {
+                    old.iter().map(|c| mown(c, a, b)).collect()
+                };
+                // Fewer needles leave room: as loud as the app would make it.
+                let level = |x: Vec<Vec<f32>>| -> Vec<Vec<f32>> {
+                    let top = x.iter().flatten().fold(1e-6_f32, |t, v| t.max(v.abs()));
+                    x.iter()
+                        .map(|c| c.iter().map(|v| 0.98 * v / top).collect())
+                        .collect()
+                };
+                put(&format!("di{seed}_old"), alone(&old));
+                put(&format!("di{seed}_half"), alone(&level(cut(2.0, 160.0))));
+                put(&format!("di{seed}_soft"), alone(&level(cut(0.8, 48.0))));
+            });
+        }
+    });
+}
+
 fn main() {
     let folder = std::env::args().nth(1).expect("a folder");
     let put = |name: &str, x: Vec<f32>| {
         let b: Vec<u8> = x.iter().flat_map(|v| v.to_le_bytes()).collect();
         std::fs::write(format!("{folder}/{name}.st"), b).unwrap();
     };
+    if std::env::args().nth(2).is_some_and(|a| a == "second") {
+        return second(&put);
+    }
     let old = |name: &str| {
         let place = honeydew_audio::wavetable_factory::NAMES
             .iter()
