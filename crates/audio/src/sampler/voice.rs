@@ -1,15 +1,21 @@
 //! One note of the sampler: its way through the sound, its grains, and the shaper, filter and envelope behind them.
 
+use super::cycles::Turns;
 use super::source::Source;
 use super::spectral::{Part, Scratch, Stretch, Work};
 use super::*;
 use crate::filter_models::{self, Run, Setup};
 use crate::slicer::s_curve;
 use crate::wavetable::{FramePair, FrameTable};
+use crate::wavetable_osc::{fall, rise};
 
 /// The grains a voice has, and the most of all voices together.
-const GRAINS_EACH: usize = 24;
-const GRAINS_ALL: usize = 160;
+const GRAINS_EACH: usize = 40;
+const GRAINS_ALL: usize = 192;
+/// The most of one cloud, and of each of SWARM's four.
+const CLOUD: f32 = 20.0;
+const CLOUD_OF_FOUR: f32 = 9.0;
+const CLOUDS: usize = 4;
 /// Below this a voice that fades is over.
 const SILENT: f32 = 1e-4;
 /// The time a voice that is cut takes to be gone, in seconds.
@@ -48,8 +54,19 @@ pub(super) struct Shared<'a> {
     pub sounding: usize,
     /// The part that plays now, for the voices of no slice.
     pub whole: Option<(f64, f64)>,
-    /// The times of attack, hold, decay and release, of the filter's attack and decay and of the pitch's decay, in frames.
-    pub env: [f32; 7],
+    /// The notes of the song ([`super::LIVE_SCALE`]).
+    pub scale: u16,
+    pub env: Times,
+}
+
+/// How long the stages of the envelopes take, in frames.
+#[derive(Clone, Copy)]
+pub(super) struct Times {
+    /// Attack, hold, decay and release.
+    pub stages: [f32; 4],
+    /// The filter's attack, hold and decay.
+    pub filter: [f32; 3],
+    pub pitch: f32,
 }
 
 /// What a note begins with.
@@ -90,7 +107,7 @@ struct Grain {
     /// Where it reads, and how far it goes a frame (backwards below 0).
     at: f64,
     step: f64,
-    age: u32,
+    age: f32,
     long: u32,
     /// The parts of it that rise and fall.
     edges: [f32; 2],
@@ -101,9 +118,55 @@ struct Grain {
     waits: u32,
     /// It falls ([`SHAPES`]: PLUCK) or rises (SWELL) as a struck string does, and not evenly.
     steep: bool,
-    /// COLOR: how much of the top (below 0) or of the bottom (above) is taken, and what the filter remembers.
-    colour: f32,
-    lows: [[f32; 2]; 2],
+    /// GLIDE: what its step is taken times with every frame.
+    glide: f64,
+    /// FILTER: its band ([`Band`]), and how much of it is heard.
+    filter: f32,
+    band: Band,
+    /// FORMANT: how much faster than its pitch it is read, where it is between two of the note's turns, and how far it
+    /// goes there a frame.
+    formant: f64,
+    turn: f32,
+    turns: f32,
+}
+
+/// The filter of one grain: a band of its own height, as loud as what it is taken from.
+#[derive(Clone, Copy, Default)]
+struct Band {
+    g: f32,
+    k: f32,
+    side: [[f32; 2]; 2],
+    /// How loud it goes in and comes out, by what follows both.
+    loud: [f32; 2],
+}
+
+impl Band {
+    fn new(hz: f32, k: f32, rate: f32) -> Self {
+        Self {
+            g: (std::f32::consts::PI * (hz / rate).min(0.45)).tan(),
+            k,
+            ..Self::default()
+        }
+    }
+
+    fn run(&mut self, x: [f32; 2]) -> [f32; 2] {
+        let a = 1.0 / (1.0 + self.g * (self.g + self.k));
+        let y: [f32; 2] = std::array::from_fn(|c| {
+            let [one, two] = &mut self.side[c];
+            let band = a * (*one + self.g * (x[c] - *two));
+            let low = *two + self.g * band;
+            (*one, *two) = (2.0 * band - *one, 2.0 * low - *two);
+            band
+        });
+        let power = |v: [f32; 2]| v[0] * v[0] + v[1] * v[1];
+        for (loud, now) in self.loud.iter_mut().zip([power(x), power(y)]) {
+            *loud += (now - *loud) * 0.006;
+        }
+        let gain = ((self.loud[0] + 1e-9) / (self.loud[1] + 1e-9))
+            .sqrt()
+            .min(6.0);
+        y.map(|v| v * gain)
+    }
 }
 
 pub(super) fn smooth(t: f32) -> f32 {
@@ -118,15 +181,25 @@ impl Grain {
         if self.steep { w * w * w } else { w }
     }
 
-    /// COLOR's filter over the side `c`: two poles, from the top or from the bottom.
-    fn coloured(&mut self, c: usize, x: f32) -> f32 {
-        let k = self.colour.abs();
-        let mut y = x;
-        for low in &mut self.lows[c] {
-            *low += (y - *low) * k;
-            y = if self.colour < 0.0 { *low } else { y - *low };
+    /// The sound where the grain is.
+    #[inline]
+    fn read(&mut self, source: &Source) -> [f32; 2] {
+        if self.formant == 1.0 {
+            let (l, r) = source.quick(self.level, self.at);
+            return [l, r];
         }
-        y
+        // Read faster or slower than its pitch, a turn of the note at a time and each run over into the next: the tone
+        // stays and its colour moves.
+        let mut out = [0.0; 2];
+        for half in [0.0, 0.5] {
+            let t = (self.turn + half).fract();
+            let w = 0.5 - 0.5 * (std::f32::consts::TAU * t).cos();
+            let off = f64::from((t - 0.5) / self.turns) * (self.formant - 1.0);
+            let (l, r) = source.quick(self.level, self.at + self.step * off);
+            (out[0], out[1]) = (out[0] + l * w, out[1] + r * w);
+        }
+        self.turn = (self.turn + self.turns).fract();
+        out
     }
 }
 
@@ -273,6 +346,9 @@ pub(super) struct Voice {
     pub last: [f32; 2],
     stage: Stage,
     env: f32,
+    /// How far the stage is by itself, before its bend: up from 0, down from 1; and where the release began.
+    way_in: f32,
+    from: f32,
     /// Frames since the note began, and since its stage did.
     time: f32,
     stage_time: f32,
@@ -302,9 +378,11 @@ pub(super) struct Voice {
     drift: [f32; 2],
     wobble: [f32; 2],
     grains: [Grain; GRAINS_EACH],
-    next: f32,
-    /// Where the last grain began and the frames since.
-    grain_from: Option<(f64, f64)>,
+    /// Frames until the next grain of each cloud, where its last one began and the frames since.
+    next: [f32; CLOUDS],
+    grain_from: [Option<(f64, f64)>; CLOUDS],
+    /// Where FORMANT is between two of the note's turns: all grains go by one clock.
+    formant_at: f32,
     sides: [Side; 2],
     old_phase: f32,
     crush_phase: f32,
@@ -359,6 +437,8 @@ impl Voice {
             last: [0.0; 2],
             stage: Stage::Idle,
             env: 0.0,
+            way_in: 0.0,
+            from: 0.0,
             time: 0.0,
             stage_time: 0.0,
             note: 0.0,
@@ -383,8 +463,9 @@ impl Voice {
             drift: [0.0; 2],
             wobble: [0.0; 2],
             grains: [Grain::default(); GRAINS_EACH],
-            next: 0.0,
-            grain_from: None,
+            next: [0.0; CLOUDS],
+            grain_from: [None; CLOUDS],
+            formant_at: 0.0,
             sides: [Side::default(); 2],
             old_phase: 1.0,
             crush_phase: 1.0,
@@ -428,6 +509,7 @@ impl Voice {
         self.last = [0.0; 2];
         self.stage = Stage::Attack;
         (self.env, self.time, self.stage_time) = (0.0, 0.0, 0.0);
+        (self.way_in, self.from) = (0.0, 0.0);
         self.note = f32::from(s.from);
         self.go_to(s.key, s.glide);
         (self.velocity, self.pan) = (s.velocity, s.pan);
@@ -442,7 +524,9 @@ impl Voice {
         self.drift = [2.0 * s.seed - 1.0; 2];
         self.wobble = [s.seed, (s.seed * 7.3).fract()];
         self.grains = [Grain::default(); GRAINS_EACH];
-        (self.next, self.grain_from) = (0.0, None);
+        // SWARM's others come in between those of the first.
+        self.next = [0.0, 311.0, 733.0, 1_187.0];
+        (self.grain_from, self.formant_at) = ([None; CLOUDS], 0.0);
         self.sides = [Side::default(); 2];
         (self.old_phase, self.crush_phase) = (1.0, 1.0);
         self.filter.iter_mut().for_each(Run::reset);
@@ -528,8 +612,13 @@ impl Voice {
     /// Its key is up: it fades, unless it rings on to its end (a loop has none).
     pub fn let_go(&mut self) {
         if self.is_held() && (!self.rings || self.looping) {
-            self.stage = Stage::Release;
+            self.release();
         }
+    }
+
+    fn release(&mut self) {
+        self.stage = Stage::Release;
+        (self.way_in, self.from) = (1.0, self.env);
     }
 
     pub fn go_to(&mut self, key: u8, glide: f32) {
@@ -555,9 +644,17 @@ impl Voice {
 
     pub fn each_grain(&self, mut tell: impl FnMut([f32; 4])) {
         for g in self.grains.iter().filter(|g| g.on) {
-            let level = g.window(g.age as f32) * self.env;
+            let level = g.window(g.age) * self.env;
             let long = g.long as f64 * g.step.abs();
             tell([g.at as f32, long as f32, g.pitch, level]);
+        }
+    }
+
+    /// Where each grain began.
+    #[cfg(test)]
+    pub fn each_grain_from(&self, mut tell: impl FnMut(f64)) {
+        for g in self.grains.iter().filter(|g| g.on) {
+            tell(g.at - g.step * f64::from(g.age));
         }
     }
 
@@ -622,7 +719,15 @@ impl Voice {
             if mode == GRAINS {
                 self.stand(p[G_POSITION], head);
             }
-            self.cloud(s, rng, mode, base * pitch, head, &mut l[..n], &mut r[..n]);
+            self.cloud(
+                s,
+                rng,
+                mode,
+                (base, base * pitch, hz),
+                head,
+                &mut l[..n],
+                &mut r[..n],
+            );
         } else {
             let time = self.clock * f64::from(tape_speed(p[SPEED]));
             self.tape(s, (time * pitch, time), &mut l[..n], &mut r[..n]);
@@ -668,32 +773,38 @@ impl Voice {
 
     /// The next frame of the envelope.
     fn envelope(&mut self, s: &Shared) -> f32 {
-        let [attack, hold, decay, release, ..] = s.env;
+        let [attack, hold, decay, release] = s.env.stages;
+        let bend = |k: usize| s.p[BENDS[k]];
         self.stage_time += 1.0;
         let falls = |time: f32| (4.6 / time).min(1.0);
         match self.stage {
             Stage::Attack => {
-                self.env += 1.0 / attack.max(1.0);
-                if self.env >= 1.0 {
+                self.way_in += 1.0 / attack.max(1.0);
+                self.env = rise(self.way_in, bend(0));
+                if self.way_in >= 1.0 {
                     self.env = 1.0;
                     (self.stage, self.stage_time) = (Stage::Hold, 0.0);
                 }
             }
             Stage::Hold => {
                 if s.p[HOLD] <= 0.0 || self.stage_time >= hold {
-                    self.stage = Stage::Decay;
+                    (self.stage, self.way_in) = (Stage::Decay, 1.0);
                 }
             }
             Stage::Decay => {
                 let to = s.p[SUSTAIN];
-                self.env += (to - self.env) * falls(decay);
+                self.way_in -= self.way_in * falls(decay);
+                self.env = to + (1.0 - to) * fall(self.way_in, bend(1));
                 // A note that fell to nothing under its key is over.
                 if to <= 0.0 && self.env < SILENT {
-                    self.stage = Stage::Release;
+                    self.release();
                 }
             }
             // The least release is long enough not to click.
-            Stage::Release => self.env -= self.env * falls(release.max(0.004 * s.rate)),
+            Stage::Release => {
+                self.way_in -= self.way_in * falls(release.max(0.004 * s.rate));
+                self.env = self.from * fall(self.way_in, bend(2));
+            }
             Stage::Cut => self.env -= self.env * falls(CUT_SECONDS * s.rate),
             Stage::Idle => {}
         }
@@ -714,7 +825,7 @@ impl Voice {
             false => 0.0,
         };
         let tune = (48.0 * p[SEMI] - 24.0).round() + 2.0 * p[FINE] - 1.0;
-        let fall = (-4.6 * self.time / s.env[6].max(1.0)).exp();
+        let fall = (-4.6 * self.time / s.env.pitch.max(1.0)).exp();
         let env = (48.0 * p[PITCH_ENV] - 24.0) * fall;
         let mut own = 0.0;
         if p[DRIFT] > 0.0 {
@@ -1077,7 +1188,7 @@ impl Voice {
     fn turns(
         &mut self,
         s: &Shared,
-        turns: &FrameTable,
+        turns: &Turns,
         hz: f32,
         head: f64,
         left: &mut [f32],
@@ -1162,11 +1273,17 @@ impl Voice {
         }
         now.at = std::array::from_fn(|k| near(was.at[k], now.at[k]));
         self.turned = Some((way, now));
-        let pairs = now.at.map(|at| turns.pair(way.level, at));
+        // Each side reads turns of its own, as many and at the same places.
+        let tables = [&turns.left, turns.right.as_ref().unwrap_or(&turns.left)];
+        let own = tables.map(|t| now.at.map(|at| t.pair(way.level, at)));
+        let pairs = &own[0];
+        let stereo = turns.right.is_some();
+        let sides_from = turns.sides(was.at[0]);
+        let sides_to = turns.sides(now.at[0]);
         let mixes: [Option<[f32; 2]>; 3] =
             std::array::from_fn(|k| Some([pairs[k].place_of(was.at[k])?, pairs[k].mix()]));
         let fades = was_way != way || mixes.iter().any(Option::is_none);
-        let old = was.at.map(|at| turns.pair(was_way.level, at));
+        let old = tables.map(|t| was.at.map(|at| t.pair(was_way.level, at)));
         let mixes = mixes.map(|m| m.unwrap_or([0.0; 2]));
         let sides = was.sides > 1e-6 || now.sides > 1e-6;
         // A little off twice the note: the colour never stands still.
@@ -1183,30 +1300,38 @@ impl Voice {
                 }
                 false => 0.0,
             };
-            let one = |k: usize, phase: f64| match fades {
+            let one = |c: usize, k: usize, phase: f64| match fades {
                 false => {
                     let [a, b] = mixes[k];
-                    way.read(&pairs[k], phase, a + (b - a) * t)
+                    way.read(&own[c][k], phase, a + (b - a) * t)
                 }
                 true => {
-                    let a = was_way.read(&old[k], phase, old[k].mix());
-                    let b = way.read(&pairs[k], phase, pairs[k].mix());
+                    let a = was_way.read(&old[c][k], phase, old[c][k].mix());
+                    let b = way.read(&own[c][k], phase, own[c][k].mix());
                     a + (b - a) * t
                 }
             };
-            let m = one(0, self.phases[0] + bend) * now.middle;
-            (*l, *r) = (m, m);
+            let both = |phase: f64| {
+                let l = one(0, 0, phase);
+                [l, if stereo { one(1, 0, phase) } else { l }]
+            };
+            let m = both(self.phases[0] + bend);
+            (*l, *r) = (m[0] * now.middle, m[1] * now.middle);
             if sides {
-                *l += one(1, self.phases[1] + bend) * now.sides;
-                *r += one(2, self.phases[2] + bend) * now.sides;
+                *l += one(0, 1, self.phases[1] + bend) * now.sides;
+                *r += one(1, 2, self.phases[2] + bend) * now.sides;
             }
             for (k, (phase, to)) in self.more.iter_mut().zip(now.more).enumerate() {
                 if to != [0.0; 2] {
-                    let v = one(0, *phase + bend);
-                    *l += v * to[0];
-                    *r += v * to[1];
+                    let v = both(*phase + bend);
+                    *l += v[0] * to[0];
+                    *r += v[1] * to[1];
                 }
                 *phase = (*phase + others[k]).fract();
+            }
+            if stereo {
+                *l *= sides_from[0] + (sides_to[0] - sides_from[0]) * t;
+                *r *= sides_from[1] + (sides_to[1] - sides_from[1]) * t;
             }
             let [fold, own] = now.folds;
             if fold[1] > 1e-3 {
@@ -1269,6 +1394,7 @@ impl Voice {
             robot: p[X_ROBOT],
             mirror: p[X_MIRROR],
             keep: item(p[X_KEEP], KEEPS.len()),
+            life: p[X_LIFE],
             level: self.level(),
         };
         let part = Part {
@@ -1308,7 +1434,7 @@ impl Voice {
         s: &Shared,
         rng: &mut u32,
         mode: usize,
-        step: f64,
+        (base, step, hz): (f64, f64, f32),
         head: f64,
         left: &mut [f32],
         right: &mut [f32],
@@ -1320,32 +1446,54 @@ impl Voice {
         };
         let was = self.pos;
         let mut sounding = s.sounding;
-        let mut first = 0.0_f32;
+        // SWARM: three more clouds beside the first, each a little off it.
+        let swarm = if mode == GRAINS { s.p[G_SWARM] } else { 0.0 };
+        let clouds = if swarm > 1e-3 { CLOUDS } else { 1 };
         // Every grain that begins in this piece.
-        while self.next < n as f32 && !self.over {
-            let at = self.next.max(first);
-            let head_then = self.pos + self.offset + head * self.way * f64::from(at);
-            // Since the last one, up to here.
-            let goes_on =
-                (self.grain_from).map(|(from, ago)| from + step * self.way * (ago + f64::from(at)));
-            let (mut grain, wait) = self.grain(s, rng, mode, step, goes_on, head, head_then);
-            if mode == GRAINS {
-                grain.waits = at as u32;
+        for cloud in 0..clouds {
+            let mut first = 0.0_f32;
+            let cents = 14.0 * swarm * [0.0, -1.0, 0.8, 1.7][cloud];
+            let detune = f64::from((cents / 1200.0).exp2());
+            let set = Seed {
+                mode,
+                cloud,
+                base: base * detune,
+                step: step * detune,
+                hz: hz * detune as f32,
+                head,
+            };
+            while self.next[cloud] < n as f32 && !self.over {
+                let at = self.next[cloud].max(first);
+                let head_then = self.pos + self.offset + head * self.way * f64::from(at);
+                // Since the last one, up to here.
+                let goes_on = (self.grain_from[cloud])
+                    .map(|(from, ago)| from + set.step * self.way * (ago + f64::from(at)));
+                let (mut grain, wait) = self.grain(s, rng, &set, goes_on, head_then);
+                if mode == GRAINS {
+                    // Between two frames: a row of grains is a tone in tune.
+                    let begins = at.ceil();
+                    grain.waits = begins as u32;
+                    grain.age = begins - at;
+                    grain.at += grain.step * f64::from(grain.age);
+                    grain.turn = (self.formant_at + begins * grain.turns).fract();
+                }
+                self.grain_from[cloud] =
+                    self.grain_from[cloud].map(|(from, _)| (from, -f64::from(at)));
+                self.next[cloud] += wait.max(16.0);
+                first = at;
+                if sounding < GRAINS_ALL
+                    && let Some(free) = self.grains.iter_mut().find(|g| !g.on)
+                {
+                    *free = grain;
+                    sounding += 1;
+                }
             }
-            self.grain_from = self.grain_from.map(|(from, _)| (from, -f64::from(at)));
-            self.next += wait.max(16.0);
-            first = at;
-            if sounding < GRAINS_ALL
-                && let Some(free) = self.grains.iter_mut().find(|g| !g.on)
-            {
-                *free = grain;
-                sounding += 1;
+            self.next[cloud] -= n as f32;
+            if let Some((_, ago)) = &mut self.grain_from[cloud] {
+                *ago += n as f64;
             }
         }
-        self.next -= n as f32;
-        if let Some((_, ago)) = &mut self.grain_from {
-            *ago += n as f64;
-        }
+        self.formant_at = (self.formant_at + n as f32 * formant_turns(s, step, hz)).fract();
         if mode == TEXTURE && item(s.p[CHARACTER], 3) == 2 && head > 0.0 && self.way > 0.0 {
             self.hit(s, step, was, was + head * n as f64);
         }
@@ -1356,19 +1504,21 @@ impl Voice {
         for g in self.grains.iter_mut().filter(|g| g.on) {
             let waits = std::mem::take(&mut g.waits) as usize;
             for (l, r) in left.iter_mut().zip(right.iter_mut()).skip(waits) {
-                if g.age >= g.long {
+                if g.age >= g.long as f32 {
                     g.on = false;
                     break;
                 }
-                let w = g.window(g.age as f32) * dip;
-                let (mut a, mut b) = s.source.quick(g.level, g.at);
-                if g.colour != 0.0 {
-                    (a, b) = (g.coloured(0, a), g.coloured(1, b));
+                let w = g.window(g.age) * dip;
+                let mut x = g.read(s.source);
+                if g.filter > 0.0 {
+                    let y = g.band.run(x);
+                    x = [0, 1].map(|c| x[c] + (y[c] - x[c]) * g.filter);
                 }
-                *l += a * w * g.gains[0];
-                *r += b * w * g.gains[1];
+                *l += x[0] * w * g.gains[0];
+                *r += x[1] * w * g.gains[1];
                 g.at += g.step;
-                g.age += 1;
+                g.step *= g.glide;
+                g.age += 1.0;
             }
         }
         if self.rolls(head) {
@@ -1382,30 +1532,64 @@ impl Voice {
 
     /// The next grain, with the head at `at` and the last one reading at `goes_on` by now, and the frames until the one
     /// after it.
-    #[allow(clippy::too_many_arguments)]
     fn grain(
         &mut self,
         s: &Shared,
         rng: &mut u32,
-        mode: usize,
-        step: f64,
+        set: &Seed,
         goes_on: Option<f64>,
-        head: f64,
         at: f64,
     ) -> (Grain, f32) {
         let p = s.p;
+        let (mode, head, mut step) = (set.mode, set.head, set.step);
         let kind = item(p[CHARACTER], 3);
         let (mut at, mut semis) = (at, 0.0_f32);
         let (seconds, wait, gain, wide);
         let mut edges;
-        let (mut colour, mut steep) = (0.0, false);
+        let mut steep = false;
+        let (mut filter, mut band, mut formant, mut bends) = (0.0, Band::default(), 1.0, 0.0);
         let mut back = self.way < 0.0;
         if mode == GRAINS {
             let by = 3.0 * p[G_SIZE_RND] * both_ways(rng);
-            seconds = (grain_seconds(p[G_SIZE]) * by.exp2()).clamp(0.003, 1.5);
-            let many = grains_a_second(p[DENSITY]);
+            let asked = (grain_seconds(p[G_SIZE]) * by.exp2()).clamp(0.003, 1.5);
+            // Of one cloud as many as a voice has, of four a part of them each.
+            let most = match p[G_SWARM] > 1e-3 {
+                true => CLOUD_OF_FOUR,
+                false => CLOUD,
+            };
+            let pack = match p[TO_BEAT] >= 0.5 {
+                // On the beat there is a number of them again.
+                true if item(p[G_PACK], PACKS.len()) == NO_GAPS => FREE,
+                _ => item(p[G_PACK], PACKS.len()),
+            };
+            let by_key = pack == BY_KEY;
+            let spacing = s.rate / set.hz.max(16.0);
+            seconds = match by_key {
+                true => asked.min((most - 1.0) * spacing / s.rate),
+                false => asked,
+            };
+            let many = match pack {
+                NO_GAPS => grains_over(p[G_OVERLAP]) / grain_seconds(p[G_SIZE]),
+                BY_KEY => set.hz.max(16.0),
+                _ => grains_a_second(p[DENSITY]),
+            };
+            // By the key the grains are read as fast as the sound itself is: the tone is how often they come.
+            if by_key {
+                step = set.base;
+            }
+            let colour = ratio(24.0 * p[G_FORMANT] - 12.0);
+            if (colour - 1.0).abs() > 1e-3 {
+                match by_key {
+                    true => step *= f64::from(colour),
+                    false => formant = f64::from(colour),
+                }
+            }
             // With TO BEAT they come on the beat, too.
-            let kind = if p[TO_BEAT] >= 0.5 { 1 } else { kind };
+            let kind = match p[TO_BEAT] >= 0.5 && !by_key {
+                true => 1,
+                false if by_key && kind == 1 => 0,
+                false => kind,
+            };
             let shape = item(p[G_SHAPE], SHAPES.len());
             let notes = item(p[G_NOTES], GRAIN_NOTES.len());
             let even = match kind {
@@ -1415,8 +1599,14 @@ impl Voice {
                 }
                 // TIMING: up to its middle ever more off the beat of its own, from there on as rain falls.
                 _ => {
-                    let t = 2.0 * p[G_TIMING];
-                    let off = 1.0 + 0.9 * t.min(1.0) * both_ways(rng);
+                    let t = match by_key {
+                        // A tone holds until it is pushed off it.
+                        true => (p[G_TIMING] - DEFAULTS[G_TIMING]).max(0.0) * 1.4,
+                        false => 2.0 * p[G_TIMING],
+                    };
+                    // Where they fill each other's gaps they are off by less: it is not to pump.
+                    let least = if pack == NO_GAPS { 0.35 } else { 0.9 };
+                    let off = 1.0 + least * t.min(1.0) * both_ways(rng);
                     let rain = (-(1.0 - random(rng)).max(1e-4).ln()).min(6.0);
                     s.rate / many * (off + (rain - off) * (t - 1.0).max(0.0))
                 }
@@ -1424,7 +1614,7 @@ impl Voice {
             // BURST: some of them right behind each other, then none for as long as they would have taken.
             let burst = p[G_BURST];
             // No more at once than a voice has.
-            let even = even.max(seconds * s.rate / (GRAINS_EACH - 4) as f32);
+            let even = even.max(seconds * s.rate / most);
             wait = match burst > 1e-3 {
                 true if self.burst > 0 => {
                     self.burst -= 1;
@@ -1450,8 +1640,24 @@ impl Voice {
                     .min(0.5_f32.max(e))
             });
             let reach = f64::from(spray(p[G_SPREAD])) * (self.hi - self.lo);
-            at = (at + f64::from(both_ways(rng)) * reach).clamp(self.lo, self.hi);
+            at += f64::from(both_ways(rng)) * reach;
+            if set.cloud > 0 {
+                // Each cloud hangs somewhere else around the head.
+                let off = [0.0, -0.03, 0.045, 0.02][set.cloud] + 0.05 * both_ways(rng);
+                at += f64::from(p[G_SWARM] * off) * s.source.rate;
+            }
+            at = at.clamp(self.lo, self.hi);
+            let struck = p[G_HITS] >= 0.5 && !s.source.hits.is_empty();
+            if struck {
+                at = nearest(&s.source.hits, at).clamp(self.lo, self.hi);
+                // Its hit is heard as it is.
+                edges[0] = edges[0].min(0.0015 * s.rate / long).max(least.min(1.0));
+            }
             semis = match kind {
+                _ if notes == GRAIN_NOTES.len() - 1 => match random(rng) < p[G_PITCH] {
+                    true => song_note(s, self.key, random(rng)),
+                    false => 0.0,
+                },
                 _ if notes > 0 => {
                     let steps: &[f32] = match notes {
                         1 => &[12.0, -12.0, 24.0],
@@ -1483,7 +1689,13 @@ impl Voice {
             // Where the grains lie over each other, each is set where the sound goes on as it does in the one before: a
             // tone stays a tone, and does not cancel itself.
             let over = long / even.max(1.0);
-            let joins = over > 1.2 && semis == 0.0 && !back && self.way > 0.0;
+            bends = glide_span(p[G_GLIDE]);
+            let joins = over > 1.2
+                && semis == 0.0
+                && !back
+                && self.way > 0.0
+                && bends.abs() < 0.1
+                && !(by_key || struck);
             let mut like = 0.0;
             if joins && let Some(goes_on) = goes_on.filter(|g| (g - at).abs() > 1.5) {
                 at = s.source.alike(goes_on, at, 0.008 * s.source.rate);
@@ -1493,17 +1705,12 @@ impl Voice {
             let filled =
                 (if steep { 0.3 } else { 0.5 }) + 0.4 * p[G_EDGE] * f32::from(!steep as u8);
             let once = (over * filled).max(1.0);
-            gain = 1.15 / once.powf(0.5 + 0.4 * like);
+            let mut loud = 1.15 / once.powf(0.5 + 0.4 * like);
             if p[G_COLOR] > 1e-3 {
-                let c = both_ways(rng);
-                let c = c.signum() * c.abs().sqrt() * p[G_COLOR];
-                // From the top down to 150 Hz, or from the bottom up to 6 kHz.
-                let hz = match c < 0.0 {
-                    true => 18_000.0 * (150.0_f32 / 18_000.0).powf(-c),
-                    false => 30.0 * 200.0_f32.powf(c),
-                };
-                let k = 1.0 - (-std::f32::consts::TAU * hz / s.rate).exp();
-                colour = if c < 0.0 { -k } else { k };
+                // A height of its own, five octaves of them, ever narrower.
+                let hz = 300.0 * (4.6 * random(rng)).exp2();
+                band = Band::new(hz, 1.4 * 0.07_f32.powf(p[G_COLOR]), s.rate);
+                filter = (3.0 * p[G_COLOR]).min(1.0);
             }
             // ECHO: a grain that was there already comes again.
             let made = self.grains_made;
@@ -1513,6 +1720,18 @@ impl Voice {
             }
             self.past[made % 8] = (at, semis);
             self.grains_made += 1;
+            if p[G_EVEN] > 1e-3 {
+                // What is quiet there comes up to how loud the sound is, what is loud goes down to it.
+                let own = loud_at(s.source, at, f64::from(long) * step);
+                let want = (s.source.loud / (own + 0.02 * s.source.loud + 1e-6)).clamp(0.2, 14.0);
+                loud *= want.powf(p[G_EVEN]);
+            }
+            if p[G_SWARM] > 1e-3 {
+                let others = (3.0 * p[G_SWARM]).min(1.0);
+                loud *= if set.cloud > 0 { others } else { 1.0 };
+                loud /= (1.0 + 3.0 * others * others).sqrt();
+            }
+            gain = loud;
         } else {
             // TEXTURE, and any way to play whose head stands still.
             let own = mode == TEXTURE;
@@ -1547,43 +1766,59 @@ impl Voice {
             };
         }
         // What runs another way is none to go on from.
-        self.grain_from = match mode != GRAINS || (semis == 0.0 && !back) {
-            true => Some((at, 0.0)),
-            false => self.grain_from,
-        };
+        if mode != GRAINS || (semis == 0.0 && !back) {
+            self.grain_from[set.cloud] = Some((at, 0.0));
+        }
         let step = step * f64::from(ratio(semis));
-        let side = both_ways(rng) * wide;
+        let mut side = both_ways(rng) * wide;
+        if set.cloud > 0 || (mode == GRAINS && p[G_SWARM] > 1e-3) {
+            let to = [0.35, -1.0, -0.35, 1.0][set.cloud];
+            side = (side + p[G_SWARM] * to).clamp(-1.0, 1.0);
+        }
         let mut long = ((seconds * s.rate) as u32).max(32);
         // None reads beyond the sound, where it would break off: it is taken earlier, or is shorter.
-        let last = s.source.frames as f64 - 4.0 * step.max(1.0);
-        let first = 2.0 * step.max(1.0);
+        // GLIDE takes it through its pitch: at its fastest it is this much faster, and it goes so much farther.
+        let fastest = f64::from(ratio(0.5 * bends.abs()));
+        let widest = step * fastest * formant.max(1.0);
+        // FORMANT reads to either side of it, by a turn of the note.
+        let aside = match formant == 1.0 {
+            true => 0.0,
+            false => step * (formant - 1.0).abs() / f64::from(formant_turns(s, set.step, set.hz)),
+        };
+        let last = s.source.frames as f64 - 4.0 * widest.max(1.0) - aside;
+        let first = 2.0 * widest.max(1.0) + aside;
+        let goes = step * glide_mean(bends);
         if mode == GRAINS {
-            let most = ((last - first) / step).max(32.0) as u32;
+            let most = ((last - first) / goes).max(32.0) as u32;
             long = long.min(most);
-            at = at.min(last - step * f64::from(long)).max(first);
+            at = at.min(last - goes * f64::from(long)).max(first);
         } else if at < last && !back {
             long = long.min(((last - at) / step).max(32.0) as u32);
         }
         // One that runs backwards begins at its far end.
         let at = if back && mode == GRAINS {
-            at + step * f64::from(long)
+            at + goes * f64::from(long)
         } else {
             at
         };
         let grain = Grain {
             on: true,
             at,
-            step: if back { -step } else { step },
-            age: 0,
+            step: (if back { -step } else { step }) * f64::from(ratio(-0.5 * bends)),
+            age: 0.0,
             long,
             edges,
             gains: [gain * (1.0 - side.max(0.0)), gain * (1.0 + side.min(0.0))],
-            level: s.source.level(step),
+            level: s.source.level(widest),
             pitch: semis,
             waits: 0,
             steep,
-            colour,
-            lows: [[0.0; 2]; 2],
+            glide: f64::from(bends / (12.0 * long as f32)).exp2(),
+            filter,
+            band,
+            formant,
+            turn: 0.0,
+            turns: formant_turns(s, set.step, set.hz),
         };
         (grain, wait)
     }
@@ -1615,11 +1850,13 @@ impl Voice {
             on: true,
             at: hit as f64,
             step,
-            age: 0,
+            age: 0.0,
             long: (long as u32).max(64),
             edges: [(0.001 * s.rate / long as f32).min(0.5), 0.7],
             gains: [0.8; 2],
             level: s.source.level(step),
+            glide: 1.0,
+            formant: 1.0,
             ..Default::default()
         };
     }
@@ -1666,6 +1903,19 @@ impl Voice {
         }
     }
 
+    /// Where the filter's envelope is.
+    fn filter_env(&self, s: &Shared) -> f32 {
+        let p = s.p;
+        let [attack, hold, decay] = s.env.filter;
+        let attack = if p[F_ATTACK] > 0.0 { attack } else { 0.0 };
+        let hold = if p[F_HOLD] > 0.0 { hold } else { 0.0 };
+        if self.time < attack {
+            return rise(self.time / attack, p[F_BENDS[0]]);
+        }
+        let down = (-4.6 * (self.time - attack - hold).max(0.0) / decay).exp();
+        p[F_SUSTAIN] + (1.0 - p[F_SUSTAIN]) * fall(down, p[F_BENDS[1]])
+    }
+
     fn filter(&mut self, s: &Shared, left: &mut [f32], right: &mut [f32]) {
         let p = s.p;
         if self.fx.filter.abs() > 0.01 {
@@ -1681,11 +1931,7 @@ impl Voice {
         let Some((model, variant)) = filter_model(item(p[FILTER], FILTERS.len())) else {
             return;
         };
-        let [.., attack, decay, _] = s.env;
-        let env = match self.time < attack && p[F_ATTACK] > 0.0 {
-            true => self.time / attack,
-            false => (-4.6 * (self.time - attack).max(0.0) / decay).exp(),
-        };
+        let env = self.filter_env(s);
         let octaves = 8.0 * (2.0 * p[F_ENV] - 1.0) * env + p[F_KEY] * (self.note - 60.0) / 12.0
             - 4.0 * p[F_VELOCITY] * (1.0 - self.velocity);
         let hz = (cutoff_hz(p[CUTOFF]) * octaves.exp2()).clamp(20.0, 0.45 * s.rate);
@@ -1698,6 +1944,68 @@ impl Voice {
             1.0 + 5.0 * p[F_DRIVE],
         );
     }
+}
+
+/// What a grain is made for.
+struct Seed {
+    mode: usize,
+    /// Which of SWARM's four clouds it is of.
+    cloud: usize,
+    /// Frames of the sound a frame at the sound's own pitch, and at the note's; the note in Hz.
+    base: f64,
+    step: f64,
+    hz: f32,
+    head: f64,
+}
+
+/// How far FORMANT goes a frame between two turns: a grain is read in pieces two of them long. They are those of the sound
+/// read by `step`, and of the note `hz` for a sound that has none.
+fn formant_turns(s: &Shared, step: f64, hz: f32) -> f32 {
+    let turn = match s.source.tone {
+        Some(tone) => (step / tone) as f32,
+        None => hz / s.rate,
+    };
+    0.5 * turn.clamp(30.0 / s.rate, 0.1)
+}
+
+/// How much farther than without it a grain goes whose pitch GLIDE takes through `semitones`.
+fn glide_mean(semitones: f32) -> f64 {
+    let k = f64::from(semitones) / 12.0 * std::f64::consts::LN_2;
+    match k.abs() < 1e-3 {
+        true => 1.0,
+        false => 2.0 * (0.5 * k).sinh() / k,
+    }
+}
+
+/// The one of `hits` nearest to `at`.
+fn nearest(hits: &[usize], at: f64) -> f64 {
+    let k = hits.partition_point(|&h| (h as f64) < at);
+    let near = [k.checked_sub(1), Some(k)];
+    let near = near.into_iter().flatten().filter_map(|k| hits.get(k));
+    (near.map(|&h| h as f64))
+        .min_by(|a, b| (a - at).abs().total_cmp(&(b - at).abs()))
+        .unwrap_or(at)
+}
+
+/// How loud `source` is over `span` frames from `at`, by a few of them.
+fn loud_at(source: &Source, at: f64, span: f64) -> f32 {
+    const MANY: usize = 48;
+    let each = span / MANY as f64;
+    // Not evenly far apart, or a tone could hide between them.
+    let place = |k: usize| at + each * (k as f64 + 0.61 * (k as f64 * 0.618).fract());
+    let power = |k: usize| {
+        let (l, r) = source.quick(0, place(k));
+        l * l + r * r
+    };
+    (0.5 / MANY as f32 * (0..MANY).map(power).sum::<f32>()).sqrt()
+}
+
+/// How far from `key` a note of the song's scale lies, thrown by `by` (0 … 1) among those from an octave below to two above.
+fn song_note(s: &Shared, key: u8, by: f32) -> f32 {
+    let there = |off: i32| s.scale >> (i32::from(key) + off).rem_euclid(12) & 1 == 1;
+    let all = || (-12..=24).filter(|&off| off != 0 && there(off));
+    let k = (by * all().count() as f32) as usize;
+    all().nth(k).or_else(|| all().next_back()).unwrap_or(0) as f32
 }
 
 fn run(filter: &mut [Run; 2], setup: &Setup, left: &mut [f32], right: &mut [f32], gain: f32) {

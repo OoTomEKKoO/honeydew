@@ -3,7 +3,7 @@
 //!
 //! A turn is as long as the sound's own pitch says at its place; where it has none, as the nearest place that has one
 //! ([`periods`]). Its end runs over into its beginning, and it is turned until it lies best over the one before, so that
-//! going from one to the next changes the colour and cancels nothing.
+//! going from one to the next changes the colour and cancels nothing. A sound in stereo has turns of its own on either side.
 
 use super::source::Source;
 use crate::wavetable::{FRAME_LEN, FrameTable};
@@ -17,8 +17,8 @@ const HIGHEST: f64 = 1_000.0;
 /// How sure a pitch must be to count.
 const SURE: f32 = 0.8;
 
-/// The length of a turn in frames at each of `n` places, by how well the sound lies over itself moved by it.
-fn periods(source: &Source, n: usize) -> Vec<f64> {
+/// The length of a turn in frames at each of `n` places that has one, by how well the sound lies over itself moved by it.
+fn found(source: &Source, n: usize) -> (Vec<Option<f64>>, f64) {
     let rate = source.rate;
     let (short, long) = ((rate / HIGHEST) as usize, (rate / LOWEST) as usize);
     // The sound is looked at in coarse steps first, about 11 kHz, then finely around what was found.
@@ -69,6 +69,19 @@ fn periods(source: &Source, n: usize) -> Vec<f64> {
     sure.sort_by(f64::total_cmp);
     // A sound of noise alone: as if it were a low C.
     let usual = sure.get(sure.len() / 2).copied().unwrap_or(rate / 130.81);
+    (found, usual)
+}
+
+/// The turn `source` has for most of its time, in frames; `None` for a sound without a pitch.
+pub(super) fn tone(source: &Source) -> Option<f64> {
+    let (found, usual) = found(source, 32);
+    let sure = found.iter().flatten().count();
+    (sure >= 5).then_some(usual)
+}
+
+/// The length of a turn in frames at each of `n` places; where there is none, as the nearest one.
+fn periods(source: &Source, n: usize) -> Vec<f64> {
+    let (found, usual) = found(source, n);
     let near = |k: usize| {
         (0..n)
             .filter_map(|j| found[j].map(|p| (j.abs_diff(k), p)))
@@ -85,15 +98,14 @@ fn periods(source: &Source, n: usize) -> Vec<f64> {
         .collect()
 }
 
-/// The turn that begins at `at` and is `long` frames, its end run over into what comes before it.
-fn turn(source: &Source, at: f64, long: f64) -> Vec<f32> {
+/// The turn that begins at `at` and is `long` frames, of its side `side`, its end run over into what comes before it.
+fn turn(source: &Source, at: f64, long: f64, side: usize) -> Vec<f32> {
     (0..FRAME_LEN)
         .map(|n| {
             let t = n as f64 / FRAME_LEN as f64;
-            let (l, r) = source.fine(0, at + t * long);
-            let (l2, r2) = source.fine(0, at + (t - 1.0) * long);
+            let read = |at: f64| <[f32; 2]>::from(source.fine(0, at))[side];
             let b = (0.5 - 0.5 * (std::f64::consts::PI * t).cos()) as f32;
-            0.5 * ((l + r) * (1.0 - b) + (l2 + r2) * b)
+            read(at + t * long) * (1.0 - b) + read(at + (t - 1.0) * long) * b
         })
         .collect()
 }
@@ -111,19 +123,62 @@ fn over(x: &[f32], like: &[f32]) -> usize {
     best.map_or(0, |(_, by)| by * STEP)
 }
 
+/// The turns of a sound: each side has its own, of the same places and as long.
+pub(super) struct Turns {
+    pub left: FrameTable,
+    /// `None` for a sound that is the same on both sides.
+    pub right: Option<FrameTable>,
+    /// How loud either side is beside the other at each place: every turn by itself is as loud as any.
+    sides: Vec<[f32; 2]>,
+}
+
+impl Turns {
+    /// How loud left and right are at `position` (0 … 1).
+    pub fn sides(&self, position: f32) -> [f32; 2] {
+        let (k, mix) = self.left.spot(position);
+        let of = |k: usize| self.sides.get(k).copied().unwrap_or([1.0; 2]);
+        let (a, b) = (of(k), of((k + 1).min(self.sides.len().max(1) - 1)));
+        [0, 1].map(|c| a[c] + (b[c] - a[c]) * mix)
+    }
+}
+
 /// The turns of `source`, made ready to be read at any pitch; `None` for a sound too short to have one.
-pub(super) fn cut(source: &Source) -> Option<FrameTable> {
+pub(super) fn cut(source: &Source) -> Option<Turns> {
     if source.frames < 64 {
         return None;
     }
     let seconds = source.frames as f64 / source.rate;
     let n = ((seconds / EVERY) as usize).clamp(2, MOST);
     let periods = periods(source, n);
+    let stereo = source.is_stereo();
+    let (left, loud) = side(source, &periods, 0);
+    let (right, other) = match stereo {
+        true => side(source, &periods, 1),
+        false => (Vec::new(), Vec::new()),
+    };
+    let sides = loud.iter().zip(&other).map(|(&l, &r)| {
+        // Together as loud as two alike.
+        let both = (0.5 * (l * l + r * r)).sqrt().max(1e-9);
+        [l / both, r / both]
+    });
+    Some(Turns {
+        left: FrameTable::from_cycles(&left)?,
+        right: match stereo {
+            true => Some(FrameTable::from_cycles(&right)?),
+            false => None,
+        },
+        sides: sides.collect(),
+    })
+}
+
+/// The turns of one side at every one of `periods`, each lying best over the one before, and how loud it was.
+fn side(source: &Source, periods: &[f64], side: usize) -> (Vec<Vec<f32>>, Vec<f32>) {
+    let n = periods.len();
     let mut cycles: Vec<Vec<f32>> = Vec::with_capacity(n);
     for (k, &long) in periods.iter().enumerate() {
         let last = (source.frames as f64 - long).max(0.0);
         let at = (k as f64 / n as f64 * source.frames as f64).clamp(long.min(last), last);
-        let mut x = turn(source, at, long);
+        let mut x = turn(source, at, long, side);
         // Its middle is nothing: a turn has no weight to one side.
         let mean = x.iter().sum::<f32>() / x.len() as f32;
         x.iter_mut().for_each(|v| *v -= mean);
@@ -148,5 +203,7 @@ pub(super) fn cut(source: &Source) -> Option<FrameTable> {
             cycles[k] = cycles[k - 1].clone();
         }
     }
-    FrameTable::from_cycles(&cycles)
+    let rms = |x: &Vec<f32>| (x.iter().map(|v| v * v).sum::<f32>() / x.len() as f32).sqrt();
+    let loud = cycles.iter().map(rms).collect();
+    (cycles, loud)
 }

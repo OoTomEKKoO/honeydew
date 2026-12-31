@@ -24,7 +24,9 @@ fn beats() -> Arc<SampleData> {
 }
 
 fn made(of: &Arc<SampleData>, starts: &[usize], set: &[(usize, f32)]) -> Sampler {
-    let mut s = Sampler::new(RATE, Some(of), starts).with_cycles();
+    let mut s = Sampler::new(RATE, Some(of), starts)
+        .with_cycles()
+        .with_space();
     set.iter().for_each(|&(i, v)| s.set_parameter(i, v));
     s
 }
@@ -1156,4 +1158,396 @@ fn an_old_module_keeps_its_speed() {
         [cycles_speed(&p), grains_speed(&p), spectral_speed(&p)],
         [0.5, 1.0, 1.0]
     );
+}
+
+/// Both sides of what `s` plays.
+fn both(s: &mut Sampler, frames: usize) -> [Vec<f32>; 2] {
+    let context = ProcessContext {
+        sample_rate: RATE,
+        tempo_bpm: 120.0,
+        start_beat: 0.0,
+        playing: true,
+    };
+    let mut out = [vec![0.0; frames], vec![0.0; frames]];
+    let [l, r] = &mut out;
+    for (l, r) in l.chunks_mut(480).zip(r.chunks_mut(480)) {
+        s.process(l, r, context);
+    }
+    out
+}
+
+/// How much `x` is as it was `lag` frames before.
+fn again(x: &[f32], lag: usize) -> f32 {
+    let (a, b) = (&x[lag..], &x[..x.len() - lag]);
+    let both: f32 = a.iter().zip(b).map(|(a, b)| a * b).sum();
+    let own = |x: &[f32]| x.iter().map(|v| v * v).sum::<f32>().sqrt();
+    both / (own(a) * own(b)).max(1e-9)
+}
+
+/// Noise that never says the same twice, with a slow swell.
+fn texture() -> Arc<SampleData> {
+    let mut rng = 0x7654_3211_u32;
+    let mut low = [0.0_f32; 2];
+    let mut side = |k: usize| {
+        (0..144_000)
+            .map(|n| {
+                let x = 2.0 * voice::random(&mut rng) - 1.0;
+                low[k] += (x - low[k]) * 0.2;
+                let slow = 1.0 + 0.8 * (n as f32 * 9.0 / RATE + k as f32).sin();
+                0.5 * low[k] * slow
+            })
+            .collect()
+    };
+    Arc::new(SampleData {
+        sample_rate: 48_000,
+        left: side(0),
+        right: Some(side(1)),
+        ..Default::default()
+    })
+}
+
+const CLOUDY: (usize, f32) = (MODE, 1.0);
+
+/// KEY: the grains themselves are the tone, whatever they are made of, and FORMANT moves its colour and not its pitch.
+#[test]
+fn grains_by_the_key_are_its_tone() {
+    for formant in [0.2, 0.5, 0.8] {
+        for key in [36_u8, 48, 60, 69, 84] {
+            let set = [
+                CLOUDY,
+                (G_PACK, place(BY_KEY, 3)),
+                (G_SIZE, 0.2),
+                (G_SPREAD, 0.0),
+                (G_POSITION, 0.3),
+                (G_FORMANT, formant),
+                (G_STEREO, 0.0),
+            ];
+            let mut s = made(&texture(), &[], &set);
+            s.note_on(key, 1.0, 0.5);
+            let out = run(&mut s, 24_000);
+            let lag = RATE / (440.0 * ((f32::from(key) - 69.0) / 12.0).exp2());
+            // Four turns on, to a whole frame.
+            let sure = again(&out[8_000..], (4.0 * lag).round() as usize);
+            assert!(sure > 0.85, "{key} {formant}: {sure}");
+        }
+    }
+}
+
+/// NO GAPS: whatever SIZE says there is no hole, and it is about as loud as the sound.
+#[test]
+fn grains_leave_no_gaps() {
+    for of in [sine(220.0), texture()] {
+        for size in [0.0, 0.3, 0.6, 1.0] {
+            let set = [
+                CLOUDY,
+                (G_SIZE, size),
+                (G_SPREAD, 0.0),
+                (G_POSITION, 0.2),
+                (G_SCAN, 0.6),
+            ];
+            let mut s = made(&of, &[], &set);
+            s.note_on(60, 1.0, 0.5);
+            let out = run(&mut s, 60_000);
+            let loud = rms(&out[24_000..]);
+            let least = out[24_000..].chunks(960).map(rms).fold(f32::MAX, f32::min);
+            assert!(least > 0.2 * loud, "{size}: {least} {loud}");
+            let beside = loud / rms(&of.left);
+            assert!((0.5..1.6).contains(&beside), "{size}: {beside}");
+        }
+    }
+}
+
+/// FORMANT of grains that are read at the key's pitch keeps the tone.
+#[test]
+fn a_formant_leaves_the_tone() {
+    let rich = rich();
+    for formant in [0.25, 0.75] {
+        let set = [
+            CLOUDY,
+            (G_SPREAD, 0.0),
+            (G_POSITION, 0.2),
+            (G_SCAN, 0.6),
+            (G_STEREO, 0.0),
+            (G_FORMANT, formant),
+        ];
+        let heard = |set: &[(usize, f32)]| {
+            let mut s = made(&rich, &[], set);
+            s.note_on(60, 1.0, 0.5);
+            run(&mut s, 30_000).split_off(10_000)
+        };
+        let (own, moved) = (heard(&set[..5]), heard(&set));
+        let lag = (100..900)
+            .max_by(|&a, &b| again(&own, a).total_cmp(&again(&own, b)))
+            .unwrap();
+        assert!(
+            again(&moved, lag) > 0.6,
+            "{formant}: {}",
+            again(&moved, lag)
+        );
+        let loud = rms(&moved) / rms(&own);
+        assert!((0.4..2.0).contains(&loud), "{formant}: {loud}");
+    }
+}
+
+/// SONG: the grains jump to notes of the song's scale and to no other.
+#[test]
+fn grains_keep_to_the_scale() {
+    // C major, and the sound played on E.
+    let major = [0, 2, 4, 5, 7, 9, 11];
+    let mut s = made(
+        &sine(261.63),
+        &[],
+        &[CLOUDY, (G_PITCH, 1.0), (G_NOTES, 1.0), (G_PACK, 0.0)],
+    );
+    let mask: u16 = major.iter().map(|k| 1 << k).sum();
+    s.set_setting(LIVE_SCALE, f32::from(mask));
+    s.note_on(64, 1.0, 0.5);
+    let mut heard = std::collections::BTreeSet::new();
+    for _ in 0..200 {
+        run(&mut s, 480);
+        for g in Playing::read(s.analysis(), 0).grains {
+            heard.insert(g[2].round() as i32);
+        }
+    }
+    assert!(heard.len() > 10, "{heard:?}");
+    let own = |off: &i32| major.contains(&(64 + off).rem_euclid(12));
+    assert!(heard.iter().all(own), "{heard:?}");
+}
+
+/// HITS: each grain begins where the sound is struck.
+#[test]
+fn grains_begin_at_the_hits() {
+    let of = beats();
+    let set = [
+        CLOUDY,
+        (G_HITS, 1.0),
+        (G_SPREAD, 1.0),
+        (G_PACK, 0.0),
+        (G_SIZE, 0.4),
+    ];
+    let mut s = made(&of, &[], &set);
+    let hits = s.source.as_ref().unwrap().hits.clone();
+    s.note_on(60, 1.0, 0.5);
+    let mut many = 0;
+    for _ in 0..200 {
+        run(&mut s, 32);
+        for v in &s.voices {
+            v.each_grain_from(|from| {
+                let near = hits.iter().map(|&h| (h as f64 - from).abs());
+                let near = near.fold(f64::MAX, f64::min);
+                assert!(near < 3.0, "{from}");
+                many += 1;
+            });
+        }
+    }
+    assert!(many > 20);
+}
+
+/// All of the new knobs at once and at their ends: nothing runs away, nothing is silent.
+#[test]
+fn the_clouds_stay_in_bounds() {
+    for (k, of) in [texture(), beats(), sine(300.0)].iter().enumerate() {
+        for by in 0..24_u32 {
+            let bit = |n: u32| f32::from(u8::from(by >> n & 1 == 1));
+            let set = [
+                CLOUDY,
+                (G_PACK, place(by as usize % 3, 3)),
+                (G_GLIDE, bit(0)),
+                (G_EVEN, bit(1)),
+                (G_SWARM, bit(2)),
+                (G_FEEDBACK, bit(3)),
+                (G_COLOR, bit(4)),
+                (G_FORMANT, bit(1)),
+                (G_REVERSE, 0.5 * bit(2)),
+                (G_SIZE, 0.2 + 0.5 * bit(3)),
+                (G_SCAN, 0.7),
+            ];
+            let mut s = made(of, &[], &set);
+            for key in [48, 60, 67] {
+                s.note_on(key, 1.0, 0.5);
+            }
+            let out = run(&mut s, 24_000);
+            assert!(out.iter().all(|v| v.is_finite()));
+            assert!(peak(&out) < 6.0, "{k} {by}: {}", peak(&out));
+            assert!(rms(&out) > 0.003, "{k} {by}: {}", rms(&out));
+            s.all_notes_off();
+            let late = run(&mut s, 960_000);
+            assert!(rms(&late[900_000..]) < 1e-3, "{k} {by}");
+        }
+    }
+}
+
+/// SPECTRAL standing: with LIFE it is as loud as the sound is around there, and moves in itself.
+#[test]
+fn a_standing_spectral_lives() {
+    let of = texture();
+    let heard = |life: f32| {
+        let set = [
+            (MODE, place(SPECTRAL, 5)),
+            (X_POSITION, 0.45),
+            (X_LIFE, life),
+        ];
+        let mut s = made(&of, &[], &set);
+        s.note_on(60, 1.0, 0.5);
+        run(&mut s, 192_000).split_off(48_000)
+    };
+    let lives = heard(1.0);
+    let own = rms(&of.left);
+    assert!(
+        (0.6..1.5).contains(&(rms(&lives) / own)),
+        "{}",
+        rms(&lives) / own
+    );
+    // How far its loudness goes up and down.
+    let moves = |x: &[f32]| {
+        let all: Vec<f32> = x.chunks(4_800).map(rms).collect();
+        let mean = all.iter().sum::<f32>() / all.len() as f32;
+        (all.iter().map(|v| (v - mean).powi(2)).sum::<f32>() / all.len() as f32).sqrt() / mean
+    };
+    assert!(moves(&lives) > 1.3 * moves(&heard(0.0)));
+}
+
+/// SPACE: what sounded rings on once the note is over, comes back, and in the end is gone.
+#[test]
+fn space_rings_and_comes_back() {
+    let of = texture();
+    let heard = |set: &[(usize, f32)]| {
+        let mode = [(MODE, place(SPECTRAL, 5)), (X_SCAN, 0.75), (RELEASE, 0.0)];
+        let mut s = made(&of, &[], &[&mode[..], set].concat());
+        s.note_on(60, 1.0, 0.5);
+        run(&mut s, 24_000);
+        s.note_off(60);
+        run(&mut s, 960_000)
+    };
+    let own = rms(&of.left);
+    assert!(peak(&heard(&[])[4_000..]) < 1e-4);
+    let long = heard(&[(X_RELEASE, 0.7)]);
+    assert!(rms(&long[12_000..24_000]) > 0.05 * own);
+    assert!(rms(&long[900_000..]) < 1e-3 * own);
+    let late = heard(&[(X_DELAY, 1.0)]);
+    assert!(rms(&late[4_000..16_000]) > 0.05 * own);
+    let back = heard(&[(X_DELAY, 1.0), (X_FEEDBACK, 1.0), (X_RELEASE, 1.0)]);
+    assert!(peak(&back) < 3.0 && rms(&back[900_000..]) < 0.02 * own);
+    // For the low ones alone the highs are gone at once.
+    let low = heard(&[(X_RELEASE, 0.7), (X_TILT, 0.0)]);
+    let sharp = |x: &[f32]| rms(&sharp(x)) / rms(x);
+    assert!(sharp(&low[24_000..36_000]) < 0.7 * sharp(&long[24_000..36_000]));
+}
+
+/// CYCLES of a sound in stereo is in stereo, and in tune on both sides; of one that is not, both sides are the same.
+#[test]
+fn turns_have_two_sides() {
+    let set = [(MODE, place(CYCLES, 5)), (C_POSITION, 0.4), (C_WIDTH, 0.0)];
+    let mut wide = made(&texture(), &[], &set);
+    wide.note_on(57, 1.0, 0.5);
+    let [l, r] = both(&mut wide, 24_000);
+    let lag = (4.0 * RATE / 220.0).round() as usize;
+    for x in [&l, &r] {
+        assert!(again(&x[4_000..], lag) > 0.95);
+    }
+    let alike: f32 =
+        l.iter().zip(&r).map(|(a, b)| a * b).sum::<f32>() / (rms(&l) * rms(&r) * l.len() as f32);
+    assert!(alike < 0.95, "{alike}");
+    let mut same = made(&sine(220.0), &[], &set);
+    same.note_on(57, 1.0, 0.5);
+    let [l, r] = both(&mut same, 24_000);
+    assert!(l.iter().zip(&r).all(|(a, b)| (a - b).abs() < 1e-6));
+}
+
+/// The stages bend, and with their bends in the middle they are as they always were.
+#[test]
+fn the_envelope_bends() {
+    let of = sound(192_000, |_| 0.5);
+    let level = |set: &[(usize, f32)], at: usize| {
+        let mode = [(ATTACK, 0.6), (DECAY, 0.6), (SUSTAIN, 0.0)];
+        let mut s = made(&of, &[], &[&mode[..], set].concat());
+        s.note_on(60, 1.0, 0.5);
+        2.0 * run(&mut s, at + 480)[at]
+    };
+    let attack = (envelope_seconds(0.6) * RATE) as usize;
+    assert!((level(&[], attack / 2) - 0.5).abs() < 0.01);
+    assert!(level(&[(BENDS[0], 0.9)], attack / 2) < 0.3);
+    assert!(level(&[(BENDS[0], 0.1)], attack / 2) > 0.7);
+    let down = attack + attack / 5;
+    assert!((level(&[], down) - (-0.92_f32).exp()).abs() < 0.02);
+    assert!(level(&[(BENDS[1], 0.1)], down) < 0.3);
+    assert!(level(&[(BENDS[1], 0.9)], down) > 0.6);
+}
+
+/// What an old song had it still has: its notes are the same ones, its grains as many, its SPECTRAL stands still.
+#[test]
+fn an_old_module_keeps_its_grains() {
+    for (k, word) in GRAIN_NOTES[..6].iter().enumerate() {
+        let mut p = DEFAULTS;
+        p[G_NOTES] = place(k, 6);
+        upgrade(&mut p, 109);
+        assert_eq!(GRAIN_NOTES[item(p[G_NOTES], 7)], *word);
+        assert_eq!((item(p[G_PACK], 3), p[X_LIFE]), (FREE, 0.0));
+    }
+    let mut new = DEFAULTS;
+    upgrade(&mut new, PARAMS);
+    assert_eq!(new, DEFAULTS);
+}
+
+/// Writes how the new ways sound: `SAMPLER_OUT=<folder> SAMPLER_IN=<f32 stereo at 48 kHz> cargo test … -- --ignored`.
+#[test]
+#[ignore = "for the ear and for measuring"]
+fn write_the_new_ways() {
+    let var = |name: &str| std::env::var(name).unwrap();
+    let raw = std::fs::read(var("SAMPLER_IN")).unwrap();
+    let all: Vec<f32> = (raw.chunks_exact(4))
+        .map(|b| f32::from_le_bytes(b.try_into().unwrap()))
+        .collect();
+    let side = |c: usize| all.chunks_exact(2).map(|v| v[c]).collect();
+    let of = Arc::new(SampleData {
+        sample_rate: 48_000,
+        left: side(0),
+        right: Some(side(1)),
+        ..Default::default()
+    });
+    let g = |set: &[(usize, f32)]| [&[CLOUDY, (G_POSITION, 0.3)], set].concat();
+    let x = |set: &[(usize, f32)]| [&[(MODE, place(SPECTRAL, 5)), (X_POSITION, 0.3)], set].concat();
+    let ways: Vec<(&str, Vec<(usize, f32)>)> = vec![
+        ("repitch", vec![]),
+        ("g_free", g(&[(G_PACK, 0.0)])),
+        ("g_nogaps", g(&[])),
+        ("g_nogaps_scan", g(&[(G_SCAN, 0.6), (G_SPREAD, 0.0)])),
+        ("g_key", g(&[(G_PACK, 1.0), (G_SIZE, 0.2), (G_SPREAD, 0.0)])),
+        ("g_formant", g(&[(G_FORMANT, 0.75)])),
+        ("g_filter", g(&[(G_COLOR, 0.8), (G_SCAN, 0.6)])),
+        ("g_even", g(&[(G_EVEN, 1.0), (G_SCAN, 0.75)])),
+        ("g_swarm", g(&[(G_SWARM, 1.0)])),
+        ("g_feedback", g(&[(G_FEEDBACK, 1.0), (G_SIZE, 0.4)])),
+        ("g_glide", g(&[(G_GLIDE, 0.9), (G_SPREAD, 0.3)])),
+        ("c_stand", vec![(MODE, 0.25), (C_POSITION, 0.3)]),
+        ("x_old", x(&[(X_LIFE, 0.0)])),
+        ("x_new", x(&[])),
+        ("x_life", x(&[(X_LIFE, 1.0)])),
+        (
+            "x_space",
+            x(&[
+                (X_SCAN, 0.75),
+                (X_RELEASE, 0.6),
+                (X_DELAY, 0.5),
+                (X_FEEDBACK, 0.5),
+            ]),
+        ),
+    ];
+    for (name, set) in ways {
+        let mut s = made(&of, &[], &set);
+        s.note_on(60, 1.0, 0.5);
+        let begin = std::time::Instant::now();
+        let mut out = both(&mut s, 192_000);
+        let took = begin.elapsed().as_secs_f64() / 4.0;
+        s.note_off(60);
+        let tail = both(&mut s, 96_000);
+        out[0].extend(&tail[0]);
+        out[1].extend(&tail[1]);
+        let [l, r] = &out;
+        let bytes: Vec<u8> = (l.iter().zip(r))
+            .flat_map(|(l, r)| [l.to_le_bytes(), r.to_le_bytes()].concat())
+            .collect();
+        std::fs::write(format!("{}/{name}.st", var("SAMPLER_OUT")), bytes).unwrap();
+        println!("{name}: {:.2} % of the time", 100.0 * took);
+    }
 }

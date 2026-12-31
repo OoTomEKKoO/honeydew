@@ -2,7 +2,7 @@
 //!
 //! - **Ways to play** ([`MODES`]). REPITCH reads the sound faster or slower as a tape does; TEXTURE keeps its time and its
 //!   pitch apart, in overlapping grains that are set where the wave goes on; GRAINS makes a cloud of it. CYCLES and SPECTRAL
-//!   have their places in the list and play as REPITCH until they are there.
+//!   play its single turns as an oscillator does, and its partials.
 //! - **Clean at every pitch.** The sound is kept in octaves ([`source::Source`]) and read with a windowed sinc, so nothing
 //!   folds back when it is played high. The clipping shapes are integrated between two frames (first-order antiderivative),
 //!   which keeps most of what they would fold away as well.
@@ -10,6 +10,7 @@
 //! - **Slices.** With SLICE on, the keys from ROOT upwards play the slices, each with the settings of a slice of the Slicer
 //!   ([`SliceSettings`]) and its own effects ([`SliceFx`]).
 
+mod after;
 mod cycles;
 pub mod picture;
 mod source;
@@ -155,7 +156,62 @@ pub const R_PUNCH: usize = 106;
 /// Where SPECTRAL is in the sound, and how fast its head goes, as those of CYCLES and GRAINS.
 pub const X_POSITION: usize = 107;
 pub const X_SCAN: usize = 108;
-pub const PARAMS: usize = 109;
+/// What says how many grains there are ([`PACKS`]), and how many of them lie over each other in NO GAPS.
+pub const G_PACK: usize = 109;
+pub const G_OVERLAP: usize = 110;
+/// How a grain's pitch moves while it sounds, how alike loud they are made, how far the one cloud becomes four, how much of
+/// them comes back, and their colour moved without the tone.
+pub const G_GLIDE: usize = 111;
+pub const G_EVEN: usize = 112;
+pub const G_SWARM: usize = 113;
+pub const G_FEEDBACK: usize = 114;
+pub const G_FORMANT: usize = 115;
+/// Grains begin where the sound is struck.
+pub const G_HITS: usize = 116;
+/// SPECTRAL's page SPACE ([`after::Space`]), and how alive the sound is where the head stands.
+pub const X_LIFE: usize = 117;
+pub const X_RELEASE: usize = 118;
+pub const X_DELAY: usize = 119;
+pub const X_TILT: usize = 120;
+pub const X_FEEDBACK: usize = 121;
+/// How rise, fall and release of the level bend, as the Wavetable Osc's.
+pub const BENDS: [usize; 3] = [122, 123, 124];
+/// The filter's envelope: held at its top, and where it stays; how its rise and its fall bend.
+pub const F_HOLD: usize = 125;
+pub const F_SUSTAIN: usize = 126;
+pub const F_BENDS: [usize; 2] = [127, 128];
+pub const PARAMS: usize = 129;
+
+/// What says how many grains there are: DENSITY alone, SIZE (so many always lie over each other), or the key: as many a
+/// second as the note has turns, so that the grains themselves are the tone.
+pub const PACKS: [&str; 3] = ["FREE", "NO GAPS", "KEY"];
+pub const FREE: usize = 0;
+pub const NO_GAPS: usize = 1;
+pub const BY_KEY: usize = 2;
+
+/// How many grains lie over each other at OVERLAP: 1 to 16.
+pub fn grains_over(v: f32) -> f32 {
+    16.0_f32.powf(v)
+}
+
+/// The semitones GLIDE takes a grain through, from its beginning to its end: two and a half octaves to either side.
+pub fn glide_span(v: f32) -> f32 {
+    30.0 * (2.0 * v - 1.0)
+}
+
+/// How long RELEASE of SPACE lets a tone ring, in seconds; 0 at none.
+pub fn space_seconds(v: f32) -> f32 {
+    if v < 1e-3 {
+        0.0
+    } else {
+        0.1 * 120.0_f32.powf(v)
+    }
+}
+
+/// The longest DELAY of SPACE, in seconds: each band has its own part of it.
+pub fn space_delay(v: f32) -> f32 {
+    0.64 * v
+}
 
 /// What RING goes with: the note, notes above it, a slow one, and one that no key moves.
 pub const RINGS: [&str; 5] = ["NOTE", "FIFTH", "OCTAVE", "SLOW", "METAL"];
@@ -165,7 +221,11 @@ pub const WARP2_MODES: [usize; 7] = [8, 4, 16, 14, 6, 2, 32];
 /// What of the sound SPECTRAL keeps.
 pub const KEEPS: [&str; 3] = ["ALL", "TONES", "NOISE"];
 /// The notes the grains may jump to, and the shapes a grain has.
-pub const GRAIN_NOTES: [&str; 6] = ["ANY", "OCTAVES", "FIFTHS", "MINOR", "MAJOR", "PENTA"];
+pub const GRAIN_NOTES: [&str; 7] = [
+    "ANY", "OCTAVES", "FIFTHS", "MINOR", "MAJOR", "PENTA", "SONG",
+];
+/// The live key of the notes SONG means: the twelve of an octave from C as bits, C the lowest.
+pub const LIVE_SCALE: u32 = 1_300_000;
 pub const SHAPES: [&str; 4] = ["BELL", "PLUCK", "SWELL", "BLOCK"];
 
 /// How a grain of the shape `kind` ([`SHAPES`]) rises and falls, as parts of it.
@@ -289,6 +349,17 @@ pub const DEFAULTS: [f32; PARAMS] = {
     p[G_SCAN] = 0.5;
     p[X_SCAN] = 0.5;
     p[G_TIMING] = 0.3;
+    p[G_PACK] = 0.5;
+    p[G_OVERLAP] = 0.5;
+    p[G_GLIDE] = 0.5;
+    p[G_FORMANT] = 0.5;
+    p[X_LIFE] = 0.4;
+    p[X_TILT] = 0.5;
+    p[BENDS[0]] = 0.5;
+    p[BENDS[1]] = 0.5;
+    p[BENDS[2]] = 0.5;
+    p[F_BENDS[0]] = 0.5;
+    p[F_BENDS[1]] = 0.5;
     p
 };
 
@@ -303,9 +374,22 @@ pub fn scan_speed(v: f32) -> f32 {
     if v.abs() < 0.02 { 0.0 } else { v }
 }
 
-/// Gives a module saved with `saved` params what it had where it now has a SCAN, as the default was then.
+/// Gives a module saved with `saved` params what it had where it now has a SCAN, as the default was then, grains as
+/// many as DENSITY says, and a SPECTRAL that stands still.
 pub fn upgrade(p: &mut [f32], saved: usize) {
-    for (which, was) in [(C_SCAN, 0.625), (G_SCAN, 0.75), (X_SCAN, 0.75)] {
+    // The list of notes was one shorter: each is where it was.
+    if saved <= G_PACK
+        && let Some(v) = p.get_mut(G_NOTES)
+    {
+        *v = place(item(*v, GRAIN_NOTES.len() - 1), GRAIN_NOTES.len());
+    }
+    for (which, was) in [
+        (C_SCAN, 0.625),
+        (G_SCAN, 0.75),
+        (X_SCAN, 0.75),
+        (G_PACK, 0.0),
+        (X_LIFE, 0.0),
+    ] {
         if saved <= which
             && let Some(v) = p.get_mut(which)
         {
@@ -623,6 +707,11 @@ pub struct Sampler {
     tempo: f32,
     live: Vec<f32>,
     smear: Smear,
+    /// GRAINS' FEEDBACK, and SPECTRAL's SPACE where it is played.
+    circle: after::Circle,
+    space: Option<Box<after::Space>>,
+    /// The notes of the song's scale ([`LIVE_SCALE`]).
+    scale: u16,
     /// Frames until the next voice may work out its partials.
     rest: isize,
 }
@@ -702,6 +791,8 @@ const fn is_choice(index: usize) -> bool {
             | X_KEEP
             | G_NOTES
             | G_SHAPE
+            | G_PACK
+            | G_HITS
     )
 }
 
@@ -735,6 +826,9 @@ impl Sampler {
             tempo: 120.0,
             live: vec![0.0; 2 + 2 * VOICES + 4 * LIVE_GRAINS + LIVE_BARS],
             smear: Smear::new(rate),
+            circle: after::Circle::new(rate),
+            space: None,
+            scale: 0xfff,
             rest: 0,
         }
     }
@@ -765,6 +859,12 @@ impl Sampler {
         let own = self.source.iter();
         let more = self.zones.iter().filter_map(|(_, s)| s.as_ref());
         own.chain(more).for_each(|s| s.make_cycles());
+        self
+    }
+
+    /// App thread: makes what SPACE of SPECTRAL needs. Without it SPACE does nothing.
+    pub fn with_space(mut self) -> Self {
+        self.space = Some(Box::new(after::Space::new(self.rate)));
         self
     }
 
@@ -876,6 +976,11 @@ impl Instrument for Sampler {
 
     fn set_setting(&mut self, key: u32, value: f32) {
         if !value.is_finite() {
+            return;
+        }
+        if key == LIVE_SCALE {
+            let all = value.clamp(0.0, 4_095.0) as u16;
+            self.scale = if all == 0 { 0xfff } else { all };
             return;
         }
         if let Some(rel) = key.checked_sub(LIVE_ZONE) {
@@ -1075,6 +1180,10 @@ impl Instrument for Sampler {
         self.tail = [0.0; 2];
         self.smear.rings.iter_mut().for_each(|r| r.fill([0.0; 2]));
         self.smear.left = 0;
+        self.circle.reset();
+        if let Some(space) = &mut self.space {
+            space.reset();
+        }
         self.now = self.params;
     }
 
@@ -1100,8 +1209,12 @@ impl Instrument for Sampler {
                 }
             }
             if self.voices.iter().any(Voice::sounds) {
-                let env = [ATTACK, HOLD, DECAY, RELEASE, F_ATTACK, F_DECAY, PITCH_DECAY]
-                    .map(|i| envelope_seconds(self.now[i]) * self.rate);
+                let long = |i: usize| envelope_seconds(self.now[i]) * self.rate;
+                let env = voice::Times {
+                    stages: [ATTACK, HOLD, DECAY, RELEASE].map(long),
+                    filter: [F_ATTACK, F_HOLD, F_DECAY].map(long),
+                    pitch: long(PITCH_DECAY),
+                };
                 let sliced = self.on(SLICE);
                 let mut sounding: usize = self.voices.iter().map(Voice::grains).sum();
                 let (l, r) = (&mut left[at..at + n], &mut right[at..at + n]);
@@ -1157,6 +1270,7 @@ impl Instrument for Sampler {
                         },
                         bend: self.bend,
                         sounding,
+                        scale: self.scale,
                         whole: (!sliced)
                             .then(|| self.part(0, source.frames, &zone))
                             .flatten()
@@ -1181,6 +1295,22 @@ impl Instrument for Sampler {
                 _ => 0.0,
             };
             (self.smear).run(smear, &mut left[at..at + n], &mut right[at..at + n]);
+            let (l, r) = (&mut left[at..at + n], &mut right[at..at + n]);
+            let back = match self.choice(MODE, MODES.len()) {
+                GRAINS => self.now[G_FEEDBACK],
+                _ => 0.0,
+            };
+            self.circle.run(back, l, r);
+            if let Some(space) = &mut self.space {
+                let on = item(self.params[MODE], MODES.len()) == SPECTRAL;
+                let set = after::Set {
+                    release: space_seconds(self.now[X_RELEASE]),
+                    delay: space_delay(self.now[X_DELAY]),
+                    tilt: 2.0 * self.now[X_TILT] - 1.0,
+                    feedback: self.now[X_FEEDBACK],
+                };
+                space.run(on.then_some(&set), &mut self.scratch, l, r);
+            }
             // The bars fall in about a fifth of a second.
             let falls = (-(n as f32) / (0.09 * self.rate)).exp();
             self.scratch.bars.iter_mut().for_each(|b| *b *= falls);
@@ -1194,7 +1324,7 @@ impl Instrument for Sampler {
 pub fn turns(sample: &Arc<SampleData>, points: usize) -> Vec<Vec<f32>> {
     let source = Source::of(sample);
     source.make_cycles();
-    let table = source.cycles();
+    let table = source.cycles().map(|t| &t.left);
     table.map_or_else(Vec::new, |t| {
         // The mean of what lies between two points: a fine edge is no lone spike.
         let mean = |x: &[f32]| x.iter().sum::<f32>() / x.len() as f32;

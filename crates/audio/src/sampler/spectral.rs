@@ -20,7 +20,7 @@ use super::source::Source;
 use super::{BARS_HZ, LIVE_BARS};
 
 /// The longest frame, and the bins of it with both ends.
-const LONGEST: usize = 4096;
+pub(super) const LONGEST: usize = 4096;
 const BINS: usize = LONGEST / 2 + 1;
 /// The ring the frames are laid over each other in.
 const RING: usize = 2 * LONGEST;
@@ -37,7 +37,7 @@ pub(super) fn hop(kind: usize) -> usize {
     SIZES[kind.min(2)].1
 }
 
-type Pair = [f32; 2];
+pub(super) type Pair = [f32; 2];
 
 fn times(a: Pair, b: Pair) -> Pair {
     [a[0] * b[0] - a[1] * b[1], a[0] * b[1] + a[1] * b[0]]
@@ -57,13 +57,13 @@ fn turned(by: f32) -> Pair {
 }
 
 /// Left and right, or the two halves of complex numbers, each for itself: loops over them work on several at once.
-type Halves = [Vec<f32>; 2];
+pub(super) type Halves = [Vec<f32>; 2];
 
 /// The turns of a transform of one length, and its window.
-struct Plan {
+pub(super) struct Plan {
     /// For each pass by four, the first three powers of the turn of each of its quarters, their halves apart.
     turns: Vec<[Vec<f32>; 6]>,
-    window: Vec<f32>,
+    pub window: Vec<f32>,
 }
 
 /// One quarter of a pass by four: `stride` numbers from each of four places, turned by `w`, one place after the other.
@@ -121,14 +121,14 @@ impl Plan {
         }
     }
 
-    fn of(n: usize) -> &'static Self {
+    pub fn of(n: usize) -> &'static Self {
         static PLANS: [OnceLock<Plan>; 2] = [OnceLock::new(), OnceLock::new()];
         PLANS[usize::from(n == LONGEST)].get_or_init(|| Self::new(n))
     }
 
     /// Transforms the first numbers of `x` by fours, from one buffer into the other and back, so that nothing is to be
     /// sorted and the inner loops go straight through the memory.
-    fn run(&self, x: &mut Halves, other: &mut Halves) {
+    pub fn run(&self, x: &mut Halves, other: &mut Halves) {
         let n = self.window.len();
         let mut stride = 1;
         for turns in &self.turns {
@@ -203,10 +203,10 @@ pub(super) struct Scratch {
     /// The voice that renders now may work out a frame.
     pub turn: bool,
     /// The frame at the head and the one a hop before it, left and right in one.
-    now: Halves,
+    pub now: Halves,
     back: Halves,
     /// Where the transforms work.
-    work: Halves,
+    pub work: Halves,
     /// Left and right of both, bin by bin, and what goes out.
     x: [Vec<Pair>; 2],
     b: [Vec<Pair>; 2],
@@ -269,6 +269,8 @@ pub(super) struct Work<'a> {
     /// The note's own row of partials with the colour of the sound, in its place.
     pub robot: f32,
     pub mirror: f32,
+    /// How much a sound that stands moves as it does around there, 0 … 1.
+    pub life: f32,
     /// As in [`super::KEEPS`].
     pub keep: usize,
     /// How loud the voice is, for the picture.
@@ -333,6 +335,32 @@ impl Part {
     }
 }
 
+/// LIFE: how many places around the head are listened to, how far to either side of it the outermost lie in seconds, and
+/// how many bands go through them, each on its own.
+const PLACES: usize = 8;
+const AROUND: f64 = 0.35;
+const BANDS: usize = 64;
+
+/// What a sound that stands lives from: how loud each bin is at the places around the head.
+struct Life {
+    loud: Vec<f32>,
+    /// How many places are there, the one that is heard anew next, and where the head stood.
+    many: usize,
+    next: usize,
+    at: f64,
+    /// All of each, and how far the bands have set out: they do once every place is there.
+    sums: [f32; PLACES],
+    comes: f32,
+    /// How loud it is to be, how loud it came out since the last frame, and what makes up for the difference: partials
+    /// that turn as they like do not add up as those of the sound.
+    want: f32,
+    out: [f32; 2],
+    even: f32,
+    /// Where each band is among the places, and how fast it goes.
+    walk: [f32; BANDS + 1],
+    pace: [f32; BANDS + 1],
+}
+
 /// One voice's way through the partials.
 pub(super) struct Stretch {
     /// The last frame as it went out.
@@ -350,6 +378,7 @@ pub(super) struct Stretch {
     early: isize,
     /// Where ROBOT's note is in its turn.
     robot: f64,
+    life: Life,
 }
 
 impl Stretch {
@@ -365,6 +394,19 @@ impl Stretch {
             last_head: 0.0,
             early: 0,
             robot: 0.0,
+            life: Life {
+                loud: vec![0.0; PLACES * BINS],
+                many: 0,
+                next: 0,
+                at: 0.0,
+                sums: [0.0; PLACES],
+                comes: 0.0,
+                want: 0.0,
+                out: [0.0; 2],
+                even: 1.2,
+                walk: [0.0; BANDS + 1],
+                pace: [0.0; BANDS + 1],
+            },
         }
     }
 
@@ -372,6 +414,9 @@ impl Stretch {
         self.ring.fill([0.0; 3]);
         self.held.fill(0.0);
         (self.at, self.due, self.ago, self.last_head) = (0, 0, None, 0.0);
+        (self.life.many, self.life.next, self.life.comes) = (0, 0, 0.0);
+        self.life.sums = [0.0; PLACES];
+        (self.life.want, self.life.out, self.life.even) = (0.0, [0.0; 2], 1.2);
     }
 
     /// Frames until the next frame of partials must be there; `None` while it need not be thought of.
@@ -415,13 +460,17 @@ impl Stretch {
             right.fill(0.0);
             return false;
         }
+        let mut loud = 0.0;
         for (l, r) in left.iter_mut().zip(right.iter_mut()) {
             let cell = &mut self.ring[self.at];
             let sum = cell[2].max(0.02);
             (*l, *r) = (cell[0] / sum, cell[1] / sum);
+            loud += *l * *l + *r * *r;
             *cell = [0.0; 3];
             self.at = (self.at + 1) % RING;
         }
+        let out = &mut self.life.out;
+        *out = [out[0] + loud, out[1] + left.len() as f32];
         self.due -= left.len() as isize;
         self.early -= left.len() as isize;
         self.ago = self.ago.map(|ago| ago + left.len() as isize);
@@ -515,6 +564,40 @@ impl Stretch {
         for k in 0..bins {
             s.loud[k] = power(s.x[0][k]) + power(s.x[1][k]);
         }
+        // It lives as far as it stands: at its own speed the sound moves by itself.
+        let alive = w.life.powf(0.6) * (1.0 - (w.head / w.step.max(1e-9)).abs() as f32).max(0.0);
+        if alive > 1e-3 {
+            let far = AROUND * w.source.rate;
+            if self.life.many < PLACES || (head - self.life.at).abs() > 1.0 {
+                // From the middle outwards, so that it is in tune with what it stands at from the first.
+                const ORDER: [usize; PLACES] = [3, 4, 2, 5, 1, 6, 0, 7];
+                let k = ORDER[self.life.next % PLACES];
+                let off = (k as f64 / (PLACES - 1) as f64 * 2.0 - 1.0) * far;
+                let half = w.step * (n / 2) as f64;
+                let (first, last) = (part.lo + half, part.hi - 1.0 - half);
+                let place = match first <= last {
+                    true => (head + off).clamp(first, last),
+                    false => head,
+                };
+                read(&mut s.back, place);
+                plan.run(&mut s.back, &mut s.work);
+                let [re, im] = &s.back;
+                for (j, to) in self.life.loud[k * BINS..][..bins].iter_mut().enumerate() {
+                    let z = |k: usize| [re[k], im[k]];
+                    let (a, b) = (z(j), z((n - j) % n));
+                    // The power of both sides.
+                    *to = 0.5 * (power(a) + power(b));
+                }
+                // Those of another note are none of this one's.
+                self.life.sums[k] = self.life.loud[k * BINS..][..bins].iter().sum();
+                self.life.many = (self.life.many + 1).min(PLACES);
+                self.life.next = (self.life.next + 1) % PLACES;
+                if self.life.next == 0 {
+                    self.life.at = head;
+                }
+            }
+            self.live(alive, s, bins, rng);
+        }
         self.robot = (self.robot + f64::from(w.hz) * hop as f64 / f64::from(w.rate)).fract();
         if w.robot > 1e-3 {
             self.sing(w, s, (n, hop), bins);
@@ -526,6 +609,24 @@ impl Stretch {
             y[..bins].fill([0.0; 2]);
         }
         self.turn(w, s, (n, hop), bins, fresh, rng);
+        let mut even = 1.0;
+        if alive > 1e-3 {
+            let life = &mut self.life;
+            let heard = life.out[0] / life.out[1].max(1.0);
+            if life.want > 1e-9 && heard > 1e-9 && self.ago.is_some() {
+                let off = (life.want / heard).sqrt().clamp(0.7, 1.4);
+                life.even = (life.even * off.powf(0.15)).clamp(0.8, 2.5);
+            }
+            // Of both halves of the spectrum, through a Hann window.
+            let all: f32 = s.loud[..bins].iter().sum();
+            let now = 2.0 * all / (0.375 * (n * n) as f32);
+            life.want = match life.want > 0.0 {
+                true => life.want + 0.3 * (now - life.want),
+                false => now,
+            };
+            life.out = life.out.map(|v| 0.7 * v);
+            even = life.even.powf((4.0 * alive).min(1.0));
+        }
         for (before, y) in self.before.iter_mut().zip(&s.y) {
             before[..bins].copy_from_slice(&y[..bins]);
         }
@@ -555,7 +656,7 @@ impl Stretch {
         }
         plan.run(&mut s.now, &mut s.work);
         let [re, im] = &s.now;
-        let scale = 1.0 / n as f32;
+        let scale = even / n as f32;
         let late = self.ago.is_some() && middle < (n / 2) as isize;
         for (k, ((re, im), window)) in re.iter().zip(im).zip(&plan.window).enumerate() {
             let at = middle + k as isize - (n / 2) as isize;
@@ -569,6 +670,53 @@ impl Stretch {
                 cell[1] -= im * scale * window * soft;
                 cell[2] += window * window * soft;
             }
+        }
+    }
+
+    /// LIFE: each band goes its own way through how loud the sound is around the head, and all of it is as loud as the
+    /// sound is there.
+    fn live(&mut self, alive: f32, s: &mut Scratch, bins: usize, rng: &mut u32) {
+        let life = &mut self.life;
+        let many = life.many.max(1);
+        let around: f32 = life.sums.iter().sum();
+        if many == PLACES {
+            life.comes = (life.comes + 0.1).min(1.0);
+        }
+        let moves = alive * life.comes;
+        let had: f32 = s.loud[..bins].iter().sum();
+        let even = (around / many as f32 / had.max(1e-12)).clamp(0.1, 100.0);
+        let even = even.powf((4.0 * alive).min(1.0));
+        let mut bell = || 1.7 * (super::voice::random(rng) + super::voice::random(rng) - 1.0);
+        for (walk, pace) in life.walk.iter_mut().zip(&mut life.pace) {
+            if *walk == 0.0 && *pace == 0.0 {
+                *walk = 0.5 * PLACES as f32 * (1.0 + 1.1 * bell()).abs();
+            }
+            // As far a frame as the sound itself goes, or less, and slowly another way.
+            *pace = 0.97 * *pace + 0.035 * bell();
+            *walk = (*walk + *pace).rem_euclid(2.0 * (PLACES - 1) as f32);
+        }
+        let at = |k: usize| {
+            let walk = life.walk[k];
+            ((PLACES - 1) as f32 - (walk - (PLACES - 1) as f32).abs()).max(0.0)
+        };
+        let wide = (bins - 1) as f32 / BANDS as f32;
+        for k in 0..bins {
+            let x = k as f32 / wide;
+            let band = (x as usize).min(BANDS - 1);
+            let place = at(band) + (at(band + 1) - at(band)) * (x - band as f32);
+            let first = (place as usize).min(PLACES - 1);
+            let (a, b) = (
+                life.loud[first * BINS + k].sqrt(),
+                life.loud[(first + 1).min(PLACES - 1) * BINS + k].sqrt(),
+            );
+            let live = a + (b - a) * (place - first as f32);
+            let own = (even * s.loud[k]).sqrt();
+            let want = own + (live - own) * moves;
+            let gain = (want / s.loud[k].sqrt().max(1e-7)).min(30.0);
+            for x in &mut s.x {
+                x[k] = x[k].map(|v| v * gain);
+            }
+            s.loud[k] *= gain * gain;
         }
     }
 
@@ -813,6 +961,11 @@ impl Stretch {
             }
             if more != 0.0 && !fresh {
                 rot = times(rot, turned(more));
+            }
+            if w.life > 1e-3 && !fresh {
+                let loose = 2.0 * super::voice::random(rng) - 1.0;
+                let stands = (1.0 - (w.head / w.step.max(1e-9)).abs() as f32).max(0.0);
+                rot = times(rot, turned(loose * 0.12 * w.life * stands));
             }
             if w.blur > 1e-3 {
                 let loose = 2.0 * super::voice::random(rng) - 1.0;

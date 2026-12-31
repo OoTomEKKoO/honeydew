@@ -5,7 +5,6 @@ use std::sync::{Arc, Mutex, OnceLock, Weak};
 
 use crate::sample::SampleData;
 use crate::slicer::{Onsets, tempo};
-use crate::wavetable::FrameTable;
 
 /// Taps of the reading kernel, and how finely it is tabled between two frames.
 pub(super) const TAPS: usize = 16;
@@ -91,8 +90,12 @@ pub struct Source {
     pub hits: Vec<usize>,
     /// How long it is in beats, when that can be told.
     pub beats: Option<f64>,
+    /// How loud it is over all.
+    pub loud: f32,
+    /// How long a turn of its tone is, in frames; `None` without one.
+    pub tone: Option<f64>,
     /// The turns CYCLES plays, cut when they are first asked for; none for a sound too short.
-    cycles: OnceLock<Option<FrameTable>>,
+    cycles: OnceLock<Option<super::cycles::Turns>>,
 }
 
 impl Source {
@@ -151,14 +154,23 @@ impl Source {
                 false => near.round().max(1.0),
             })
         });
-        Self {
+        let power = |x: &[f32]| x.iter().map(|v| v * v).sum::<f32>() / x.len().max(1) as f32;
+        let [left, right] = &levels[0];
+        let loud = (0.5 * (power(left) + power(right))).sqrt();
+        let mut new = Self {
             levels,
+            tone: None,
+            loud,
             rate: f64::from(rate),
             frames,
             hits,
             beats,
             cycles: OnceLock::new(),
-        }
+        };
+        new.tone = (frames > 4_096)
+            .then(|| super::cycles::tone(&new))
+            .flatten();
+        new
     }
 
     /// App thread: cuts the turns, if they are not there yet.
@@ -167,8 +179,14 @@ impl Source {
     }
 
     /// The turns, if they are there.
-    pub(super) fn cycles(&self) -> Option<&FrameTable> {
+    pub(super) fn cycles(&self) -> Option<&super::cycles::Turns> {
         self.cycles.get()?.as_ref()
+    }
+
+    /// Whether its two sides are not the same.
+    pub(super) fn is_stereo(&self) -> bool {
+        let [left, right] = &self.levels[0];
+        !Arc::ptr_eq(left, right) && left != right
     }
 
     /// The level to read when the sound runs `speed` frames of its own a frame.
