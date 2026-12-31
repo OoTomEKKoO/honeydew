@@ -1432,7 +1432,8 @@ impl SidePanel {
                 // Search toggles the bar; the others are the caller's.
                 // The player and the keys under it are one plate before the list.
                 let plate = (self.sample.is_some() || self.player).then(|| {
-                    let top = at.list.bottom() - m.u(strip_h());
+                    let keys = self.keys.as_ref().map_or(0.0, |_| m.u(KEYS_H));
+                    let top = at.list.bottom() - keys - m.u(strip_h());
                     at.panel.with_min_y(top)
                 });
                 match plate {
@@ -1445,20 +1446,19 @@ impl SidePanel {
                 }
                 let row_h = m.round_px(m.u(search_bar::ROW_H));
                 let mut list = at.list;
-                // The sample strip takes the panel's bottom; the list shrinks by its height.
+                // The keys take the panel's bottom; the list shrinks by their height.
+                if let Some(keys) = &mut self.keys {
+                    list.max.y -= m.u(KEYS_H);
+                    keys.show(ui, cx, at.panel.with_max_y(at.list.bottom()), id);
+                }
+                // As does the sample strip over them.
+                let over = at.panel.with_max_y(list.bottom());
                 if let Some(strip) = &mut self.sample {
-                    let over = at.panel.with_max_y(at.list.bottom());
                     list.max.y -= m.u(strip_h());
                     strip.show(ui, cx, over, id);
                 } else if self.player {
                     list.max.y -= m.u(strip_h());
-                    let over = at.panel.with_max_y(at.list.bottom());
                     SampleStrip::blank(&painter, cx, over, self.ok);
-                }
-                // As do the keys.
-                if let Some(keys) = &mut self.keys {
-                    list.max.y -= m.u(KEYS_H);
-                    keys.show(ui, cx, at.panel.with_max_y(at.list.bottom()), id);
                 }
                 if self.search.shown() {
                     let edited = {

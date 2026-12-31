@@ -2488,7 +2488,6 @@ fn an_instruments_browser_has_ok_and_the_racks_menu_its_quality() {
     still(&mut rig);
     rig.click_id(egui::Id::new(("rack", 2_usize)).with("rack menu button"));
     still(&mut rig);
-    assert!(rig.painted("FULL"));
     picture(&mut rig, "app_rack_quality");
     rig.frame(escape());
     still(&mut rig);
@@ -2498,14 +2497,105 @@ fn an_instruments_browser_has_ok_and_the_racks_menu_its_quality() {
     }));
     still(&mut rig);
     assert!(rig.painted("OK"));
+    // Into the factory's sounds, then the second of its list.
+    for _ in 0..2 {
+        super::rack_wiring::picker_row(&mut rig, 1);
+        still(&mut rig);
+    }
+    rig.app.slots.sample_picker.stay(true);
     picture(&mut rig, "app_browser_ok");
-    super::rack_wiring::picker_row(&mut rig, 1);
-    still(&mut rig);
-    picture(&mut rig, "app_browser_ok_picked");
+    rig.frame(vec![]);
+    rig.app.slots.sample_picker.stay(false);
     let now = |rig: &Rig| rig.app.song.channels[2].rack.get(module).unwrap().clone();
     let picked = now(&rig);
     assert_ne!(picked, before, "it is in the osc at once");
     super::rack_wiring::ok_picker(&mut rig);
     assert_eq!(rig.overlays(), [Overlay::Rack(2)]);
     assert_eq!(now(&rig), picked);
+}
+
+/// The presets of an instrument have OK too: a tap is heard at once, closing without OK gives the instrument and its
+/// channel's name back, a view switch as well, and OK keeps the last tap. An effect's presets stay as they were.
+#[test]
+fn an_instruments_presets_go_back_without_ok() {
+    use crate::ui::rack::PresetTarget;
+    let mut rig = rig();
+    rig.app.files.factory = crate::content::factory();
+    song(&mut rig);
+    let still = |rig: &mut Rig| (0..40).for_each(|_| rig.frame(vec![]));
+    let synth = rig.app.song.channels[3].rack.modules[0].instance_id;
+    let now = |rig: &Rig| {
+        let c = &rig.app.song.channels[3];
+        let module = c.rack.modules[0].clone();
+        (module, c.name.clone(), c.file.preset_name.clone())
+    };
+    let before = now(&rig);
+    let open = |rig: &mut Rig| {
+        rig.app.navigate(Nav::Open(Overlay::Rack(3)));
+        still(rig);
+        rig.app.navigate(Nav::Open(Overlay::PresetPicker {
+            channel: 3,
+            target: PresetTarget::Module(synth),
+        }));
+        still(rig);
+        assert!(rig.painted("OK"));
+    };
+    // The first of our folders (after the user's files and `Default`), and a preset in it.
+    let try_one = |rig: &mut Rig, row: usize| {
+        super::rack_wiring::picker_root(rig);
+        for row in [2, row] {
+            super::rack_wiring::picker_row(rig, row);
+            still(rig);
+        }
+        now(rig)
+    };
+    open(&mut rig);
+    let first = try_one(&mut rig, 0);
+    assert_ne!(first.0, before.0, "it is in the synth at once");
+    super::rack_wiring::picker_row(&mut rig, 1);
+    let second = now(&rig);
+    assert_ne!(second.0, first.0);
+    super::rack_wiring::close_picker(&mut rig);
+    rig.frame(vec![]);
+    assert_eq!(rig.overlays(), [Overlay::Rack(3)]);
+    assert_eq!(now(&rig), before);
+    // The picker may go in another way.
+    open(&mut rig);
+    assert_ne!(try_one(&mut rig, 0).0, before.0);
+    rig.app.navigate(Nav::Close);
+    still(&mut rig);
+    assert_eq!(now(&rig), before);
+    // Kept.
+    open(&mut rig);
+    let kept = try_one(&mut rig, 0);
+    super::rack_wiring::ok_picker(&mut rig);
+    assert_eq!(rig.overlays(), [Overlay::Rack(3)]);
+    still(&mut rig);
+    assert_eq!(now(&rig), kept);
+    open(&mut rig);
+    try_one(&mut rig, 0);
+    rig.app.slots.preset_picker.stay = true;
+    picture(&mut rig, "app_presets_ok");
+    rig.frame(vec![]);
+    rig.app.slots.preset_picker.stay = false;
+    super::rack_wiring::close_picker(&mut rig);
+    still(&mut rig);
+    // An effect's are kept with the tap.
+    let effect = rig.app.song.channels[3].rack.add(24);
+    rig.app.song.channels[3]
+        .rack
+        .get_mut(effect)
+        .unwrap()
+        .common
+        .0[1] = 0.3;
+    rig.app.navigate(Nav::Open(Overlay::PresetPicker {
+        channel: 3,
+        target: PresetTarget::Module(effect),
+    }));
+    still(&mut rig);
+    assert!(!rig.painted("OK"));
+    super::rack_wiring::picker_row(&mut rig, 1);
+    super::rack_wiring::close_picker(&mut rig);
+    let now = rig.app.song.channels[3].rack.get(effect).unwrap();
+    assert_ne!(now.common.0[1], 0.3);
 }

@@ -61,7 +61,7 @@ Baufortschritt (Häkchen = im Zweig, geprüft in den eigenen Tests):
 - [x] 8 Mehrere Kerne auch bei bewegtem ENVELOPE
 - [x] 9 QUALITY je Spur, Eco sound, Eco screen, Frage vor dem Export
 - [x] 10 Rack: Modul im Fokus bleibt oben
-- [x] 11 Browser mit OK aus dem Instrument
+- [x] 11 Browser mit OK aus dem Instrument (Samples, Wavetables, Presets; nicht bei Slicer-Loops und Plugins)
 - [x] 12 Rack-Presets in Ordnern, auch die alten
 - [x] 13 FM-Platte: POSITION rechts, Welle mit BITE/FEEDBACK, lange Spalte, POSITION rastet leicht ein
 - [x] 14 MSEG: Punkte 5 s nach DRAW; CAPTURE: Play rechts; Ring am Knob; Begriffe; VAR und Überlappung; Envelope-Linie

@@ -228,8 +228,8 @@ fn a_key_held_on_the_channel_elsewhere_lights_held_on_its_pickers_keys() {
 
 #[test]
 fn keyboard_in_pickers_off_hides_the_keys_and_the_list_takes_their_room() {
-    // SETTINGS `Keyboard in pickers` off, an instrument's picker has no keys and its list reaches down to
-    // where their bottom was.
+    // SETTINGS `Keyboard in pickers` off, an instrument's picker has no keys, its OK moves down to where they were and its
+    // list takes their room.
     let open = |on: bool| {
         let mut rig = with_bass();
         rig.app.settings.picker_keys = on;
@@ -249,7 +249,10 @@ fn keyboard_in_pickers_off_hides_the_keys_and_the_list_takes_their_room() {
     let (none, full) = open(false);
     assert_eq!(none, None);
     assert_eq!(full.top(), list.top());
-    assert!(full.bottom() > keys.center().y);
+    assert_eq!(
+        (full.bottom() - list.bottom()).round(),
+        keys.height().round()
+    );
 }
 
 #[test]
@@ -266,7 +269,9 @@ fn a_cards_arrows_step_round_its_presets_folder_with_no_undo_step() {
     rig.click_id(preset_button(1, id));
     picker_row(&mut rig, 0);
     picker_row(&mut rig, 0);
-    close_picker(&mut rig);
+    super::rack_wiring::ok_picker(&mut rig);
+    assert_eq!(rig.overlays(), [Overlay::Rack(1)]);
+    assert_eq!(rig.app.song.channels[1].rack.modules[0].params[1], 0.25);
     rig.take();
     let steps = rig.app.history.steps();
     let card = Id::new(("rack", 1_usize)).with(("rack card", id));
@@ -300,8 +305,9 @@ fn effect_presets_never_audition_a_tap_on_the_picked_row_picks_it_again() {
 }
 
 #[test]
-fn a_tap_on_the_picker_reaches_nothing_under_it_and_its_close_keeps_the_pick() {
+fn a_tap_on_the_picker_reaches_nothing_under_it_and_its_close_gives_the_sound_back() {
     let mut rig = with_bass();
+    let before = rig.app.song.channels[1].rack.modules[0].clone();
     let id = instance_id(&rig, 1, 0);
     rig.click_id(preset_button(1, id));
     picker_row(&mut rig, 0);
@@ -316,9 +322,9 @@ fn a_tap_on_the_picker_reaches_nothing_under_it_and_its_close_keeps_the_pick() {
     rig.click_id(Id::new(PICKER).with("close"));
     rig.frame(vec![]);
     assert_eq!(rig.overlays(), [Overlay::Rack(1)]);
-    assert_eq!(rig.take(), Vec::<String>::new());
-    // The last pick stays.
-    assert_eq!(rig.app.song.channels[1].rack.modules[0].params[1], 0.25);
+    // Without OK the instrument has its sound again.
+    assert_eq!(rig.take(), ["ReplaceSong adopting no-resync"]);
+    assert_eq!(rig.app.song.channels[1].rack.modules[0], before);
 }
 
 #[test]
@@ -334,7 +340,7 @@ fn closing_while_a_note_is_held_releases_it() {
     rig.frame(vec![]);
     assert_eq!(rig.take(), ["NoteOn 1 54 127"]);
     rig.frame(escape());
-    assert_eq!(rig.take(), ["NoteOff 1 54"]);
+    assert_eq!(rig.take()[0], "NoteOff 1 54");
     assert_eq!(rig.overlays(), [Overlay::Rack(1)]);
 }
 

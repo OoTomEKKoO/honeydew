@@ -315,7 +315,7 @@ fn the_preset_button_lists_default_presets_and_soundfonts_and_a_picked_sf2_loads
     assert_eq!(sf2d(&rig), in_my_soundfonts("Piano.sf2", 0));
     assert_eq!(player_module(&rig).file.preset_name, "Piano");
     assert_eq!(rig.take(), ["ReplaceSong adopting no-resync"]);
-    close_picker(&mut rig);
+    super::rack_wiring::ok_picker(&mut rig);
     assert!(shows(&rig, "Upright") && !shows(&rig, "Load Patch"));
     // The patch is picked from the spinner's picker, open in the SoundFont's patches.
     rig.click_id(control(PATCH));
@@ -342,7 +342,7 @@ fn the_preset_button_lists_default_presets_and_soundfonts_and_a_picked_sf2_loads
     assert_eq!(rig.take(), ["ReplaceSong adopting no-resync"]);
 
     // `Default`: the init preset.
-    close_picker(&mut rig);
+    super::rack_wiring::ok_picker(&mut rig);
     rig.click_id(preset_button());
     picker_root(&mut rig);
     picker_row(&mut rig, 2);

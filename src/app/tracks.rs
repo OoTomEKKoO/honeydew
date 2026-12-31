@@ -887,9 +887,11 @@ impl HoneydewApp {
             self.main_screen.clips.marked.clear();
         }
         // A module's sample picker that went in another way than by its own close (a view switch): what was only tried goes.
-        let picker = |o: &Overlay| matches!(o, Overlay::ModuleSamplePicker { .. });
-        if !self.nav.overlays.iter().any(picker)
-            && self.slots.sample_picker.put_back(&mut self.song)
+        let sample = |o: &Overlay| matches!(o, Overlay::ModuleSamplePicker { .. });
+        let preset = |o: &Overlay| matches!(o, Overlay::PresetPicker { .. });
+        let open = &self.nav.overlays;
+        let samples = !open.iter().any(sample) && self.slots.sample_picker.put_back(&mut self.song);
+        if !open.iter().any(preset) && self.slots.preset_picker.put_back(&mut self.song) || samples
         {
             self.song_edited(SongEdit::Untracked, 0);
         }

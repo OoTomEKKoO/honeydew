@@ -874,6 +874,14 @@ impl PresetPicker {
         self.held_plays = plays;
     }
 
+    /// The strip of an instrument's preset, which is in it already: `path`'s name (`None`: `Default`) and OK.
+    pub(crate) fn name_pick(&mut self, path: Option<&Path>) {
+        let name = path.and_then(Path::file_stem).map(|n| n.to_string_lossy());
+        self.set_sample(SampleStrip::named(
+            name.map_or_else(|| "Default".into(), |n| n.into_owned()),
+        ));
+    }
+
     /// Its strip's key is OK: picks load at once, and it keeps the last ([`Self::take_ok`]).
     pub(crate) fn keeps(&mut self) {
         self.panel.ok = true;
@@ -1259,7 +1267,8 @@ impl PresetPicker {
             false => self.starred.iter().any(|e| !e.is_folder),
         };
         let bare = start && panel.query().is_empty() && !sounds;
-        panel.player = self.tags && !bare;
+        // An instrument's presets have it for its OK.
+        panel.player = self.tags && !bare || !self.tags && panel.ok;
         if start
             && !panel.player
             && let Some(strip) = &mut panel.sample

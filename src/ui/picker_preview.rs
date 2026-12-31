@@ -412,6 +412,8 @@ pub struct SampleStrip {
     /// The key keeps the pick instead of playing it (OK: a module's picker, which loads each pick at once), and whether it
     /// was tapped.
     pub ok: Option<bool>,
+    /// Only the pick's name, in the middle of the window: a preset, which has no waveform.
+    pub named: bool,
     /// It is a wavetable: its waves, and `wave` is the sweep through them ([`crate::ui::ridges::sweep`]).
     pub(crate) table: Option<Arc<crate::ui::ridges::Ridges>>,
 }
@@ -428,6 +430,7 @@ impl SampleStrip {
             plays: Vec::new(),
             light: None,
             ok: None,
+            named: false,
             table: None,
         };
         if wave.is_some() {
@@ -435,6 +438,15 @@ impl SampleStrip {
             strip.play(0);
         }
         strip
+    }
+
+    /// The strip of a preset, which is in its module already: its name and the OK key.
+    pub fn named(name: String) -> Self {
+        Self {
+            ok: Some(false),
+            named: true,
+            ..Self::new(name, None)
+        }
     }
 
     fn play(&mut self, from: usize) {
@@ -555,15 +567,15 @@ impl SampleStrip {
         gear::trough(&painter, cx, play.expand(m.u(0.12)));
         gear::key_cap(&painter, cx, play, on, down);
         let font = m.font_id(FontSize::Pt8);
-        truncated(
-            &painter,
-            name,
-            Align2::LEFT_CENTER,
-            &self.name,
-            font.clone(),
-            text,
-            5,
-        );
+        let (at, align, size) = match self.named {
+            true => (
+                window.shrink(m.u(0.35)),
+                Align2::CENTER_CENTER,
+                m.font_id_pt(11.0),
+            ),
+            false => (name, Align2::LEFT_CENTER, font.clone()),
+        };
+        truncated(&painter, at, align, &self.name, size, text, 5);
         let green = crate::ui::widgets::gear::light(cx);
         let button = ui.interact(play, id.with("sample play"), Sense::click());
         if let Some(ok) = &mut self.ok {

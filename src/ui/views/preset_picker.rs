@@ -146,6 +146,11 @@ pub struct State {
     /// The picker was closed while its pick loads: it stays, drawing nothing and taking every click, until the pick
     /// lands (closing never reverts a pick).
     closing: bool,
+    /// What an instrument was when its picker opened: each tap loads at once, and without OK it gets this back.
+    before: Option<Box<sample_picker::Before>>,
+    /// The open picker stays as it is, for a picture (whose context counts its passes from 0).
+    #[cfg(test)]
+    pub(crate) stay: bool,
     /// [`ProjectFiles::library_changes`] as it last listed: an `Import` since is listed at once.
     changes: u64,
     /// The Instruments picker next shown picks [`CLOSE_GRAND`] first, as a tap on it would, for the new `Instrument`
@@ -170,6 +175,12 @@ pub struct State {
 }
 
 impl State {
+    /// An instrument's picker went without OK, however that was: the instrument gets back what it had. Whether it did.
+    pub(crate) fn put_back(&mut self, song: &mut crate::song::Song) -> bool {
+        let before = self.before.take().filter(|b| b.changed(song));
+        before.map(|b| b.put_back(song)).is_some()
+    }
+
     /// The open picker's sample strip stops ([`super::Slots::stop_samples`]).
     pub(super) fn stop_sample(&mut self) {
         if let Some(picker) = &mut self.picker {
@@ -464,7 +475,10 @@ pub fn show(
         return Some(Nav::Close);
     };
     let pass = ui.ctx().cumulative_pass_nr();
-    if !crate::ui::file_drag::continuing(ui.ctx(), state.pass) {
+    let open = crate::ui::file_drag::continuing(ui.ctx(), state.pass);
+    #[cfg(test)]
+    let open = open || state.stay;
+    if !open {
         state.picker = None;
         state.loading = None;
         state.closing = false;
@@ -591,6 +605,18 @@ pub fn show(
         target,
         PresetTarget::Instruments | PresetTarget::ModulesInstrument(_)
     );
+    // It opened over an instrument: each tap goes in at once and OK keeps the last. The Slicer's list is loops, which its
+    // strip plays, and a plugin's preset is its own running state, which no song could give back.
+    let tried = match target {
+        PresetTarget::Module(id) if instrument && plugin.is_none() => Some(id),
+        _ => None,
+    };
+    if let Some(id) = tried {
+        picker.keeps();
+        if fresh {
+            state.before = sample_picker::Before::of(app.song, channel, id).map(Box::new);
+        }
+    }
     let keys = (instrument || instruments) && app.settings.picker_keys;
     if let (true, Some(ch)) = (keys, app.song.channels.get(channel)) {
         let ink = crate::theme::channel_color(ch.hue, app.cx.theme).to_color32();
@@ -622,6 +648,17 @@ pub fn show(
         app.files.path_moved(app.song, &from, to.as_deref());
     }
     sound(picker, app.audio, channel);
+    if tried.is_some() && picker.take_ok() {
+        // What is in stays, and so does a pick still on its way, which lands first.
+        state.before = None;
+        state.closing = state.loading.is_some();
+        close(state, app, channel);
+        if state.closing {
+            block(ui.ctx());
+            return None;
+        }
+        return Some(Nav::Close);
+    }
     let Some((action, bytes)) = shown else {
         sample_picker::preview(picker, app.audio);
         return None;
@@ -641,6 +678,14 @@ pub fn show(
         close(state, app, channel);
         state.back_to_modules = true;
         return Some(Nav::Swap(Overlay::ModulesBrowser { channel, at }));
+    }
+    if action == PickerAction::Close && tried.is_some() {
+        state.loading = None;
+        close(state, app, channel);
+        if state.put_back(app.song) {
+            app.pick_loaded();
+        }
+        return Some(Nav::Close);
     }
     if action == PickerAction::Close {
         if state.loading.is_some() {
@@ -676,6 +721,12 @@ pub fn show(
     (state.steps)
         .retain(|l| target != PresetTarget::Module(l.id) || channel_id != Some(l.channel_id));
     let on_worker = module_type.filter(|t| ON_WORKER.contains(t));
+    if let (Some(_), Some(picker)) = (tried, &mut state.picker) {
+        picker.name_pick(match &action {
+            PickerAction::Pick(path) => Some(path),
+            _ => None,
+        });
+    }
     let (action, bytes) = match (target, action, bytes, on_worker) {
         (PresetTarget::Module(id), PickerAction::Pick(path), Some(Ok(bytes)), Some(type_id))
             if worker_loads(type_id, &path) =>

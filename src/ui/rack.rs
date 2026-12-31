@@ -1627,7 +1627,6 @@ fn rack_menu(drums: bool, empty: bool, snap: bool, quality: Quality) -> Vec<Popu
             .enumerate()
             .map(|(k, (label, q))| PopupItem {
                 current: q == quality,
-                dot: true,
                 ..PopupItem::new(RackItem::Quality(q), 0, 21 + k, label)
             }),
     )

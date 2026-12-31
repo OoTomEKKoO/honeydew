@@ -2021,7 +2021,7 @@ fn an_instrument_preset_renames_a_channel_never_renamed_and_leaves_a_renamed_one
         for &row in rows {
             picker_row(rig, row);
         }
-        close_picker(rig);
+        ok_picker(rig);
     };
     let names = |rig: &Rig| {
         let ch = &rig.app.song.channels[1];
@@ -2137,7 +2137,7 @@ fn default_never_gives_a_channel_another_channels_name() {
     assert_eq!(rig.app.song.channels[2].name, "Bass");
     // `Default`: its base name, "MiniSynth 2", is channel 3's, so the name stays. It opens in `My Files`, where it was
     // left (issue #131).
-    close_picker(&mut rig);
+    ok_picker(&mut rig);
     rig.click_id(preset_button(2, id));
     picker_root(&mut rig);
     picker_row(&mut rig, 1);
@@ -2524,7 +2524,7 @@ fn a_dw_preset_the_program_loader_rejects_loads_its_prms_then_its_path() {
         open_dw_presets(rig);
         picker_row(rig, row);
         worker_done(rig);
-        close_picker(rig);
+        ok_picker(rig);
     };
     // Its program is missing: the saved PRMS stay, and the floats stay its init values.
     pick(&mut rig, 0);
@@ -2544,7 +2544,7 @@ fn a_dw_preset_the_program_loader_rejects_loads_its_prms_then_its_path() {
 }
 
 #[test]
-fn a_file_no_dw_loader_takes_clears_its_zones_and_shows_the_load_error() {
+fn a_file_no_dw_loader_takes_shows_the_load_error_and_leaves_the_sound() {
     let mut rig = with_dw_files();
     let mut zone = b"@L@\0z.wav".to_vec();
     zone.resize(1065, 0);
@@ -2565,14 +2565,10 @@ fn a_file_no_dw_loader_takes_clears_its_zones_and_shows_the_load_error() {
     worker_done(&mut rig);
     let lines = message(&rig).expect("a message");
     assert_eq!(lines[0], crate::project_files::LOAD_FAILED);
-    // Before rejecting, the DW loader has cleared the zones; MIDI and the params stay.
-    let module = dw_module(&rig);
-    assert_eq!(
-        module.file.custom_data,
-        Some([&b"10WD"[..], &midi].concat())
-    );
-    assert_eq!(module.params, before.params);
-    assert_eq!(rig.take(), ["ReplaceSong adopting no-resync"]);
+    // Before rejecting, the DW loader has cleared the zones; nothing was kept with OK, so they are back.
+    assert_eq!(dw_module(&rig), before);
+    // Once without the zones, once with them again.
+    assert_eq!(rig.take(), ["ReplaceSong adopting no-resync"; 2]);
 }
 
 /// Clicks `Keys` in the DW Sampler's picker (its program, kept as a user file), leaving the worker's result to apply
@@ -2605,7 +2601,7 @@ fn a_pick_lands_on_its_module_when_a_channel_is_inserted_before_it_applies() {
 }
 
 #[test]
-fn a_tap_outside_while_a_pick_loads_closes_the_picker_once_the_pick_lands_and_opens_nothing() {
+fn a_tap_outside_while_a_pick_loads_drops_it_and_ok_waits_for_it() {
     let mut rig = with_dw_files();
     // A Distortion under the DW Sampler, with its own preset button.
     add_module(&mut rig.app.song.channels[DW].rack, 6, InsertAt::End);
@@ -2620,9 +2616,14 @@ fn a_tap_outside_while_a_pick_loads_closes_the_picker_once_the_pick_lands_and_op
         .unwrap_or_else(std::sync::PoisonError::into_inner);
     pick_keys(&mut rig);
     // The Distortion's preset button while the pick loads: a tap outside the panel, which closes it and is consumed,
-    // so no other picker opens in its place (which would cancel the pick); closing waits for the pick to land.
+    // so no other picker opens in its place. Without OK the pick is dropped.
     rig.click_id(preset_button(DW, distortion));
     rig.frame(vec![]);
+    assert_eq!(rig.overlays(), [Overlay::Rack(DW)]);
+    assert_eq!(dw_module(&rig), before);
+    // OK keeps what is still on its way: the picker waits for it, drawing nothing.
+    pick_keys(&mut rig);
+    ok_picker(&mut rig);
     let loading = picker(DW, PresetTarget::Module(id));
     assert_eq!(rig.overlays(), [Overlay::Rack(DW), loading]);
     assert_eq!(dw_module(&rig), before, "still loading");

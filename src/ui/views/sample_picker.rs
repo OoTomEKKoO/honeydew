@@ -124,6 +124,12 @@ impl State {
             .unwrap_or_default()
     }
 
+    /// The open picker stays as it is, for a picture.
+    #[cfg(test)]
+    pub(crate) fn stay(&mut self, stay: bool) {
+        self.visited = stay;
+    }
+
     /// The open picker, for a picture: at `file`, whose waveform is on the strip.
     #[cfg(test)]
     pub(crate) fn visit(&mut self, files: &ProjectFiles, file: &Path) {
@@ -137,28 +143,43 @@ impl State {
 }
 
 /// A module (or an FM source of the MOD bar) as it was when its picker opened.
-struct Before {
+pub(super) struct Before {
     channel: i32,
+    /// The channel's name and what it comes from: an instrument's preset names its channel.
+    name: (String, String),
     module: Option<ModuleInstance>,
     source: Option<crate::song::mods::ModSource>,
 }
 
 impl Before {
-    fn of(song: &Song, channel: usize, module: i32) -> Option<Self> {
+    pub(super) fn of(song: &Song, channel: usize, module: i32) -> Option<Self> {
         let c = song.channels.get(channel)?;
         let source =
             |s: &&crate::song::mods::ModSource| crate::song::mods::instance(s.id) == module;
         Some(Self {
             channel: c.id,
+            name: (c.name.clone(), c.file.preset_name.clone()),
             module: c.rack.get(module).cloned(),
             source: c.file.mods.iter().find(source).cloned(),
         })
     }
 
-    fn put_back(self, song: &mut Song) {
+    /// The module (it is there still) or its channel's name is another now.
+    pub(super) fn changed(&self, song: &Song) -> bool {
+        let Some(c) = song.channels.iter().find(|c| c.id == self.channel) else {
+            return false;
+        };
+        let old = self.module.as_ref();
+        let now = old.and_then(|m| c.rack.get(m.instance_id));
+        now.is_some() && now != old
+            || (&c.name, &c.file.preset_name) != (&self.name.0, &self.name.1)
+    }
+
+    pub(super) fn put_back(self, song: &mut Song) {
         let Some(c) = song.channels.iter_mut().find(|c| c.id == self.channel) else {
             return;
         };
+        (c.name, c.file.preset_name) = self.name;
         if let Some(old) = self.module
             && let Some(now) = c.rack.get_mut(old.instance_id)
         {
