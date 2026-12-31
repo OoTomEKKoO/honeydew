@@ -4,6 +4,8 @@ Kurz halten: nur, was jetzt gilt. Ist ein Auftrag erledigt und vom Besitzer best
 
 ## 0. Stand (31.12.): der Klang-Build ist gebaut, die Rückmeldung fehlt
 
+**Umfrage:** https://claude.ai/artifact/TUc8sS91TLVqYReEwpMhYc (slug `d668570f-ad05-40ae-a2d8-8547e431b959`, Sammlung `answers`). **APK:** Actions-Lauf 52878799323, Stand `2bc7d7e`.
+
 **Jetzt dran:** auf „Fertig“ zur Umfrage warten, Antworten lesen, hier sichern, den nächsten Build abstimmen. **Nicht sofort losbauen.**
 
 **Im Build** (Zweig-Stand mit `RELEASE_NOTES.md` oben; Umfang in 0a): FM in den Stimmen des Wavetable Osc, jeder Wavetable als Modulator, RING; Unisono mit festen Startpunkten, PULL/SHIFT/SMEAR, VARY, Würfel nur extrem; Filter One neu gesättigt, MORPH, DROPS, GROWL; ein Envelope-Fenster für alle; MSEG mit Lineal, Ringen und SHAPE; GRANULAR mit DENSITY FREE/NO GAPS/KEY, Seiten GRAIN und TONE, HITS; SPECTRAL mit LIFE und SPACE; CYCLES in Stereo; Fader im Modulmenü stehen still (Ursache: `gear::is_low`, die Zeile war genau so hoch wie die Grenze).
