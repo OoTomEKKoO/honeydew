@@ -790,6 +790,110 @@ impl Pen<'_> {
             ],
         );
     }
+
+    /// A knob with where an accent takes it: the app's own ring of a modulation.
+    fn knob_hot(&self, p: &Painter, r: Rect, name: &str, (v, to): (f32, f32), hot: Color32) {
+        let id = Id::new((name, r.left() as i32, r.top() as i32));
+        let mut c = Control::new(id, r, name, self.color, 0.0);
+        c.bipolar = false;
+        if v != to {
+            c.modulation = Some(crate::ui::widgets::Modulation {
+                amount: to - v,
+                color: hot,
+                now: None,
+                bipolar: false,
+            });
+        }
+        let up = r.with_max_y(r.top() + self.u(0.62));
+        let low = r.with_min_y(r.top() + self.u(0.62));
+        let ink = if v != to {
+            hot
+        } else {
+            gear::engraved(self.cx, 0.8)
+        };
+        gear::label(p, self.cx, up, Align2::CENTER_CENTER, name, 9, ink);
+        gear::knob_face(
+            p,
+            self.cx,
+            low.center(),
+            self.u(2.05).min(r.width()),
+            v,
+            &c,
+            true,
+        );
+    }
+
+    /// The steps as one row: how high is how strong its accent is.
+    fn strip(&self, p: &Painter, r: Rect, hot: Color32) {
+        let cx = self.cx;
+        let inner = self.window(p, r).shrink(self.u(0.12));
+        let glass = gear::shade(cx, -0.44);
+        let w = inner.width() / 16.0;
+        for (s, step) in LINE.iter().enumerate() {
+            let at = pos2(inner.left() + w * s as f32, inner.top());
+            let column =
+                Rect::from_min_size(at, vec2(w, inner.height())).shrink2(vec2(self.u(0.05), 0.0));
+            let bright = if (s / 4) % 2 == 0 { 0.10 } else { 0.15 };
+            let bright = if step.0.is_some() { bright } else { 0.03 };
+            p.rect_filled(
+                column,
+                self.u(0.08),
+                gear::mix(glass, Color32::WHITE, bright),
+            );
+            if step.0.is_none() {
+                continue;
+            }
+            let low = column.with_min_y(column.bottom() - self.u(0.4));
+            if step.1 > 0.0 {
+                let bar = column.with_min_y(column.bottom() - column.height() * step.1);
+                gear::hit(
+                    p,
+                    cx,
+                    bar,
+                    self.u(0.08),
+                    gear::mix(glass, hot, 0.55 + 0.35 * step.1),
+                );
+            } else {
+                gear::hit(p, cx, low, self.u(0.08), gear::mix(glass, self.color, 0.6));
+            }
+        }
+    }
+
+    /// The third round: two sounds in one, the accent goes from the one to the other.
+    fn two_sounds(
+        &self,
+        ui: &mut Ui,
+        y: f32,
+        on: usize,
+        rows: &[(&str, &str, &[(&str, f32, f32)])],
+    ) {
+        let p = ui.painter().clone();
+        let hot = gear::tint(self.cx, crate::theme::Tint::Orange);
+        self.strip(&p, self.at(0.15, y, W - 0.3, 2.2), hot);
+        let keys: Vec<_> = ["NORMAL", "ACCENT"]
+            .iter()
+            .enumerate()
+            .map(|(k, n)| gear::Key::new(n, (k == on).then_some([self.color, hot][k])))
+            .collect();
+        gear::rail(
+            ui,
+            self.cx,
+            Id::new("which"),
+            self.at(0.15, y + 2.32, W - 2.35, 1.45),
+            &keys,
+        );
+        self.die(&p, self.at(W - 2.05, y + 2.32, 1.9, 1.45));
+        let list = 2.9;
+        for (row, (cap, value, knobs)) in rows.iter().enumerate() {
+            let y = y + 3.87 + (KNOBS + 0.02) * row as f32;
+            self.list(&p, self.at(0.25, y + 0.72, list - 0.2, 1.85), cap, value);
+            let w = (W - 0.3 - list) / knobs.len() as f32;
+            for (k, &(name, v, to)) in knobs.iter().enumerate() {
+                let r = self.at(0.15 + list + w * k as f32, y, w, KNOBS);
+                self.knob_hot(&p, r, name, (v, to), hot);
+            }
+        }
+    }
 }
 
 fn card(name: &str, h: f32, theme: u32, draw: &dyn Fn(&Pen, &mut Ui)) {
@@ -895,6 +999,51 @@ fn the_new_sting_is_drawn() {
             p.fx_two(ui, page);
         });
     }
+    // The third round.
+    card("sting_three_sound", BLOCK, THEME_ID, &|p, ui| {
+        p.tabs(ui, TOP, 2);
+        let one = [
+            ("SHAPE", 0.1, 0.85),
+            ("CUTOFF", 0.45, 0.7),
+            ("RESO", 0.4, 0.4),
+            ("ENV", 0.5, 0.5),
+            ("DECAY", 0.35, 0.6),
+        ];
+        let two = [
+            ("DRIVE", 0.1, 0.45),
+            ("SUB", 0.4, 0.1),
+            ("THICK", 0.0, 0.6),
+            ("LOOP", 0.0, 0.7),
+            ("TUNE", 0.33, 0.33),
+        ];
+        p.two_sounds(
+            ui,
+            page,
+            1,
+            &[("WAVE", "Vowel", &one), ("DRIVE", "Tube", &two)],
+        );
+    });
+    card("sting_three_fx", BLOCK, THEME_ID, &|p, ui| {
+        p.tabs(ui, TOP, 3);
+        let one = [
+            ("RATE", 0.3, 0.3),
+            ("DEPTH", 0.4, 0.8),
+            ("COLOR", 0.5, 0.5),
+            ("MIX", 0.2, 0.8),
+        ];
+        let two = [
+            ("TIME", 0.4, 0.4),
+            ("REPEAT", 0.55, 0.55),
+            ("COLOR", 0.6, 0.6),
+            ("MIX", 0.0, 0.5),
+        ];
+        p.two_sounds(
+            ui,
+            page,
+            1,
+            &[("FX 1", "Phaser", &one), ("FX 2", "Echo", &two)],
+        );
+    });
     // The other way: two blocks, the steps always there and the pages under them.
     let high = 2.0 * BLOCK + crate::panels::BLOCK_GAP;
     card("sting_new_double", high, THEME_ID, &|p, ui| {

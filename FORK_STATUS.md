@@ -30,6 +30,22 @@ Kurz halten: nur, was jetzt gilt. Ist ein Auftrag erledigt und vom Besitzer best
 
 **Sting 2 (Iftah, Max for Live 2.0 bis 2.2 und Plugin), aus Suchergebnissen, die Seiten selbst sind hier gesperrt:** vier Erzeuger Algo (Acid), Arp (spielt aus den gehaltenen Noten), Bass (findet den Grundton und baut einen Bass dazu), Counterpoint (zwei Linien, Akkorde, Bass auf vier Kanälen); Types (von zufällig bis klassisch Acid) und Density; Selective Randomness: Noten, Akzente, Gate, Oktaven einzeln vor dem Würfeln schützen; Begrenzung des Oktavbereichs; Tie; 8 Speicher, zu einer Kette verbunden (Plugin 16); Steps und Offset; Anzeige in Reitern je Spur.
 
+**Rückmeldung zu Entwurf 2 (Besitzer, 31.12.), noch nichts bauen:**
+- **Hörseite 2 (Saiten, Metall, Rolls) überzeugt nicht:** Effekte wirken nicht nützlich und färben nicht vielseitig. Hörseite 1 war „echt ziemlich gut“, die Verbesserungen am Grundklang sind wichtig und bleiben.
+- **Die alten 41 Wellen:** viele Grundideen gut, nur redundant (mehrere FM-Fassungen). Sie sollen „gepimpt“ werden, nicht einfach wegfallen.
+- **Effekte:** nicht überladen, aber vielseitig; Spaß am Graben, neue Sweet Spots finden.
+- **Bedienung:** „ganz okay“, aber der letzte Schliff fehlt, der Workflow „klickt“ nicht. Gesucht: ein **Twist**, der das Modul auf ein neues Level hebt, logisch und sinnvoll, ohne es auseinanderzunehmen oder aufzublähen (im Rack kann man Effekte dahinter schalten).
+- Fragt nach Modi (Engines) und Selective Randomness, und ob er unrealistische Erwartungen hat.
+
+**Hörseite 2, Antworten:** Saiten und Tear „Keins davon ist gut“ (Notiz: klingt wie ein Sample obendrauf, nicht wie ein Resonator, der den Klang färbt), Metall und Menge ohne Wahl, Rolls **Gleichmäßig**. Der STRING-Platz ist damit verworfen.
+
+**Dritter Sting-Entwurf (31.12.), wartet auf „Fertig“ und sein Urteil zum Twist:**
+- **Twist: Jeder Akzent ist ein zweiter Klang.** NORMAL und ACCENT umschalten; in ACCENT zeigt jeder Knob mit dem Ring der MOD-Leiste (orange), wohin ein Akzent ihn bringt. Stärke je Step = wie weit; Slides gleiten hinüber. Die Steps stehen oben auf SOUND und FX als Balken. Der Würfel daneben würfelt nur den Akzent-Klang. Das kann kein Effekt dahinter im Rack, weil er die Akzente nicht kennt.
+- **LOOP und TUNE** statt Saiten: der Klang läuft hinter der Lautstärke zurück ins Filter, auf die Note gestimmt.
+- **Alte Wellen** behalten und säubern, Doppelte zusammenlegen (mehrere FM-Fassungen).
+- **Seiten:** SEQ und DICE aus Entwurf 2 (Engines, CHANGE = Selective Randomness), SOUND und FX neu (`sting_three_*`). FX nur zwei Plätze, dieselben vier Knobs. ATTACK und BITE ohne Platz, GLIDE und SWING sollen auf SEQ.
+- **Hörseite 3:** https://claude.ai/artifact/PiRo3wkcRZFMCiNZMNBN1L (slug `b7f1d32e-1609-4448-85e7-27d6364b47e7`, Sammlung `answers`, 17 Karten, `cards8.json`). Engines sind noch nicht hörbar gemacht.
+
 **Zweiter Sting-Entwurf (31.12.), wartet auf seine Wahl (Entwurf 1 oder 2) und „Fertig“ zur Hörseite:**
 - **Hörseite 2:** https://claude.ai/artifact/PFinvDcB4wqj7rn7ojCKze (slug `b43737e5-0be7-4259-b1a9-9765f74af3af`, Sammlung `answers`, 6 Karten: Saiten, Metall und Holz, Menge, Länge, mit Tear, Rolls; `cards7.json`).
 - **Bilder:** `sting_two_*` aus `prototypes/sting/draft.rs`. **SOUND** ohne Wavetable-Fenster: Filterkurve zum Ziehen (CUTOFF, RESO; blass, wie weit ein Akzent öffnet), WAVE nur eine Liste mit SHAPE, DRIVE eine Liste mit Knob. **SEQ:** Reihe RHYTHM/NOTE/ACCENT/SLIDE/ROLL und ein Würfel, der nur die gewählte Reihe würfelt. **DICE:** ENGINE (Acid, Bass, Lead, Arp), WILD, DENSITY, RANGE, ACCENT, SLIDE, Reihe CHANGE (leuchtet = wird gewürfelt), DICE, VARIATION (Abwandlung in den nächsten freien Platz), FILL, BACK, CHAIN. **FX:** STRING als fester erster Platz (Steel, Nylon, Sitar, Plate, Bell, Wood; RING, BRIGHT, ACCENT, MIX), dann zwei freie Plätze.

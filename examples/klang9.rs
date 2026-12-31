@@ -153,6 +153,41 @@ struct Sound {
     body_kind: Option<(Struck, f32, f32)>,
     /// How the hits of a roll follow each other.
     roll: Roll,
+    /// One of today's own waves, made into a clean table (over `table`).
+    old: Option<u8>,
+    /// The way back from behind the loudness into the filter: semitones over the note, how much, how dark.
+    ring: (f32, f32, f32),
+    /// What the sound becomes on an accent; an accent of half strength is half way there.
+    sting: Option<Box<Sound>>,
+}
+
+impl Sound {
+    /// Towards `to` by `t`: every knob, not the lists.
+    fn towards(&self, to: &Sound, t: f32) -> Sound {
+        let m = |a: f32, b: f32| a + (b - a) * t;
+        let mut s = self.clone();
+        s.wave = m(self.wave, to.wave);
+        s.wave_env = m(self.wave_env, to.wave_env);
+        s.pw = m(self.pw, to.pw);
+        s.cutoff = m(self.cutoff, to.cutoff);
+        s.reso = m(self.reso, to.reso);
+        s.env = m(self.env, to.env);
+        s.decay = m(self.decay, to.decay);
+        s.accent = m(self.accent, to.accent);
+        s.sub = m(self.sub, to.sub);
+        s.thick = m(self.thick, to.thick);
+        s.warm = m(self.warm, to.warm);
+        s.bite = m(self.bite, to.bite);
+        s.ring = (
+            m(self.ring.0, to.ring.0),
+            m(self.ring.1, to.ring.1),
+            m(self.ring.2, to.ring.2),
+        );
+        if let (Some(a), Some(b)) = (self.drive, to.drive) {
+            s.drive = Some((a.0, m(a.1, b.1), m(a.2, b.2)));
+        }
+        s
+    }
 }
 
 #[derive(Clone, Copy)]
@@ -199,6 +234,9 @@ impl Default for Sound {
             fx: vec![],
             body_kind: None,
             roll: Roll::First,
+            old: None,
+            ring: (0.0, 0.0, 0.0),
+            sting: None,
         }
     }
 }
@@ -387,6 +425,19 @@ fn saw() -> &'static Arc<FrameTable> {
             .collect();
         Arc::new(FrameTable::from_cycles(&[cycle]).unwrap())
     })
+}
+
+/// One of today's waves as a clean table: 33 places, each without what folds back, and as loud as the next.
+fn own(bank: u8) -> Arc<FrameTable> {
+    let cycles: Vec<Vec<f32>> = (0..=32)
+        .map(|k| {
+            let w = k as f32 / 32.0;
+            let wave =
+                |i| honeydew_audio::transistor_bass::wave_picture(bank, w, 0.0, i as f32 / 2048.0);
+            (0..2048).map(wave).collect()
+        })
+        .collect();
+    Arc::new(FrameTable::from_cycles(&cycles).unwrap())
 }
 
 /// What evens a table's loudness out: the gain at 33 places, by its partials up to the 24th, the lows counted less.
@@ -697,9 +748,15 @@ fn fall(seconds: f32) -> f32 {
 /// The draft. `moves` changes the sound for the place in the piece, every frame of the low rate.
 fn draft(steps: &[Step], play: Play, sound: &Sound, moves: Option<Turn>) -> Vec<f32> {
     let mut sound = sound.clone();
+    let calm = sound.clone();
+    let mut heat = 0.0f32;
+    let mut hot = 0.0f32;
+    let mut rings = [Comb::new(0.12), Comb::new(0.12)];
+    let mut back = [0.0f32; 2];
     let n = play.frames(steps.len());
     let step = play.step();
     let table = sound.table.map(fm_tables::table);
+    let table = sound.old.map(own).or(table);
     let levels = table.as_ref().map(|t| even(t));
     let acid = saw();
     let mut out = Vec::with_capacity(2 * n);
@@ -717,16 +774,17 @@ fn draft(steps: &[Step], play: Play, sound: &Sound, moves: Option<Turn>) -> Vec<
     let mut flash = 0.0f32;
     let mut smooth: Option<[f32; 4]> = None;
     let mut open = false;
-    let mut drive = sound.drive.map(|(kind, much, shape)| {
+    let dials = |(kind, much, shape): (usize, f32, f32)| {
         let mut p = d1::DEFAULTS;
         p[d1::ON_A] = 1.0;
         p[d1::ON_B] = 0.0;
         p[d1::TYPE_A] = kind as f32 / (d1::TYPES.len() - 1) as f32;
         p[d1::DRIVE] = much;
         p[d1::SHAPE] = shape;
-        p[d1::MIX] = sound.drive_mix;
-        d1::DistortionState::new(&p, FS)
-    });
+        p[d1::MIX] = calm.drive_mix;
+        p
+    };
+    let mut drive = sound.drive.map(|d| d1::DistortionState::new(&dials(d), FS));
     let mut kept: Vec<Kept> = sound.fx.iter().map(|_| Kept::new()).collect();
     let mut body = Body::new();
     let mut hits_before = 0;
@@ -740,8 +798,20 @@ fn draft(steps: &[Step], play: Play, sound: &Sound, moves: Option<Turn>) -> Vec<
         if let Some(m) = moves {
             m(f as f32 / n as f32, &mut sound);
         }
+        if let Some(to) = &calm.sting {
+            heat += (hot - heat) * (1.0 - fall(if sliding { 0.08 } else { 0.006 })) * 2.0;
+            if f % 16 == 0 {
+                sound = calm.towards(to, heat);
+                if let (Some(d), Some(now)) = (&mut drive, sound.drive) {
+                    d.refresh(&dials(now), FS);
+                }
+            }
+        }
         if k != at_step {
             at_step = k;
+            if now.note.is_some() {
+                hot = now.accent;
+            }
             match now.note {
                 None => open = false,
                 Some(note) => {
@@ -892,6 +962,24 @@ fn draft(steps: &[Step], play: Play, sound: &Sound, moves: Option<Turn>) -> Vec<
                     continue;
                 }
                 let input = before[c].high(x[c], 25.0, HI);
+                let (over, much, dark) = sound.ring;
+                let input = if much > 0.0 {
+                    // What the ladder is late by goes off the way, so that it rings in tune.
+                    let at = hz * (over / 12.0).exp2();
+                    let late = 4.0 * (at / fc).atan() / TAU * HI / at;
+                    let want = (HI / at - late).clamp(4.0, 11_000.0);
+                    let line = &mut rings[c];
+                    line.now += (want - line.now) * if line.now == 0.0 { 1.0 } else { 0.002 };
+                    let echo = line.read(line.now);
+                    let echo = line.damp.low(echo, 12_000.0 * (0.05f32).powf(dark), HI);
+                    // Asymmetric, and never louder than the oscillator lets it be.
+                    let echo = -((5.0 * echo + 0.3).tanh() - 0.2913);
+                    back[c] = echo;
+                    input * (1.0 - 0.25 * much) + 3.2 * much * echo
+                } else {
+                    back[c] = 0.0;
+                    input
+                };
                 let low = 160.0 * (30.0 / 160.0_f32).powf(sound.body);
                 let v = ladders[c].run(
                     input * (1.0 + 0.5 * accent_now * sound.warm),
@@ -900,8 +988,10 @@ fn draft(steps: &[Step], play: Play, sound: &Sound, moves: Option<Turn>) -> Vec<
                     sound.warm,
                     low,
                 );
+                let loud = 1.0 / (1.0 + 2.0 * r);
+                rings[c].put(v * loud * vca.min(1.0));
                 let v = after[c].high(v, 205.0 * (28.0 / 205.0_f32).powf(sound.body), HI);
-                let v = vca * (v + sub) * 0.25;
+                let v = vca * (v / (1.0 + 2.0 * sound.ring.1) + sub) * 0.25;
                 if half == 0 {
                     y[c] = v;
                 } else {

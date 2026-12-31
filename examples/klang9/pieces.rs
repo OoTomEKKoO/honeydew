@@ -239,6 +239,56 @@ fn pieces(jobs: &mut Jobs) {
     for (name, roll) in [("r_even", Roll::Even), ("r_up", Roll::Rising), ("r_down", Roll::Falling)] {
         k(jobs, name, HITS, high, Sound { roll, decay: 0.25, cutoff: 0.5, ..b() });
     }
+    // The third round: an accent is a second sound, the way back into the filter, today's waves made clean.
+    let hot = |calm: Sound, change: &dyn Fn(&mut Sound)| {
+        let mut to = calm.clone();
+        change(&mut to);
+        Sound { sting: Some(Box::new(to)), ..calm }
+    };
+    let of = |name: &str| Some(honeydew_audio::transistor_bass::BANKS.iter().position(|b| *b == name).expect("a bank") as u8);
+    const DEEP: &str = "0 0 0! 0 - 0 3' 0 0! - 0 0 7' 0 0!~ 12";
+    const PSY: &str = "- 0 0 0' - 0 0 0! - 0 0' 0 - 0! 3 0!";
+    let tube = |much: f32| Some((d1::TUBE, much, 0.4));
+    let deep = Sound { old: of("VOWEL"), wave: 0.1, cutoff: 0.5, reso: 0.35, env: 0.45, accent: 0.45, drive: tube(0.1), ..b() };
+    let psy = Sound { old: of("SYNC"), wave: 0.0, cutoff: 0.5, reso: 0.4, env: 0.5, decay: 0.3, accent: 0.4, drive: tube(0.1), ..b() };
+    let mini = Sound { old: of("ORGAN"), wave: 0.1, cutoff: 0.5, reso: 0.3, env: 0.45, decay: 0.3, accent: 0.4, drive: tube(0.05), ..b() };
+    let acid = Sound { cutoff: 0.52, accent: 0.5, drive: tube(0.1), ..b() };
+    k(jobs, "t_deep_a", DEEP, high, Sound { accent: 0.8, ..deep.clone() });
+    k(jobs, "t_deep_n", DEEP, high, hot(deep.clone(), &|s| (s.wave, s.cutoff, s.thick, s.drive, s.decay) = (0.85, 0.72, 0.6, tube(0.35), 0.6)));
+    k(jobs, "t_psy_a", PSY, high, Sound { accent: 0.8, ..psy.clone() });
+    k(jobs, "t_psy_n", PSY, high, hot(psy.clone(), &|s| (s.wave, s.wave_env, s.cutoff, s.reso, s.decay, s.thick) = (0.9, -0.6, 0.8, 0.7, 0.6, 0.5)));
+    k(jobs, "t_mini_a", DEEP, high, Sound { accent: 0.8, ..mini.clone() });
+    k(jobs, "t_mini_n", DEEP, high, hot(mini.clone(), &|s| (s.wave, s.cutoff, s.ring, s.decay) = (0.7, 0.72, (12.0, 0.75, 0.1), 0.5)));
+    // One line, one sound, four throws of what the accent does.
+    k(jobs, "t_dice_0", ACID, high, Sound { accent: 0.8, ..acid.clone() });
+    k(jobs, "t_dice_1", ACID, high, hot(acid.clone(), &|s| (s.wave, s.pw, s.reso, s.decay) = (0.0, 0.6, 0.95, 0.75)));
+    k(jobs, "t_dice_2", ACID, high, hot(acid.clone(), &|s| (s.ring, s.reso, s.cutoff) = ((7.0, 0.9, 0.0), 0.4, 0.7)));
+    k(jobs, "t_dice_3", ACID, high, hot(acid.clone(), &|s| (s.cutoff, s.reso, s.sub, s.drive, s.decay) = (0.36, 0.3, 0.1, tube(0.3), 0.6)));
+    // The way back.
+    let plain = Sound { cutoff: 0.6, reso: 0.45, env: 0.6, ..b() };
+    let ring = |over: f32, much: f32, dark: f32| Sound { ring: (over, much, dark), ..plain.clone() };
+    k(jobs, "l_off", ACID, high, plain.clone());
+    for (name, over, much, dark) in [("l_low", -12.0, 0.9, 0.3), ("l_same", 0.0, 0.9, 0.0), ("l_fifth", 7.0, 0.9, 0.0), ("l_high", 24.0, 0.95, 0.0), ("l_some", 12.0, 0.5, 0.2), ("l_much", 12.0, 1.0, 0.0)] {
+        k(jobs, name, ACID, high, ring(over, much, dark));
+    }
+    let sweep = Sound { ring: (0.0, 0.95, 0.0), ..plain.clone() };
+    jobs.push(("l_turn".into(), Box::new(move || draft(&crate::line(ACID), Play { times: 4, ..high }, &sweep, Some(&|x, s| s.ring.0 = 24.0 * (1.0 - (2.0 * x - 1.0).abs()))))));
+    // Today's waves: as they are, and made clean, with the envelope moving them.
+    for (name, was, text, oct, wave, wave_env) in [
+        ("vowel", "VOWEL", SLIDES, 1, 0.1, 0.8),
+        ("growl", "GROWL", LONG, 1, 0.1, 0.8),
+        ("sync", "SYNC", ACID, 1, 0.05, 0.9),
+        ("reso", "RESO", ACID, 1, 0.05, 0.8),
+        ("comb", "COMB SAW", LONG, 1, 0.05, 0.9),
+        ("byte", "BYTEBEAT", ROLL, 1, 0.0, 0.9),
+        ("spectra", "SPECTRA", HIGHS, 1, 0.0, 0.8),
+        ("metal", "METAL", SPARE, 1, 0.1, 0.8),
+        ("fb", "FB SAW", ACID, 1, 0.1, 0.8),
+        ("pluck", "PLUCK", ROLL, 1, 0.1, 0.8),
+    ] {
+        let sound = Sound { old: of(was), wave, wave_env, cutoff: 0.66, reso: 0.45, env: 0.7, decay: 0.5, thick: 0.25, ..b() };
+        both(jobs, &format!("o_{name}"), text, Play { oct, ..PLAY }, sound, vec![bank(was), (s::ENV_WAVE, 0.5 + 0.5 * wave_env), (s::BODY, 1.0)]);
+    }
     // A quick wobble of the cutoff.
     {
         let at = s::LFO_TARGETS.iter().position(|t| t.0 == 2).expect("the cutoff");

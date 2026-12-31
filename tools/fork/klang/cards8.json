@@ -1,0 +1,333 @@
+[
+ {
+  "id": "s3_deep",
+  "g": "Pro Akzent ein zweiter Klang",
+  "t": "Tiefer Bass, der anfängt zu sprechen",
+  "x": "Links öffnet ein Akzent wie gewohnt das Filter und wird lauter. Rechts springt der Klang bei jedem Akzent zu einem zweiten Klang, den du selbst einstellst. Halbe Akzente gehen halb hin. Noten und Grundklang sind gleich.",
+  "v": [
+   {
+    "n": "Normaler Akzent",
+    "f": "t_deep_a",
+    "k": "Entwurf"
+   },
+   {
+    "n": "Zweiter Klang",
+    "f": "t_deep_n",
+    "k": "Entwurf"
+   }
+  ]
+ },
+ {
+  "id": "s3_psy",
+  "g": "Pro Akzent ein zweiter Klang",
+  "t": "Psy-Bass mit Sync-Schrei",
+  "x": "Dasselbe mit der alten Welle SYNC. Der Bass rollt, nur die Akzente reißen auf.",
+  "v": [
+   {
+    "n": "Normaler Akzent",
+    "f": "t_psy_a",
+    "k": "Entwurf"
+   },
+   {
+    "n": "Zweiter Klang",
+    "f": "t_psy_n",
+    "k": "Entwurf"
+   }
+  ]
+ },
+ {
+  "id": "s3_mini",
+  "g": "Pro Akzent ein zweiter Klang",
+  "t": "Minimal",
+  "x": "Weiche Orgelwelle. Bei Akzenten geht der neue LOOP auf.",
+  "v": [
+   {
+    "n": "Normaler Akzent",
+    "f": "t_mini_a",
+    "k": "Entwurf"
+   },
+   {
+    "n": "Zweiter Klang",
+    "f": "t_mini_n",
+    "k": "Entwurf"
+   }
+  ]
+ },
+ {
+  "id": "s3_dice",
+  "g": "Pro Akzent ein zweiter Klang",
+  "t": "Nur den Akzent-Klang gewürfelt",
+  "x": "Noten, Rhythmus und Grundklang bleiben. Gewürfelt wird nur, was bei Akzenten passiert. Findest du das nützlich?",
+  "v": [
+   {
+    "n": "Normal",
+    "f": "t_dice_0",
+    "k": "Entwurf"
+   },
+   {
+    "n": "Wurf 1",
+    "f": "t_dice_1",
+    "k": "Entwurf"
+   },
+   {
+    "n": "Wurf 2",
+    "f": "t_dice_2",
+    "k": "Entwurf"
+   },
+   {
+    "n": "Wurf 3",
+    "f": "t_dice_3",
+    "k": "Entwurf"
+   }
+  ]
+ },
+ {
+  "id": "s3_loop",
+  "g": "LOOP",
+  "t": "Der Klang läuft im Kreis",
+  "x": "Statt der Saite obendrauf: Der Klang geht hinten raus und vorne wieder ins Filter, auf die Note gestimmt. Das färbt den Klang selbst. TUNE stellt den Abstand zur Note.",
+  "v": [
+   {
+    "n": "Ohne",
+    "f": "l_off",
+    "k": "Entwurf"
+   },
+   {
+    "n": "Oktave tiefer",
+    "f": "l_low",
+    "k": "Entwurf"
+   },
+   {
+    "n": "Quinte",
+    "f": "l_fifth",
+    "k": "Entwurf"
+   },
+   {
+    "n": "Zwei Oktaven höher",
+    "f": "l_high",
+    "k": "Entwurf"
+   }
+  ]
+ },
+ {
+  "id": "s3_much",
+  "g": "LOOP",
+  "t": "Wenig oder viel LOOP",
+  "x": "Der zweite Knob: wie viel zurückläuft.",
+  "v": [
+   {
+    "n": "Ohne",
+    "f": "l_off",
+    "k": "Entwurf"
+   },
+   {
+    "n": "Halb",
+    "f": "l_some",
+    "k": "Entwurf"
+   },
+   {
+    "n": "Viel",
+    "f": "l_much",
+    "k": "Entwurf"
+   }
+  ]
+ },
+ {
+  "id": "s3_turn",
+  "g": "LOOP",
+  "t": "TUNE langsam gedreht",
+  "x": "Einmal hoch und wieder runter. Hier suchst du die Sweet Spots.",
+  "v": [
+   {
+    "n": "Ohne",
+    "f": "l_off",
+    "k": "Entwurf"
+   },
+   {
+    "n": "TUNE gedreht",
+    "f": "l_turn",
+    "k": "Entwurf"
+   }
+  ]
+ },
+ {
+  "id": "s3_o_vowel",
+  "g": "Alte Wellen, neu gemacht",
+  "t": "VOWEL",
+  "x": "Sprechend. Dieselbe Welle wie heute in Sting, dazu die neue Stimme: gleich laut über den ganzen Weg, breiter, saubere Höhen.",
+  "v": [
+   {
+    "n": "Heute",
+    "f": "o_vowel_o",
+    "k": "App"
+   },
+   {
+    "n": "Neu gemacht",
+    "f": "o_vowel_n",
+    "k": "Entwurf"
+   }
+  ]
+ },
+ {
+  "id": "s3_o_growl",
+  "g": "Alte Wellen, neu gemacht",
+  "t": "GROWL",
+  "x": "Knurrend.",
+  "v": [
+   {
+    "n": "Heute",
+    "f": "o_growl_o",
+    "k": "App"
+   },
+   {
+    "n": "Neu gemacht",
+    "f": "o_growl_n",
+    "k": "Entwurf"
+   }
+  ]
+ },
+ {
+  "id": "s3_o_sync",
+  "g": "Alte Wellen, neu gemacht",
+  "t": "SYNC",
+  "x": "Schneidend.",
+  "v": [
+   {
+    "n": "Heute",
+    "f": "o_sync_o",
+    "k": "App"
+   },
+   {
+    "n": "Neu gemacht",
+    "f": "o_sync_n",
+    "k": "Entwurf"
+   }
+  ]
+ },
+ {
+  "id": "s3_o_reso",
+  "g": "Alte Wellen, neu gemacht",
+  "t": "RESO",
+  "x": "Eine Resonanz in der Welle.",
+  "v": [
+   {
+    "n": "Heute",
+    "f": "o_reso_o",
+    "k": "App"
+   },
+   {
+    "n": "Neu gemacht",
+    "f": "o_reso_n",
+    "k": "Entwurf"
+   }
+  ]
+ },
+ {
+  "id": "s3_o_comb",
+  "g": "Alte Wellen, neu gemacht",
+  "t": "COMB SAW",
+  "x": "Flanger in der Welle.",
+  "v": [
+   {
+    "n": "Heute",
+    "f": "o_comb_o",
+    "k": "App"
+   },
+   {
+    "n": "Neu gemacht",
+    "f": "o_comb_n",
+    "k": "Entwurf"
+   }
+  ]
+ },
+ {
+  "id": "s3_o_byte",
+  "g": "Alte Wellen, neu gemacht",
+  "t": "BYTEBEAT",
+  "x": "Digital.",
+  "v": [
+   {
+    "n": "Heute",
+    "f": "o_byte_o",
+    "k": "App"
+   },
+   {
+    "n": "Neu gemacht",
+    "f": "o_byte_n",
+    "k": "Entwurf"
+   }
+  ]
+ },
+ {
+  "id": "s3_o_spectra",
+  "g": "Alte Wellen, neu gemacht",
+  "t": "SPECTRA",
+  "x": "16 zufällige Klänge.",
+  "v": [
+   {
+    "n": "Heute",
+    "f": "o_spectra_o",
+    "k": "App"
+   },
+   {
+    "n": "Neu gemacht",
+    "f": "o_spectra_n",
+    "k": "Entwurf"
+   }
+  ]
+ },
+ {
+  "id": "s3_o_metal",
+  "g": "Alte Wellen, neu gemacht",
+  "t": "METAL",
+  "x": "Metallisch.",
+  "v": [
+   {
+    "n": "Heute",
+    "f": "o_metal_o",
+    "k": "App"
+   },
+   {
+    "n": "Neu gemacht",
+    "f": "o_metal_n",
+    "k": "Entwurf"
+   }
+  ]
+ },
+ {
+  "id": "s3_o_fb",
+  "g": "Alte Wellen, neu gemacht",
+  "t": "FB SAW",
+  "x": "Raspelnd.",
+  "v": [
+   {
+    "n": "Heute",
+    "f": "o_fb_o",
+    "k": "App"
+   },
+   {
+    "n": "Neu gemacht",
+    "f": "o_fb_n",
+    "k": "Entwurf"
+   }
+  ]
+ },
+ {
+  "id": "s3_o_pluck",
+  "g": "Alte Wellen, neu gemacht",
+  "t": "PLUCK",
+  "x": "Perkussiv.",
+  "v": [
+   {
+    "n": "Heute",
+    "f": "o_pluck_o",
+    "k": "App"
+   },
+   {
+    "n": "Neu gemacht",
+    "f": "o_pluck_n",
+    "k": "Entwurf"
+   }
+  ]
+ }
+]
