@@ -45,7 +45,7 @@ function mseg(L,Y,w,H){const col='#4da87d',T=Y+56,h=H-68,N=[[0,.15,.5],[.125,.95
  for(let k=0;k<B.length;k++){const x=(N[k][0]+N[k+1][0])/2;if(N[k+1][0]-N[k][0]>.07)ring(L+w*x,T+h*(1-f(x)),col)}
  N.forEach(([x,v],i)=>grip(L+w*x,T+h*(1-v),i==4?13:10,i==4?'#c8f0dc':col));
  g.fillStyle='#ffffff70';g.fillRect(L+w*.52,T,2,h);
- const y=1372;['LOOP,PART','SNAP,1/16','SWINGS,BOTH WAYS','RUNS,ON NOTE','SHAPE,MY PLUCK'].forEach((s,i)=>{const q=s.split(',');pick(25+147*i,y,141,q[0],q[1],col)});cap(761,y,76,54,true);txt('ON',799,y+27,18,col);
+ const y=1372;['LOOP,PART','SNAP,1/16','SWINGS,BOTH WAYS','RUNS,ON NOTE','SHAPE,SAW'].forEach((s,i)=>{const q=s.split(',');pick(25+147*i,y,141,q[0],q[1],col)});cap(761,y,76,54,true);txt('ON',799,y+27,18,col);
  ['LENGTH,.31,1 BAR','DEPTH,1,100','SMOOTH,0,0','FADE IN,0,OFF'].forEach((s,i)=>{const q=s.split(',');knob(122+205*i,1508,+q[1],q[0],q[2],col)})}
 im.src='data:image/png;base64,PICTURE';</script>'''
 for kind in ('envelope', 'mseg'):
