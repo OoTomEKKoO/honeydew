@@ -71,10 +71,17 @@ Kurz halten: nur, was jetzt gilt. Ist ein Auftrag erledigt und vom Besitzer best
 
 - **Klang-Wächter zuerst:** Vor der ersten Code-Änderung des Builds Tests schreiben, die den Klang der Sound-Referenz `2bc7d7e` (`STAENDE.md`) festhalten.
 
+**Hörseite 5 und Bilder gezeigt (31.12.), warten auf Antwort:**
+- „Hörproben Runde 5“, 13 Karten: https://claude.ai/artifact/NdiezxNmasopE9tZZp91Jy (slug `af305bc5-9479-48d1-92ff-bf5b2067d4c2`, Sammlung `answers`). Rechnen: `klang8 <F> second`, `neu5.py <F> <Klänge> twice`, `klang7 <Klänge> liste5.txt`, `neu5.py <F> <Klänge>`, `seite.py <F> cards5.json <out>`. Formeln: `examples/klang8.rs` (Basic Shapes Rund und Voll, Chop, Twist, `mown` für den Würfel), `neu5.py` (OTT, DROPS, SPACE).
+- Bilder: OTT-Karte (Balken wie Distortion One, je Band zwei Linien mit Griff, Zahl je Band, neuer Knob FAT), Begriffe, Ring am Knob, QUALITY im Menü ☰ des Racks, CAPTURE.
+- Vorgeschlagene Begriffe: SWINGS → POLARITY (BIPOLAR, UNIPOLAR +, UNIPOLAR -), RUNS → TRIGGER (SYNC, NOTE, FREE), STARTS → TRIGGER (RETRIGGER, LEGATO), HEARS → INPUT, FROM → SOURCE, MODE STEPPED/SMOOTH/PER NOTE, MOVES n KNOBS → n TARGETS, INTO SONG → TO AUTOMATION, „moves knobs by itself“ → Modulators.
+
 **Ursachen, am Code gelesen (31.12.):**
 - **OTT zu dünn:** Jedes Band wird auf −28 dB gehalten, und danach hebt nichts den Pegel wieder an (`crates/audio/src/ott.rs`). Laute Klänge werden dadurch leiser statt fetter.
 - **DROPS wie parallel:** Es sind nur Allpässe: jede Höhe bleibt gleich laut und kommt nur später, und zwar fast nur an einer Stelle. Man hört es an kurzen Schlägen, an gehaltenen Tönen kaum. Die Kurve (`Eq::shown`) hat keinen Deckel.
-- **Ring am Knob, SWINGS, RUNS, STARTS, MOVES NOTHING:** `src/ui/mod_bar.rs` um 1095–1220, `WAYS` in `src/song/mods.rs`.
+- **OTT gemessen:** macht den Klang 7 bis 10 dB leiser.
+- **Ring am Knob:** nur bei der Optik LIGHT RING wird die Modulation zuerst und der Knob darüber gemalt (`knob_lights` in `src/ui/widgets/gear.rs`): Reihenfolge tauschen.
+- **Begriffe:** `src/ui/mod_bar.rs` um 761 und 1095–1240, `WAYS`, `START`, `BEGINS`, `THROWS` in `src/song/mods.rs`, Tipp in `src/ui/rack.rs`.
 
 **Dazu gemessen (31.12., Cloud):**
 - **Multicore bringt fast nichts:** 6 Spuren mit Wavetable Osc und Filter One: ein Kern 29 %, mehrere 23 %. **Bewegt sich ein MOD-ENVELOPE, ist es ganz aus** (26 gegen 34 %): dann rechnet die Engine in Stücken von 64 Frames (`FINE` in `mod_sources.rs`), und mehrere Kerne gibt es erst ab 128 (`run_racks` in `src/audio_engine/mod.rs`). Eine einzelne Spur läuft immer auf einem Kern, auf Android höchstens 4 Arbeiter.
