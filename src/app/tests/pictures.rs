@@ -2293,7 +2293,7 @@ fn osc_card(name: &str, theme: u8, taps: &[[f32; 2]], hold: Option<[f32; 2]>) {
         osc.params[param] = value;
     }
     if TABLE.get() > 0 {
-        let (name, cycles) = honeydew_audio::wavetable_factory::random_table(TABLE.get() as u64);
+        let (name, cycles) = honeydew_audio::wavetable_factory::random_table(TABLE.get() as u64, None);
         let data = honeydew_audio::wavetable::quantize(&cycles);
         osc.params[w::TABLE] = w::table_value(w::CUSTOM_TABLE);
         osc.file.tables[0] = crate::song::TableData::new(&name, cycles[0].len(), data);

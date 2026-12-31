@@ -756,11 +756,11 @@ fn the_tone_that_bends_allocates_nothing() {
     use honeydew_audio::fm_lanes::{FmLanes, LANES};
     use honeydew_audio::fm_tone::{FmToneModule, Toned};
     use honeydew_audio::minisynth::MiniSynth;
-    let link = FmToneModule::link(SR, 512);
+    let link = FmToneModule::link(SR, 512, None);
     let lane = |_| Box::new(MiniSynth::new(SR).unwrap()) as Box<dyn Instrument>;
     let lanes = FmLanes::new((0..LANES).map(lane).collect(), link.clone(), SR);
     let mut lanes = Toned::new(Box::new(lanes), link);
-    let link = FmToneModule::link(SR, 512);
+    let link = FmToneModule::link(SR, 512, None);
     let mut wave = Toned::new(Box::new(osc(&[]).with_fm(link.clone())), link);
     let (mut l, mut r) = (vec![0.0; 256], vec![0.0; 256]);
     for all in [&mut lanes, &mut wave] {

@@ -7,20 +7,23 @@
 //! - **Tables.** The 12 built-in tables are built once per process on the app thread ([`table`]), the first time an
 //!   oscillator is constructed (about 35 MB in all; a lazy per-table build needs a hook on the app side and is a
 //!   later step). [`Instrument::set_parameter`] only takes an `Arc` clone of a built table: no allocation, no lock.
-//! - **Phase.** A new note starts every unison phase at `Phase` (0…360°) plus `Rand` × a random turn. With `Rand` at 0
-//!   all notes and all unison voices start at the same phase, always (the owner's rule).
+//! - **Phase.** A new note starts every unison phase at `Phase` (0…360°) plus its own fixed place ([`STARTS`]) plus
+//!   `Rand` × a random turn. With `Rand` at 0 every note starts alike, always (the owner's rule). Under the MOD bar's FM all
+//!   unison voices start at one place, so that the hit stays a hit.
 //! - **Warp.** Two slots, each `Off`, `Sync`, `Bend +`, `Bend -` or `PWM`, applied in order to the read phase. They run
 //!   on the phase after the band-limited table level is chosen, so strong warps can alias a little (Serum has the
 //!   same trade-off in its cheap modes).
-//! - **Envelope.** A fixed 4 ms attack and 60 ms release avoid clicks until the envelope module exists.
+//! - **Bent partials.** `Pull`, `Shift` and `Smear` move the partials themselves ([`crate::wavetable::Bent`]): the osc
+//!   keeps a small table of its own that is written anew while they or the position move.
 
 use std::sync::{Arc, OnceLock};
 
 use crate::ProcessContext;
-use crate::fm_mod::{MAX_RATE, driven, soft};
+use crate::fm_mod::{AmountEnv, EnvRates, MAX_RATE, RING_GAIN, driven, soft};
+use crate::fm_tone::{Hiss, Patch};
 use crate::halfband::{HalfBand, down_all, up_all};
 use crate::instrument::Instrument;
-use crate::wavetable::{FrameTable, near_log2};
+use crate::wavetable::{Bent, FrameTable, near_log2};
 use crate::wavetable_factory;
 
 /// The module's type id (the fork's ids run from 1005: Modulator, Snake, MSEG).
@@ -28,7 +31,7 @@ pub const WAVETABLE_OSC: u16 = 1011;
 
 /// Params: Enable, Level, Pan, Table, Position, Oct, Semi, Fine, Phase, Rand, Unison, Detune, Blend, Spread, then
 /// warp 1 mode and amount and warp 2 mode and amount, then the envelope of the level: Attack, Decay, Sustain, Release.
-pub const PARAMS: usize = 30;
+pub const PARAMS: usize = 32;
 pub const ENABLE: usize = 0;
 pub const LEVEL: usize = 1;
 pub const PAN: usize = 2;
@@ -62,6 +65,50 @@ pub const GLIDE: usize = 26;
 pub const STACK: usize = 27;
 pub const SUB: usize = 28;
 pub const DRIFT: usize = 29;
+/// How long the envelope stays at its top ([`hold_seconds`]).
+pub const HOLD: usize = 30;
+/// How far apart the unison voices stand in the table and in the warps.
+pub const VARY: usize = 31;
+
+/// How far VARY at full takes the outermost voices from the middle, in the table and in a warp's amount.
+const VARY_POSITION: f32 = 0.25;
+const VARY_WARP: f32 = 0.2;
+
+/// Where each unison voice starts in its cycle, for 1 to 8 voices. They must not all start at one place (that is a loud
+/// click) nor evenly spread (that takes the fundamental away): with these the first overtones add up as if by chance, left,
+/// right and in the middle.
+const STARTS: [&[f32]; MAX_UNISON] = [
+    &[0.0],
+    &[0.955, 0.0],
+    &[0.955, 0.0, 0.321],
+    &[0.548, 0.375, 0.0, 0.3],
+    &[0.257, 0.96, 0.0, 0.819, 0.346],
+    &[0.023, 0.348, 0.873, 0.0, 0.618, 0.056],
+    &[0.986, 0.856, 0.305, 0.0, 0.232, 0.821, 0.231],
+    &[0.409, 0.542, 0.176, 0.417, 0.0, 0.741, 0.539, 0.492],
+];
+
+/// How long the last note of MONO takes to make way for the next (s).
+const CUT_SECONDS: f32 = 0.003;
+
+/// The seconds a HOLD knob at `v` stands for: none at 0, else as [`envelope_seconds`].
+pub fn hold_seconds(v: f32) -> f32 {
+    match v > 0.0 {
+        true => envelope_seconds(v),
+        false => 0.0,
+    }
+}
+/// HOLD's start: 10 ms, as long as a hit takes to be one.
+pub const HOLD_DEFAULT: f32 = 0.270_34;
+
+/// A module saved with its first `saved` params: what it had none of yet stays as it sounded.
+pub fn upgrade(params: &mut [f32], saved: usize) {
+    if saved <= HOLD
+        && let Some(hold) = params.get_mut(HOLD)
+    {
+        *hold = 0.0;
+    }
+}
 
 /// Poly: every key a voice. Mono: one voice, each key starts the envelope again. Legato: one voice, a key played while
 /// another is held only moves the pitch.
@@ -93,8 +140,8 @@ pub fn stack_semitones(stack: usize, unison: usize, u: usize) -> f32 {
 }
 
 /// The defaults, normalized: level 70 %, centre, `Basic Shapes`, position 0, no transpose, phase 0, random 0 % (the same phase on every note), one voice,
-/// detune 25 %, blend 75 %, spread 50 %, both warps off, an envelope of 4 ms attack, 0.9 s decay (to a sustain of
-/// 100 %, so it does nothing) and 60 ms release: the fixed envelope the module had before it got knobs.
+/// detune 25 %, blend 75 %, spread 50 %, both warps off, an envelope of 1 ms attack, 10 ms hold, 0.9 s decay (to a sustain
+/// of 100 %, so it does nothing) and 60 ms release.
 pub const DEFAULTS: [f32; PARAMS] = [
     1.0,
     0.7,
@@ -114,7 +161,7 @@ pub const DEFAULTS: [f32; PARAMS] = [
     0.0,
     0.0,
     0.0,
-    0.163,
+    0.0,
     0.8,
     1.0,
     0.48,
@@ -125,6 +172,8 @@ pub const DEFAULTS: [f32; PARAMS] = [
     0.0,
     0.0,
     0.0,
+    0.0,
+    HOLD_DEFAULT,
     0.0,
 ];
 
@@ -222,19 +271,38 @@ pub fn envelope_seconds(v: f32) -> f32 {
 /// place nobody has taken yet is `Off`.
 pub const WARP_MODES: [&str; 33] = [
     "Off", "Stutter", "Mirror", "Shuffle", "Sync", "Fold", "Vowel", "Odd", "Bend", "Boost",
-    "Bend 2x", "Off", "Bend -", "Off", "Steps", "Off", "PWM", "Off", "PWM Wide", "Off", "Pinch",
-    "Off", "PM 3x", "Off", "Stretch", "Off", "PM 5x", "Off", "PM", "Off", "PM 8x", "Off", "Twist",
+    "Bend 2x", "Pull", "Bend -", "Shift", "Steps", "Smear", "PWM", "Off", "PWM Wide", "Off",
+    "Pinch", "Off", "PM 3x", "Off", "Stretch", "Off", "PM 5x", "Off", "PM", "Off", "PM 8x", "Off",
+    "Twist",
 ];
 /// The modes the card offers, in its list's order: each does something of its own (owner, 29.12.).
-pub const WARPS_OFFERED: [usize; 13] = [
-    0, 2, 4, 6, 8, 16, 14, 28, STUTTER, SHUFFLE, FOLD, ODD_EVEN, BOOST,
+pub const WARPS_OFFERED: [usize; 16] = [
+    0, 2, 4, 6, 8, 16, 14, 28, STUTTER, SHUFFLE, FOLD, ODD_EVEN, BOOST, PULL, SHIFT, SMEAR,
 ];
+/// These bend the partials before the table is read: they are pulled apart, moved up, or smeared into one another.
+const PULL: usize = 11;
+const SHIFT: usize = 13;
+const SMEAR: usize = 15;
 const STUTTER: usize = 1;
 const SHUFFLE: usize = 3;
 /// This one, [`ODD_EVEN`] and [`BOOST`] bend what is read, not where: [`Late`].
 const FOLD: usize = 5;
 const ODD_EVEN: usize = 7;
 const BOOST: usize = 9;
+
+/// What the two warp slots of a module with `params` do to the partials: [`crate::wavetable::Bent`]'s kind and amount.
+pub fn partials(params: &[f32]) -> [(usize, f32); 2] {
+    let at = |index: usize| params.get(index).copied().unwrap_or(0.0);
+    [(WARP1_MODE, WARP1_AMOUNT), (WARP2_MODE, WARP2_AMOUNT)].map(|(mode, amount)| {
+        let kind = match item(at(mode), WARP_MODES.len()) {
+            PULL => crate::wavetable::PULL,
+            SHIFT => crate::wavetable::SHIFT,
+            SMEAR => crate::wavetable::SMEAR,
+            _ => return (0, 0.0),
+        };
+        (kind, at(amount))
+    })
+}
 /// Where SHUFFLE takes each eighth of the cycle from. The first and the last stay, so the wave stays closed.
 const SHUFFLED: [f32; 8] = [0.0, 5.0, 3.0, 1.0, 6.0, 4.0, 2.0, 7.0];
 /// The most unison voices.
@@ -524,7 +592,11 @@ struct Voice {
     /// The envelope is still rising to its peak (attack); afterwards it follows the sustain level (decay).
     attacking: bool,
     active: bool,
+    /// It makes way for the next note of MONO.
+    cut: bool,
     env: f32,
+    /// Frames it still stays at its top.
+    held: f32,
     /// The note's start order, to steal the oldest.
     age: u64,
     /// The wavetable position this voice reads now, gliding to the param's.
@@ -538,12 +610,14 @@ struct Voice {
     drift: [f32; 2],
     /// The envelope of the FM Mod's amount (as `env` is the level's), the smoothed amount (negative: not set yet) and
     /// the oversampling factor the filter states below belong to.
-    fm_env: f32,
-    fm_attacking: bool,
+    fm_env: AmountEnv,
     fm_amt: f32,
     fm_os: usize,
-    /// The last offset it was read at.
-    fm_last: f32,
+    /// The last offset each unison voice was read at.
+    fm_last: [f32; MAX_UNISON],
+    /// The MOD bar's tone: every unison voice has one of its own, tied to it.
+    tone: [u32; MAX_UNISON],
+    hiss: [Hiss; MAX_UNISON],
     /// Half-band stages of the oversampled FM read: the modulator's offset up, and the carrier's left and right signal back
     /// down.
     hb_up: [HalfBand; 4],
@@ -558,7 +632,9 @@ impl Voice {
         released_from: 0.0,
         attacking: false,
         active: false,
+        cut: false,
         env: 0.0,
+        held: 0.0,
         age: 0,
         position: 0.0,
         phase: [0; MAX_UNISON],
@@ -566,11 +642,12 @@ impl Voice {
         glide: 0.0,
         sub: 0,
         drift: [0.0; 2],
-        fm_env: 0.0,
-        fm_attacking: false,
+        fm_env: AmountEnv::IDLE,
         fm_amt: -1.0,
         fm_os: 1,
-        fm_last: 0.0,
+        fm_last: [0.0; MAX_UNISON],
+        tone: [0; MAX_UNISON],
+        hiss: [Hiss::START; MAX_UNISON],
         hb_up: [HalfBand::new(); 4],
         hb_down: [[HalfBand::new(); 4]; 2],
     };
@@ -603,6 +680,10 @@ pub struct WavetableOsc {
     fm_buf: Box<[f32]>,
     /// The block the engine rendered ahead when effects sit between the modulator and the Mod (mono).
     fm_pre: Box<[f32]>,
+    /// The table as the bent partials have it.
+    bent: Option<Box<Bent>>,
+    /// Where the newest note is in the envelope, for the card's light.
+    place: [f32; 1],
 }
 
 /// What a carrier hears of its modulator in one chunk: the signal per modulator voice (`buf`, voices × frames), the
@@ -611,8 +692,8 @@ struct FmIn<'a> {
     buf: &'a [f32],
     keys: [i16; MAX_VOICES],
     settings: crate::fm_mod::FmSettings,
-    /// The MOD bar's tone: its signal comes at the rate the carrier is read at, and a voice hears its own key's or none.
-    tone: bool,
+    /// The MOD bar's tone, and its pitch against the voice it bends: each voice makes its own.
+    tone: Option<(Patch<'a>, f64)>,
 }
 
 /// The keys Mono and Legato remember to fall back to.
@@ -650,15 +731,15 @@ impl WavetableOsc {
             fm: None,
             fm_buf: Box::default(),
             fm_pre: Box::default(),
+            bent: Some(Box::new(Bent::new())),
+            place: [0.0],
         }
     }
 
     /// App thread: makes this osc the carrier of the FM Mod `link` (the osc above the Mod is the modulator).
     pub fn with_fm(mut self, link: Arc<crate::fm_mod::FmLink>) -> Self {
         self.fm = Some(link.clone());
-        // The MOD bar's tone comes at the rate this osc reads at.
-        let rate = if link.tone() { MAX_RATE } else { 1 };
-        self.fm_buf = vec![0.0; rate * MAX_VOICES * crate::fm_mod::FM_CHUNK].into_boxed_slice();
+        self.fm_buf = vec![0.0; MAX_VOICES * crate::fm_mod::FM_CHUNK].into_boxed_slice();
         self.fm_pre = vec![0.0; link.capacity()].into_boxed_slice();
         self
     }
@@ -782,6 +863,8 @@ impl Instrument for WavetableOsc {
         self.held_count += 1;
         let before = self.last_key.replace(key);
         let (mono, legato) = self.play();
+        // The pitch of the note it takes over from.
+        let mut going = None;
         if mono {
             // The newest voice that is held takes the key; any other (Poly was on) is let go.
             let own = (0..MAX_VOICES)
@@ -794,16 +877,19 @@ impl Instrument for WavetableOsc {
                 }
             }
             if let Some(slot) = own {
-                self.go_to(slot, key);
-                let voice = &mut self.voices[slot];
-                voice.age = self.counter;
-                if !legato {
-                    // From where the level is now: no click.
-                    voice.velocity = velocity.clamp(0.0, 1.0);
-                    voice.attacking = true;
-                    voice.fm_attacking = true;
+                if legato {
+                    self.go_to(slot, key);
+                    self.voices[slot].age = self.counter;
+                    return;
                 }
-                return;
+                // The key gets a voice that starts afresh, so that every hit is the same one (owner, 30.12.); the last one
+                // goes within a few milliseconds.
+                let skews = [ATTACK_SKEW, DECAY_SKEW, RELEASE_SKEW].map(|i| self.params[i]);
+                let sustain = self.params[SUSTAIN];
+                let voice = &mut self.voices[slot];
+                voice.env = shaped_level(voice.env, voice.attacking, true, 0.0, sustain, skews);
+                (voice.gate, voice.cut, voice.released_from) = (false, true, 0.0);
+                going = Some(voice.note);
             }
         }
         let slot = self
@@ -815,14 +901,21 @@ impl Instrument for WavetableOsc {
         let start = self.params[PHASE];
         let rand = self.params[RAND];
         let mut phase = [0_u32; MAX_UNISON];
-        for p in &mut phase {
+        // Under FM the voices start as one: their hit is what the ear takes for the transient (owner, 30.12.).
+        let bent = (self.fm.as_ref()).is_some_and(|l| l.tone() && l.settings().amount > 0.0);
+        let starts = STARTS[self.unison() - 1];
+        for (u, p) in phase.iter_mut().enumerate() {
+            let own = match bent {
+                true => 0.0,
+                false => starts.get(u).copied().unwrap_or(0.5),
+            };
             let turn = if rand > 0.0 {
                 // A random turn scaled by Rand: 0 is the same phase every time.
                 (self.random() as f64 / f64::from(u32::MAX)) as f32 * rand
             } else {
                 0.0
             };
-            let at = (start + turn).fract();
+            let at = (start + own + turn).fract();
             *p = (f64::from(at) * 4_294_967_296.0) as u32;
         }
         let drift = if self.params[DRIFT] > 0.0 {
@@ -830,30 +923,25 @@ impl Instrument for WavetableOsc {
         } else {
             0.0
         };
-        let from = before.filter(|_| self.params[GLIDE] > 0.0).unwrap_or(key);
+        let from = (going.or(before.map(f32::from)))
+            .filter(|_| self.params[GLIDE] > 0.0)
+            .unwrap_or(f32::from(key));
+        let mut fm_env = AmountEnv::IDLE;
+        fm_env.strike();
         self.voices[slot] = Voice {
             key,
-            note: f32::from(from),
-            glide: 0.0,
-            sub: 0,
+            note: from,
             drift: [drift; 2],
             velocity: velocity.clamp(0.0, 1.0),
             gate: true,
-            released_from: 0.0,
             attacking: true,
             active: true,
-            env: 0.0,
             age: self.counter,
             // A new note starts on the position as it is, not gliding from where the last note left it.
             position: self.params[POSITION],
             phase,
-            fm_env: 0.0,
-            fm_attacking: true,
-            fm_amt: -1.0,
-            fm_os: 1,
-            fm_last: 0.0,
-            hb_up: [HalfBand::new(); 4],
-            hb_down: [[HalfBand::new(); 4]; 2],
+            fm_env,
+            ..Voice::IDLE
         };
         self.go_to(slot, key);
     }
@@ -893,6 +981,11 @@ impl Instrument for WavetableOsc {
         self.voices = [Voice::IDLE; MAX_VOICES];
         self.held_count = 0;
         self.last_key = None;
+        self.place = [0.0];
+    }
+
+    fn analysis(&self) -> &[f32] {
+        &self.place
     }
 
     fn process(&mut self, left: &mut [f32], right: &mut [f32], context: ProcessContext) {
@@ -913,6 +1006,22 @@ impl Instrument for WavetableOsc {
             let (l, r) = (&mut left[start..start + n], &mut right[start..start + n]);
             // Taking the buffer out leaves an empty boxed slice behind: no allocation.
             let mut buf = std::mem::take(&mut self.fm_buf);
+            let mut modulator = link.modulator.lock().ok();
+            if let Some(crate::fm_mod::Modulator::Tone(tone)) = modulator.as_deref_mut() {
+                let against = tone.against();
+                let high = self.sample_rate * settings.oversample as f32;
+                let input = FmIn {
+                    buf: &[],
+                    keys: [-1; MAX_VOICES],
+                    settings,
+                    tone: Some((tone.patch(n, high), against)),
+                };
+                self.render(l, r, None, Some(&input));
+                link.show(self.fm_place(&settings));
+                self.fm_buf = buf;
+                start += n;
+                continue;
+            }
             let keys = if has_pre {
                 let peak = pre[start..start + n]
                     .iter()
@@ -924,22 +1033,16 @@ impl Instrument for WavetableOsc {
                 }
                 keys
             } else {
-                match link.modulator.lock() {
-                    Ok(mut modulator) if link.tone() => {
-                        // A tone lasts as long as the voice it bends.
-                        let heard = (self.voices.iter().filter(|v| v.active))
-                            .fold(0, |all, v| all | 1_u128 << (v.key & 127));
-                        modulator.render_tone(n, settings.oversample, &mut buf, heard)
-                    }
-                    Ok(mut modulator) => modulator.render(l, r, &mut buf, settings.level, context),
-                    Err(_) => [-1; MAX_VOICES],
-                }
+                (modulator.as_deref_mut()).map_or([-1; MAX_VOICES], |modulator| {
+                    modulator.render(l, r, &mut buf, settings.level, context)
+                })
             };
+            drop(modulator);
             let input = FmIn {
                 buf: &buf,
                 keys,
                 settings,
-                tone: link.tone(),
+                tone: None,
             };
             self.render(l, r, None, Some(&input));
             self.fm_buf = buf;
@@ -957,6 +1060,19 @@ impl Instrument for WavetableOsc {
 }
 
 impl WavetableOsc {
+    /// The newest note that is held, else the newest that still sounds.
+    fn newest(&self) -> Option<&Voice> {
+        (self.voices.iter())
+            .filter(|v| v.active && !v.cut)
+            .max_by_key(|v| (v.gate, v.age))
+    }
+
+    /// Where the newest note is in the envelope of the FM amount.
+    fn fm_place(&self, s: &crate::fm_mod::FmSettings) -> f32 {
+        let rates = EnvRates::of(s, self.sample_rate);
+        self.newest().map_or(0.0, |v| v.fm_env.place(&rates))
+    }
+
     /// Renders one block of up to [`crate::fm_mod::FM_CHUNK`] frames: `modulator` (this osc is the modulator of an FM
     /// Mod: its signal per voice goes there, its audible mix at `gain` into `left` and `right`) or `fm` (this osc is the
     /// carrier: the modulator's signal bends its phase).
@@ -1027,25 +1143,29 @@ impl WavetableOsc {
         let decay = (4.6 / seconds(DECAY)).min(1.0);
         let sustain = self.params[SUSTAIN].clamp(0.0, 1.0);
         let skews = [ATTACK_SKEW, DECAY_SKEW, RELEASE_SKEW].map(|i| self.params[i]);
-        let Some(table) = self.table.clone() else {
+        let hold = hold_seconds(self.params[HOLD]) * self.sample_rate;
+        let cut = 1.0 / (CUT_SECONDS * self.sample_rate);
+        let Some(whole) = self.table.clone() else {
             return;
         };
+        let vary = if unison > 1 { self.params[VARY] } else { 0.0 };
+        // Bent partials: the voices read the osc's own table, which goes from its one frame to the other.
+        let bends = partials(&self.params);
+        let bent = bends.iter().any(|b| b.0 > 0);
+        let mut own = self.bent.take();
+        let turn_to = own.as_mut().filter(|_| bent).map(|own| {
+            let quiet = self.voices.iter().all(|v| !v.active || v.env <= 0.0);
+            own.follow(&whole, pos, bends, frames, quiet)
+        });
+        let table: &FrameTable = match &own {
+            Some(own) if bent => own.table(),
+            _ => &whole,
+        };
         let top_ratio = ratio[..unison].iter().fold(0.0_f32, |top, r| top.max(*r));
-        // The FM Mod's envelope of the amount: the same shapes as the level's, with its own times.
+        // The envelope of the FM's amount: the same shapes as the level's, with its own times.
         let fm_rates = fm.map(|f| {
-            let s = &f.settings;
-            let secs = |v: f32| envelope_seconds(v) * self.sample_rate;
-            // Decay at 100 % holds the amount for ever; lower settings fade it to nothing, the sooner the lower.
-            let decay = if s.decay >= 0.995 {
-                0.0
-            } else {
-                (4.6 / secs(s.decay)).min(1.0)
-            };
-            (
-                1.0 / secs(s.attack),
-                decay,
-                1.0 / (crate::fm_mod::FM_RELEASE_SECONDS * self.sample_rate),
-            )
+            let release = 1.0 / (crate::fm_mod::FM_RELEASE_SECONDS * self.sample_rate);
+            (EnvRates::of(&f.settings, self.sample_rate), release)
         });
         if let Some((out, _)) = modulator.as_mut() {
             out.fill(0.0);
@@ -1102,7 +1222,7 @@ impl WavetableOsc {
                 let s = &f.settings;
                 let key = ((f32::from(voice.key) - 36.0) / 72.0).clamp(0.0, 1.0);
                 // Only while a modulator voice sounds: without one there is nothing to alias, and the plain read stays exact.
-                let os = if f.tone || s.amount > 0.0 && f.keys.iter().any(|&k| k >= 0) {
+                let os = if f.tone.is_some() || s.amount > 0.0 && f.keys.iter().any(|&k| k >= 0) {
                     s.oversample
                 } else {
                     1
@@ -1131,7 +1251,9 @@ impl WavetableOsc {
             }
             // Twice the highest overtone the voice's table has, and how far one reading goes, for the tone alone: the FM Mod's
             // songs keep the sound they were made with.
-            let clean = fm.is_some_and(|f| f.tone);
+            let tone = fm.and_then(|f| f.tone.as_ref());
+            let clean = tone.is_some();
+            let ring = fm.is_some_and(|f| f.settings.ring);
             // What folds back stays above 20 kHz up to a rate less that, and the way down takes it out.
             let high = self.sample_rate * oversample as f32;
             let free = (0.5 / (1.0 - 20_000.0 / high)).clamp(0.5, 1.0);
@@ -1154,19 +1276,25 @@ impl WavetableOsc {
                     false => [Late::NONE; 2],
                 };
                 voice.position += position_step * (pos - voice.position);
-                let spot = table.spot(voice.position);
-                let pair = table.pair_at(table_level, spot);
+                let spot = match turn_to {
+                    Some(way) => (0, way.at(i)),
+                    None => table.spot(voice.position),
+                };
                 let boosts = bends.map(|b| b.boost);
                 let lift = (boosts != [0.0; 2]).then(|| {
-                    let gains = table.lift(table_level, voice.position, boosts);
-                    (gains, table.lifted(table_level, voice.position, gains))
+                    let gains = table.lift(table_level, spot, boosts);
+                    (gains, table.lifted(table_level, spot, gains))
                 });
                 voice.env = if !voice.gate {
-                    (voice.env - release).max(0.0)
+                    (voice.env - if voice.cut { cut } else { release }).max(0.0)
                 } else if voice.attacking {
                     let rising = voice.env + attack;
                     voice.attacking = rising < 1.0;
+                    voice.held = hold;
                     rising.min(1.0)
+                } else if voice.held >= 1.0 {
+                    voice.held -= 1.0;
+                    voice.env
                 } else {
                     voice.env + (sustain - voice.env) * decay
                 };
@@ -1181,26 +1309,16 @@ impl WavetableOsc {
                 let amp = shaped * voice.velocity;
                 let mut offsets = [0.0; MAX_RATE];
                 // Phase modulation: the modulator's sample moves the read phase by up to 1.6 cycles at full Amount.
-                let offset = match (fm, fm_rates) {
-                    (Some(f), Some((attack, decay, release))) => {
+                let depth = match (fm, &fm_rates) {
+                    (Some(f), Some((rates, release))) => {
                         // The MOD bar's tone goes on through the release, which the osc's own level fades out; the FM Mod's
                         // songs keep the sound they were made with.
-                        voice.fm_env = if !voice.gate && !f.tone {
-                            (voice.fm_env - release).max(0.0)
-                        } else if voice.fm_attacking {
-                            let rising = voice.fm_env + attack;
-                            voice.fm_attacking = rising < 1.0;
-                            rising.min(1.0)
-                        } else {
-                            voice.fm_env - voice.fm_env * decay
-                        };
-                        let sample = match slot {
-                            _ if f.tone => 1.0,
-                            Some(s) => f.buf[s * frames + i],
-                            None => (0..MAX_VOICES)
-                                .filter(|&s| f.keys[s] >= 0)
-                                .map(|s| f.buf[s * frames + i])
-                                .sum(),
+                        let env = match !voice.gate && !clean {
+                            true => {
+                                voice.fm_env.env = (voice.fm_env.env - release).max(0.0);
+                                voice.fm_env.env
+                            }
+                            false => voice.fm_env.step(rates),
                         };
                         // The amount glides to its target (about 5 ms), so a moved knob or a modulated Amount
                         // makes no zipper noise.
@@ -1210,28 +1328,30 @@ impl WavetableOsc {
                         } else {
                             voice.fm_amt + (target - voice.fm_amt) * amount_glide
                         };
-                        voice.fm_amt
-                            * voice.fm_env
-                            * velocity_scale
-                            * key_scale
-                            * FM_CYCLES
-                            * sample
+                        voice.fm_amt * env * velocity_scale * key_scale
                     }
                     _ => 0.0,
+                };
+                // RING turns the voice's own wave down as it brings the product up.
+                let (offset, product) = match ring {
+                    true => (0.0, depth.clamp(0.0, 1.0)),
+                    false => (depth * FM_CYCLES, 0.0),
                 };
                 let (mut l, mut r, mut mono) = (0.0, 0.0, 0.0);
                 // FM makes a wide spectrum. With anti-alias on, the modulator's offset is interpolated up to 2x or
                 // 4x by half-band filters, the carrier is read at that rate (its phase moving by the upsampled
                 // offset, step by step) and its left and right signals come back down through the same filters.
-                if let Some(f) = fm.filter(|f| f.tone) {
-                    if let Some(s) = slot {
-                        let at = (s * frames + i) * oversample;
-                        for (o, m) in offsets.iter_mut().zip(&f.buf[at..at + oversample]) {
-                            *o = offset * m;
-                        }
-                    }
-                } else {
-                    offsets[0] = offset;
+                if let Some(f) = fm.filter(|_| !clean) {
+                    let sample: f32 = match slot {
+                        Some(s) => f.buf[s * frames + i],
+                        None => (0..MAX_VOICES)
+                            .filter(|&s| f.keys[s] >= 0)
+                            .map(|s| f.buf[s * frames + i])
+                            .sum(),
+                    };
+                    offsets[0] = offset * sample;
+                }
+                if !clean {
                     up_all(&mut voice.hb_up, &mut offsets[..oversample]);
                 }
                 let (mut high_l, mut high_r) = ([0.0_f32; MAX_RATE], [0.0_f32; MAX_RATE]);
@@ -1239,6 +1359,34 @@ impl WavetableOsc {
                 let mut sides = [1.0; 2];
                 for u in 0..unison {
                     let inc = (base_inc * f64::from(ratio[u])) as u32;
+                    // Apart from one another in the table and in the warps.
+                    let (spot, amount1, amount2, bends) = match vary > 0.0 {
+                        true => {
+                            let off = vary * unison_place(unison, u);
+                            let spot = match bent {
+                                true => spot,
+                                false => table.spot(voice.position + off * VARY_POSITION),
+                            };
+                            let [a, b] =
+                                [amount1, amount2].map(|a| (a + off * VARY_WARP).clamp(0.0, 1.0));
+                            let bends = match late {
+                                true => [Late::of(mode1, a), Late::of(mode2, b)],
+                                false => bends,
+                            };
+                            (spot, a, b, bends)
+                        }
+                        false => (spot, amount1, amount2, bends),
+                    };
+                    let pair = table.pair_at(table_level, spot);
+                    // The tone's next value: what it moves the phase by, and what the wave is multiplied by.
+                    let (from, noise) = (&mut voice.tone[u], &mut voice.hiss[u]);
+                    let mut push = |sub: u32| {
+                        let (patch, against) = tone?;
+                        let step = (f64::from(sub) * against).min(0.45 * 4_294_967_296.0);
+                        let m = patch.read(*from, step as f32 * to_unit, noise);
+                        *from = from.wrapping_add(step as u32);
+                        Some((offset * m, 1.0 - product + product * RING_GAIN * m))
+                    };
                     let read = |phase: u32, offset: f32, way: f32| {
                         if straight {
                             let at = phase.wrapping_add((offset * 4_294_967_296.0) as i64 as u32);
@@ -1273,8 +1421,7 @@ impl WavetableOsc {
                         let level = table_level as f32 + near_log2(over);
                         let level = level.min((crate::wavetable::LEVELS - 1) as f32);
                         let pairs = [0, 1].map(|k| table.pair_at(level as usize + k, spot));
-                        let low = lift
-                            .map(|(g, _)| table.lifted(level.ceil() as usize, voice.position, g));
+                        let low = lift.map(|(g, _)| table.lifted(level.ceil() as usize, spot, g));
                         let both = |p: f32| {
                             let at = place(p);
                             let [a, b] = pairs.map(|pair| pair.read(at));
@@ -1296,19 +1443,21 @@ impl WavetableOsc {
                     };
                     if oversample <= 1 {
                         voice.phase[u] = voice.phase[u].wrapping_add(inc);
-                        let way = tone_way(inc, offsets[0] - voice.fm_last);
-                        let s = read(voice.phase[u], offsets[0], way);
+                        let (moved, times) = push(inc).unwrap_or((offsets[0], 1.0));
+                        let way = tone_way(inc, moved - voice.fm_last[u]);
+                        voice.fm_last[u] = moved;
+                        let s = times * read(voice.phase[u], moved, way);
                         l += s * gl;
                         r += s * gr;
                         mono += s * mono_weight[u];
                     } else {
                         let sub = inc / oversample as u32;
-                        let mut last = voice.fm_last;
                         for k in 0..oversample {
                             voice.phase[u] = voice.phase[u].wrapping_add(sub);
-                            let way = tone_way(sub, offsets[k] - last);
-                            last = offsets[k];
-                            let s = read(voice.phase[u], offsets[k], way);
+                            let (moved, times) = push(sub).unwrap_or((offsets[k], 1.0));
+                            let way = tone_way(sub, moved - voice.fm_last[u]);
+                            voice.fm_last[u] = moved;
+                            let s = times * read(voice.phase[u], moved, way);
                             high_l[k] += s * gl;
                             if !alone {
                                 high_r[k] += s * gr;
@@ -1316,7 +1465,6 @@ impl WavetableOsc {
                         }
                     }
                 }
-                voice.fm_last = offsets[oversample - 1];
                 if oversample > 1 {
                     for (k, high) in [&mut high_l, &mut high_r].into_iter().enumerate() {
                         let high = &mut high[..oversample];
@@ -1357,6 +1505,12 @@ impl WavetableOsc {
                 }
             }
         }
+        self.bent = own;
+        self.place = [self.newest().map_or(0.0, |v| {
+            let kept = if hold > 0.0 { v.held / hold } else { 0.0 };
+            let on = (v.attacking, v.gate);
+            envelope_place(v.env, on, kept, v.released_from, sustain)
+        })];
         self.last_gain_l = gain_l;
         self.last_gain_r = gain_r;
         self.last_amount = [amt1, amt2];
@@ -1559,7 +1713,7 @@ mod voice_tests {
         let mut offered: Vec<&str> = WARPS_OFFERED.map(|k| WARP_MODES[k]).to_vec();
         offered.sort_unstable();
         offered.dedup();
-        assert_eq!(offered.len(), 13);
+        assert_eq!(offered.len(), WARPS_OFFERED.len());
         for mode in 0..WARP_MODES.len() {
             for k in 0..100 {
                 let p = k as f32 / 100.0;

@@ -1211,16 +1211,12 @@ fn factory_table(item: usize) -> PathBuf {
         .join(format!("{name}.wav"))
 }
 
-/// Gives the Wavetable Osc `module` a table nobody has heard yet, made of `seed`; never of the family it has now, so that
-/// every throw is another kind of sound.
+/// Gives the Wavetable Osc `module` a table nobody has heard yet, made of `seed` and far from the one it has now.
 pub(crate) fn random_table(module: &mut ModuleInstance, seed: u64) -> bool {
     use honeydew_audio::wavetable_factory::random_table as made;
     use honeydew_audio::wavetable_osc as w;
-    let family = |name: &str| name.split(' ').next().map(str::to_owned);
-    let (mut name, mut cycles) = made(seed);
-    if (module.file.tables[0].as_ref()).is_some_and(|t| family(&t.name) == family(&name)) {
-        (name, cycles) = made(seed.wrapping_add(1));
-    }
+    let old = module.file.tables[0].as_ref().map(|t| t.cycles());
+    let (name, cycles) = made(seed, old.as_deref());
     let data = honeydew_audio::wavetable::quantize(&cycles);
     let Some(table) = crate::song::TableData::new(&name, cycles[0].len(), data) else {
         return false;

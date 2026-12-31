@@ -15,10 +15,12 @@ use std::sync::Arc;
 
 use crate::ProcessContext;
 use crate::fm_carrier::{MAX_INDEX, MAX_WIDE, MIN_CENTRE, SWING_KEY, SWING_SECONDS, glide};
-use crate::fm_mod::{FM_RELEASE_SECONDS, FmLink, FmSettings, driven, soft};
+use crate::fm_mod::{
+    AmountEnv, EnvRates, FM_RELEASE_SECONDS, FmLink, FmSettings, RING_GAIN, driven, soft,
+};
 use crate::halfband::{HalfBand, down_all, up_all};
 use crate::instrument::Instrument;
-use crate::wavetable_osc::{MAX_VOICES, envelope_seconds};
+use crate::wavetable_osc::MAX_VOICES;
 
 /// The lanes of an instrument whose keys do not meet.
 pub const LANES: usize = 8;
@@ -114,8 +116,7 @@ struct Lane {
     held: u128,
     key: u8,
     velocity: f32,
-    env: f32,
-    attacking: bool,
+    env: AmountEnv,
     /// It was struck again while it still sounded: a slow attack begins from nothing once more.
     again: bool,
     amount: f32,
@@ -133,7 +134,7 @@ impl Lane {
         for line in &mut self.lines {
             line.clear();
         }
-        (self.env, self.attacking, self.again) = (0.0, false, false);
+        (self.env, self.again) = (AmountEnv::default(), false);
         self.amount = -1.0;
         (self.still, self.resting) = (0, true);
     }
@@ -143,8 +144,7 @@ impl Lane {
 #[derive(Clone, Copy)]
 struct Block {
     settings: FmSettings,
-    attack: f32,
-    decay: f32,
+    rates: EnvRates,
     release: f32,
     amount_glide: f32,
     centre_glide: f32,
@@ -176,8 +176,7 @@ impl FmLanes {
             held: 0,
             key: 60,
             velocity: 1.0,
-            env: 0.0,
-            attacking: false,
+            env: AmountEnv::default(),
             again: false,
             amount: -1.0,
             centre: MIN_CENTRE,
@@ -239,19 +238,16 @@ impl FmLanes {
             .exp2()
             .clamp(0.25, MAX_WIDE);
         // An attack no longer than the fall goes on from where it is.
-        lane.again &= b.attack < b.release;
+        lane.again &= b.rates.attack < b.release;
         let most = (lane.lines[0].buf.len() - 8) as f32;
         for i in 0..left.len() {
             // It goes on after the key: the instrument's own release fades both (owner, 29.12.).
-            lane.env = if lane.again {
-                lane.again = lane.env > b.release;
-                (lane.env - b.release).max(0.0)
-            } else if lane.attacking {
-                let rising = lane.env + b.attack;
-                lane.attacking = rising < 1.0;
-                rising.min(1.0)
+            let env = if lane.again {
+                lane.env.env = (lane.env.env - b.release).max(0.0);
+                lane.again = lane.env.env > 0.0;
+                lane.env.env
             } else {
-                lane.env - lane.env * b.decay
+                lane.env.step(&b.rates)
             };
             if lane.amount < 0.0 {
                 // It starts from silence: at once where it belongs.
@@ -264,7 +260,15 @@ impl FmLanes {
             let swing = lane.wide * SWING_SECONDS * sample_rate;
             lane.centre += (MIN_CENTRE + target * swing - lane.centre) * b.centre_glide;
             let reach = (lane.centre - MIN_CENTRE).max(0.0);
-            let depth = lane.amount * lane.env * swing;
+            let depth = match s.ring {
+                true => 0.0,
+                false => lane.amount * env * swing,
+            };
+            // RING multiplies instead, by all of it at the most.
+            let ring = match s.ring {
+                true => (lane.amount * env).clamp(0.0, 1.0),
+                false => 0.0,
+            };
             let mut delays = [0.0; RATE];
             for (j, delay) in delays[..rate].iter_mut().enumerate() {
                 let bent = tone.map_or(0.0, |t| depth * t[i * rate + j]);
@@ -278,9 +282,14 @@ impl FmLanes {
                 let mut high = [x; RATE];
                 up_all(&mut line.up, &mut high[..rate]);
                 let mut last = lane.last;
-                for (v, &delay) in high[..rate].iter_mut().zip(&delays) {
+                for (j, (v, &delay)) in high[..rate].iter_mut().zip(&delays).enumerate() {
                     line.push(*v);
                     *v = line.pass(last, delay);
+                    if ring > 0.0
+                        && let Some(t) = tone
+                    {
+                        *v *= 1.0 - ring + ring * RING_GAIN * t[i * rate + j];
+                    }
                     if s.bite > 0.0 {
                         *v = back * soft(hard * *v);
                     }
@@ -312,9 +321,11 @@ impl Instrument for FmLanes {
             return;
         };
         if lane.held == 0 {
-            (lane.attacking, lane.again) = (true, !lane.resting);
-            if lane.resting {
-                lane.env = 0.0;
+            let was = lane.env.env;
+            lane.env.strike();
+            lane.again = !lane.resting;
+            if lane.again {
+                lane.env.env = was;
             }
         }
         (lane.resting, lane.still, lane.age) = (false, 0, count);
@@ -366,11 +377,7 @@ impl Instrument for FmLanes {
         let sr = self.sample_rate;
         let block = Block {
             settings,
-            attack: 1.0 / (envelope_seconds(settings.attack) * sr),
-            decay: match settings.decay >= 0.995 {
-                true => 0.0,
-                false => (4.6 / (envelope_seconds(settings.decay) * sr)).min(1.0),
-            },
+            rates: EnvRates::of(&settings, sr),
             release: 1.0 / (FM_RELEASE_SECONDS * sr),
             amount_glide: glide(crate::fm_carrier::AMOUNT_GLIDE_SECONDS, sr),
             centre_glide: glide(crate::fm_carrier::CENTRE_GLIDE_SECONDS, sr),
@@ -416,6 +423,8 @@ impl Instrument for FmLanes {
             }
             start += n;
         }
+        let newest = self.lanes.get(self.newest).filter(|l| !l.resting);
+        (self.link).show(newest.map_or(0.0, |l| l.env.place(&block.rates)));
     }
 
     fn set_tempo_bpm(&mut self, bpm: f32) {
@@ -477,11 +486,11 @@ mod tests {
 
     /// `make`'s instrument bent by `wave` at 1 : 1, `keys` played for a second and a half; what comes after the first half.
     fn heard(osc: bool, wave: usize, (amount, alias): (f32, f32), keys: &[u8]) -> Vec<f32> {
-        let link = FmToneModule::link(SR, 512);
+        let link = FmToneModule::link(SR, 512, None);
         link.set(AMOUNT, amount);
         link.set(ALIAS, alias);
-        let mut tone = FmToneModule(link.clone());
-        tone.set_parameter(fm_tone::WAVE, wave as f32 / (WAVES.len() - 1) as f32);
+        let mut tone = FmToneModule::new(link.clone());
+        tone.set_parameter(fm_tone::WAVE, wave as f32 / WAVES.len() as f32);
         tone.set_parameter(fm_tone::RATIO, 0.5);
         let inner: Box<dyn Instrument> = if osc {
             let mut osc = WavetableOsc::new(SR).with_fm(link.clone());
@@ -514,7 +523,7 @@ mod tests {
     fn a_long_release_stays_bent_to_its_end() {
         use crate::wavetable_osc::RELEASE;
         for lanes in [false, true] {
-            let link = FmToneModule::link(SR, 512);
+            let link = FmToneModule::link(SR, 512, None);
             link.set(AMOUNT, 0.6);
             let osc = || {
                 let mut osc = WavetableOsc::new(SR);

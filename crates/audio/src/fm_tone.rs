@@ -16,6 +16,11 @@ use crate::wavetable_osc::MAX_VOICES;
 pub const WAVES: [&str; 8] = [
     "SINE", "TRIANGLE", "SAW", "SQUARE", "PULSE", "ORGAN", "FORMANT", "NOISE",
 ];
+/// The wave past [`WAVES`]: a wavetable ([`FmTone::set_table`]), read at [`POSITION`].
+pub const TABLE: usize = WAVES.len();
+
+/// What the tone does to what it is given to.
+pub const TYPES: [&str; 2] = ["FM", "RING"];
 
 /// Its pitch against the key's: as far down as up (owner, 29.12.).
 pub const RATIOS: [(&str, f32); 27] = [
@@ -67,7 +72,19 @@ pub const MULTIPLIER: usize = 10;
 pub const ALIAS: usize = 11;
 /// How much edge there is: see [`fm_mod::BITE`].
 pub const BITE: usize = 12;
-pub const PARAMS: usize = 13;
+/// Where in its wavetable it is.
+pub const POSITION: usize = 13;
+pub const HOLD: usize = 14;
+pub const SUSTAIN: usize = 15;
+/// How the amount's rise and fall bend.
+pub const BEND_UP: usize = 16;
+pub const BEND_DOWN: usize = 17;
+/// Of [`TYPES`].
+pub const TYPE: usize = 18;
+pub const PARAMS: usize = 19;
+
+/// How long a tone that starts anew while its last one is still heard takes to let go of that (s).
+const SLIP_S: f32 = 0.003;
 
 /// How long a voice goes on after its key while nothing says that what it bends still sounds ([`FmTone::heard`]), s.
 const LAST_S: f32 = 0.2;
@@ -88,7 +105,8 @@ pub fn wave(wave: usize, x: f32) -> f32 {
     match wave {
         0 => (TAU * x).sin(),
         1 => 1.0 - 4.0 * ((x + 0.25).fract() - 0.5).abs(),
-        2 => 1.0 - 2.0 * x,
+        // It rises: a falling one holds the phase it pushes nearly still and is next to silent (owner, 30.12.).
+        2 => 2.0 * x - 1.0,
         3 => (1.0 - 2.0 * x).signum(),
         4 => (0.25 - x).signum(),
         5 => ((TAU * x).sin() + 0.6 * (2.0 * TAU * x).sin() + 0.4 * (4.0 * TAU * x).sin()) / 1.6,
@@ -222,9 +240,10 @@ struct Voice {
     /// Samples since the key went up.
     after: u32,
     phase: u32,
-    /// The noise as it is, and where it goes.
-    last: f32,
-    goal: f32,
+    noise: Hiss,
+    /// What it gave out last, and what of that it still lets go of after a start.
+    was: f32,
+    slip: f32,
     age: u32,
 }
 
@@ -233,15 +252,81 @@ const IDLE: Voice = Voice {
     down: false,
     after: 0,
     phase: 0,
-    last: 0.0,
-    goal: 0.0,
+    noise: Hiss::START,
+    was: 0.0,
+    slip: 0.0,
     age: 0,
 };
+
+/// A voice's own noise: it begins alike with every note, so that every hit is the same.
+#[derive(Clone, Copy)]
+pub(crate) struct Hiss {
+    last: f32,
+    goal: f32,
+    seed: u32,
+}
+
+impl Hiss {
+    pub(crate) const START: Self = Self {
+        last: 0.0,
+        goal: 0.0,
+        seed: 0x1234_5678,
+    };
+}
+
+/// What a tone's voices read, worked out once a block ([`FmTone::patch`]).
+pub(crate) struct Patch<'a> {
+    wave: usize,
+    leans: &'a Leans,
+    table: Option<(&'a FrameTable, (usize, f32))>,
+    room: f32,
+    bite: f32,
+    drive: f32,
+    back: f32,
+}
+
+impl Patch<'_> {
+    /// The tone at `phase`, `step` cycles a sample.
+    #[inline]
+    pub(crate) fn read(&self, phase: u32, step: f32, hiss: &mut Hiss) -> f32 {
+        let (at, fast) = self.leans.read(phase);
+        let v = if let Some((table, spot)) = self.table {
+            let per = step * fast.max(0.05);
+            let level = near_log2(((FRAME_LEN as f32) * per / self.room).max(1.0));
+            let level = level.min((LEVELS - 1) as f32);
+            let (first, part) = (level as usize, level.fract());
+            let phase = (at * 4_294_967_296.0) as i64 as u32;
+            // The finer of the two only where all of it fits.
+            let of = |k: usize| table.pair_at(k.min(LEVELS - 1), spot).read(phase);
+            let (a, b) = (of(first + 1), of(first + 2));
+            TABLE_GAIN * (a + (b - a) * part)
+        } else if let Some(wave) = pure().get(self.wave) {
+            wave.read(at, step * fast, self.room)
+        } else {
+            // White, held for a sixteenth of a cycle, each step rounded to what the rate can carry.
+            if (at.rem_euclid(1.0) * 16.0).fract() < (16.0 * step * fast).min(1.0) {
+                hiss.seed ^= hiss.seed << 13;
+                hiss.seed ^= hiss.seed >> 17;
+                hiss.seed ^= hiss.seed << 5;
+                hiss.goal = (hiss.seed >> 16) as f32 / 32_767.5 - 1.0;
+            }
+            hiss.last += (hiss.goal - hiss.last) * (4.0 * self.room).min(1.0);
+            hiss.last
+        };
+        match self.bite > 0.0 {
+            true => self.back * soft(self.drive * v),
+            false => v,
+        }
+    }
+}
+
+/// As much of a wavetable's loudness ([`FRAME_RMS`]) as makes it push like a sine.
+const TABLE_GAIN: f32 = std::f32::consts::FRAC_1_SQRT_2 / FRAME_RMS;
 
 /// [`fed`] over a cycle, made anew when FEEDBACK moves: how far the wave has leaned at each place. Solved for every sample
 /// it would cost more than all the rest of FM. What the straight lines between the places leave out comes back in every
 /// cycle the same, so that it is a trace of colour and no noise.
-struct Leans {
+pub(crate) struct Leans {
     by: f32,
     ahead: bool,
     at: Box<[f32; LEANS + 1]>,
@@ -298,7 +383,10 @@ pub struct FmTone {
     /// Where a slide has the notes, in semitones.
     slide: f32,
     count: u32,
-    noise: u32,
+    table: Option<Arc<FrameTable>>,
+    /// Where POSITION is set, and where it is on its way there; NaN: nowhere yet.
+    position: f32,
+    now: f32,
 }
 
 impl FmTone {
@@ -322,7 +410,43 @@ impl FmTone {
             bend: 0.0,
             slide: 0.0,
             count: 0,
-            noise: 0x1234_5678,
+            table: None,
+            position: 0.0,
+            now: f32::NAN,
+        }
+    }
+
+    /// App thread: the wavetable of [`TABLE`]; without one that wave is a sine.
+    pub fn set_table(&mut self, table: Option<Arc<FrameTable>>) {
+        self.table = table;
+    }
+
+    /// Its pitch against what it bends: RATIO and FINE.
+    pub(crate) fn against(&self) -> f64 {
+        f64::from(self.ratio) * f64::from(cents(self.fine) / 1200.0).exp2()
+    }
+
+    /// The next `frames` frames' worth of the tone for voices that keep its phases themselves, read at `high` Hz.
+    pub(crate) fn patch(&mut self, frames: usize, high: f32) -> Patch<'_> {
+        self.now = match self.now.is_nan() {
+            true => self.position,
+            // A turned POSITION goes there within some 10 ms.
+            false => {
+                let way = 1.0 - (-(frames as f32) / (0.004 * self.sample_rate)).exp();
+                self.now + (self.position - self.now) * way
+            }
+        };
+        self.leans.set(self.wave, self.feedback);
+        let (drive, back) = edge(self.bite);
+        let table = (self.table.as_deref()).filter(|_| self.wave == TABLE);
+        Patch {
+            wave: if self.wave == TABLE { 0 } else { self.wave },
+            leans: &self.leans,
+            table: table.map(|t| (t, t.spot(self.now))),
+            room: 2.0 * TOP_HZ.min(0.45 * self.sample_rate) / high,
+            bite: self.bite,
+            drive,
+            back,
         }
     }
 
@@ -344,19 +468,18 @@ impl FmTone {
         let tune = self.bend + self.slide + cents(self.fine) / 100.0;
         let part = frames * rate;
         let high = self.sample_rate * rate as f32;
-        let room = 2.0 * TOP_HZ.min(0.45 * self.sample_rate) / high;
-        self.leans.set(self.wave, self.feedback);
-        let waves = pure();
-        // The harder the edges, the longer what is bent stays at its own pitch between them, and the quicker it leaps.
-        let (drive, back) = edge(self.bite);
-        for (slot, voice) in self.voices.iter_mut().enumerate() {
+        let (ratio, heard) = (self.ratio, self.heard);
+        let slip = (-1.0 / (SLIP_S * high)).exp();
+        let mut voices = std::mem::replace(&mut self.voices, [IDLE; MAX_VOICES]);
+        let patch = self.patch(frames, high);
+        for (slot, voice) in voices.iter_mut().enumerate() {
             let Some(out) = buf.get_mut(slot * part..(slot + 1) * part) else {
                 break;
             };
             if voice.key < 0 {
                 continue;
             }
-            let heard = self.heard.checked_shr(voice.key as u32).unwrap_or(0) & 1 == 1;
+            let heard = heard.checked_shr(voice.key as u32).unwrap_or(0) & 1 == 1;
             if !voice.down && !heard {
                 voice.after = voice.after.saturating_add(frames as u32);
                 if voice.after > last {
@@ -365,32 +488,22 @@ impl FmTone {
                 }
             }
             keys[slot] = voice.key;
-            let hz = 440.0 * ((f32::from(voice.key) - 69.0 + tune) / 12.0).exp2() * self.ratio;
+            let hz = 440.0 * ((f32::from(voice.key) - 69.0 + tune) / 12.0).exp2() * ratio;
             let step = (hz / high).min(0.45);
             // Whole numbers: at sixteen times the rate, a fraction's roundings would put it out of tune.
             let turn = (f64::from(step) * 4_294_967_296.0) as u32;
             for v in out {
-                let (at, fast) = self.leans.read(voice.phase);
-                *v = match waves.get(self.wave) {
-                    Some(wave) => wave.read(at, step * fast, room),
-                    None => {
-                        // White, held for a sixteenth of a cycle, each step rounded to what the rate can carry.
-                        if (at.rem_euclid(1.0) * 16.0).fract() < (16.0 * step * fast).min(1.0) {
-                            self.noise ^= self.noise << 13;
-                            self.noise ^= self.noise >> 17;
-                            self.noise ^= self.noise << 5;
-                            voice.goal = (self.noise >> 16) as f32 / 32_767.5 - 1.0;
-                        }
-                        voice.last += (voice.goal - voice.last) * (4.0 * room).min(1.0);
-                        voice.last
-                    }
-                };
-                if self.bite > 0.0 {
-                    *v = back * soft(drive * *v);
+                let new = patch.read(voice.phase, step, &mut voice.noise);
+                if voice.slip.is_nan() {
+                    voice.slip = voice.was - new;
                 }
+                voice.slip *= slip;
+                *v = new + voice.slip;
                 voice.phase = voice.phase.wrapping_add(turn);
+                voice.was = *v;
             }
         }
+        self.voices = voices;
         keys
     }
 }
@@ -398,7 +511,8 @@ impl FmTone {
 impl Instrument for FmTone {
     fn set_parameter(&mut self, index: usize, value: f32) {
         match index {
-            WAVE => self.wave = entry(value, WAVES.len()),
+            WAVE => self.wave = entry(value, WAVES.len() + 1),
+            POSITION => self.position = value,
             RATIO => self.ratio = RATIOS[entry(value, RATIOS.len())].1,
             FINE => self.fine = value,
             FEEDBACK => self.feedback = value,
@@ -422,15 +536,18 @@ impl Instrument for FmTone {
             })
             .unwrap_or(0);
         let old = self.voices[slot];
-        // A key struck again while its last note is still bent: it runs on, a start would be heard as a click.
-        let on = old.key == key && old.after < (0.06 * self.sample_rate) as u32;
+        // It starts from the same place with every hit, or no two would sound alike (owner, 30.12.). What it gave out last
+        // is let go of within a few milliseconds, or the start would be heard as a click.
+        let on = old.key >= 0
+            && (old.down || self.heard.checked_shr(old.key as u32).unwrap_or(0) & 1 == 1);
         self.voices[slot] = Voice {
             key,
             down: true,
             age: count,
-            ..if on { old } else { IDLE }
+            was: old.was,
+            slip: if on { f32::NAN } else { 0.0 },
+            ..IDLE
         };
-        self.voices[slot].after = 0;
     }
 
     fn note_off(&mut self, key: u8) {
@@ -464,17 +581,25 @@ impl Instrument for FmTone {
 }
 
 /// The source in its channel's rack: it hands the channel's notes and its knobs on into the link, and sounds nothing.
-pub struct FmToneModule(pub Arc<FmLink>);
+pub struct FmToneModule {
+    link: Arc<FmLink>,
+    place: [f32; 1],
+}
 
 impl FmToneModule {
+    pub fn new(link: Arc<FmLink>) -> Self {
+        Self { link, place: [0.0] }
+    }
+
     /// App thread: the link of a new tone, for the carrier too.
-    pub fn link(sample_rate: f32, max_block: usize) -> Arc<FmLink> {
-        let tone = Modulator::Tone(Box::new(FmTone::new(sample_rate)));
-        FmLink::new(tone, max_block)
+    pub fn link(sample_rate: f32, max_block: usize, table: Option<Arc<FrameTable>>) -> Arc<FmLink> {
+        let mut tone = FmTone::new(sample_rate);
+        tone.set_table(table);
+        FmLink::new(Modulator::Tone(Box::new(tone)), max_block)
     }
 
     fn with(&self, f: impl FnOnce(&mut dyn Instrument)) {
-        if let Ok(mut modulator) = self.0.modulator.lock() {
+        if let Ok(mut modulator) = self.link.modulator.lock() {
             f(modulator.instrument());
         }
     }
@@ -491,13 +616,18 @@ impl Instrument for FmToneModule {
             DECAY => fm_mod::DECAY,
             MULTIPLIER => fm_mod::MULTIPLIER,
             ALIAS => fm_mod::ALIAS,
+            HOLD => fm_mod::HOLD,
+            SUSTAIN => fm_mod::FLOOR,
+            BEND_UP => fm_mod::BEND_UP,
+            BEND_DOWN => fm_mod::BEND_DOWN,
+            TYPE => fm_mod::RING,
             BITE => {
                 self.with(|tone| tone.set_parameter(index, value));
                 fm_mod::BITE
             }
             _ => return self.with(|tone| tone.set_parameter(index, value)),
         };
-        self.0.set(own, value);
+        self.link.set(own, value);
     }
 
     // Its keys come from what it bends ([`Toned`]): only that one hears a clip's notes, and behind the same note effects.
@@ -509,7 +639,14 @@ impl Instrument for FmToneModule {
 
     fn reset(&mut self) {}
 
-    fn process(&mut self, _: &mut [f32], _: &mut [f32], _: ProcessContext) {}
+    fn process(&mut self, _: &mut [f32], _: &mut [f32], _: ProcessContext) {
+        self.place = [self.link.place()];
+    }
+
+    /// Where the newest note is in the amount's envelope.
+    fn analysis(&self) -> &[f32] {
+        &self.place
+    }
 
     fn set_controller(&mut self, index: usize, value: f32) {
         self.with(|tone| tone.set_controller(index, value));
@@ -606,7 +743,7 @@ mod tests {
         let mut buf = vec![0.0; MAX_VOICES * 960];
         let mut heard = |wave: usize, v: f32| {
             tone.reset();
-            tone.set_parameter(WAVE, wave as f32 / 7.0);
+            tone.set_parameter(WAVE, wave as f32 / WAVES.len() as f32);
             tone.set_parameter(FEEDBACK, v);
             tone.note_on(57, 1.0, 0.5);
             tone.render(960, 1, &mut buf);
@@ -634,7 +771,7 @@ mod tests {
         let mut buf = vec![0.0; MAX_VOICES * 64];
         for (w, name) in WAVES.iter().enumerate() {
             tone.reset();
-            tone.set_parameter(WAVE, w as f32 / 7.0);
+            tone.set_parameter(WAVE, w as f32 / WAVES.len() as f32);
             tone.set_parameter(FEEDBACK, 0.5);
             tone.note_on(60, 1.0, 0.5);
             let mut top = 0.0_f32;
@@ -669,8 +806,8 @@ mod tests {
     fn bite_is_bright_and_not_loud() {
         use crate::wavetable_osc::WavetableOsc;
         let heard = |bite: f32| {
-            let link = FmToneModule::link(48_000.0, 512);
-            let mut tone = FmToneModule(link.clone());
+            let link = FmToneModule::link(48_000.0, 512, None);
+            let mut tone = FmToneModule::new(link.clone());
             for (k, v) in [
                 (AMOUNT, 0.2),
                 (BITE, bite),
@@ -743,6 +880,148 @@ mod tests {
     }
 }
 
+/// Every hit is the same one, however it is played, and the tone is tied to the voice it bends (owner, 30.12.: "startet der FM
+/// Mod wirklich immer neu mit der richtigen Phase").
+#[cfg(test)]
+mod hits {
+    use super::*;
+    use crate::wavetable_osc::{self as w, WavetableOsc};
+
+    const SR: f32 = 48_000.0;
+    const CONTEXT: ProcessContext = ProcessContext {
+        sample_rate: SR,
+        tempo_bpm: 120.0,
+        start_beat: 0.0,
+        playing: false,
+    };
+
+    fn bent(tone: &[(usize, f32)], osc: &[(usize, f32)], table: Option<Arc<FrameTable>>) -> Toned {
+        let link = FmToneModule::link(SR, 512, table);
+        let mut module = FmToneModule::new(link.clone());
+        let common = [
+            (0, 1.0),
+            (AMOUNT, 0.4),
+            (RATIO, 15.0 / 26.0),
+            (SUSTAIN, 1.0),
+            (ALIAS, 0.25),
+        ];
+        for &(k, v) in common.iter().chain(tone) {
+            module.set_parameter(k, v);
+        }
+        let mut inner = WavetableOsc::new(SR).with_fm(link.clone());
+        osc.iter().for_each(|&(k, v)| inner.set_parameter(k, v));
+        Toned::new(Box::new(inner), link)
+    }
+
+    fn play(osc: &mut Toned, frames: usize) -> Vec<f32> {
+        let (mut l, mut r) = (vec![0.0; frames], vec![0.0; frames]);
+        for (l, r) in l.chunks_mut(200).zip(r.chunks_mut(200)) {
+            osc.process(l, r, CONTEXT);
+        }
+        assert!(l.iter().all(|v| v.is_finite() && v.abs() < 4.0));
+        l
+    }
+
+    /// The loudest difference of two hits after the last one's end is gone, against the hit, in dB.
+    fn apart(a: &[f32], b: &[f32]) -> f32 {
+        let from = 400;
+        let sum = |f: &dyn Fn(usize) -> f32| (from..a.len()).map(|i| f(i).powi(2)).sum::<f32>();
+        10.0 * (sum(&|i| a[i] - b[i]) / sum(&|i| a[i])).log10()
+    }
+
+    #[test]
+    fn every_hit_sounds_the_same_in_every_way_of_playing() {
+        for (name, play_mode, unison) in [
+            ("POLY", 0.0, 0.0),
+            ("MONO", 0.5, 0.0),
+            ("MONO of 7", 0.5, 6.0 / 7.0),
+        ] {
+            for kind in [0.0, 1.0] {
+                let mut osc = bent(
+                    &[(TYPE, kind), (WAVE, 0.25)],
+                    &[(w::PLAY, play_mode), (w::UNISON, unison), (w::RELEASE, 0.2)],
+                    None,
+                );
+                let hits: Vec<Vec<f32>> = (0..4)
+                    .map(|_| {
+                        osc.note_on(45, 1.0, 0.5);
+                        let hit = play(&mut osc, 4_800);
+                        // Struck again while it is held: what overlaps in a clip.
+                        if play_mode == 0.0 {
+                            osc.note_off(45);
+                        }
+                        play(&mut osc, 733);
+                        hit
+                    })
+                    .collect();
+                for hit in &hits[1..] {
+                    let off = apart(&hits[0], hit);
+                    assert!(off < -50.0, "{name}, kind {kind}: {off} dB");
+                }
+            }
+        }
+    }
+
+    /// FINE of the osc moves the note, not the colour: the tone goes with it.
+    #[test]
+    fn a_held_note_keeps_its_colour_when_the_osc_is_out_of_tune() {
+        for detune in [w::FINE, w::SEMI] {
+            let mut osc = bent(&[], &[(detune, 0.55)], None);
+            osc.note_on(45, 1.0, 0.5);
+            play(&mut osc, 9_600);
+            // Cycles far apart, laid over each other at the best place.
+            let (a, b) = (play(&mut osc, 2_400), {
+                play(&mut osc, 48_000);
+                play(&mut osc, 4_800)
+            });
+            let best = (0..1_000)
+                .map(|k| {
+                    let d: f32 = a.iter().zip(&b[k..]).map(|(a, b)| (a - b).powi(2)).sum();
+                    d / a.iter().map(|v| v * v).sum::<f32>()
+                })
+                .fold(f32::MAX, f32::min);
+            assert!(best < 0.01, "{best}");
+        }
+    }
+
+    /// A wavetable bends as far as a sine does, and its POSITION is heard.
+    #[test]
+    fn a_wavetable_is_a_tone_and_position_moves_it() {
+        let table = w::table(w::BASIC_TABLE);
+        let heard = |set: &[(usize, f32)]| {
+            let mut osc = bent(set, &[], Some(table.clone()));
+            osc.note_on(45, 1.0, 0.5);
+            play(&mut osc, 9_600)
+        };
+        let sine = heard(&[(WAVE, 0.0)]);
+        let table = |at: f32| heard(&[(WAVE, 1.0), (POSITION, at)]);
+        assert!(apart(&sine, &table(0.0)) < -30.0);
+        assert!(apart(&sine, &table(0.5)) > -15.0);
+        assert!(apart(&table(0.5), &table(1.0)) > -15.0);
+    }
+
+    /// HOLD keeps the amount up, SUSTAIN is where it stays, and at nothing the osc is plain.
+    #[test]
+    fn the_amount_holds_and_falls_to_its_sustain() {
+        let plain = {
+            let mut osc = bent(&[(AMOUNT, 0.0)], &[], None);
+            osc.note_on(45, 1.0, 0.5);
+            play(&mut osc, 30_000)
+        };
+        let far = |set: &[(usize, f32)], part: std::ops::Range<usize>| {
+            let mut osc = bent(set, &[], None);
+            osc.note_on(45, 1.0, 0.5);
+            let out = play(&mut osc, 30_000);
+            apart(&plain[part.clone()], &out[part])
+        };
+        let short = [(DECAY, 0.4), (SUSTAIN, 0.0)];
+        assert!(far(&short, 20_000..28_000) < -35.0);
+        let held = [short[0], short[1], (HOLD, 0.75)];
+        assert!(far(&held, 20_000..28_000) > -10.0);
+        assert!(far(&[short[0], (SUSTAIN, 0.5)], 20_000..28_000) > -10.0);
+    }
+}
+
 #[cfg(test)]
 mod speed {
     use super::*;
@@ -754,9 +1033,9 @@ mod speed {
     fn fm_speed() {
         for (unison, feedback, bite) in [(0.0, 0.0, 0.0), (0.0, 0.5, 0.4), (3.0 / 7.0, 0.5, 0.4)] {
             for alias in 0..5 {
-                let link = FmToneModule::link(48_000.0, 512);
-                let module = FmToneModule(link.clone());
-                let mut set = FmToneModule(link.clone());
+                let link = FmToneModule::link(48_000.0, 512, None);
+                let module = FmToneModule::new(link.clone());
+                let mut set = FmToneModule::new(link.clone());
                 for (k, v) in [
                     (0, 1.0),
                     (AMOUNT, 0.6),

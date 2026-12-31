@@ -57,6 +57,17 @@ pub const MAX_RATE: usize = 16;
 
 /// The setting of a link only the MOD bar's FM has: how hard its tone's edges are, and how hard what it bends is driven.
 pub(crate) const BITE: usize = PARAMS;
+/// The others only it has: how long the amount stays at its top, where it falls to, how its rise and its fall bend, and
+/// whether the tone multiplies instead of bending ([`FmSettings::ring`]).
+pub(crate) const HOLD: usize = PARAMS + 1;
+pub(crate) const FLOOR: usize = PARAMS + 2;
+pub(crate) const BEND_UP: usize = PARAMS + 3;
+pub(crate) const BEND_DOWN: usize = PARAMS + 4;
+pub(crate) const RING: usize = PARAMS + 5;
+const SETTINGS: usize = PARAMS + 6;
+
+/// What RING multiplies by at its most, times the tone: what is multiplied stays about as loud.
+pub(crate) const RING_GAIN: f32 = 1.3;
 
 /// A soft clip: straight at first, ±1 from ±3 on.
 #[inline]
@@ -95,14 +106,102 @@ pub(crate) struct FmSettings {
     pub decay: f32,
     /// 0 for an FM Mod.
     pub bite: f32,
+    /// 0 for none.
+    pub hold: f32,
+    pub sustain: f32,
+    pub bends: [f32; 2],
+    /// The tone multiplies what it is given to, by as much as the amount says.
+    pub ring: bool,
+}
+
+/// The amount's envelope: rise, hold, and the fall to where it stays. The FM Mod's falls to nothing.
+#[derive(Clone, Copy, Debug, Default)]
+pub(crate) struct AmountEnv {
+    pub env: f32,
+    pub attacking: bool,
+    /// Frames it still stays at its top.
+    held: f32,
+}
+
+/// The steps of an [`AmountEnv`] a frame.
+#[derive(Clone, Copy, Debug)]
+pub(crate) struct EnvRates {
+    pub attack: f32,
+    hold: f32,
+    decay: f32,
+    sustain: f32,
+    bends: [f32; 2],
+}
+
+impl EnvRates {
+    pub(crate) fn of(s: &FmSettings, sample_rate: f32) -> Self {
+        let frames = |v: f32| crate::wavetable_osc::envelope_seconds(v) * sample_rate;
+        Self {
+            attack: 1.0 / frames(s.attack),
+            hold: if s.hold > 0.0 { frames(s.hold) } else { 0.0 },
+            // The FM Mod's at 100 % holds the amount for ever; lower settings fade it to nothing, the sooner the lower.
+            decay: match s.decay >= 0.995 && s.sustain <= 0.0 {
+                true => 0.0,
+                false => (4.6 / frames(s.decay)).min(1.0),
+            },
+            sustain: s.sustain,
+            bends: s.bends,
+        }
+    }
+}
+
+impl AmountEnv {
+    pub(crate) const IDLE: Self = Self {
+        env: 0.0,
+        attacking: false,
+        held: 0.0,
+    };
+
+    /// Where it is, as [`crate::wavetable_osc::envelope_place`] has it.
+    pub(crate) fn place(&self, r: &EnvRates) -> f32 {
+        let kept = if r.hold > 0.0 {
+            self.held / r.hold
+        } else {
+            0.0
+        };
+        let on = (self.attacking, true);
+        crate::wavetable_osc::envelope_place(self.env, on, kept, 0.0, r.sustain)
+    }
+
+    pub(crate) fn strike(&mut self) {
+        *self = Self {
+            attacking: true,
+            ..Self::default()
+        };
+    }
+
+    /// The next frame's height.
+    #[inline]
+    pub(crate) fn step(&mut self, r: &EnvRates) -> f32 {
+        if self.attacking {
+            self.env += r.attack;
+            if self.env >= 1.0 {
+                (self.env, self.attacking, self.held) = (1.0, false, r.hold);
+            }
+        } else if self.held >= 1.0 {
+            self.held -= 1.0;
+        } else {
+            self.env += (r.sustain - self.env) * r.decay;
+        }
+        let skews = [r.bends[0], r.bends[1], 0.5];
+        let on = self.attacking;
+        crate::wavetable_osc::shaped_level(self.env, on, true, 0.0, r.sustain, skews)
+    }
 }
 
 /// The settings and the modulator osc, shared by the three modules of one FM chain.
 pub struct FmLink {
-    settings: [AtomicU32; PARAMS + 1],
+    settings: [AtomicU32; SETTINGS],
     pub(crate) modulator: Mutex<Modulator>,
     /// The modulator is the MOD bar's own tone.
     tone: bool,
+    /// Where the newest note is in the amount's envelope, for the window's light.
+    place: AtomicU32,
     /// The modulator's block as the engine rendered it at the Mod's turn, when effects sit between the modulator and
     /// the Mod ([`Self::render_pre`]).
     pub(crate) pre: Mutex<PreRender>,
@@ -264,9 +363,15 @@ impl FmLink {
         let room = max_block.max(1);
         Arc::new(Self {
             settings: std::array::from_fn(|k| {
-                AtomicU32::new(DEFAULTS.get(k).copied().unwrap_or(0.0).to_bits())
+                let bend = if [BEND_UP, BEND_DOWN].contains(&k) {
+                    0.5
+                } else {
+                    0.0
+                };
+                AtomicU32::new(DEFAULTS.get(k).copied().unwrap_or(bend).to_bits())
             }),
             tone: matches!(modulator, Modulator::Tone(_)),
+            place: AtomicU32::new(0),
             modulator: Mutex::new(modulator),
             pre: Mutex::new(PreRender {
                 left: vec![0.0; room],
@@ -276,6 +381,15 @@ impl FmLink {
                 ready: false,
             }),
         })
+    }
+
+    /// Says where the newest note is in the amount's envelope.
+    pub(crate) fn show(&self, place: f32) {
+        self.place.store(place.to_bits(), Ordering::Relaxed);
+    }
+
+    pub(crate) fn place(&self) -> f32 {
+        f32::from_bits(self.place.load(Ordering::Relaxed))
     }
 
     /// Whether the modulator is the MOD bar's own tone.
@@ -376,6 +490,10 @@ impl FmLink {
             bite: self.get(BITE),
             attack: self.get(ATTACK),
             decay: self.get(DECAY),
+            hold: self.get(HOLD),
+            sustain: self.get(FLOOR),
+            bends: [self.get(BEND_UP), self.get(BEND_DOWN)],
+            ring: self.get(RING) >= 0.5,
             multiplier: [1.0, 2.0, 4.0, 8.0][mult],
         }
     }

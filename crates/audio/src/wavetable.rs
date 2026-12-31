@@ -116,7 +116,12 @@ pub struct FrameTable {
     /// `frames × LEVELS × STRIDE` points, frame major.
     data: Box<[f32]>,
     lifts: Box<[Lift]>,
+    /// Every frame's partials, 1 to [`TOP`], as they sound: `[re, im]` of the sum of `re·cos + im·sin`.
+    partials: Box<[[f32; 2]]>,
 }
+
+/// The highest partial of a frame.
+const TOP: usize = FRAME_LEN / 2;
 
 /// Two neighbouring frames of one band-limited version, and how far the position has moved from the first to the
 /// second: the pair a voice reads for a whole control block.
@@ -179,6 +184,7 @@ impl FrameTable {
         }
         let mut data = vec![0.0_f32; cycles.len() * LEVELS * STRIDE].into_boxed_slice();
         let mut lifts = Vec::with_capacity(cycles.len());
+        let mut partials = Vec::with_capacity(cycles.len() * TOP);
         for (n, cycle) in cycles.iter().enumerate() {
             let frame = resample(cycle);
             let (re, im) = spectrum(&frame);
@@ -187,6 +193,8 @@ impl FrameTable {
                 .map(|k| re[k] * re[k] + im[k] * im[k])
                 .collect();
             lifts.push(Lift::of(&power));
+            let scale = 2.0 * gain / FRAME_LEN as f64;
+            partials.extend((1..=TOP).map(|k| [(re[k] * scale) as f32, (-im[k] * scale) as f32]));
             for level in 0..LEVELS {
                 let table = band_limited(&re, &im, (FRAME_LEN / 2) >> level, gain);
                 let at = (n * LEVELS + level) * STRIDE;
@@ -198,6 +206,7 @@ impl FrameTable {
             frames: cycles.len(),
             data,
             lifts: lifts.into_boxed_slice(),
+            partials: partials.into_boxed_slice(),
         })
     }
 
@@ -253,23 +262,26 @@ impl FrameTable {
         }
     }
 
-    /// The gains of BOOST at `position` for a voice that reads the version `level`: at each of `amounts` once.
-    pub fn lift(&self, level: usize, position: f32, amounts: [f32; 2]) -> [f32; GROUPS] {
-        let x = position.clamp(0.0, 1.0) * (self.frames - 1) as f32;
-        let first = (x as usize).min(self.frames - 1);
+    /// The gains of BOOST at a [`Self::spot`] for a voice that reads the version `level`: at each of `amounts` once.
+    pub fn lift(
+        &self,
+        level: usize,
+        (first, mix): (usize, f32),
+        amounts: [f32; 2],
+    ) -> [f32; GROUPS] {
         let next = (first + 1).min(self.frames - 1);
         let (a, b, level) = (&self.lifts[first], &self.lifts[next], level.min(LEVELS - 1));
         std::array::from_fn(|k| {
             let [a, b] = [a, b].map(|l| l.gains[k] * l.hold[level]);
-            let gain = a + (b - a) * (x - first as f32);
+            let gain = a + (b - a) * mix;
             (amounts.iter()).fold(1.0, |g, amount| g * (1.0 + (gain - 1.0) * amount))
         })
     }
 
-    /// What reads the groups of overtones at `position` for a voice of the version `level`, each with its gain.
-    pub fn lifted(&self, level: usize, position: f32, gains: [f32; GROUPS]) -> Lifted<'_> {
+    /// What reads the groups of overtones at a [`Self::spot`] for a voice of the version `level`, each with its gain.
+    pub fn lifted(&self, level: usize, spot: (usize, f32), gains: [f32; GROUPS]) -> Lifted<'_> {
         Lifted {
-            lows: GROUP_LEVELS.map(|l| self.pair(l.max(level), position)),
+            lows: GROUP_LEVELS.map(|l| self.pair_at(l.max(level), spot)),
             gains,
         }
     }
@@ -282,9 +294,9 @@ impl FrameTable {
 
     /// [`Self::outline`] with BOOST at `amounts`.
     pub fn outline_boosted(&self, frame: usize, points: usize, amounts: [f32; 2]) -> Vec<f32> {
-        let position = frame as f32 / (self.frames - 1).max(1) as f32;
-        let gains = self.lift(0, position, amounts);
-        let lifted = self.lifted(0, position, gains);
+        let spot = (frame.min(self.frames - 1), 0.0);
+        let gains = self.lift(0, spot, amounts);
+        let lifted = self.lifted(0, spot, gains);
         let table = self.frame(frame, 0);
         (0..points)
             .map(|i| {
@@ -300,6 +312,304 @@ impl FrameTable {
                 }
             })
             .collect()
+    }
+}
+
+/// The kinds of [`Bent`]: the partials pulled apart, moved up, smeared into one another.
+pub const PULL: usize = 1;
+pub const SHIFT: usize = 2;
+pub const SMEAR: usize = 3;
+
+/// A table whose partials are bent before it is read: two frames, of which one is written anew while the voices read the
+/// other, and then they go over. Everything it needs is there from the start.
+pub struct Bent {
+    table: FrameTable,
+    /// What stands in each of the two frames.
+    holds: [State; 2],
+    /// The frame it goes to, and how far it is.
+    to: usize,
+    mix: f32,
+    room: Vec<[f32; 2]>,
+    other: Vec<[f32; 2]>,
+    power: Vec<f64>,
+    turns: Vec<[f32; 2]>,
+}
+
+/// What a frame of a [`Bent`] was made of: its table, the position, and the two bends.
+type State = (usize, f32, [(usize, f32); 2]);
+const NOTHING: State = (0, -1.0, [(0, 0.0); 2]);
+
+/// The way from one frame of a [`Bent`] to the other within a block.
+#[derive(Clone, Copy)]
+pub struct Way {
+    from: f32,
+    step: f32,
+}
+
+impl Way {
+    #[inline]
+    pub fn at(self, i: usize) -> f32 {
+        (self.from + self.step * i as f32).clamp(0.0, 1.0)
+    }
+}
+
+/// The fewest frames a [`Bent`] takes from one of its frames to the other.
+const BENT_WAY: usize = 512;
+
+impl Bent {
+    /// App thread.
+    pub fn new() -> Self {
+        let lift = Lift {
+            gains: [1.0; GROUPS],
+            hold: [1.0; LEVELS],
+        };
+        Self {
+            table: FrameTable {
+                frames: 2,
+                data: vec![0.0; 2 * LEVELS * STRIDE].into_boxed_slice(),
+                lifts: vec![lift; 2].into_boxed_slice(),
+                partials: Box::default(),
+            },
+            holds: [NOTHING; 2],
+            to: 0,
+            mix: 0.0,
+            room: vec![[0.0; 2]; FRAME_LEN],
+            other: vec![[0.0; 2]; FRAME_LEN],
+            power: vec![0.0; TOP],
+            turns: (0..FRAME_LEN / 2)
+                .map(|k| {
+                    let (s, c) = (TAU * k as f64 / FRAME_LEN as f64).sin_cos();
+                    [c as f32, s as f32]
+                })
+                .collect(),
+        }
+    }
+
+    /// The table to read, between its first frame and its second.
+    pub fn table(&self) -> &FrameTable {
+        &self.table
+    }
+
+    /// The next block of `frames`: what `source` is at `position` under `bends`. `quiet`: nothing sounds, so it is there
+    /// at once.
+    pub fn follow(
+        &mut self,
+        source: &FrameTable,
+        position: f32,
+        bends: [(usize, f32); 2],
+        frames: usize,
+        quiet: bool,
+    ) -> Way {
+        let wanted: State = (std::ptr::from_ref(source) as usize, position, bends);
+        let goal = self.to as f32;
+        if quiet {
+            self.mix = goal;
+            if self.holds[self.to] != wanted {
+                self.write(self.to, source, wanted, LEVELS);
+            }
+        } else if self.mix == goal && self.holds[self.to] != wanted {
+            self.to = 1 - self.to;
+            self.write(self.to, source, wanted, LEVELS);
+        }
+        let step = 1.0 / frames.max(BENT_WAY) as f32;
+        let way = Way {
+            from: self.mix,
+            step: if self.to == 1 { step } else { -step },
+        };
+        self.mix = way.at(frames);
+        // The sum of the steps may stop a hair short of the end.
+        if (self.mix - self.to as f32).abs() < 0.5 * step {
+            self.mix = self.to as f32;
+        }
+        way
+    }
+
+    /// One cycle of `source` at `position` under `bends`, for the pictures (app thread).
+    pub fn cycle(source: &FrameTable, position: f32, bends: [(usize, f32); 2]) -> Self {
+        let mut bent = Self::new();
+        bent.write(0, source, (0, position, bends), 1);
+        bent.holds[1] = NOTHING;
+        bent
+    }
+
+    /// Frame `frame` anew, its first `levels` versions.
+    fn write(&mut self, frame: usize, source: &FrameTable, state: State, levels: usize) {
+        self.holds[frame] = state;
+        let table = &mut self.table;
+        let (first, mix) = source.spot(state.1);
+        let next = (first + 1).min(source.frames - 1);
+        let of = |f: usize| &source.partials[f * TOP..(f + 1) * TOP];
+        let mut top = 0;
+        for (k, (a, b)) in of(first).iter().zip(of(next)).enumerate() {
+            let v = [0, 1].map(|c| a[c] + (b[c] - a[c]) * mix);
+            self.room[k] = v;
+            if v[0].abs() + v[1].abs() > 1e-6 {
+                top = k + 1;
+            }
+        }
+        for (kind, much) in state.2 {
+            if kind > 0 && much > 0.0 {
+                bend_partials(
+                    &mut self.room[..TOP],
+                    &mut self.other[..TOP],
+                    &mut top,
+                    kind,
+                    much,
+                );
+            }
+        }
+        // As loud as every frame is.
+        let mut all = 0.0;
+        for (p, v) in self.power.iter_mut().zip(&self.room) {
+            *p = f64::from(v[0] * v[0] + v[1] * v[1]);
+            all += 0.5 * *p;
+        }
+        let rms = all.sqrt();
+        let gain = match rms < 1e-6 {
+            true => 0.0,
+            false => (f64::from(FRAME_RMS) / rms) as f32,
+        };
+        table.lifts[frame] = Lift::of(&self.power);
+        // The real part of one turn-back is one version, its imaginary part the next.
+        for level in (0..levels).step_by(2) {
+            self.other.fill([0.0; 2]);
+            for k in 1..=TOP >> level {
+                let [a, b] = self.room[k - 1].map(|v| 0.5 * gain * v);
+                // `a·cos + b·sin` of the first, and the same times i of the second.
+                let (mut on, mut back) = ([a, -b], [a, b]);
+                if k <= TOP >> (level + 1) {
+                    on = [on[0] + b, on[1] + a];
+                    back = [back[0] - b, back[1] + a];
+                }
+                if k == TOP {
+                    self.other[k] = [2.0 * a, 0.0];
+                } else {
+                    self.other[k] = on;
+                    self.other[FRAME_LEN - k] = back;
+                }
+            }
+            turn_back(&mut self.other, &self.turns);
+            for part in 0..2 {
+                if level + part >= LEVELS {
+                    break;
+                }
+                let at = (frame * LEVELS + level + part) * STRIDE;
+                let out = &mut table.data[at..at + STRIDE];
+                for (o, v) in out.iter_mut().zip(&self.other) {
+                    *o = v[part];
+                }
+                out[FRAME_LEN] = out[0];
+            }
+        }
+    }
+}
+
+impl Default for Bent {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
+/// Bends the partials in `all` (the last one that sounds is the `top`th) by `kind`, `much` of the way; `other` is room.
+fn bend_partials(
+    all: &mut [[f32; 2]],
+    other: &mut [[f32; 2]],
+    top: &mut usize,
+    kind: usize,
+    much: f32,
+) {
+    let loud = |v: [f32; 2]| v[0].hypot(v[1]);
+    let first = loud(all[0]);
+    if kind == SMEAR {
+        // Every partial as loud as chance has it, and then as its neighbours: tufts of partials.
+        let reach = 3.0 * (0.5 + 2.0 * much);
+        let near = (reach as usize).min(8);
+        let mut weights = [0.0_f32; 9];
+        for (d, w) in weights.iter_mut().enumerate().take(near + 1) {
+            *w = (-0.5 * (d as f32 * 3.0 / reach).powi(2)).exp();
+        }
+        let sum = weights[0] + 2.0 * weights[1..].iter().sum::<f32>();
+        let mut seed = 0x9E37_79B9_u32;
+        for (o, v) in other.iter_mut().zip(all.iter()) {
+            // Two throws added make few that are far off.
+            let mut throw = || {
+                seed ^= seed << 13;
+                seed ^= seed >> 17;
+                seed ^= seed << 5;
+                seed as f32 / u32::MAX as f32 - 0.5
+            };
+            let chance = 5.5 * much * (throw() + throw());
+            *o = [loud(*v) * chance.exp(), 0.0];
+        }
+        let end = (*top + near).min(all.len());
+        let mix = (6.0 * much).min(1.0);
+        for k in 0..end {
+            let level: f32 = (k.saturating_sub(near)..=(k + near).min(all.len() - 1))
+                .map(|j| other[j][0] * weights[j.abs_diff(k)])
+                .sum::<f32>()
+                / sum;
+            let was = loud(all[k]);
+            let to = was + (level - was) * mix;
+            all[k] = match was > 1e-6 {
+                true => all[k].map(|v| v * to / was),
+                false => [0.0, to],
+            };
+        }
+        *top = end;
+    } else {
+        other.fill([0.0; 2]);
+        for (k, v) in all.iter().enumerate().take(*top) {
+            let h = (k + 1) as f32;
+            let to = match (kind, k) {
+                (_, 0) => h,
+                (PULL, _) => h.powf(1.0 + 0.55 * much),
+                _ => h + 22.0 * much,
+            };
+            let (at, part) = (to as usize, to.fract());
+            if at < other.len() {
+                for c in 0..2 {
+                    other[at - 1][c] += v[c] * (1.0 - part);
+                    other[at][c] += v[c] * part;
+                }
+            }
+        }
+        all.copy_from_slice(other);
+        *top = all.len();
+    }
+    // The key's own partial is always there, so a chord stays a chord.
+    let own = loud(all[0]);
+    let least = 0.4 * first;
+    if own < least {
+        all[0] = match own > 1e-6 {
+            true => all[0].map(|v| v * least / own),
+            false => [0.0, least],
+        };
+    }
+}
+
+/// The inverse of the Fourier transform of `all`, [`FRAME_LEN`] long, without a scale; `turns`: the first half of the turns.
+fn turn_back(all: &mut [[f32; 2]], turns: &[[f32; 2]]) {
+    let n = all.len();
+    let bits = n.trailing_zeros();
+    for i in 0..n {
+        let j = i.reverse_bits() >> (usize::BITS - bits);
+        if i < j {
+            all.swap(i, j);
+        }
+    }
+    let mut half = 1;
+    while half < n {
+        let stride = n / (2 * half);
+        for block in all.chunks_exact_mut(2 * half) {
+            let (a, b) = block.split_at_mut(half);
+            for (k, (a, b)) in a.iter_mut().zip(b).enumerate() {
+                let [c, s] = turns[k * stride];
+                let t = [b[0] * c - b[1] * s, b[0] * s + b[1] * c];
+                *b = [a[0] - t[0], a[1] - t[1]];
+                *a = [a[0] + t[0], a[1] + t[1]];
+            }
+        }
+        half *= 2;
     }
 }
 
@@ -443,7 +753,7 @@ fn band_limited(re: &[f64], im: &[f64], top: usize, gain: f64) -> Vec<f32> {
 }
 
 /// An in-place radix-2 FFT of `re` + i·`im` (a power of two long); `inverse` without the 1/N scale.
-fn fft(re: &mut [f64], im: &mut [f64], inverse: bool) {
+pub(crate) fn fft(re: &mut [f64], im: &mut [f64], inverse: bool) {
     let n = re.len();
     debug_assert!(n.is_power_of_two() && im.len() == n);
     let mut j = 0;
@@ -534,6 +844,66 @@ mod tests {
             .map(|(a, b)| (a - b).abs())
             .fold(0.0, f32::max);
         assert!(worst < 1e-4, "{worst}");
+    }
+
+    /// Bent partials: nothing at 0, a wave of the same loudness with the key's own partial at all amounts, and every version
+    /// in its limits.
+    #[test]
+    fn bent_partials_start_as_none_and_keep_loudness_and_key() {
+        let table = FrameTable::from_cycles(&[sine(600), saw(2048)]).unwrap();
+        for kind in [PULL, SHIFT, SMEAR] {
+            for much in [0.0, 0.3, 1.0] {
+                let mut bent = Bent::new();
+                bent.follow(&table, 1.0, [(kind, much), (0, 0.0)], 64, true);
+                let of = |level: usize| bent.table().frame(bent.to, level)[..FRAME_LEN].to_vec();
+                let wave = of(0);
+                assert!(
+                    (rms(&wave) - FRAME_RMS).abs() < 0.01,
+                    "{kind} {much}: {}",
+                    rms(&wave)
+                );
+                let plain = &table.frame(1, 0)[..FRAME_LEN];
+                let off: Vec<f32> = wave.iter().zip(plain).map(|(a, b)| a - b).collect();
+                assert_eq!(
+                    rms(&off) < 1e-3,
+                    much == 0.0,
+                    "{kind} {much}: {}",
+                    rms(&off)
+                );
+                let h = harmonics(bent.table(), bent.to, 0);
+                let loudest = h.iter().copied().fold(0.0, f64::max);
+                assert!(h[0] > 0.3 * loudest, "{kind} {much}");
+                for level in [1, 4, 7] {
+                    let h = harmonics(bent.table(), bent.to, level);
+                    let limit = (FRAME_LEN / 2) >> level;
+                    assert!(
+                        h[limit..].iter().all(|v| *v < 1e-4),
+                        "{kind} {much} {level}"
+                    );
+                    let full = harmonics(bent.table(), bent.to, 0);
+                    assert!((h[limit / 2] - full[limit / 2]).abs() < 1e-3);
+                }
+            }
+        }
+    }
+
+    /// It goes from one place to the next without a step.
+    #[test]
+    fn a_bent_table_goes_over_smoothly() {
+        let table = FrameTable::from_cycles(&[sine(600), saw(2048)]).unwrap();
+        let mut bent = Bent::new();
+        let mut last = None;
+        for k in 0..40 {
+            let bends = [(PULL, k as f32 / 40.0), (0, 0.0)];
+            let way = bent.follow(&table, 0.5, bends, 256, k == 0);
+            for i in 0..256 {
+                let v = bent.table().pair_at(3, (0, way.at(i))).read(1 << 30);
+                if let Some(last) = last {
+                    assert!(f32::abs(v - last) < 0.02, "{k} {i}: {last} {v}");
+                }
+                last = Some(v);
+            }
+        }
     }
 
     #[test]
