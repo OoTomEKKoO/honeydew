@@ -46,6 +46,23 @@ Kurz halten: nur, was jetzt gilt. Ist ein Auftrag erledigt und vom Besitzer best
 - **„Multi core“ ist auf Android von Haus aus aus** (`src/settings.rs`). Erst die Lücke mit den 64 Frames schließen, dann neu messen und über den Startwert reden.
 - Alte Songs müssen die alten FM-Wavetables behalten (Nummer in `ours`): neue Nummern hinten anhängen, alte nur nicht mehr anbieten.
 
+**Dritte Rückmeldung (Besitzer, 31.12.): Umfrage, Hörseite, Chat. Alles gelesen:**
+- **Klang ist „wirklich gut“: Stand `2bc7d7e` als optimal sichern**, Verbesserungen im nächsten Build. GRANULAR mit DENSITY „unfassbar viel besser, genau was ich wollte“, FORM › TONE „perfekt“, SPECTRAL „wirklich gut“. FM flüssig: 16x, 7 Stimmen und Akkord bei 50 % ohne Knacken, „angemessen“.
+- **Passt:** Bilder (FM-Platte, FM-Liste, Browser mit OK, ECO-Schalter in den Einstellungen). **Rack-Presets: auch die schon gespeicherten einsortieren.**
+- **Hörseite:** neu gewinnt bei Saw, Lean, Fold, Kick, Stack, Zap, Deep, Metal, Growl. **Alt behalten: Vowels und Phase Scramble** (statt Talk und Swirl). **Keins gut: Basic Shapes (ganzer Weg) und Stairs/Bit Crush.**
+- **RING** klingt gegen FM „richtig kacke“.
+- **DROPS:** klingt auch bei Mix 100 % wie parallel zum ungefilterten Klang, zwitschert schlechter als in der Hörprobe; die Kurve im Fenster stößt oben an und wird abgeschnitten.
+- **Wavetable Osc:** VARY heißt VAR, auch bei GLIDE und DRIFT überlappt der Text bei 100 %.
+- **Würfel:** Richtung stimmt, aber oft viele feine, rauschartige Stellen mit hoher Frequenz und wenig Höhe.
+- **Envelope:** sehr gut. Fehler: SUSTAIN auf 0 und DECAY ganz nach oben gekrümmt, dann fällt die Linie am Ende senkrecht auf den Punkt; sie soll sauber bis zum Punkt laufen.
+- **MSEG:** 5 Sekunden nach DRAW sollen von selbst die Punkte kommen und SHAPE auf OWN wechseln.
+- **CAPTURE:** PLAY und SNAP tauschen, PLAY ganz rechts und mit unserem Play-Zeichen statt Text.
+- **FORM › SPACE:** kaum ein Unterschied (Antwort „später“).
+- **Ring am Knob:** Die Farbe des Modulators liegt immer oben. Heute deckt bei bipolar die Farbe des Knobs einen Teil zu.
+- **Bekannte Begriffe bei den Modulatoren:** nicht „What moves it“, nicht SWINGS, sondern POLARITY mit UNIPOLAR/BIPOLAR usw.
+- **OTT** klanglich und optisch auf das neue Niveau heben, klingt nicht so fett, wie er sollte.
+- **Qualität je Spur:** eigentlich nicht global, sondern in den Track- oder Rack-Optionen ein Schalter mit etwa 3 Stufen, der Klangqualität und CPU senkt („überleg dir mal, was da sinnvoll wäre“). Die beiden ECO-Schalter in den Einstellungen bleiben zusätzlich.
+
 **Dazu gemessen (31.12., Cloud):**
 - **Multicore bringt fast nichts:** 6 Spuren mit Wavetable Osc und Filter One: ein Kern 29 %, mehrere 23 %. **Bewegt sich ein MOD-ENVELOPE, ist es ganz aus** (26 gegen 34 %): dann rechnet die Engine in Stücken von 64 Frames (`FINE` in `mod_sources.rs`), und mehrere Kerne gibt es erst ab 128 (`run_racks` in `src/audio_engine/mod.rs`). Eine einzelne Spur läuft immer auf einem Kern, auf Android höchstens 4 Arbeiter.
 - **GPU:** zeichnet die Oberfläche (glow/OpenGL), der Klang rechnet auf der CPU. So richtig: die GPU antwortet für Echtzeit-Klang zu langsam.
