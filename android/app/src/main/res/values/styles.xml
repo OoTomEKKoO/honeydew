@@ -1,0 +1,9 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- The window until the app's first frame: the housing's grey, not black, which looked like a crash. -->
+    <style name="Start" parent="@android:style/Theme.Material.NoActionBar.Fullscreen">
+        <item name="android:windowBackground">@color/start</item>
+        <item name="android:colorBackground">@color/start</item>
+    </style>
+    <color name="start">#2A2C30</color>
+</resources>

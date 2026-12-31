@@ -115,9 +115,10 @@ fn survey(rig: &mut Rig, name: &str, playing: bool) {
     let mut who: Vec<_> = causes.into_iter().collect();
     who.sort_by_key(|c| std::cmp::Reverse(c.1));
     who.truncate(5);
-    // How often the screen is painted over itself: the screen of a phone is large, and each layer costs.
+    // How often the screen is painted over itself: the screen of a phone is large, and each layer costs. The highest
+    // is FM's plate with a wavetable in it, whose waves lie over each other in the picture.
     assert!(
-        over < 6.5,
+        over < 6.6,
         "{name}: the screen is painted {over:.3} times over"
     );
     println!(

@@ -249,6 +249,8 @@ pub(crate) struct Knob<'a> {
     pub text: &'a dyn Fn(f32) -> String,
     /// It clicks from one of this many values to the next.
     pub steps: Option<usize>,
+    /// Where it clicks and holds a little ([`Control::marks`]).
+    pub marks: &'a [f32],
     /// It has nothing to turn now.
     pub off: bool,
 }
@@ -278,6 +280,7 @@ pub(crate) fn knobs(
             gear: true,
             disabled: disabled || knob.off,
             steps: knob.steps,
+            marks: knob.marks,
             value_text: true,
             menu: widgets::ParamMenu::Unbound,
             label_color: Some(gear::ink(cx, 0.72)),

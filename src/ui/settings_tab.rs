@@ -271,7 +271,7 @@ const fn row(label: &'static str, kind: Kind) -> Row {
 }
 
 /// Every row of the SETTINGS tab, in order.
-const ROWS: [Row; if cfg!(target_os = "android") { 65 } else { 64 }] = {
+const ROWS: [Row; if cfg!(target_os = "android") { 67 } else { 66 }] = {
     use Kind::*;
     [
         row("MIDI:", Header),
@@ -287,6 +287,8 @@ const ROWS: [Row; if cfg!(target_os = "android") { 65 } else { 64 }] = {
         row("Scan Bluetooth MIDI Devices", Scan),
         row("Audio:", Header),
         row("Multi core processing", Toggle(|s| &mut s.multi_core)),
+        row("Eco sound", Toggle(|s| &mut s.eco_sound)),
+        row("Eco screen", Toggle(|s| &mut s.eco_screen)),
         row("Audio buffer size", BufferSize),
         row(
             "Enable background audio (iOS Only)",
@@ -1534,6 +1536,8 @@ mod tests {
                 "Scan Bluetooth MIDI Devices",
                 "Audio:",
                 "Multi core processing",
+                "Eco sound",
+                "Eco screen",
                 "Audio buffer size",
                 "Enable background audio (iOS Only)",
                 "Sound mode:",
@@ -1618,7 +1622,7 @@ mod tests {
                 _ => None,
             })
             .collect();
-        assert_eq!(toggles.len(), if cfg!(target_os = "ios") { 22 } else { 21 });
+        assert_eq!(toggles.len(), if cfg!(target_os = "ios") { 24 } else { 23 });
         for (label, field) in &toggles {
             let mut s = Settings::default();
             *field(&mut s) = !*field(&mut s);

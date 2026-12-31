@@ -886,6 +886,13 @@ impl HoneydewApp {
         if !matches!(self.asked, Some(Asked::ReplaceSample { .. })) {
             self.main_screen.clips.marked.clear();
         }
+        // A module's sample picker that went in another way than by its own close (a view switch): what was only tried goes.
+        let picker = |o: &Overlay| matches!(o, Overlay::ModuleSamplePicker { .. });
+        if !self.nav.overlays.iter().any(picker)
+            && self.slots.sample_picker.put_back(&mut self.song)
+        {
+            self.song_edited(SongEdit::Untracked, 0);
+        }
         let Some(r) = self.slots.sample_picker.replace.take() else {
             return;
         };

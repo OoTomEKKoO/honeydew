@@ -330,11 +330,13 @@ fn a_bad_name_keeps_the_dialog_open_behind_the_message_and_saves_nothing() {
 fn a_rack_preset_goes_into_my_racks_with_the_whole_chain() {
     let (mut files, mem) = web();
     assert_eq!(save(&mut files, lead(), "Lead 2"), "Lead 2");
-    let path = PathBuf::from("My Racks/Lead 2.flmrack");
+    // In its instrument's folder.
+    let dir = Path::new("My Racks").join(rack_folder(&[ModuleInstance::new(51, 2)]));
+    let path = dir.join("Lead 2.flmrack");
     assert_eq!(mem.0.borrow().saves, [(path.clone(), false)]);
     assert_eq!(files.racks_dir(), Some(PathBuf::from("My Racks")));
     assert_eq!(
-        files.user_files(Path::new("My Racks"), RACK_EXT),
+        files.user_files(&dir, RACK_EXT),
         std::slice::from_ref(&path)
     );
     let mut last = 9;
@@ -368,7 +370,8 @@ fn a_failed_write_shows_failed_to_save_file_and_keeps_no_copy() {
         files.message,
         Some(vec![SAVE_FILE_FAILED.to_owned(), "disk full".to_owned()])
     );
-    assert!(files.user_files(Path::new("My Racks"), RACK_EXT).is_empty());
+    let dir = files.dir_of(&lead()).unwrap();
+    assert!(files.user_files(&dir, RACK_EXT).is_empty());
     assert_eq!(files.take_flash(), None);
 }
 
@@ -379,13 +382,13 @@ fn a_web_copy_that_cannot_be_kept_shows_failed_to_save_file() {
     files.take_overlay();
     assert!(files.save_preset("Lead"));
     // A folder of the copy's name took its place meanwhile.
-    let path = Path::new("My Racks/Lead.flmrack");
-    files.user_copies.make_folder(path).unwrap();
+    let path = files.dir_of(&lead()).unwrap().join("Lead.flmrack");
+    files.user_copies.make_folder(&path).unwrap();
     assert_eq!(files.poll(&mut Song::default()), None);
     let message = files.message.clone().expect("a message");
     assert_eq!(message[0], SAVE_FILE_FAILED);
     assert!(
-        message[1].starts_with("My Racks/Lead.flmrack: "),
+        message[1].starts_with(&format!("{}: ", path.display())),
         "{message:?}"
     );
     assert_eq!(files.take_flash(), None);
@@ -410,7 +413,10 @@ fn on_the_desktop_presets_land_in_the_user_folder_beside_my_songs() {
         .join("My Presets")
         .join("Distortion")
         .join("Crunch.flmpst");
-    let rack = user.join("My Racks").join("Lead.flmrack");
+    let racks = user
+        .join("My Racks")
+        .join(rack_folder(&[ModuleInstance::new(51, 2)]));
+    let rack = racks.join("Lead.flmrack");
     assert!(preset.is_file() && rack.is_file());
     let dir = files.presets_dir(6).unwrap();
     assert_eq!(
@@ -418,7 +424,7 @@ fn on_the_desktop_presets_land_in_the_user_folder_beside_my_songs() {
         std::slice::from_ref(&preset)
     );
     assert_eq!(
-        files.user_files(&user.join("My Racks"), RACK_EXT),
+        files.user_files(&racks, RACK_EXT),
         std::slice::from_ref(&rack)
     );
     let bytes = files.read_user_file(&preset).unwrap();
@@ -461,7 +467,47 @@ fn on_the_desktop_the_preset_pickers_list_and_read_the_user_folder() {
     let names: Vec<_> = (racks.list(Some(&mine)).unwrap().into_iter())
         .map(|e| e.name)
         .collect();
-    assert_eq!(names, ["Lead.flmrack"]);
+    assert_eq!(names, [rack_folder(&[ModuleInstance::new(51, 2)])]);
+    std::fs::remove_dir_all(&user).unwrap();
+}
+
+/// Rack presets saved before they had folders go into them, once each and over nothing: the first instrument's, `Effects`
+/// without one; what is no rack stays.
+#[cfg(not(target_arch = "wasm32"))]
+#[test]
+fn loose_rack_presets_go_into_the_folders_of_their_instruments() {
+    let user = std::env::temp_dir().join(format!("honeydew-sort-racks-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&user);
+    let mut files = ProjectFiles::on_disk(&user);
+    let synth = ModuleInstance::new(honeydew_audio::wavetable_osc::WAVETABLE_OSC, 2);
+    let folder = rack_folder(&[distortion(), synth.clone()]);
+    assert_eq!(folder, "Wavetable Osc");
+    save(
+        &mut files,
+        PresetSource::Rack {
+            name: "Bass".into(),
+            modules: vec![distortion(), synth.clone()],
+        },
+        "Bass",
+    );
+    let mine = files.racks_dir().unwrap();
+    let lead = crate::flm::write_rack(&[synth]).unwrap();
+    let dirt = crate::flm::write_rack(&[distortion()]).unwrap();
+    std::fs::write(mine.join("Bass.flmrack"), &lead).unwrap();
+    std::fs::write(mine.join("Dirt.flmrack"), &dirt).unwrap();
+    std::fs::write(mine.join("Broken.flmrack"), b"x").unwrap();
+    for _ in 0..2 {
+        files.sort_racks();
+        let there = |path: &str| mine.join(path).is_file();
+        assert!(there("Wavetable Osc/Bass.flmrack"));
+        assert!(there("Wavetable Osc/Bass (1).flmrack") || there("Wavetable Osc/Bass (2).flmrack"));
+        assert!(there("Effects/Dirt.flmrack"));
+        assert_eq!(
+            files.user_files(&mine, RACK_EXT),
+            [mine.join("Broken.flmrack")]
+        );
+        assert_eq!(files.user_files(&mine.join(&folder), RACK_EXT).len(), 2);
+    }
     std::fs::remove_dir_all(&user).unwrap();
 }
 
@@ -532,7 +578,7 @@ fn on_the_web_the_preset_pickers_list_and_read_this_sessions_copies() {
     assert_eq!(library.list(None).unwrap(), []);
     let racks = files.preset_library(&[RACK_EXT]);
     assert_eq!(racks.list(Some(&dir)).unwrap(), []);
-    let mine = files.racks_dir().unwrap();
+    let mine = files.dir_of(&lead()).unwrap();
     assert_eq!(racks.list(Some(&mine)).unwrap().len(), 1);
 }
 

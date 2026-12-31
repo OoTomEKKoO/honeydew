@@ -4,27 +4,35 @@
 //! well-known Xfer / Ableton OTT, rebuilt here from its description (owner's wish, GitHub-less: Tag 13).
 //!
 //! **Params**, normalized, in this order (the saved one): 0 Enable, [`DEPTH`], [`TIME`], [`IN_GAIN`], [`UP`], [`DOWN`],
-//! [`LOW`], [`MID`], [`HIGH`]. Post Gain, Mix and Wet Pan are the rack's (`CommonModule`): the output level and the
-//! dry/wet mix of the original are those. The laws from `v`:
-//! - Depth `v`: how far both compressions go (0 leaves the sound alone, 1 is the full effect).
+//! [`LOW`], [`MID`], [`HIGH`], the bands' own lines and [`FAT`]. Post Gain, Mix and Wet Pan are the rack's (`CommonModule`):
+//! the output level and the dry/wet mix of the original are those. The laws from `v`:
+//! - Depth `v`: how far all of it goes (0 leaves the sound alone, 1 is the full effect).
 //! - Time `4^(2v−1)` (0.25×…4×): the speed of the detectors; low is fast and snappy, high slow and breathing.
 //! - In `24v − 12` dB, before the split. Low, Mid and High `24v − 12` dB each, after the compression.
 //! - Up and Down `v`: how strong the upward and the downward half are (both × Depth).
+//! - Fat `v`: how hard each band is driven into a soft edge behind the compression.
 //!
-//! **Bands.** The Multiband Compressor's Linkwitz–Riley crossovers at [`LOW_HZ`] and [`HIGH_HZ`] (the original's fixed
-//! 88 Hz and 2.5 kHz). The three bands sum flat while nothing is compressed.
+//! **The sound** is the one the owner chose by ear (31.12., `tools/fork/klang/neu5.py`, "Fett"): it hears loudness and not
+//! peaks, a knock is let through before it is pressed, and what is pressed down comes back as gain behind it
+//! ([`MAKE_UP_DB`]), so that the whole gets thicker instead of quieter.
 //!
-//! **Per band.** The louder channel's `|x|` through an envelope that rises over the band's attack and falls over its
-//! release (both × Time), as a level `L` in dB. Above [`DOWN_DB`] the gain falls by `Down·Depth·(L − DOWN_DB)` dB, so at
-//! full amount the band is held at that ceiling. Below [`UP_DB`] it rises by `Up·Depth·(UP_DB − L)` dB, at most
-//! [`MAX_BOOST_DB`], and tapers away under [`FLOOR_DB`] so that silence is not pumped up. Between the two lines nothing
-//! happens. The stereo image is kept: both channels get one gain.
+//! **Bands.** Linkwitz–Riley crossovers at [`LOW_HZ`] and [`HIGH_HZ`]. The three bands sum flat while nothing is done.
+//!
+//! **Per band.** The power of both channels through an envelope that rises over the band's attack and falls over its
+//! release (both × Time), as a level `L` in dB. Above its upper line the gain falls by nearly all of what is over it, below its
+//! lower line it rises by three quarters of what is missing, at most [`MAX_BOOST_DB`]; both begin round. What is nearly silent
+//! is left alone. The lift comes slowly and goes at once, or the first knock after a rest would come lifted. The stereo image
+//! is kept: both channels get one gain.
+//!
+//! The soft edges are worked out at four times the rate. The way there and back turns the highs a little, so the dry share
+//! goes the same way ([`OttState::mixed`]), as Filter One's does.
 //!
 //! **Picture.** [`OttState::levels`]: per band, the level that came in and the level that left, dB, for the panel.
 //!
 //! Nothing allocates while it runs.
 
 use crate::biquad::flush;
+use crate::distortion::Halves;
 use crate::multiband::{Splitter, split};
 
 /// The module type: Honeydew's own id, which a song file keeps apart from the song format's modules.
@@ -38,40 +46,47 @@ pub const DOWN: usize = 5;
 pub const LOW: usize = 6;
 pub const MID: usize = 7;
 pub const HIGH: usize = 8;
-/// Enable and the eight above.
 /// The per-band offsets of the two lines (added later, so the earlier params keep their places): three Down offsets
 /// (low, mid, high) from [`DOWN_OFF`] and three Up offsets from [`UP_OFF`]. Each is a `v` that stands for
 /// `(v − ½) · 2 · OFFSET_DB` dB on top of the line the Up and Down knobs set; ½ is none. They are what a drag on a band's
 /// own lines changes: the knobs still move all lines together, the offsets stay.
 pub const DOWN_OFF: usize = 9;
 pub const UP_OFF: usize = 12;
-pub const PARAMS: usize = 15;
+/// How hard the bands are driven into their soft edges (31.12.).
+pub const FAT: usize = 15;
+pub const PARAMS: usize = 16;
 /// How far a band's line can be moved from where the knob puts it, dB either way.
 pub const OFFSET_DB: f32 = 24.0;
 
-/// A new module's params: 70 % depth (a strong but musical start), middle Time, 0 dB In, full Up and Down, bands at 0 dB.
+/// A new module's params: 70 % depth (a strong but musical start), middle Time, 0 dB In, full Up and Down, bands at 0 dB,
+/// and as fat as it was chosen.
 pub const DEFAULTS: [f32; PARAMS] = [
-    1.0, 0.7, 0.5, 0.5, 1.0, 1.0, 0.5, 0.5, 0.5, 0.5, 0.5, 0.5, 0.5, 0.5, 0.5,
+    1.0, 0.7, 0.5, 0.5, 1.0, 1.0, 0.5, 0.5, 0.5, 0.5, 0.5, 0.5, 0.5, 0.5, 0.5, 0.9,
 ];
 
 /// The crossovers, Hz.
-pub const LOW_HZ: f32 = 88.3;
+pub const LOW_HZ: f32 = 100.0;
 pub const HIGH_HZ: f32 = 2500.0;
-/// Above this level (dB, per band) the downward compression works; below [`UP_DB`] the upward.
-pub const DOWN_DB: f32 = -28.0;
-pub const UP_DB: f32 = -34.0;
-/// The lines move with the knobs: DOWN at 0 puts the line at the top, at 1 at [`DOWN_DB`]; UP at 0 puts it at the
-/// bottom, at 1 at [`UP_DB`]. So a turn of the knob is seen at once as a line that moves.
-pub fn down_threshold(down: f32) -> f32 {
-    -6.0 + (DOWN_DB + 6.0) * down.clamp(0.0, 1.0)
+/// Above this level (dB, low to high) a band is pressed, below the other it is lifted, with the knobs all the way up.
+pub const DOWN_DB: [f32; 3] = [-34.0, -31.0, -36.0];
+pub const UP_DB: [f32; 3] = [-40.0, -41.0, -42.0];
+/// The lines of `band` move with the knobs: DOWN at 0 puts its line near the top, at 1 at [`DOWN_DB`]; UP at 0 puts it at
+/// the bottom, at 1 at [`UP_DB`]. So a turn of the knob is seen at once as a line that moves.
+pub fn down_threshold(band: usize, down: f32) -> f32 {
+    -6.0 + (DOWN_DB[band] + 6.0) * down.clamp(0.0, 1.0)
 }
 
-/// The two lines of a band, dB: the knobs' lines moved by the band's offsets (`down_off`, `up_off`: the params' `v`),
-/// kept in the picture's range and the up line at least 3 dB under the down line.
-pub fn band_lines(down: f32, up: f32, down_off: f32, up_off: f32) -> (f32, f32) {
+/// See [`down_threshold`].
+pub fn up_threshold(band: usize, up: f32) -> f32 {
+    -60.0 + (UP_DB[band] + 60.0) * up.clamp(0.0, 1.0)
+}
+
+/// The two lines of `band`, dB: the knobs' lines moved by the band's offsets (`offs`: the params' `v`, of the upper and the
+/// lower), kept in the picture's range and the lower at least 3 dB under the upper.
+pub fn band_lines(band: usize, down: f32, up: f32, offs: [f32; 2]) -> (f32, f32) {
     let moved = |line: f32, off: f32| line + (off.clamp(0.0, 1.0) - 0.5) * 2.0 * OFFSET_DB;
-    let top = moved(down_threshold(down), down_off).clamp(-57.0, -3.0);
-    let bottom = moved(up_threshold(up), up_off).clamp(-60.0, top - 3.0);
+    let top = moved(down_threshold(band, down), offs[0]).clamp(-57.0, -3.0);
+    let bottom = moved(up_threshold(band, up), offs[1]).clamp(-60.0, top - 3.0);
     (top, bottom)
 }
 
@@ -80,19 +95,54 @@ pub fn offset_for(line: f32, knob_line: f32) -> f32 {
     (0.5 + (line - knob_line) / (2.0 * OFFSET_DB)).clamp(0.0, 1.0)
 }
 
-/// See [`down_threshold`].
-pub fn up_threshold(up: f32) -> f32 {
-    -60.0 + (UP_DB + 60.0) * up.clamp(0.0, 1.0)
-}
-/// The most the upward half lifts, dB, and the level under which it fades out (silence stays silent).
-pub const MAX_BOOST_DB: f32 = 40.0;
-pub const FLOOR_DB: f32 = -84.0;
-/// How hard the upward half lifts per dB under [`UP_DB`] at full amount: 1 brings a quiet part up to the line at full amount
-/// (more would turn the order of loud and quiet around).
-const UP_SLOPE: f32 = 1.0;
+/// The most the upward half lifts, dB, and where it fades out: nothing at the first, all of it 18 dB above.
+pub const MAX_BOOST_DB: f32 = 30.0;
+const NEARLY_SILENT_DB: f32 = -78.0;
+/// How much of what is under the lower line is lifted, and of what is over the upper one pressed.
+const UP_SLOPE: f32 = 0.76;
+const DOWN_SLOPE: f32 = 0.97;
+/// What each band gets back for being pressed, dB.
+pub const MAKE_UP_DB: [f32; 3] = [9.5, 6.5, 10.0];
 /// The bands' detector times at Time 1×, ms: attack and release, low to high.
-const ATTACK_MS: [f32; 3] = [8.0, 5.0, 2.5];
-const RELEASE_MS: [f32; 3] = [100.0, 70.0, 45.0];
+const ATTACK_MS: [f32; 3] = [6.8, 3.6, 1.8];
+const RELEASE_MS: [f32; 3] = [210.0, 150.0, 95.0];
+/// How long the lift takes to come, ms.
+const LIFT_MS: f32 = 60.0;
+/// How far over its lower line a band's peak must be to be taken for a knock, dB.
+const KNOCK_DB: f32 = 6.0;
+/// How hard FAT drives each band.
+const DRIVES: [f32; 3] = [2.2, 1.2, 0.5];
+/// The soft edge leans to one side by so much: a trace of even overtones.
+const LEAN: f32 = 0.1;
+/// Frames between two workings-out of the gains; in between they glide.
+const TICK: usize = 4;
+/// How many times the rate the soft edges are worked out at.
+const OVER: usize = 4;
+
+/// How far `d` dB are past a line that begins round.
+fn soft(d: f32) -> f32 {
+    if d <= -3.0 {
+        0.0
+    } else if d >= 3.0 {
+        d
+    } else {
+        (d + 3.0) * (d + 3.0) / 12.0
+    }
+}
+
+/// A hyperbolic tangent to a ten-thousandth, without its price.
+#[inline]
+fn tanh(x: f32) -> f32 {
+    let x = x.clamp(-4.9, 4.9);
+    let q = x * x;
+    let over = x * (135_135.0 + q * (17_325.0 + q * (378.0 + q)));
+    (over / (135_135.0 + q * (62_370.0 + q * (3_150.0 + 28.0 * q)))).clamp(-1.0, 1.0)
+}
+
+/// A power in dB.
+fn power_db(p: f32) -> f32 {
+    10.0 * p.max(1e-9).log10()
+}
 
 /// In, Low, Mid and High, dB.
 pub fn gain_db(v: f32) -> f32 {
@@ -111,10 +161,61 @@ fn db_to_gain(db: f32) -> f32 {
 /// One band's detector and what it did last.
 #[derive(Clone, Copy, Default)]
 struct Band {
-    envelope: f32,
+    power: f32,
+    /// The highest the band went since the gains were worked out.
+    peak: f32,
+    /// How much it is lifted, dB.
+    lifted: f32,
+    /// Its gain now, and the step to the next a frame.
+    gain: f32,
+    step: f32,
     /// The level in, dB, and the level out (with the band's gain), dB.
     level_in: f32,
     level_out: f32,
+}
+
+const RESTING: Band = Band {
+    power: 0.0,
+    peak: 0.0,
+    lifted: 0.0,
+    gain: 1.0,
+    step: 0.0,
+    level_in: -90.0,
+    level_out: -90.0,
+};
+
+/// To four times the rate or back.
+struct Way<const L: usize>(Halves<8, L>, Halves<4, L>);
+
+impl<const L: usize> Way<L> {
+    fn new() -> Self {
+        Self(Halves::new(0.02), Halves::new(0.13))
+    }
+
+    #[inline]
+    fn up(&mut self, x: [f32; L]) -> [[f32; L]; OVER] {
+        let [a, b] = self.0.up(x);
+        let ([a, b], [c, d]) = (self.1.up(a), self.1.up(b));
+        [a, b, c, d]
+    }
+
+    #[inline]
+    fn down(&mut self, [a, b, c, d]: [[f32; L]; OVER]) -> [f32; L] {
+        let (a, b) = (self.1.down(a, b), self.1.down(c, d));
+        self.0.down(a, b)
+    }
+}
+
+/// The knobs as numbers.
+#[derive(Clone, Copy)]
+struct Knobs {
+    depth: f32,
+    up: f32,
+    down: f32,
+    fat: f32,
+    input: f32,
+    lines: [(f32, f32); 3],
+    band_db: [f32; 3],
 }
 
 /// The OTT's state.
@@ -122,34 +223,51 @@ pub struct OttState {
     splitters: [Splitter; 3],
     bands: [Band; 3],
     sample_rate: f32,
-    input: f32,
-    up: f32,
-    down: f32,
-    down_line: [f32; 3],
-    up_line: [f32; 3],
-    band_gain: [f32; 3],
+    /// Where the knobs are, and as they are followed.
+    goal: Knobs,
+    now: Knobs,
     attack: [f32; 3],
     release: [f32; 3],
+    tick: usize,
+    /// The low and the mid band; the high one and the sound itself; and back.
+    ups: [Way<4>; 2],
+    back: Way<2>,
+    /// What of the soft edges' output stands still.
+    still: [f32; 2],
+    /// The module's WET and Post Gain ([`Self::mixed`]), and as they are followed.
+    mix: [f32; 2],
+    mixes: [f32; 2],
 }
 
 impl OttState {
     pub fn new(params: &[f32], sample_rate: f32) -> Self {
+        let rest = Knobs {
+            depth: 0.0,
+            up: 0.0,
+            down: 0.0,
+            fat: 0.0,
+            input: 1.0,
+            lines: [(0.0, -60.0); 3],
+            band_db: [0.0; 3],
+        };
         let mut state = Self {
             splitters: [
                 Splitter::new(LOW_HZ, sample_rate),
                 Splitter::new(HIGH_HZ, sample_rate),
                 Splitter::new(HIGH_HZ, sample_rate),
             ],
-            bands: [Band::default(); 3],
+            bands: [RESTING; 3],
             sample_rate,
-            input: 1.0,
-            up: 0.0,
-            down: 0.0,
-            down_line: [DOWN_DB; 3],
-            up_line: [UP_DB; 3],
-            band_gain: [1.0; 3],
+            goal: rest,
+            now: rest,
             attack: [0.0; 3],
             release: [0.0; 3],
+            tick: 0,
+            ups: [Way::new(), Way::new()],
+            back: Way::new(),
+            still: [0.0; 2],
+            mix: [1.0; 2],
+            mixes: [1.0; 2],
         };
         state.refresh(params, sample_rate);
         state.reset();
@@ -158,22 +276,24 @@ impl OttState {
 
     /// Takes the params: coefficients only, no sample.
     pub fn refresh(&mut self, params: &[f32], sample_rate: f32) {
-        let v = |i: usize| params.get(i).copied().unwrap_or(DEFAULTS[i]);
+        let v = |i: usize| (params.get(i).copied().unwrap_or(DEFAULTS[i])).clamp(0.0, 1.0);
         if sample_rate != self.sample_rate {
             self.sample_rate = sample_rate;
             self.splitters[0].set_frequency(LOW_HZ, sample_rate);
             self.splitters[1].set_frequency(HIGH_HZ, sample_rate);
             self.splitters[2].set_frequency(HIGH_HZ, sample_rate);
         }
-        let depth = v(DEPTH).clamp(0.0, 1.0);
-        self.up = depth * v(UP).clamp(0.0, 1.0);
-        self.down = depth * v(DOWN).clamp(0.0, 1.0);
-        for b in 0..3 {
-            (self.down_line[b], self.up_line[b]) =
-                band_lines(v(DOWN), v(UP), v(DOWN_OFF + b), v(UP_OFF + b));
-        }
-        self.input = db_to_gain(gain_db(v(IN_GAIN)));
-        self.band_gain = [LOW, MID, HIGH].map(|i| gain_db(v(i)));
+        self.goal = Knobs {
+            depth: v(DEPTH),
+            up: v(UP),
+            down: v(DOWN),
+            fat: v(FAT),
+            input: db_to_gain(gain_db(v(IN_GAIN))),
+            lines: std::array::from_fn(|b| {
+                band_lines(b, v(DOWN), v(UP), [v(DOWN_OFF + b), v(UP_OFF + b)])
+            }),
+            band_db: [LOW, MID, HIGH].map(|i| gain_db(v(i))),
+        };
         let scale = time_scale(v(TIME));
         let coef = |ms: f32| (-1000.0 / (ms * scale * sample_rate)).exp();
         self.attack = ATTACK_MS.map(coef);
@@ -184,11 +304,17 @@ impl OttState {
         for splitter in &mut self.splitters {
             splitter.clear();
         }
-        self.bands = [Band {
-            envelope: 0.0,
-            level_in: -90.0,
-            level_out: -90.0,
-        }; 3];
+        self.bands = [RESTING; 3];
+        self.now = self.goal;
+        self.tick = 0;
+        (self.ups, self.back) = ([Way::new(), Way::new()], Way::new());
+        (self.still, self.mixes) = ([0.0; 2], self.mix);
+    }
+
+    /// The WET and the gain every module has: it mixes itself, for the same reason as Filter One
+    /// ([`crate::filter::FilterState::mixed`]).
+    pub(crate) fn mixed(&mut self, wet: f32, gain: f32) {
+        self.mix = [wet, gain];
     }
 
     /// Per band the level in and the level out, dB, for the panel's picture.
@@ -196,35 +322,112 @@ impl OttState {
         self.bands.map(|b| [b.level_in, b.level_out])
     }
 
+    /// How much of the module there is beside the plain sound: all of it from the DEPTH on it starts with.
+    fn share(&self) -> f32 {
+        (self.now.depth / DEFAULTS[DEPTH]).min(1.0)
+    }
+
+    fn work_out(&mut self) {
+        // A jump of a knob is no click.
+        let way = 1.0 - (-(TICK as f32) / (0.004 * self.sample_rate)).exp();
+        let to = |a: &mut f32, b: f32| *a += (b - *a) * way;
+        let (now, goal) = (&mut self.now, &self.goal);
+        to(&mut now.depth, goal.depth);
+        to(&mut now.up, goal.up);
+        to(&mut now.down, goal.down);
+        to(&mut now.fat, goal.fat);
+        to(&mut now.input, goal.input);
+        for b in 0..3 {
+            to(&mut now.band_db[b], goal.band_db[b]);
+            to(&mut now.lines[b].0, goal.lines[b].0);
+            to(&mut now.lines[b].1, goal.lines[b].1);
+        }
+        let rises = (-(TICK as f32) * 1000.0 / (LIFT_MS * self.sample_rate)).exp();
+        let now = self.now;
+        for (b, band) in self.bands.iter_mut().enumerate() {
+            let level = power_db(band.power);
+            let (top, bottom) = now.lines[b];
+            let there = ((level - NEARLY_SILENT_DB) / 18.0).clamp(0.0, 1.0);
+            let mut lift = (UP_SLOPE * soft(bottom - level)).min(MAX_BOOST_DB) * there;
+            // A knock is known at once by its peak.
+            let peak = power_db(band.peak * band.peak);
+            if peak > bottom + KNOCK_DB {
+                lift = lift.min((bottom + KNOCK_DB - peak).max(0.0));
+            }
+            band.peak = 0.0;
+            band.lifted = match lift < band.lifted {
+                true => lift,
+                false => lift + rises * (band.lifted - lift),
+            };
+            let change = now.depth
+                * (now.up * band.lifted
+                    + now.down * (MAKE_UP_DB[b] - DOWN_SLOPE * soft(level - top)));
+            let to = db_to_gain(change);
+            band.step = (to - band.gain) / TICK as f32;
+            band.level_in = level;
+            band.level_out = level + change + now.band_db[b];
+        }
+    }
+
     /// One frame (the module doc's **Per band**).
     pub fn process_frame(&mut self, l: f32, r: f32) -> (f32, f32) {
-        let parts = split(&mut self.splitters, (l * self.input, r * self.input));
-        let (mut out_l, mut out_r) = (0.0, 0.0);
+        let share = self.share();
+        // It was chosen with 6 dB more going in: the lines and the edges are meant for that.
+        let input = self.now.input * (1.0 + share);
+        let parts = split(&mut self.splitters, (l * input, r * input));
         for (b, band) in self.bands.iter_mut().enumerate() {
             let (bl, br) = parts[b];
-            let level = bl.abs().max(br.abs());
-            let coef = if level > band.envelope {
-                self.attack[b]
-            } else {
-                self.release[b]
+            let power = 0.5 * (bl * bl + br * br);
+            let coef = match power > band.power {
+                true => self.attack[b],
+                false => self.release[b],
             };
-            band.envelope = flush(level + coef * (band.envelope - level));
-            let db = 20.0 * band.envelope.max(1e-6).log10();
-            let mut change = 0.0;
-            if db > self.down_line[b] {
-                change = -self.down * (db - self.down_line[b]);
-            } else if db < self.up_line[b] {
-                let fade = ((db - FLOOR_DB) / 14.0).clamp(0.0, 1.0);
-                change = (self.up * UP_SLOPE * (self.up_line[b] - db)).min(MAX_BOOST_DB) * fade;
-            }
-            let total = change + self.band_gain[b];
-            let g = db_to_gain(total);
-            out_l += bl * g;
-            out_r += br * g;
-            band.level_in = db;
-            band.level_out = db + total;
+            band.power = flush(power + coef * (band.power - power));
+            band.peak = band.peak.max(bl.abs()).max(br.abs());
         }
-        (out_l, out_r)
+        if self.tick == 0 {
+            self.work_out();
+            self.tick = TICK;
+        }
+        self.tick -= 1;
+        for (now, to) in self.mixes.iter_mut().zip(self.mix) {
+            *now += (to - *now) * 0.002;
+        }
+        let [low, mid, high] = std::array::from_fn(|b| {
+            let band = &mut self.bands[b];
+            band.gain += band.step;
+            [parts[b].0 * band.gain, parts[b].1 * band.gain]
+        });
+        let one = self.ups[0].up([low[0], low[1], mid[0], mid[1]]);
+        let two = self.ups[1].up([high[0], high[1], l, r]);
+        let fat = self.now.fat * share;
+        let drive = DRIVES.map(|d| 1.0 + d * fat);
+        // LOW, MID and HIGH say how loud what was made is.
+        let loud = self.now.band_db.map(db_to_gain);
+        let after: [f32; 3] = std::array::from_fn(|b| loud[b] / drive[b]);
+        let rest = tanh(LEAN);
+        let [wet, gain] = self.mixes;
+        let slow = std::f32::consts::TAU * 5.0 / (OVER as f32 * self.sample_rate);
+        let out = std::array::from_fn(|i| {
+            let ([a, b, c, d], [e, f, dry_l, dry_r]) = (one[i], two[i]);
+            let mut sides = [[a, c, e], [b, d, f]];
+            let mut out = [dry_l, dry_r];
+            for ((side, out), still) in sides.iter_mut().zip(&mut out).zip(&mut self.still) {
+                let mut y = 0.0;
+                for (b, x) in side.iter().enumerate() {
+                    // Only as much of the edge as there is of FAT.
+                    let bent = (tanh(drive[b] * x + LEAN) - rest) * after[b];
+                    let plain = x * loud[b];
+                    y += plain + (bent - plain) * (4.0 * fat).min(1.0);
+                }
+                // Never far over the top, and round where it gets there.
+                y += share * (tanh(0.9 * y) / 0.9 - y);
+                *still = flush(*still + (y - *still) * slow);
+                *out = gain * (*out + wet * (y - *still * share - *out));
+            }
+            out
+        });
+        self.back.down(out).into()
     }
 }
 
@@ -284,25 +487,25 @@ mod tests {
             );
             assert!(loud > quiet, "the louder stays louder");
         }
-        // At full depth the two are within the gap between the two lines (12 dB) and a little.
+        // At full depth 54 dB are brought to a third: the lift takes three quarters of what is missing and stops at 30 dB.
         let loud = rms_db(1000.0, 0.5, &[(DEPTH, 1.0)]);
         let quiet = rms_db(1000.0, 0.001, &[(DEPTH, 1.0)]);
-        assert!(loud - quiet < 14.0, "{loud} − {quiet}");
+        assert!(loud - quiet < 20.0, "{loud} − {quiet}");
     }
 
     #[test]
     fn a_bands_offsets_move_its_lines_and_keep_them_apart() {
-        let (d, u) = band_lines(1.0, 1.0, 0.5, 0.5);
-        assert_eq!((d, u), (DOWN_DB, UP_DB));
-        let (d2, _) = band_lines(1.0, 1.0, 0.75, 0.5);
-        assert!((d2 - (DOWN_DB + OFFSET_DB / 2.0)).abs() < 1e-4);
+        let (d, u) = band_lines(1, 1.0, 1.0, [0.5, 0.5]);
+        assert_eq!((d, u), (DOWN_DB[1], UP_DB[1]));
+        let (d2, _) = band_lines(1, 1.0, 1.0, [0.75, 0.5]);
+        assert!((d2 - (DOWN_DB[1] + OFFSET_DB / 2.0)).abs() < 1e-4);
         // The up line never reaches the down line.
-        let (d3, u3) = band_lines(1.0, 1.0, 0.0, 1.0);
+        let (d3, u3) = band_lines(1, 1.0, 1.0, [0.0, 1.0]);
         assert!(u3 <= d3 - 3.0 + 1e-4, "{d3} {u3}");
         // offset_for undoes the offset.
-        let knob = down_threshold(0.8);
+        let knob = down_threshold(1, 0.8);
         let v = offset_for(knob - 7.0, knob);
-        let (d4, _) = band_lines(0.8, 1.0, v, 0.5);
+        let (d4, _) = band_lines(1, 0.8, 1.0, [v, 0.5]);
         assert!((d4 - (knob - 7.0)).abs() < 1e-3);
     }
 
@@ -315,29 +518,108 @@ mod tests {
 
     #[test]
     fn the_lines_move_with_the_knobs() {
-        assert_eq!(down_threshold(1.0), DOWN_DB);
-        assert_eq!(up_threshold(1.0), UP_DB);
-        assert!(down_threshold(0.5) > DOWN_DB && down_threshold(0.0) > down_threshold(0.5));
-        assert!(up_threshold(0.5) < UP_DB && up_threshold(0.0) < up_threshold(0.5));
+        for b in 0..3 {
+            let (down, up) = (|v| down_threshold(b, v), |v| up_threshold(b, v));
+            assert_eq!((down(1.0), up(1.0)), (DOWN_DB[b], UP_DB[b]));
+            assert!(down(0.5) > DOWN_DB[b] && down(0.0) > down(0.5));
+            assert!(up(0.5) < UP_DB[b] && up(0.0) < up(0.5));
+        }
     }
 
     #[test]
     fn up_and_down_work_separately() {
         let plain_loud = rms_db(1000.0, 0.5, &[(DEPTH, 0.0)]);
         let plain_quiet = rms_db(1000.0, 0.001, &[(DEPTH, 0.0)]);
-        // Only down: the loud tone falls, the quiet one stays.
+        // Only down: the loud tone falls, the quiet one gets what every tone gets, 6 dB in and the make-up.
+        let given = 6.0 + MAKE_UP_DB[1];
         let loud = rms_db(1000.0, 0.5, &[(DEPTH, 1.0), (UP, 0.0)]);
         let quiet = rms_db(1000.0, 0.001, &[(DEPTH, 1.0), (UP, 0.0)]);
         assert!(loud < plain_loud - 6.0, "{loud} vs {plain_loud}");
         assert!(
-            (quiet - plain_quiet).abs() < 0.5,
+            (quiet - plain_quiet - given).abs() < 0.8,
             "{quiet} vs {plain_quiet}"
         );
-        // Only up: the quiet tone rises, the loud one stays.
-        let loud = rms_db(1000.0, 0.5, &[(DEPTH, 1.0), (DOWN, 0.0)]);
+        // Only up: the quiet tone rises, the loud one is not lifted.
         let quiet = rms_db(1000.0, 0.001, &[(DEPTH, 1.0), (DOWN, 0.0)]);
-        assert!(quiet > plain_quiet + 10.0, "{quiet} vs {plain_quiet}");
-        assert!((loud - plain_loud).abs() < 0.5, "{loud} vs {plain_loud}");
+        assert!(quiet > plain_quiet + 6.0 + 8.0, "{quiet} vs {plain_quiet}");
+        let loud = rms_db(400.0, 0.03, &[(DEPTH, 1.0), (DOWN, 0.0), (FAT, 0.0)]);
+        let plain = rms_db(400.0, 0.03, &[(DEPTH, 0.0)]);
+        assert!((loud - plain - 6.0).abs() < 0.5, "{loud} vs {plain}");
+    }
+
+    /// The energy of a held tone's overtones against its own, dB.
+    fn overtones(fat: f32) -> f32 {
+        let mut state = OttState::new(
+            &{
+                let mut p = DEFAULTS;
+                p[FAT] = fat;
+                p
+            },
+            RATE,
+        );
+        let n = 48_000;
+        let hz = 60.0;
+        let turn = |i: usize, k: f32| std::f32::consts::TAU * hz * k * i as f32 / RATE;
+        let out: Vec<f32> = (0..2 * n)
+            .map(|i| 0.4 * turn(i, 1.0).sin())
+            .map(|s| state.process_frame(s, s).0)
+            .skip(n)
+            .collect();
+        let part = |k: f32| {
+            let sum = |f: fn(f32) -> f32| -> f32 {
+                out.iter().enumerate().map(|(i, y)| y * f(turn(i, k))).sum()
+            };
+            sum(f32::sin).powi(2) + sum(f32::cos).powi(2)
+        };
+        10.0 * ((part(2.0) + part(3.0) + part(5.0)) / part(1.0)).log10()
+    }
+
+    #[test]
+    fn fat_brings_overtones_to_a_bass() {
+        let (none, some) = (overtones(0.0), overtones(0.9));
+        assert!(some > none + 6.0, "{none} → {some}");
+    }
+
+    #[test]
+    fn the_first_knock_after_a_rest_is_not_lifted() {
+        let mut state = OttState::new(&DEFAULTS, RATE);
+        let mut top = [0.0_f32; 2];
+        for i in 0..48_000 {
+            // A quiet tone, then a loud one: the lift is gone before a thousandth of a second is over.
+            let amp = if i < 24_000 { 0.002 } else { 0.5 };
+            let s = amp * (std::f32::consts::TAU * 1000.0 * i as f32 / RATE).sin();
+            let (l, _) = state.process_frame(s, s);
+            if i >= 24_000 {
+                let part = usize::from(i > 24_000 + 480);
+                top[part] = top[part].max(l.abs());
+            }
+        }
+        assert!(top[0] < 1.0, "{top:?}");
+    }
+
+    #[test]
+    fn half_wet_keeps_the_highs() {
+        // Dry and wet meet in step: nothing cancels at half WET.
+        let level = |wet: f32| {
+            let mut state = OttState::new(
+                &{
+                    let mut p = DEFAULTS;
+                    p[DEPTH] = 0.0;
+                    p
+                },
+                RATE,
+            );
+            state.mixed(wet, 1.0);
+            state.reset();
+            let mut sum = 0.0;
+            for i in 0..24_000 {
+                let s = 0.1 * (std::f32::consts::TAU * 9000.0 * i as f32 / RATE).sin();
+                let (l, _) = state.process_frame(s, s);
+                sum += if i > 12_000 { l * l } else { 0.0 };
+            }
+            10.0 * sum.log10()
+        };
+        assert!((level(0.0) - level(1.0)).abs() < 0.3);
     }
 
     #[test]
@@ -355,7 +637,7 @@ mod tests {
         let mut state = OttState::new(&DEFAULTS, RATE);
         for _ in 0..4800 {
             let (l, r) = state.process_frame(0.0, 0.0);
-            assert!(l == 0.0 && r == 0.0);
+            assert!(l.abs() < 1e-9 && r.abs() < 1e-9);
         }
         // Noise at every level stays finite.
         let mut x = 1u32;

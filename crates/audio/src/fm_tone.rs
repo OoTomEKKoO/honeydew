@@ -709,7 +709,9 @@ impl Instrument for Toned {
     }
 
     fn set_setting(&mut self, key: u32, value: f32) {
-        self.inner.set_setting(key, value);
+        if !self.link.takes_quality(key, value) {
+            self.inner.set_setting(key, value);
+        }
     }
 
     fn set_slide(&mut self, pitch: f32, pan: f32, velocity: f32) {

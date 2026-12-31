@@ -409,6 +409,9 @@ pub struct SampleStrip {
     plays: Vec<Play>,
     /// The colour of the type the browser has for the sample (`Some(None)`: it has none). Without it, its name's guess.
     pub light: Option<Option<Color32>>,
+    /// The key keeps the pick instead of playing it (OK: a module's picker, which loads each pick at once), and whether it
+    /// was tapped.
+    pub ok: Option<bool>,
     /// It is a wavetable: its waves, and `wave` is the sweep through them ([`crate::ui::ridges::sweep`]).
     pub(crate) table: Option<Arc<crate::ui::ridges::Ridges>>,
 }
@@ -424,6 +427,7 @@ impl SampleStrip {
             touching: None,
             plays: Vec::new(),
             light: None,
+            ok: None,
             table: None,
         };
         if wave.is_some() {
@@ -502,7 +506,7 @@ impl SampleStrip {
     }
 
     /// The strip in the app's look before anything was picked: its empty window and its key.
-    pub fn blank(painter: &Painter, cx: &UiCtx, panel: Rect) {
+    pub fn blank(painter: &Painter, cx: &UiCtx, panel: Rect, ok: bool) {
         let m = cx.m;
         let [_, play, wave, name, _] = Self::layout(panel, cx);
         let window = Rect::from_min_max(name.min, wave.max).expand2(vec2(m.u(0.35), m.u(0.12)));
@@ -510,10 +514,17 @@ impl SampleStrip {
         gear::trough(painter, cx, play.expand(m.u(0.12)));
         gear::key_cap(painter, cx, play, None, false);
         let green = crate::ui::widgets::gear::light(cx).gamma_multiply(0.35);
-        draw_icon(painter, play, IconId::Play, green, 1.0, m);
         let mid = Align2::CENTER_CENTER;
+        match ok {
+            true => ok_word(painter, cx, play, green),
+            false => draw_icon(painter, play, IconId::Play, green, 1.0, m),
+        }
         let quiet = gear::ink(cx, 0.4);
-        gear::label(painter, cx, window, mid, "Tap a sound to hear it", 9, quiet);
+        let words = match ok {
+            true => "Tap a sound to load it",
+            false => "Tap a sound to hear it",
+        };
+        gear::label(painter, cx, window, mid, words, 9, quiet);
     }
 
     /// Draws the strip at the bottom of `panel` and takes its touches. `id`: the panel's.
@@ -536,7 +547,7 @@ impl SampleStrip {
         let window = window.expand2(vec2(m.u(0.35), m.u(0.12)));
         gear::glass(&painter, cx, window, m.u(0.24));
         // A cap as every other; while it plays it is on: pressed in, its sign lit.
-        let on = self.playing.is_some().then_some(light);
+        let on = (self.playing.is_some() && self.ok.is_none()).then_some(light);
         let down = ui
             .ctx()
             .read_response(id.with("sample play"))
@@ -553,6 +564,16 @@ impl SampleStrip {
             text,
             5,
         );
+        let green = crate::ui::widgets::gear::light(cx);
+        let button = ui.interact(play, id.with("sample play"), Sense::click());
+        if let Some(ok) = &mut self.ok {
+            // It counts while the pick is still on its way too.
+            ok_word(&painter, cx, play, green);
+            if button.clicked() {
+                crate::haptics::strong(ui.ctx());
+                *ok = true;
+            }
+        }
         let Some(wave) = self.wave.clone() else {
             return;
         };
@@ -570,10 +591,9 @@ impl SampleStrip {
             ui.ctx().request_repaint();
         }
 
-        let button = ui.interact(play, id.with("sample play"), Sense::click());
         // The play key plays or stops it too (`Play preview` / `Pause preview`), unless a text field has the keys.
         let key = !ui.ctx().wants_keyboard_input() && crate::keymap::pressed(ui.ctx(), "play");
-        if button.clicked() || key {
+        if self.ok.is_none() && button.clicked() || key {
             crate::haptics::strong(ui.ctx());
             match self.playing.is_some() {
                 true => self.stop(),
@@ -585,9 +605,9 @@ impl SampleStrip {
         } else {
             IconId::Play
         };
-        let green = crate::ui::widgets::gear::light(cx);
-        let sign = green;
-        draw_icon(&painter, play, icon, sign, 1.0, m);
+        if self.ok.is_none() {
+            draw_icon(&painter, play, icon, green, 1.0, m);
+        }
 
         let wave_id = id.with("sample wave");
         ui.interact(wave_rect, wave_id, Sense::click_and_drag());
@@ -655,7 +675,11 @@ impl SampleStrip {
     }
 }
 
-impl SampleStrip {}
+/// The word on the key that keeps a pick.
+fn ok_word(painter: &Painter, cx: &UiCtx, key: Rect, ink: Color32) {
+    let font = cx.m.font_id_pt(15.0);
+    painter.text(key.center(), Align2::CENTER_CENTER, "OK", font, ink);
+}
 
 /// The strip's height in the app's look, in U.
 pub const GEAR_STRIP_H: f32 = 2.85;

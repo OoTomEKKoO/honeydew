@@ -224,6 +224,7 @@ impl PianoRoll {
             default: REST[k],
             text: texts[k],
             steps: None,
+            marks: &[],
             off: false,
         });
         let turned = block::knobs(ui, cx, (id.with("edit knobs"), knobs), &cells, ink, none);

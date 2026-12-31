@@ -379,6 +379,28 @@ fn play_saws(module: &ModuleInstance) {
     PREVIEW_FEED.with(|p| *p.borrow_mut() = feed.split_off(27));
 }
 
+/// OTT's card: silent, with sound, and with a knob held, which lights up what it works on.
+#[test]
+fn the_ott_card_is_written_as_a_picture() {
+    use honeydew_audio::ott as o;
+    for (name, held) in [
+        ("rest", None),
+        ("sound", None),
+        ("up", Some(o::UP)),
+        ("gain", Some(o::IN_GAIN)),
+        ("mid", Some(o::MID)),
+    ] {
+        let mut module = ModuleInstance::new(o::OTT, 1);
+        module.params[o::HIGH] = 0.6;
+        if name != "rest" {
+            play_saws(&module);
+        }
+        let name = format!("ott_{name}");
+        render_card(&name, &mut module, "OTT", panels::BLOCK, held, None);
+        PREVIEW_FEED.with(|p| p.borrow_mut().clear());
+    }
+}
+
 /// DISTORTION ONE's card: at rest, a little, and much of it between two edges.
 #[test]
 fn the_distortion_card_is_written_as_a_picture() {
@@ -734,94 +756,6 @@ fn draft_random(name: &str, shape: usize) {
         None,
         Some(&panel),
     );
-}
-
-/// DRAFT of the OTT (the "over the top" multiband compressor): three bands that compress downwards and upwards at once.
-/// Only a picture to agree on with the owner; nothing of it sounds yet. The picture shows what the module does: per
-/// band the level that comes in, the level that goes out, and the two zones the compression works in.
-fn draft_ott(name: &str) {
-    use crate::panels::build::*;
-    use honeydew_audio::mseg as ms;
-    fn bands(
-        ui: &mut egui::Ui,
-        cx: &crate::ui::UiCtx,
-        _: egui::Id,
-        rect: Rect,
-        _: &mut ModuleInstance,
-        _: &mut PanelState,
-        ink: Color32,
-    ) -> Vec<usize> {
-        panels::fx_ott_draw(
-            ui,
-            cx,
-            rect,
-            ink,
-            [[-14.0, -17.0], [-31.0, -29.0], [-50.0, -43.0]],
-            [(-28.0, -34.0), (-22.0, -40.0), (-30.0, -34.0)],
-        );
-        Vec::new()
-    }
-    let cell = |part: Part| part.margins(0.1, 0.1, 0.1, 0.1);
-    let small = |id: u32, label: &'static str, p: usize| {
-        cell(
-            knob(id, label)
-                .p(p)
-                .label_ink(crate::panels::Ink::TextMuted)
-                .font(crate::metrics::FontSize::Pt10),
-        )
-    };
-    // Simple: the picture, the three band levels under it, and one row of the five things that shape the sound. The
-    // output level and the dry/wet mix are the module's common params (Post Gain and Mix in its menu), the crossovers
-    // are the original's fixed 88 Hz and 2.5 kHz.
-    let panel = panels::Panel::new(vstack([
-        hstack([display(2).draw(bands).margins(0.1, 0.1, 0.1, 0.1)]).h(Size::U(5.4)),
-        hstack([
-            small(3, "LOW", 10),
-            small(4, "MID", 11),
-            small(5, "HIGH", 12),
-        ])
-        .h(Size::U(2.2)),
-        hstack([
-            small(6, "IN", 1),
-            small(7, "UP", 2),
-            cell(
-                knob(8, "DEPTH")
-                    .p(3)
-                    .label_ink(crate::panels::Ink::TextMuted)
-                    .font(crate::metrics::FontSize::Pt10),
-            )
-            .w(Size::U(4.2)),
-            small(9, "DOWN", 4),
-            small(10, "TIME", 6),
-        ])
-        .h(Size::U(2.9)),
-    ]));
-    let mut module = ModuleInstance::new(ms::MSEG, 1);
-    for (i, v) in [
-        (1, 0.5),
-        (2, 0.75),
-        (3, 0.85),
-        (4, 0.6),
-        (6, 0.5),
-        (10, 0.55),
-        (11, 0.5),
-        (12, 0.62),
-    ] {
-        module.params[i] = v;
-    }
-    render_card(
-        name,
-        &mut module,
-        "OTT",
-        5.4 + 2.2 + 2.9 + 2.1,
-        None,
-        Some(&panel),
-    );
-}
-
-#[test]
-fn the_ott_draft_is_written_as_a_picture() {
-    draft_ott("draft_ott");
 }
 
 /// The random wave's window for the draft: the wave of `shape` over a few seconds, the "now" cursor near the right
@@ -4425,15 +4359,6 @@ fn the_real_trance_gate_and_ott_cards_are_written_as_pictures() {
         &mut module,
         "TRANCE GATE",
         crate::panels::fx_trance_gate_expanded_height(),
-        None,
-        None,
-    );
-    let mut ott = ModuleInstance::new(honeydew_audio::ott::OTT, 2);
-    render_card(
-        "real_ott",
-        &mut ott,
-        "OTT",
-        crate::panels::fx_ott_height(),
         None,
         None,
     );

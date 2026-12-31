@@ -103,6 +103,12 @@ pub struct State {
     pub(crate) replace: Option<Replace>,
     /// A module's last pick that landed, which its picker's close loads ([`show_module`]).
     last: Option<(PathBuf, Box<Decoded>)>,
+    /// What a module was before its picker's picks went into it ([`show_module`]).
+    before: Option<Box<Before>>,
+    /// Why the last pick did not go into its module.
+    failed: Option<String>,
+    /// OK was tapped: the last pick stays.
+    kept: bool,
     /// A picture draws the picker in a context of its own, whose passes count from 0: it is no new opening.
     #[cfg(test)]
     visited: bool,
@@ -127,6 +133,55 @@ impl State {
         let bytes = std::fs::read(file).expect("the file");
         let data = Arc::new(honeydew_audio::sample::decode(&bytes).expect("audio"));
         show_strip(picker, file, Some(Waveform::new(data)));
+    }
+}
+
+/// A module (or an FM source of the MOD bar) as it was when its picker opened.
+struct Before {
+    channel: i32,
+    module: Option<ModuleInstance>,
+    source: Option<crate::song::mods::ModSource>,
+}
+
+impl Before {
+    fn of(song: &Song, channel: usize, module: i32) -> Option<Self> {
+        let c = song.channels.get(channel)?;
+        let source =
+            |s: &&crate::song::mods::ModSource| crate::song::mods::instance(s.id) == module;
+        Some(Self {
+            channel: c.id,
+            module: c.rack.get(module).cloned(),
+            source: c.file.mods.iter().find(source).cloned(),
+        })
+    }
+
+    fn put_back(self, song: &mut Song) {
+        let Some(c) = song.channels.iter_mut().find(|c| c.id == self.channel) else {
+            return;
+        };
+        if let Some(old) = self.module
+            && let Some(now) = c.rack.get_mut(old.instance_id)
+        {
+            *now = old;
+        }
+        if let Some(old) = self.source
+            && let Some(now) = c.file.mods.iter_mut().find(|s| s.id == old.id)
+        {
+            *now = old;
+        }
+    }
+}
+
+impl State {
+    /// A module's picker went without OK, however that was: the module gets back what it had. Whether it did.
+    pub(crate) fn put_back(&mut self, song: &mut Song) -> bool {
+        self.kept = false;
+        let before = self.before.take();
+        let some = before.is_some();
+        if let Some(before) = before {
+            before.put_back(song);
+        }
+        some
     }
 }
 
@@ -432,6 +487,9 @@ fn pick(
                 picker.reload();
             }
             picker.set_loading(state.loading.is_some());
+            if strip && kind.is_some() {
+                picker.keeps();
+            }
             let cx = &app.cx;
             picker.set_favorites(&app.settings.favorite_folders);
             let action = files.with_sample_files(|library| picker.show_mut(ctx, cx, library));
@@ -478,6 +536,14 @@ fn pick(
         }
         Some(PickerAction::Default | PickerAction::Back) | None => {}
     }
+    // OK closes it as the X does, but what is loaded stays, and what is still on its way comes.
+    if state.picker.as_mut().is_some_and(PresetPicker::take_ok) {
+        state.kept = true;
+        close_waiting(state, app.audio);
+        if !state.closing {
+            return Shown::Closed;
+        }
+    }
     // What is decoded plays on the strip while the rest decodes (#131, #153).
     if let (Some((_, decoding)), Some(picker)) = (&state.loading, &mut state.picker)
         && let Some((wave, whole)) = decoding.part()
@@ -510,6 +576,11 @@ fn pick(
                 Some((table, wave)) => picker.sweep_sample(table.clone(), wave.clone()),
                 None => picker.grow_sample(decoded.wave.clone(), None),
             }
+        }
+        // In a playing song the module itself says what was picked.
+        if strip && app.playing && kind.is_some_and(|t| !crate::song::plugin::is_plugin(t)) {
+            picker.stop_sample();
+            drop(picker.take_plays());
         }
         preview(picker, app.audio);
     }
@@ -906,9 +977,11 @@ pub fn show_browser(state: &mut State, ui: &mut egui::Ui, app: &mut AppCtx) -> O
 /// Issue #52: a built-in Lemon plugin's editor asks for its sample this way where there is no file dialog (Android, the
 /// browser): its pick or its close answers the editor ([`lemon_pick`]), which opens the file itself.
 ///
-/// Issue #93: any other module's picker (a Slicer's, a Lemon plugin's) stays open, each pick playing
-/// once in the sample strip, as a pad's; its close (the X, a click outside, Escape) loads the last pick that landed, as
-/// above: one edit, and one undo step for the whole browse. The module going drops it.
+/// Issue #93: any other module's picker (a Slicer's, an osc's, FM's) stays open. Each pick goes into the module at once and
+/// plays in the sample strip (not while the song plays: there the module is heard); the strip's key is OK, which keeps it
+/// and closes, one edit and one undo step for the whole browse. Any other close (the X, a click outside, Back) gives the
+/// module back what it had (owner, 31.12.). A plugin's editor cannot be given its old sample back: it takes the last pick
+/// with OK only.
 pub fn show_module(
     state: &mut State,
     ui: &mut egui::Ui,
@@ -927,6 +1000,8 @@ pub fn show_module(
     };
     if opening(state, ui) {
         state.module_type = type_id;
+        state.kept = false;
+        state.before = Before::of(app.song, channel, module).map(Box::new);
     }
     let Some(type_id) = type_id.filter(|&t| Some(t) == state.module_type) else {
         close(state, app.audio);
@@ -936,81 +1011,141 @@ pub fn show_module(
     // A 3x Osc's closes on a pick, so no sample strip: hidden, it waits for the pick to land. Any other previews its picks
     // in the strip (a wavetable as a sweep) and loads the last one on its close.
     let shape = type_id == three_osc::TYPE_ID;
-    let wavetable = takes_table(type_id);
     let into = |song: &Song, path: &Path, files: &ProjectFiles| {
         slicer_pick(song.find_module(channel, module)?, path, files)
     };
-    let (path, decoded) = match pick(state, ui, app, make, (!shape, shape, Some(type_id)), into) {
+    let plugin = (app.song.find_module(channel, module)).is_some_and(|m| m.file.plugin.is_some());
+    let shown = pick(state, ui, app, make, (!shape, shape, Some(type_id)), into);
+    let (path, decoded) = match shown {
         Shown::Open => return None,
-        Shown::Picked(path, decoded) if !state.closing => {
-            state.last = Some((path, decoded));
-            return None;
+        // A 3x Osc's and a plugin's close on their pick; the last of a plugin's counts.
+        Shown::Picked(path, decoded) if shape || plugin => {
+            if !state.closing {
+                state.last = Some((path, decoded));
+                return None;
+            }
+            (path, *decoded)
         }
-        Shown::Picked(path, decoded) => (path, *decoded),
-        Shown::Closed => match state.last.take() {
+        Shown::Closed if shape || plugin => match state.last.take().filter(|_| state.kept) {
             Some((path, decoded)) => (path, *decoded),
             None => {
                 lemon_pick(app, channel, module, None);
+                state.before = None;
                 return Some(Nav::Close);
             }
         },
+        Shown::Picked(path, decoded) => {
+            // One that does not go in leaves what was there, and says so once it is to be kept.
+            let done = apply(app, channel, (module, source), &path, *decoded);
+            if done.is_ok() {
+                app.pick_loaded();
+            }
+            state.failed = done.err();
+            if !state.closing {
+                return None;
+            }
+            return finish(state, app, (channel, module), held);
+        }
+        Shown::Closed => return finish(state, app, (channel, module), held),
     };
     close(state, app.audio);
-    state.last = None;
+    (state.last, state.before) = (None, None);
     // ponytail: the picker decoded the pick for nothing here (the plugin decodes it again); skip that if it ever drags.
     if lemon_pick(app, channel, module, Some(&path)) {
         return Some(Nav::Close);
     }
-    // Ours always render; any other file must decode.
-    if let Some(err) = decoded.error {
+    match apply(app, channel, (module, source), &path, decoded) {
+        Err(err) => Some(outcome(Err(err))),
+        Ok(()) => {
+            app.song_edited(true);
+            Some(Nav::Close)
+        }
+    }
+}
+
+/// A module's picker is over: with OK what went in stays, one final edit, else the module gets back what it had.
+fn finish(
+    state: &mut State,
+    app: &mut AppCtx,
+    (channel, id): (usize, i32),
+    held: Option<(usize, u32)>,
+) -> Option<Nav> {
+    close(state, app.audio);
+    let failed = state.failed.take();
+    let changed = state.before.as_ref().is_some_and(|b| {
+        Before::of(app.song, channel, id)
+            .is_some_and(|now| (&now.module, &now.source) != (&b.module, &b.source))
+    });
+    if !state.kept {
+        if state.put_back(app.song) && changed {
+            app.pick_loaded();
+        }
+        return Some(Nav::Close);
+    }
+    (state.kept, state.before) = (false, None);
+    if let Some(err) = failed {
         return Some(outcome(Err(err)));
     }
-    let (shorthand, id) = (module_path(app.files, &path), module);
-    let module = (app.song.channels.get_mut(channel)).and_then(|c| c.rack.get_mut(id));
-    // A GM Synth's pick is a wavetable: its frames go into the module for the oscillator that asked, one final edit.
-    if wavetable {
-        let table = decoded
-            .wave
-            .as_ref()
-            .and_then(|wave| table_from_sample(&wave.data, &path));
-        let Some(table) = table else {
-            return Some(outcome(Err(TOO_SHORT.into())));
-        };
-        remember_table(channel, id, &path);
+    if changed {
+        if (app.song.find_module(channel, id))
+            .is_some_and(|m| crate::audio_engine::slicer::plays_slices(m.type_id))
+        {
+            // A Slicer's new loop is a re-detect: AUTO's clip, the edit's undo step.
+            let read = sample_cache::reader(app.files);
+            let samples = &mut app.audio.samples;
+            write_auto_clip(app.song, channel, id, samples, &read, false, held);
+        }
+        app.song_edited(true);
+    }
+    Some(Nav::Close)
+}
+
+/// Gives the module `id` of `channel` (with `source`: that FM source of the MOD bar) the picked file, or says why not.
+fn apply(
+    app: &mut AppCtx,
+    channel: usize,
+    (id, source): (i32, Option<usize>),
+    path: &Path,
+    decoded: Decoded,
+) -> Result<(), String> {
+    // Ours always render; any other file must decode.
+    if let Some(err) = decoded.error {
+        return Err(err);
+    }
+    let shorthand = module_path(app.files, path);
+    let c = app.song.channels.get_mut(channel).ok_or(String::new())?;
+    if source.is_some() || c.rack.get(id).is_some_and(|m| takes_table(m.type_id)) {
+        // A wavetable: its frames go into the module, for the oscillator that asked.
+        let wave = decoded.wave.as_ref();
+        let table = wave.and_then(|wave| table_from_sample(&wave.data, path));
+        let table = table.ok_or(TOO_SHORT)?;
+        remember_table(channel, id, path);
         if let Some(at) = source {
-            let ours = factory_item(&path);
-            let source = &mut app.song.channels[channel].file.mods[at];
+            let ours = factory_item(path);
+            let source = &mut c.file.mods[at];
             source.picks[crate::song::mods::SHAPE] = honeydew_audio::fm_tone::TABLE as u8;
             source.ours = ours.map_or(source.ours, |item| item as u8);
             source.table = ours.is_none().then_some(table);
-            app.song_edited(true);
-        } else if let Some(module) = module {
+        } else if let Some(module) = c.rack.get_mut(id) {
             if module.type_id == honeydew_audio::wavetable_osc::WAVETABLE_OSC {
-                give_table(module, &path, table);
+                give_table(module, path, table);
             } else {
                 let osc = usize::from(module.file.table_target.min(1));
                 module.file.tables[osc] = Some(table);
             }
-            app.song_edited(true);
         }
-        return Some(Nav::Close);
+        return Ok(());
     }
-    if let Some(module) = module
-        && load_pick(module, &path, &[], shorthand).is_ok()
+    if let Some(module) = c.rack.get_mut(id)
+        && load_pick(module, path, &[], shorthand).is_ok()
     {
         // A Slicer starts its new loop from its defaults.
         crate::audio_engine::slicer::defaults_for_new_loop(module);
         // A new pick tries the samples missing before again, and has the loop or table the worker made.
         app.audio.samples.forget_missing();
         app.audio.samples.absorb(decoded.samples);
-        // A Slicer's new loop is a re-detect: AUTO's clip, the edit's undo step.
-        let read = sample_cache::reader(app.files);
-        let samples = &mut app.audio.samples;
-        write_auto_clip(app.song, channel, id, samples, &read, false, held);
-        drop(read);
-        app.song_edited(true);
     }
-    Some(Nav::Close)
+    Ok(())
 }
 
 /// What a picked file that is no wavetable shows: too short to make a table.

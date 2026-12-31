@@ -13,6 +13,7 @@
 use std::f32::consts::{PI, TAU};
 
 use crate::biquad::flush;
+use crate::instrument::Quality;
 
 pub const FILTER: u16 = 1019;
 
@@ -335,6 +336,11 @@ const RINGS: [f32; 5] = [30.0, 12.0, 22.0, 45.0, 200.0];
 impl Setup {
     /// What `params` come to with the cut-off moved by `octaves`.
     pub fn new(params: &[f32; PARAMS], octaves: f32, sample_rate: f32) -> Self {
+        Self::at(params, octaves, sample_rate, Quality::Full)
+    }
+
+    /// [`Self::new`] at no more than `quality` times the rate.
+    fn at(params: &[f32; PARAMS], octaves: f32, sample_rate: f32, quality: Quality) -> Self {
         let p = params;
         let (kind, character) = (kind_of(p), character_of(p[CHARACTER]));
         let option = option_of(p[OPTION]);
@@ -344,6 +350,7 @@ impl Setup {
         } else {
             4
         };
+        let over = over.min(quality.most());
         let rate = sample_rate * over as f32;
         let hz = (cutoff_hz(p[CUTOFF]) * octaves.exp2()).clamp(MIN, MAX);
         let (res, shape) = (p[RESO].clamp(0.0, 1.0), p[SHAPE].clamp(0.0, 1.0));
@@ -947,6 +954,9 @@ impl Side {
             now += step;
             x + wet * (gain * side.run(s, x, now) - x)
         };
+        if s.over == 1 {
+            return go(self, x);
+        }
         let [a, b] = self.outer.up(x);
         let pair = if s.over == 2 {
             [go(self, a), go(self, b)]
@@ -1106,6 +1116,8 @@ pub struct FilterState {
     /// they got the same since they did not.
     twin: bool,
     alike: u32,
+    /// The track's quality as it runs, and as it is wanted.
+    quality: [Quality; 2],
 }
 
 /// How long both sides get the same before it is looked whether they remember the same again (frames).
@@ -1127,7 +1139,7 @@ impl FilterState {
             outer: Half::new(0.02),
             inner: Half::new(0.13),
         };
-        let setups = sides(&params, 0.0, sample_rate);
+        let setups = sides(&params, 0.0, sample_rate, Quality::Full);
         Self {
             sample_rate,
             params,
@@ -1155,7 +1167,13 @@ impl FilterState {
             wet: 1.0,
             twin: true,
             alike: 0,
+            quality: [Quality::Full; 2],
         }
+    }
+
+    /// Changes as a TYPE does: it falls silent for a moment, as a filter at another rate is another filter.
+    pub(crate) fn set_quality(&mut self, quality: Quality) {
+        self.quality[1] = quality;
     }
 
     /// As if the sides had got something else: both are worked out.
@@ -1179,7 +1197,8 @@ impl FilterState {
             side.inner.clear();
         }
         self.now = self.params;
-        self.setups = sides(&self.now, 0.0, self.sample_rate);
+        self.quality[0] = self.quality[1];
+        self.setups = sides(&self.now, 0.0, self.sample_rate, self.quality[0]);
         self.goals = self.setups;
         (self.tick, self.up, self.octaves) = (0, 1.0, 0.0);
         self.wet = self.mix.0;
@@ -1223,9 +1242,11 @@ impl FilterState {
                 self.now[CHARACTER],
                 self.params[CHARACTER],
             )
-            && same(3, self.now[OPTION], self.params[OPTION]));
+            && same(3, self.now[OPTION], self.params[OPTION])
+            && self.quality[0] == self.quality[1]);
         if turns && self.up <= 0.0 {
             self.now = self.params;
+            self.quality[0] = self.quality[1];
             for side in &mut self.sides {
                 side.clear();
             }
@@ -1259,9 +1280,10 @@ impl FilterState {
         self.octaves = env_octaves(&self.now) * env + (self.key - 60.0) / 12.0 * self.now[KEY];
         let hz = 440.0 * ((self.key - 69.0) / 12.0).exp2() * growl_ratio(p[GROWL_PITCH]);
         self.growl_step = hz / self.sample_rate;
-        self.goals = sides(&self.now, self.octaves, self.sample_rate);
+        self.goals = sides(&self.now, self.octaves, self.sample_rate, self.quality[0]);
         if self.goals[0].shape != self.setups[0].shape
             || self.goals[0].character != self.setups[0].character
+            || self.goals[0].over != self.setups[0].over
         {
             self.setups = self.goals;
         }
@@ -1378,9 +1400,9 @@ fn taken(params: &[f32]) -> [f32; PARAMS] {
 }
 
 /// Both sides, STEREO apart.
-fn sides(params: &[f32; PARAMS], octaves: f32, sample_rate: f32) -> [Setup; 2] {
+fn sides(params: &[f32; PARAMS], octaves: f32, sample_rate: f32, quality: Quality) -> [Setup; 2] {
     let apart = 0.5 * STEREO_OCTAVES * params[STEREO];
-    [-apart, apart].map(|side| Setup::new(params, octaves + side, sample_rate))
+    [-apart, apart].map(|side| Setup::at(params, octaves + side, sample_rate, quality))
 }
 
 pub mod view;

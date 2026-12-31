@@ -49,6 +49,18 @@ impl Channel {
 }
 
 impl Song {
+    /// Every track at full quality, for a render.
+    pub fn full_quality(&mut self) {
+        for channel in &mut self.channels {
+            channel.file.quality = Default::default();
+        }
+    }
+
+    /// Whether a track is set to less than full quality.
+    pub fn eases(&self) -> bool {
+        (self.channels.iter()).any(|c| c.file.quality != Default::default())
+    }
+
     /// Where channel `channel`'s clips start and end, in ticks.
     pub fn sounding_span(&self, channel: usize) -> Option<(u32, u32)> {
         let end = |c: &Clip| (f64::from(c.start_tick) + c.visible_ticks()).ceil() as u32;
@@ -85,6 +97,8 @@ impl Song {
         (file.view, file.input_monitoring, file.record_armed) = ([0.0; 2], false, false);
         (file.names, file.rack_order) = (Default::default(), Default::default());
         (file.sends, file.guid) = (Vec::new(), [0; 16]);
+        // It is rendered at full quality whatever it is set to.
+        file.quality = Default::default();
         let mut hash = DefaultHasher::new();
         crate::flm::channel_bytes(&c)
             .unwrap_or_default()

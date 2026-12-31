@@ -1062,6 +1062,8 @@ pub(crate) struct SidePanel {
     pub audition: Audition,
     /// The sample strip at the bottom (sample pickers), once a sample is picked.
     pub sample: Option<SampleStrip>,
+    /// The strip's key is OK, with nothing picked yet too.
+    pub ok: bool,
     /// The strip's place at the bottom is always taken, before the first pick too (the sample browser's folders), and
     /// the list comes to rest on whole rows over it.
     pub player: bool,
@@ -1451,7 +1453,7 @@ impl SidePanel {
                 } else if self.player {
                     list.max.y -= m.u(strip_h());
                     let over = at.panel.with_max_y(at.list.bottom());
-                    SampleStrip::blank(&painter, cx, over);
+                    SampleStrip::blank(&painter, cx, over, self.ok);
                 }
                 // As do the keys.
                 if let Some(keys) = &mut self.keys {

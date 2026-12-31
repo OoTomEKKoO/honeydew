@@ -894,6 +894,13 @@ impl AudioEffect {
         }
     }
 
+    /// The track's quality: Filter One runs at a lower rate, any other effect takes no notice.
+    pub fn set_quality(&mut self, quality: crate::instrument::Quality) {
+        if let Processor::FilterOne(state) = &mut self.processor {
+            state.set_quality(quality);
+        }
+    }
+
     /// An MSEG that runs without the transport (its trigger is a note or a transient): the host modulates its target
     /// while stopped too ([`mseg::MsegState::free_running`]).
     pub fn mseg_free(&self) -> bool {
@@ -974,6 +981,9 @@ impl AudioEffect {
         if runs {
             self.processor.prepare_block(context, left.len());
             if let Processor::FilterOne(state) = &mut self.processor {
+                self.common.inside = true;
+                state.mixed(self.common.mix, self.common.target_gain);
+            } else if let Processor::Ott(state) = &mut self.processor {
                 self.common.inside = true;
                 state.mixed(self.common.mix, self.common.target_gain);
             } else if let Processor::DistortionOne(state) = &mut self.processor {

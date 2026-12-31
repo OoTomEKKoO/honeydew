@@ -484,6 +484,7 @@ impl PianoRoll {
             default: rest[k],
             text: texts[k],
             steps: None,
+            marks: &[],
             off: false,
         });
         debug_assert_eq!(

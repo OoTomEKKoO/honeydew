@@ -16,7 +16,7 @@ use std::sync::atomic::{AtomicU32, Ordering};
 use std::sync::{Arc, Mutex};
 
 use crate::ProcessContext;
-use crate::instrument::Instrument;
+use crate::instrument::{Instrument, QUALITY, Quality};
 use crate::wavetable_osc::WavetableOsc;
 
 /// The module's type id (the next after the Wavetable Osc's 1011).
@@ -193,6 +193,8 @@ pub struct FmLink {
     pub(crate) modulator: Mutex<Modulator>,
     /// The modulator is the MOD bar's own tone.
     tone: bool,
+    /// The track's [`Quality`], by its number.
+    quality: AtomicU32,
     /// Where the newest note is in the amount's envelope, for the window's light.
     place: AtomicU32,
     /// The modulator's block as the engine rendered it at the Mod's turn, when effects sit between the modulator and
@@ -364,6 +366,7 @@ impl FmLink {
                 AtomicU32::new(DEFAULTS.get(k).copied().unwrap_or(bend).to_bits())
             }),
             tone: matches!(modulator, Modulator::Tone(_)),
+            quality: AtomicU32::new(0),
             place: AtomicU32::new(0),
             modulator: Mutex::new(modulator),
             pre: Mutex::new(PreRender {
@@ -374,6 +377,14 @@ impl FmLink {
                 ready: false,
             }),
         })
+    }
+
+    /// Takes the setting [`QUALITY`]; `false` for another one.
+    pub(crate) fn takes_quality(&self, key: u32, value: f32) -> bool {
+        if key == QUALITY {
+            self.quality.store(value as u32, Ordering::Relaxed);
+        }
+        key == QUALITY
     }
 
     /// Says where the newest note is in the amount's envelope.
@@ -479,7 +490,8 @@ impl FmLink {
             },
             velocity: self.get(VELOCITY),
             key_track: self.get(KEY_TRACK),
-            oversample: 1 << alias,
+            oversample: (1 << alias)
+                .min(Quality::of(self.quality.load(Ordering::Relaxed) as usize).most()),
             bite: self.get(BITE),
             attack: self.get(ATTACK),
             decay: self.get(DECAY),
@@ -510,6 +522,12 @@ impl Instrument for FmMod {
             && value.is_finite()
         {
             link.set(index, value.clamp(0.0, 1.0));
+        }
+    }
+
+    fn set_setting(&mut self, key: u32, value: f32) {
+        if let Some(link) = &self.link {
+            link.takes_quality(key, value);
         }
     }
 

@@ -491,13 +491,13 @@ fn load_loop(rig: &mut Rig, row: usize) {
     );
     assert_eq!(rig.overlays(), [Overlay::Rack(CHANNEL), loop_picker()]);
     picker_row(rig, row);
-    close_picker(rig);
+    ok_picker(rig);
     assert_eq!(rig.overlays(), [Overlay::Rack(CHANNEL)]);
 }
 
-/// Closes the open picker (Escape): a module's loads its last pick.
-fn close_picker(rig: &mut Rig) {
-    super::rack_wiring::close_picker(rig);
+/// OK in the open picker: its last pick stays in the module.
+fn ok_picker(rig: &mut Rig) {
+    super::rack_wiring::ok_picker(rig);
 }
 
 #[test]
@@ -534,9 +534,10 @@ fn load_sample_opens_the_picker_whose_loop_pick_sets_the_path_with_no_undo_step(
         .collect();
     assert!(order.is_sorted(), "{shown:?}");
     picker_row(&mut rig, 0);
-    // Issue #93: the pick plays, the picker stays, and its close loads it.
+    // Issue #93: the pick plays, the picker stays, and the Slicer has it at once (owner, 31.12.).
     assert_eq!(rig.overlays(), [Overlay::Rack(CHANNEL), loop_picker()]);
-    assert_eq!(loop_of(&rig), None);
+    let dust = app_path("Built-in/Loops/Dust Break 84.wav");
+    assert_eq!(loop_of(&rig), Some(dust.clone()));
     rig.frame(vec![]);
     let heard = rig.take();
     assert!(heard.iter().any(|s| s.starts_with("Preview ")), "{heard:?}");
@@ -545,9 +546,8 @@ fn load_sample_opens_the_picker_whose_loop_pick_sets_the_path_with_no_undo_step(
     let list = Id::new("preset_picker");
     rig.reach(list.with("list"), list.with(("row", 5_usize)));
     assert!(rig.painted("Relay Roll 140"));
-    close_picker(&mut rig);
+    ok_picker(&mut rig);
     assert_eq!(rig.overlays(), [Overlay::Rack(CHANNEL)]);
-    let dust = app_path("Built-in/Loops/Dust Break 84.wav");
     assert_eq!(loop_of(&rig), Some(dust.clone()));
     assert_eq!(sens_of(&rig), Some(sens.clone()));
     assert_eq!(
@@ -574,6 +574,37 @@ fn load_sample_opens_the_picker_whose_loop_pick_sets_the_path_with_no_undo_step(
     assert_eq!(rig.app.history.steps(), steps);
 }
 
+/// Owner, 31.12.: what is tapped in an instrument's browser is only tried. Closed without OK the module has its old sound
+/// again, whatever was tried and however it was closed, and there is no undo step; with nothing tried nothing is built.
+#[test]
+fn a_module_picker_closed_without_ok_gives_the_old_sound_back() {
+    let mut rig = with_slicer();
+    load_loop(&mut rig, 1);
+    rig.frame(vec![]);
+    let (old, steps) = (slicer(&rig).clone(), rig.app.history.steps());
+    for by_view in [false, true] {
+        rig.app.navigate(Nav::Open(loop_picker()));
+        picker_row(&mut rig, 4);
+        assert_eq!(
+            loop_of(&rig),
+            Some(app_path("Built-in/Loops/Pocket Groove 92.wav"))
+        );
+        picker_row(&mut rig, 2);
+        assert_ne!(slicer(&rig), &old);
+        rig.take();
+        match by_view {
+            false => rig.frame(escape()),
+            true => rig.app.nav.overlays.retain(|o| *o != loop_picker()),
+        }
+        rig.frame(vec![]);
+        rig.frame(vec![]);
+        assert!(!rig.overlays().contains(&loop_picker()));
+        assert_eq!(slicer(&rig), &old, "by a view: {by_view}");
+        assert!(rig.take().iter().any(|c| c.starts_with("ReplaceSong")));
+        assert_eq!(rig.app.history.steps(), steps);
+    }
+}
+
 #[test]
 fn the_load_button_opens_the_picker_again_and_escape_changes_nothing() {
     let mut rig = with_slicer();
@@ -591,7 +622,7 @@ fn the_load_button_opens_the_picker_again_and_escape_changes_nothing() {
     let load = in_view(&mut rig, load_again());
     rig.click(load);
     picker_row(&mut rig, 4);
-    close_picker(&mut rig);
+    ok_picker(&mut rig);
     assert_eq!(
         loop_of(&rig),
         Some(app_path("Built-in/Loops/Pocket Groove 92.wav"))
@@ -651,7 +682,7 @@ fn a_user_loop_takes_its_user_path_and_the_channel_going_closes_the_picker() {
     for row in [0, 1, 0] {
         picker_row(&mut rig, row);
     }
-    close_picker(&mut rig);
+    ok_picker(&mut rig);
     assert_eq!(loop_of(&rig), Some(user_path(file)));
     // A new Slicer gets a new module's Sensitivity with its loop: 0.25, AUTO on.
     assert_eq!(
@@ -746,7 +777,7 @@ fn a_loop_decodes_on_the_worker_and_lands_with_autos_clip_in_one_undo_step() {
     rig.frame(vec![]);
     assert!(rig.app.slots.sample_picker.loading());
     assert!(rig.painted(LOADING), "the picked row pulses");
-    rig.frame(escape());
+    ok_picker(&mut rig);
     rig.frame(vec![]);
     assert_eq!(rig.overlays(), [Overlay::Rack(CHANNEL), loop_picker()]);
     assert!(!rig.painted("Beat") && !rig.painted(LOADING), "hidden");
@@ -793,7 +824,7 @@ fn a_loop_picks_slices_are_detected_on_the_worker() {
     let detects = crate::audio_engine::slicer::detects_here();
     super::rack_wiring::click_row(&mut rig, 0);
     super::rack_wiring::worker_done(&mut rig);
-    close_picker(&mut rig);
+    ok_picker(&mut rig);
     assert_eq!(loop_of(&rig), Some(user_path("My Samples/Beat.wav")));
     let (_, notes) = auto_clip(&rig);
     assert!(!notes.is_empty());
@@ -841,7 +872,7 @@ fn import_in_the_module_sample_picker_keeps_an_audio_file_in_my_samples() {
         assert!(rig.color_of("Mine").is_some(), "{kind:?} lists it");
         picker_row(&mut rig, 0);
         if kind != SynthKind::ThreeXOsc {
-            close_picker(&mut rig);
+            ok_picker(&mut rig);
         }
         assert!(!rig.overlays().contains(&picker), "{kind:?}");
         let module = slicer(&rig);
@@ -979,7 +1010,7 @@ fn auto_writes_the_clip_the_piano_roll_edits() {
     rig.frame(vec![]);
     rig.app.navigate(Nav::Open(loop_picker()));
     picker_row(&mut rig, 1);
-    close_picker(&mut rig);
+    ok_picker(&mut rig);
     assert_eq!(
         loop_of(&rig),
         Some(app_path("Built-in/Loops/Dust Break 84.wav"))
@@ -1171,7 +1202,7 @@ fn tesla_opens_from_the_picker_and_saves_into_my_recordings() {
     for row in [0, 1, 0] {
         picker_row(&mut rig, row);
     }
-    close_picker(&mut rig);
+    ok_picker(&mut rig);
     rig.frame(vec![]);
     ctrl(&mut rig, editor, 's');
     ctrl(&mut rig, editor, 's');
@@ -1306,7 +1337,7 @@ fn a_lemon_trios_sample_picker_previews_each_pick_and_the_plugin_opens_the_last(
     );
     assert!(!opened(&mut rig, kick) && !opened(&mut rig, snare));
     // The close stops the preview, and the plugin opens the last pick.
-    close_picker(&mut rig);
+    ok_picker(&mut rig);
     rig.frame(vec![]);
     assert_eq!(rig.overlays(), [Overlay::Rack(CHANNEL)]);
     assert!(rig.take().contains(&"Preview stop".to_owned()));

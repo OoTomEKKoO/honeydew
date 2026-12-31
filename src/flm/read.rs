@@ -1063,6 +1063,10 @@ impl Reader {
                         });
                     }
                 }
+                b"HDQu" => {
+                    let number = child.reader().u32_or(0) as usize;
+                    channel.file.quality = honeydew_audio::instrument::Quality::of(number);
+                }
                 b"HDMo" => {
                     let mut reader = child.reader();
                     let version = reader.u32_or(0);

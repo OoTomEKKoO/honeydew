@@ -77,8 +77,8 @@ enum Kind {
     DualFilter,
     /// Filter: the octaves its cut-off is moved by, and what comes in and goes out ([`crate::filter::view`]).
     Filter(Box<crate::filter::view::Ear>),
-    /// OTT: per band the level in and the level out, dB.
-    Ott,
+    /// OTT: per band the level in and the level out, dB, then what comes in and goes out over the pitches.
+    Ott(Box<crate::filter::view::Ear>),
     /// Trance Gate: the pattern position now in steps, and how many steps the pattern has.
     TranceGate,
 }
@@ -116,7 +116,10 @@ impl Probe {
                 Kind::Filter(Box::new(crate::filter::view::Ear::new(sample_rate))),
                 crate::filter::view::LEN,
             ),
-            crate::ott::OTT => (Kind::Ott, 6),
+            crate::ott::OTT => (
+                Kind::Ott(Box::new(crate::filter::view::Ear::new(sample_rate))),
+                6 + crate::filter::view::LEN,
+            ),
             crate::trance_gate::TRANCE_GATE => {
                 (Kind::TranceGate, 2 + 4 * crate::trance_gate::MAX_STEPS)
             }
@@ -163,7 +166,7 @@ impl Probe {
             Kind::Tuner(detector) => detector.reset(),
             Kind::Pitcher | Kind::Pitcher2 => self.slab[1] = -1.0,
             Kind::Analyzer(analyzer) => analyzer.reset(&mut self.slab),
-            Kind::Filter(ear) => ear.reset(),
+            Kind::Filter(ear) | Kind::Ott(ear) => ear.reset(),
             Kind::None
             | Kind::Tremolo
             | Kind::Waveshaper
@@ -171,7 +174,6 @@ impl Probe {
             | Kind::Modulator
             | Kind::Mseg
             | Kind::DualFilter
-            | Kind::Ott
             | Kind::TranceGate => {}
         }
     }
@@ -219,6 +221,7 @@ impl Probe {
             }
             (Kind::Analyzer(analyzer), _) => analyzer.frame(slab, input),
             (Kind::Filter(ear), _) => ear.frame(slab, input, output),
+            (Kind::Ott(ear), _) => ear.frame(&mut slab[6..], input, output),
             (Kind::Tuner(detector), _) => {
                 if let Some(hz) = detector.frame(0.5 * (input.0 + input.1)) {
                     slab[0] = (slab[0] + 1.0) % UPDATES;
@@ -257,7 +260,7 @@ impl Probe {
                     (slab[2 * k], slab[2 * k + 1]) = state.shown(k);
                 }
             }
-            (Kind::Ott, Processor::Ott(state)) => {
+            (Kind::Ott(_), Processor::Ott(state)) => {
                 for (pair, levels) in slab.chunks_mut(2).zip(state.levels()) {
                     pair.copy_from_slice(&levels);
                 }
@@ -706,9 +709,11 @@ pub fn dual_filter(slab: &[f32]) -> Option<[f32; 2]> {
     slab.try_into().ok()
 }
 
-/// OTT: per band (low, mid, high) the level in and the level out, dB.
+/// OTT: per band (low, mid, high) the level in and the level out, dB. What follows them is for
+/// [`crate::filter::view::heard`].
 pub fn ott(slab: &[f32]) -> Option<[[f32; 2]; 3]> {
-    let [a, b, c, d, e, f] = *<&[f32; 6]>::try_from(slab).ok()?;
+    let [a, b, c, d, e, f] = *slab.first_chunk::<6>()?;
+    (slab.len() == 6 + crate::filter::view::LEN).then_some(())?;
     Some([[a, b], [c, d], [e, f]])
 }
 

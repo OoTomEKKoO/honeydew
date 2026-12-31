@@ -542,11 +542,21 @@ pub(crate) fn list<T: Copy>(
     let font = m.font_id_pt(10.0);
     let widest = ctx.fonts_mut(|f| {
         let labels = items.iter().filter(|i| !i.is_header());
-        labels.fold(0.0f32, |w, i| {
-            let laid = f.layout_no_wrap(i.label.to_string(), font.clone(), Color32::PLACEHOLDER);
-            // One long name (a file's) does not make a list of one column.
-            w.max(laid.size().x.min(width / 3.0 - m.u(0.9 + SEAM)))
-        })
+        let widths: Vec<f32> = labels
+            .map(|i| {
+                let laid =
+                    f.layout_no_wrap(i.label.to_string(), font.clone(), Color32::PLACEHOLDER);
+                laid.size().x
+            })
+            .collect();
+        // One long name (a file's) does not make a list of one column; a list of long ones shows them whole.
+        let third = width / 3.0 - m.u(0.9 + SEAM);
+        let long = widths.iter().filter(|w| **w > third).count();
+        let all = widths.iter().copied().fold(0.0f32, f32::max);
+        match 2 * long < widths.len() {
+            true => all.min(third),
+            false => all,
+        }
     });
     let columns = ((width + m.u(SEAM)) / (widest + m.u(0.9 + SEAM))).floor();
     // Items with pictures lie two beside each other, a little higher: room for the picture, and for what they say.

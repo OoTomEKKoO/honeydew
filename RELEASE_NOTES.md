@@ -1,6 +1,18 @@
 ## Honeydew 0.5.5 with fork changes (not in the upstream release)
 
-- **FM** anew, inside the voices of the Wavetable Osc: every key starts afresh with the same phase, also in MONO, and the modulator follows the osc's pitch through FINE, DRIFT, GLIDE and unison. Any wavetable can be the modulator, with POSITION and a TYPE (FM, RING); OVER TIME has an envelope with HOLD and SUSTAIN.
+- **FM** has wavetables of its own, made for bending: Basic Shapes, Lean, Fold, Kick, Stack, Zap, Deep, Twist, Metal, Growl, Vowels and Phase Scramble. RING is gone. The picture shows the wave with its BITE and FEEDBACK, and POSITION holds a little and clicks where a real wave stands, in the Wavetable Osc too.
+- The **dice** of the Wavetable Osc throws tables that are a little smoother at the top.
+- **OTT** sounds fuller: heavier on the lows, softer on what is already loud, with FAT, a warm drive at the end. Its window shows each band with what is pressed down and what is lifted, and lights up what the held knob moves.
+- **DROPS** in Filter One falls long and slowly, and passes nothing unfiltered at 100 %.
+- **SPACE** in SPECTRAL is new: a cloud that stays clear and never runs away, DELAY in sixteenths.
+- **QUALITY** for a whole track (≡ of the rack): FULL, ECO or LOW, for Filter One and FM. Freeze and bounce always take FULL, and an export asks. **Eco sound** and **Eco screen** in the settings do it for all that plays, and for the picture.
+- Less processor: Filter One works out one side where both are the same, and several cores share a heavy song also while envelopes move.
+- **Browser of an instrument**: a tap loads the sound at once, OK keeps it, any other way out brings the old one back.
+- **Rack presets** lie in folders by their instrument, those you have too.
+- **Rack**: the module at the top stays there as a MOD plate opens and shuts.
+- **Coming back**: when Android has ended the app in the background, rack, MOD plate and editor stand again as they did, and settings changed in Android no longer make it start anew.
+- **MSEG**: five seconds after DRAW the points come by themselves. **CAPTURE**: play is on the right. The ring at a knob always shows the modulator's colour on top.
+- **FM** anew, inside the voices of the Wavetable Osc: every key starts afresh with the same phase, also in MONO, and the modulator follows the osc's pitch through FINE, DRIFT, GLIDE and unison. Any wavetable can be the modulator, with POSITION; OVER TIME has an envelope with HOLD and SUSTAIN.
 - **Wavetable Osc**: unison starts from fixed points, the same with every note and with a full attack. Three warps that bend the partials (PULL, SHIFT, SMEAR), VARY spreads the voices, Basic Shapes have all their overtones. The die throws a wild table of its own each time.
 - **Filter One** sounds fuller: every stage of the ladder saturates, and AMOUNT reaches over the whole range. New types MORPH (low over band to high pass) and DROPS, GROWL (the cut-off moved at the pitch of the key), new vowels and bodies.
 - **One look for every envelope** (MOD bar, FM, Wavetable Osc, Filter One, Sampler): a ruler of time, points to pull, a ring on each line to bend it, HOLD.

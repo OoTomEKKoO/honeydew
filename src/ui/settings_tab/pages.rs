@@ -66,6 +66,7 @@ const TOPICS: [Topic; 10] = [
                     "Enable background audio (iOS Only)",
                 ],
             ),
+            ("ECO", &["Eco sound", "Eco screen"]),
             ("MEMORY", &["Sample memory limit:"]),
         ],
     },
@@ -261,6 +262,11 @@ fn names(label: &'static str) -> (&'static str, &'static str) {
     match label {
         "Multi core processing" => ("Multi core", "Less load, but may crackle on some phones"),
         "Enable background audio (iOS Only)" => ("Background audio", "iOS only"),
+        "Eco sound" => (
+            "Eco sound",
+            "Filter One and FM coarser while playing, export stays full",
+        ),
+        "Eco screen" => ("Eco screen", "Fewer pictures a second while playing"),
         "Audio sleep:" => ("Sound sleeps when nothing plays", "A touch wakes it"),
         "Audio buffer size" => ("Audio buffer", ""),
         "Sample memory limit:" => (

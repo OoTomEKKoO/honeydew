@@ -2772,3 +2772,22 @@ fn a_clip_edit_of_another_version_opens_plain_and_is_kept() {
     let again = crate::flm::write(&read).unwrap();
     assert!(again.windows(4).any(|w| w == b"HDWp"));
 }
+
+/// QUALITY of a track: in its own chunk, only when it is not full.
+#[test]
+fn a_tracks_quality_survives_a_file() {
+    use honeydew_audio::instrument::Quality;
+    let mut song = Song::default();
+    song.add_channel(ChannelKind::Synth(SynthKind::MiniSynth));
+    let plain = crate::flm::write(&song).unwrap();
+    assert!(!plain.windows(4).any(|w| w == b"HDQu"));
+    assert!(!song.eases());
+    song.channels[1].file.quality = Quality::Low;
+    let read = crate::flm::read(&crate::flm::write(&song).unwrap()).unwrap();
+    assert_eq!(read.channels[1].file.quality, Quality::Low);
+    assert!(read.eases());
+    // A frozen track does not hang on it: it was rendered in full.
+    let seal = song.seal(1);
+    song.full_quality();
+    assert_eq!((song.seal(1), song.eases()), (seal, false));
+}

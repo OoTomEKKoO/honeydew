@@ -129,10 +129,6 @@ pub fn trance_gate_expanded(state: &PanelState) -> bool {
     fx::trance_gate::expanded(state)
 }
 
-/// The OTT's band picture, for the preview pictures ([`crate::ui::snapshot`]).
-#[cfg(test)]
-pub(crate) use fx::ott::draw_bands as fx_ott_draw;
-
 /// The card height of an FM Mod, in U ([`crate::ui::rack`]).
 pub fn fx_fm_mod_height() -> f32 {
     fx::fm_mod::HEIGHT
@@ -408,6 +404,8 @@ pub enum Ink {
     Contrast,
     /// A part's accent by role ([`crate::theme::Accent`]), the same colour in every module.
     Accent(crate::theme::Accent),
+    /// One of the gear's own colours: a knob that has the colour of what it does in the card's window.
+    Hue(crate::theme::Tint),
 }
 
 impl Ink {
@@ -421,6 +419,7 @@ impl Ink {
             Self::Background => colors.background.to_color32(),
             Self::Clear => Color32::TRANSPARENT,
             Self::Accent(accent) => accent.color(colors),
+            Self::Hue(tint) => crate::ui::widgets::gear::hue(tint),
             Self::Contrast => {
                 let [r, g, b, a] = channel
                     .to_srgba_unmultiplied()
@@ -1117,7 +1116,13 @@ pub fn show(
         // A DW Sampler's program resets its Attack and Release to the values it set.
         let program = leaf.param.and_then(|p| module.program_reset(p));
         let reset = program.unwrap_or_else(|| reset_of(leaf, pspec, module.type_id));
+        use honeydew_audio::wavetable_osc as osc;
+        let marks = match (module.type_id, leaf.param) {
+            (osc::WAVETABLE_OSC, Some(osc::POSITION)) => fx::wavetable_marks(module),
+            _ => Vec::new(),
+        };
         let c = Control {
+            marks: &marks,
             label_font: leaf.font.unwrap_or(label_font),
             steps: (!menu.is_empty()).then_some(menu.len()),
             item: match kind {

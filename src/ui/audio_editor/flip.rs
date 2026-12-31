@@ -208,6 +208,7 @@ impl AudioEditor {
                 default: standard[k],
                 text: &says,
                 steps: None,
+                marks: &[],
                 off: false,
             })
             .collect();

@@ -577,3 +577,31 @@ fn a_frozen_track_sounds_the_same_until_it_is_changed() {
     assert!(rig.app.song.channels[1].rack.frozen.is_none());
     std::fs::remove_dir_all(dir).unwrap();
 }
+
+/// A track that is not at full quality: the export asks first, and Cancel ends it.
+#[test]
+fn an_export_asks_when_a_track_is_eased() {
+    use honeydew_audio::instrument::Quality;
+    for (word, exports) in [("Full", true), ("As set", true), ("Cancel", false)] {
+        let (mut rig, mem) = Rig::exporting();
+        rig.no_device = true;
+        rig.app.song.channels[1].file.quality = Quality::Low;
+        rig.render_page(WAV);
+        rig.click(dialog().render.center());
+        rig.frame(vec![]);
+        rig.frame(vec![]);
+        assert!(rig.shows("Some tracks are set to ECO or LOW."), "{word}");
+        assert!(rig.app.export.is_none());
+        rig.click(rig.text_rect(word).center());
+        rig.frame(vec![]);
+        rig.finish_export();
+        assert_eq!(
+            written(&mem, "My Tracks/New Song.wav").is_some(),
+            exports,
+            "{word}"
+        );
+        // The song itself stays as it is.
+        assert_eq!(rig.app.song.channels[1].file.quality, Quality::Low);
+        assert!(rig.app.export_asked.is_none());
+    }
+}

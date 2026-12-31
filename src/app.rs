@@ -275,6 +275,8 @@ pub struct HoneydewApp {
     audio_edit: Option<audio_edit::Pending>,
     /// The audio export rendering behind the busy screen (`app/export.rs`).
     export: Option<crate::project_files::export::Job>,
+    /// An export that waits for the answer in which quality.
+    export_asked: Option<crate::project_files::export::Export>,
     /// A bounce to audio rendering behind the busy screen (`app/bounce.rs`).
     bounce: Option<bounce::Bounce>,
     captured: capture::Captured,
@@ -385,6 +387,7 @@ impl Default for HoneydewApp {
             sounded: 0.0,
             audio_edit: None,
             export: None,
+            export_asked: None,
             bounce: None,
             captured: capture::Captured::default(),
             rounds: rounds::Rounds::default(),
@@ -495,6 +498,7 @@ impl HoneydewApp {
         // The track heads start open.
         app.main_screen.column = (1.0, 1.0);
         app.audio.set_multi_core(app.settings.multi_core);
+        app.audio.set_eco(app.settings.eco_sound);
         sample_cache::set_memory_limit(app.settings.sample_memory_limit);
         app.history.limit = history::set_size_limit(app.settings.version_size_limit);
         // The song the app starts with is created now (MET`created`).
@@ -585,10 +589,65 @@ impl HoneydewApp {
         }
     }
 
+    /// How the windows of [`Self::screen_code`] stand, kept as the app leaves the screen: Android often ends it then, and
+    /// it is to come back as it was (owner, 31.12.). `split:` an editor's height set by hand, `height:` the rack's,
+    /// `module:` the one it is on, `plate:` the MOD source that is open.
+    fn screen_places(&self) -> String {
+        let rack = &self.slots.rack;
+        let split = self.main_screen.fitted.is_some_and(|f| !f.1);
+        let parts = [
+            split.then(|| format!("split:{}", self.main_screen.split.target)),
+            rack.rest.map(|h| format!("height:{h}")),
+            rack.at().map(|id| format!("module:{id}")),
+            (rack.mods.opened()).map(|(channel, id)| format!("plate:{channel}:{id}")),
+        ];
+        let parts: Vec<String> = parts.into_iter().flatten().collect();
+        parts.join(";")
+    }
+
+    /// Puts the windows where [`Self::screen_places`] had them.
+    fn restore_places(&mut self, places: &str) {
+        let share = |v: &str| v.parse::<f32>().ok().filter(|v| (0.0..=1.0).contains(v));
+        let racked = (self.nav.overlays.iter()).any(|o| matches!(o, Overlay::Rack(_)));
+        for (key, value) in places.split(';').filter_map(|part| part.split_once(':')) {
+            match key {
+                "split" if self.nav.view != View::Playlist => {
+                    if let Some(f) = share(value) {
+                        self.main_screen.split = crate::ui::split::Split { f, target: f };
+                        self.main_screen.fitted = Some((self.nav.view, false));
+                    }
+                }
+                "height" if racked => {
+                    let height = value.parse::<f32>().ok();
+                    self.slots.rack.rest = height.filter(|h| h.is_finite() && *h > 0.0);
+                }
+                "module" if racked => {
+                    if let Ok(id) = value.parse() {
+                        self.slots.rack.go(id);
+                    }
+                }
+                "plate" if racked => {
+                    let key = value.split_once(':');
+                    let key = key.and_then(|(c, id)| Some((c.parse().ok()?, id.parse().ok()?)));
+                    let there = |(channel, id): &(i32, i32)| {
+                        (self.song.channels.iter())
+                            .any(|c| c.id == *channel && c.file.mods.iter().any(|m| m.id == *id))
+                    };
+                    if let Some(key) = key.filter(there) {
+                        self.slots.rack.mods.open(key);
+                    }
+                }
+                _ => {}
+            }
+        }
+    }
+
     /// Opens the view and the rack the last exit left ([`Self::screen_code`]), as far as the song has the channel.
     fn restore_screen(&mut self) {
         let channels = self.song.channels.len();
-        let mut parts = self.settings.last_screen.split(';');
+        let last = self.settings.last_screen.clone();
+        let (last, places) = last.split_once('|').unwrap_or((&last, ""));
+        let mut parts = last.split(';');
         let channel = |text: &str, key: &str| {
             text.strip_prefix(key)
                 .and_then(|n| n.parse::<usize>().ok())
@@ -624,6 +683,7 @@ impl HoneydewApp {
         if let Some(channel) = rack.or(of_view) {
             self.selected_channel = channel;
         }
+        self.restore_places(places);
     }
 
     /// Applies and keeps what the frame changed in the settings: the theme and the metronome level at once (the UI
@@ -657,6 +717,7 @@ impl HoneydewApp {
             if self.settings.multi_core != self.settings_saved.multi_core {
                 self.audio.set_multi_core(self.settings.multi_core);
             }
+            self.audio.set_eco(self.settings.eco_sound);
             // The next loads plan with it.
             sample_cache::set_memory_limit(self.settings.sample_memory_limit);
             self.history.limit = history::set_size_limit(self.settings.version_size_limit);
@@ -1260,6 +1321,11 @@ impl HoneydewApp {
             self.song_replaced(ctx);
         }
         self.settings.import_notice_accepted = self.files.import_accepted;
+        // Rack presets saved before they had folders go into them, once.
+        if !self.settings.racks_sorted && self.files.disk_user_dir().is_some() {
+            self.files.sort_racks();
+            self.settings.racks_sorted = true;
+        }
         // The render message's `Open My Tracks` (#72): SONGS on the render.
         if let Some(render) = self.files.take_open_tracks() {
             self.slots
@@ -2323,16 +2389,28 @@ fn rack_channel_picker(at: Option<usize>) -> Nav {
 /// Under this (−84 dB) no meter shows anything: a tail that goes on below it is not worth a frame.
 const METER_FLOOR: f32 = 6e-5;
 
+/// Where the settings' `Eco screen` stands for what draws without the settings at hand.
+fn eco_screen_id() -> egui::Id {
+    egui::Id::new("eco screen")
+}
+
+/// Whether what moves by itself is drawn 30 times a second (the settings' `Eco screen`).
+pub(crate) fn eco_screen(ctx: &egui::Context) -> bool {
+    ctx.data(|d| d.get_temp(eco_screen_id())).unwrap_or(false)
+}
+
 /// #172: a phone redraws the playing song at most 60 times a second (not at every refresh of its 120 or 144 Hz screen),
-/// which leaves its CPU to the audio; input still redraws at once. Elsewhere at every refresh. `begun`: when the frame
+/// which leaves its CPU to the audio, and half as often with `Eco screen`; input still redraws at once. Elsewhere at every refresh. `begun`: when the frame
 /// began.
 fn repaint_playing(ctx: &egui::Context, begun: os_plugkit::time::Instant, phone: bool) {
-    if !phone {
+    let eco = eco_screen(ctx);
+    if !phone && !eco {
         return ctx.request_repaint();
     }
     // The next frame is due a 60th of a second after this one began. egui takes its predicted frame time (a 60th) off
     // a delay, so a delay of a 60th alone would be none.
-    let left = (1.0 / 60.0 - begun.elapsed().as_secs_f32()).max(0.0);
+    let every = if eco { 1.0 / 30.0 } else { 1.0 / 60.0 };
+    let left = (every - begun.elapsed().as_secs_f32()).max(0.0);
     ctx.request_repaint_after_secs(left + ctx.input(|i| i.predicted_dt));
 }
 
@@ -2344,6 +2422,7 @@ fn setup_context(ctx: &egui::Context) {
 
 impl eframe::App for HoneydewApp {
     fn update(&mut self, ctx: &egui::Context, _frame: &mut eframe::Frame) {
+        ctx.data_mut(|d| d.insert_temp(eco_screen_id(), self.settings.eco_screen));
         crate::haptics::set_level(
             ctx,
             if self.settings.haptic_feedback {
@@ -2828,7 +2907,9 @@ impl HoneydewApp {
                     (true, true) if self.settings.rack_half_open => regions.rack_half(&metrics),
                     (true, _) => 1.0,
                 };
-                let place = match styled && portrait && self.slots.rack.mods.open_plate() {
+                let plate = styled && portrait && self.slots.rack.mods.open_plate();
+                self.slots.rack.plate(plate);
+                let place = match plate {
                     true => place.max((metrics.u(crate::ui::split::TWO_U) / area_h).min(1.0)),
                     false => place,
                 };
@@ -3862,7 +3943,8 @@ impl HoneydewApp {
         }
         // The screen the next start opens again.
         let screen = self.screen_code();
-        if self.settings.last_screen != screen {
+        let kept = &self.settings.last_screen;
+        if kept.split('|').next() != Some(&*screen) {
             self.settings.last_screen = screen;
         }
         // The song file the next start opens again.
@@ -3877,6 +3959,10 @@ impl HoneydewApp {
         });
         let left = crate::project_files::take_leaving(ctx);
         let leaving = left | leaving;
+        if leaving {
+            // How it stands to the last detail is written once, not with every move of a finger.
+            self.settings.last_screen = format!("{}|{}", self.screen_code(), self.screen_places());
+        }
         let now = ctx.input(|i| i.time);
         if let Some(secs) = self.files.keep_recent(&self.song, now, leaving) {
             ctx.request_repaint_after_secs(secs as f32);

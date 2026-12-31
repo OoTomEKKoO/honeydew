@@ -412,3 +412,54 @@ fn fm_bends_the_instrument_and_survives_a_file() {
     let back = crate::flm::read(&bytes).unwrap();
     assert_eq!(back.channels[1].file.mods, song.channels[1].file.mods);
 }
+
+/// A plate makes the rack higher, and the module at its top stays there, open and shut (owner, 31.12.: Filter One went
+/// down and the synth over it took its place).
+#[test]
+fn the_module_at_the_top_stays_there_as_a_plate_opens_and_shuts() {
+    let mut r = rig();
+    r.screen = vec2(860.0, 1880.0);
+    r.app.song.add_channel(ChannelKind::Rack);
+    let rack = &mut r.app.song.channels[1].rack;
+    rack.add(honeydew_audio::wavetable_osc::WAVETABLE_OSC);
+    rack.add(honeydew_audio::filter::FILTER);
+    r.app.settings.theme = 9;
+    r.app.theme = r.app.settings.theme();
+    r.app.settings.preferred_kbd_size = 0.0;
+    r.app.selected_channel = 1;
+    r.app.settings.mod_bar = true;
+    let source = ModSource::new(ModKind::Random, &[]);
+    let key = (r.app.song.channels[1].id, source.id);
+    r.app.song.channels[1].file.mods.push(source);
+    r.app.navigate(Nav::Open(Overlay::Rack(1)));
+    frames(&mut r, 40);
+    let filter = r.app.song.channels[1].rack.modules[1].clone();
+    let under_edge = |r: &Rig| {
+        let panel = crate::panels::panel_for(filter.type_id).unwrap();
+        let card = super::rack_wiring::rack_id(1).with(("module panel", filter.instance_id));
+        let tops =
+            (panel.root.leaves().into_iter()).filter_map(|l| r.ctx.read_response(card.with(l.id)));
+        tops.map(|c| c.rect.top()).fold(f32::MAX, f32::min) - r.app.main_screen.rack_top
+    };
+    r.app.slots.rack.nav_step = 1;
+    frames(&mut r, 60);
+    let at = under_edge(&r);
+    assert!(at < 400.0, "it is at the top: {at}");
+    for round in 0..2 {
+        r.app.slots.rack.mods.open(key);
+        frames(&mut r, 60);
+        let open = under_edge(&r);
+        assert!(
+            (open - at).abs() < 2.0,
+            "open, round {round}: {open}, was {at}"
+        );
+        assert_eq!(r.app.slots.rack.at(), Some(filter.instance_id));
+        r.app.slots.rack.mods.back();
+        frames(&mut r, 60);
+        let shut = under_edge(&r);
+        assert!(
+            (shut - at).abs() < 2.0,
+            "shut, round {round}: {shut}, was {at}"
+        );
+    }
+}

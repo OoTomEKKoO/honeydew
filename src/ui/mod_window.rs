@@ -284,7 +284,15 @@ pub(super) fn large(
                 let by = if up { -m.u(0.52) } else { m.u(0.06) };
                 let word =
                     Rect::from_min_size(pos2(field.left(), y + by), vec2(m.u(3.0), m.u(0.46)));
-                text(&painter, cx, word, LEFT, "OPENS AT", 6, gear::ink(cx, 0.85));
+                text(
+                    &painter,
+                    cx,
+                    word,
+                    LEFT,
+                    "THRESHOLD",
+                    6,
+                    gear::ink(cx, 0.85),
+                );
             }
         }
         ModKind::Motion if s.steps.is_empty() => {

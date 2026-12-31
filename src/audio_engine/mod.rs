@@ -38,7 +38,7 @@ use honeydew_audio::automation::AutomationTarget;
 use honeydew_audio::capture::{CaptureBank, MIX};
 use honeydew_audio::cost;
 use honeydew_audio::device::{AudioRenderer, ModuleKey, PingReport};
-use honeydew_audio::instrument::{Instrument, InstrumentModule};
+use honeydew_audio::instrument::{Instrument, InstrumentModule, Quality};
 use honeydew_audio::metronome::{self, Metronome};
 use honeydew_audio::mixer::{MixError, Mixer, OwnedStereoBuffer};
 use honeydew_audio::note_effects::{LiveNoteEvent, NoteEffectError, NoteEffectTrace};
@@ -162,6 +162,8 @@ fn rack_or_rest(
 struct Spread {
     /// Frames left in which the racks are spread.
     left: u64,
+    /// Frames left in which even the short segments of a moving envelope are ([`Self::worth`]).
+    short: u64,
 }
 
 #[cfg(multi_core)]
@@ -169,14 +171,31 @@ impl Spread {
     /// The share of a block's time from which on the racks are spread.
     const FROM: f32 = 0.12;
     const KEEP_S: f32 = 4.0;
+    /// The share from which on a short segment is spread too: there waking the workers weighs twice as much and more.
+    const SHORT_FROM: f32 = 0.25;
 
     fn stir(&mut self, rate: f32) {
         self.left = (Self::KEEP_S * rate) as u64;
     }
 
+    /// Whether a segment of `frames` is spread. While an envelope of the MOD bar is on its way every segment is short
+    /// (`mod_sources`): a heavy song then ran on one core, just when it had the most to do (owner, 31.12.).
+    fn worth(&self, frames: usize) -> bool {
+        self.left > 0 && (frames >= 128 || (frames >= 64 && self.short > 0))
+    }
+
     /// A segment of `frames` took `took` seconds.
     fn heard(&mut self, frames: usize, took: f32, rate: f32) {
         self.left = self.left.saturating_sub(frames as u64);
+        self.short = self.short.saturating_sub(frames as u64);
+        let heavy = if self.short > 0 {
+            0.4 * Self::SHORT_FROM
+        } else {
+            Self::SHORT_FROM
+        };
+        if frames >= 64 && took * rate > heavy * frames as f32 {
+            self.short = (Self::KEEP_S * rate) as u64;
+        }
         // Spread, it takes a part of what it takes alone.
         let from = if self.left > 0 {
             0.4 * Self::FROM
@@ -188,6 +207,28 @@ impl Spread {
             self.stir(rate);
         }
     }
+}
+
+#[cfg(all(test, multi_core))]
+#[test]
+fn short_segments_are_spread_only_while_the_song_is_heavy() {
+    let mut spread = Spread::default();
+    let rate = 48_000.0;
+    let share = |of: f32| of * 64.0 / rate;
+    assert!(!spread.worth(1024) && !spread.worth(64));
+    spread.heard(64, share(0.15), rate);
+    assert!(spread.worth(128) && !spread.worth(64));
+    spread.heard(64, share(0.3), rate);
+    assert!(spread.worth(64) && !spread.worth(32));
+    // Spread it takes less, and stays so.
+    for _ in 0..6000 {
+        spread.heard(64, share(0.12), rate);
+    }
+    assert!(spread.worth(64));
+    for _ in 0..6000 {
+        spread.heard(64, share(0.03), rate);
+    }
+    assert!(!spread.worth(64) && !spread.worth(1024));
 }
 
 /// Channel param 4: Pitch Bend.
@@ -227,6 +268,9 @@ pub struct SongAudioEngine {
     mixer: Mixer,
     /// Enabled by the audio command; the pool itself is prepared by the UI.
     multi_core: bool,
+    /// Each track's own quality, and whether the settings' `Eco sound` is on ([`Self::apply_quality`]).
+    qualities: Vec<Quality>,
+    eco: bool,
     #[cfg(multi_core)]
     spread: Spread,
     /// How long each rack has put out nothing, in frames ([`process_or_rest`]).
@@ -623,6 +667,8 @@ impl SongAudioEngine {
             audio: bridge.audio,
             mixer,
             multi_core: false,
+            qualities: song.channels.iter().map(|c| c.file.quality).collect(),
+            eco: false,
             #[cfg(multi_core)]
             spread: Spread::default(),
             quiet: vec![0; count],
@@ -707,6 +753,7 @@ impl SongAudioEngine {
         };
         engine.sync_mixer_controls();
         engine.apply_settings();
+        engine.apply_quality();
         engine.restore_params(0, false);
         engine.set_loop(
             song.play_loop
@@ -1116,8 +1163,7 @@ impl SongAudioEngine {
         let rest = still.then_some((REST_S * self.sample_rate) as u64);
         #[cfg(multi_core)]
         if self.multi_core
-            && self.spread.left > 0
-            && frames >= 128
+            && self.spread.worth(frames)
             && self.mixer.has_parallel_stage()
             && let Some(pool) = parallel::pool()
         {
@@ -1215,7 +1261,29 @@ fn tap_keys(
     }
 }
 
+impl SongAudioEngine {
+    /// Gives every module its track's quality; with `Eco sound` a full one plays as ECO. A file is rendered by an engine
+    /// that never hears of that setting.
+    fn apply_quality(&mut self) {
+        for (channel, &own) in self.qualities.iter().enumerate() {
+            let quality = own.max(if self.eco {
+                Quality::Eco
+            } else {
+                Quality::Full
+            });
+            self.audio.set_quality(channel, quality);
+            for (_, module) in self.instruments.get_mut(channel).into_iter().flatten() {
+                module.set_setting(honeydew_audio::instrument::QUALITY, quality as u8 as f32);
+            }
+        }
+    }
+}
+
 impl AudioRenderer for SongAudioEngine {
+    fn set_eco(&mut self, on: bool) {
+        self.eco = on;
+        self.apply_quality();
+    }
     fn set_multi_core(&mut self, on: bool) {
         self.multi_core = on;
         #[cfg(multi_core)]
@@ -1406,6 +1474,8 @@ impl AudioRenderer for SongAudioEngine {
             self.adopt_mods(old);
             old.modulate(false, 0);
             self.merge(old);
+            // What it took over may have had another.
+            self.apply_quality();
         }
     }
 

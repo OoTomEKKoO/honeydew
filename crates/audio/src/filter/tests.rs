@@ -54,7 +54,7 @@ fn the_picture_is_the_sound() {
                 p[LEVEL] = 2.0 / 3.0;
                 p[RESO] = 0.45;
                 p[SHAPE] = 0.6;
-                let setup = sides(&p, 0.0, SR)[0];
+                let setup = sides(&p, 0.0, SR, Quality::Full)[0];
                 for hz in [90.0, 700.0, 1013.0, 2300.0, 9000.0] {
                     let (seen, heard) = (setup.db(hz), measured(&p, hz, 1e-4));
                     if seen > -70.0 {
@@ -336,4 +336,44 @@ fn hold_and_the_wide_amount_are_a_new_modules_only() {
     let was = after(&p, held as usize);
     assert!(was < 3.0, "{was}");
     assert_eq!(env_octaves(&p), 5.0);
+}
+
+/// A lower quality is the same filter, a little coarser: as loud, and it changes without a click.
+#[test]
+fn a_lower_quality_sounds_nearly_the_same() {
+    let mut p = DEFAULTS;
+    (p[CUTOFF], p[RESO], p[DRIVE]) = (0.5, 0.4, 0.3);
+    p[CHARACTER] = 0.25;
+    let saw = |i: usize| 0.4 * ((i as f32 * 110.0 / SR).fract() - 0.5);
+    let loud = |quality| {
+        let mut state = FilterState::new(&p, SR);
+        state.set_quality(quality);
+        state.reset();
+        let sum: f32 = (0..48_000)
+            .map(|i| state.process_frame(saw(i), saw(i)).0)
+            .skip(24_000)
+            .map(|y| y * y)
+            .sum();
+        10.0 * (sum / 24_000.0).log10()
+    };
+    let full = loud(Quality::Full);
+    for quality in [Quality::Eco, Quality::Low] {
+        assert!(
+            (loud(quality) - full).abs() < 0.7,
+            "{quality:?}: {} {full}",
+            loud(quality)
+        );
+    }
+    let mut state = FilterState::new(&p, SR);
+    let (mut last, mut most) = (0.0_f32, [0.0_f32; 2]);
+    for i in 0..48_000 {
+        if i == 30_000 {
+            state.set_quality(Quality::Low);
+        }
+        let y = state.process_frame(saw(i), saw(i)).0;
+        let part = &mut most[usize::from(i >= 30_000)];
+        *part = part.max((y - last).abs());
+        last = y;
+    }
+    assert!(most[1] < 1.3 * most[0], "{most:?}");
 }

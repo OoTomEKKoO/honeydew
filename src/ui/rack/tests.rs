@@ -742,7 +742,7 @@ fn paste_skips_instruments_off_a_notes_lane_and_unknown_types() {
 fn the_rack_menu_enables_load_drumset_load_and_save_rack_preset_clear_rack_and_the_minimize_items()
 {
     let flags = |drums| -> Vec<(String, bool)> {
-        rack_menu(drums, false, false)
+        rack_menu(drums, false, false, Quality::Eco)
             .into_iter()
             .map(|i| (i.label.into_owned(), i.disabled))
             .collect()
@@ -758,17 +758,23 @@ fn the_rack_menu_enables_load_drumset_load_and_save_rack_preset_clear_rack_and_t
             item("Minimize all", false),
             item("Maximize all", false),
             item("Scroll: Free", false),
+            item("Quality of this track", false),
+            item("FULL: as built", false),
+            item("ECO: less load", false),
+            item("LOW: least load", false),
         ]
     );
     // The scroll item names the mode in force.
-    assert_eq!(
-        rack_menu(false, false, true).last().unwrap().label,
-        "Scroll: Snap"
-    );
+    let snap = rack_menu(false, false, true, Quality::Eco);
+    assert!(snap.iter().any(|i| i.label == "Scroll: Snap"));
+    // One quality is the track's.
+    let own: Vec<_> = snap.iter().filter(|i| i.current).collect();
+    assert_eq!(own.len(), 1);
+    assert_eq!(own[0].label, "ECO: less load");
     assert_eq!(flags(true)[0], item("Load Drumset", false));
     assert_eq!(flags(true)[4], item("Clear Rack", false));
     // An empty rack has no preset to save; it copies (nothing, which `Paste` then says).
-    let empty = rack_menu(false, true, false);
+    let empty = rack_menu(false, true, false, Quality::Full);
     let disabled = |label: &str| empty.iter().find(|i| i.label == label).unwrap().disabled;
     assert!(disabled("Save Rack preset"));
     assert!(!disabled("Copy Rack"));

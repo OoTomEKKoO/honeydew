@@ -114,6 +114,8 @@ impl HoneydewApp {
             false => self.song.clone(),
         };
         song.play_loop = Some((request.start, request.end));
+        // What becomes audio costs nothing from then on: it is always worked out in full.
+        song.full_quality();
         let spec = RenderSpec {
             range: RenderRange::Selection,
             remainder: Remainder::Leave,

@@ -24,7 +24,8 @@
         <activity
             android:name="dev.daijro.honeydew.HoneydewActivity"
             android:screenOrientation="fullUser"
-            android:configChanges="orientation|screenSize|smallestScreenSize|screenLayout|keyboard|keyboardHidden|density|uiMode"
+            android:theme="@style/Start"
+            android:configChanges="orientation|screenSize|smallestScreenSize|screenLayout|keyboard|keyboardHidden|density|uiMode|fontScale|fontWeightAdjustment|locale|layoutDirection|navigation|touchscreen|colorMode|mcc|mnc"
             android:exported="true">
             <meta-data android:name="android.app.lib_name" android:value="honeydew" />
             <intent-filter>

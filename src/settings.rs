@@ -144,6 +144,12 @@ pub struct Settings {
     /// Android. Our own key: the older `multithreaded` moves here once, off on Android ([`migrate_keys`]).
     #[serde(rename = "multiCore")]
     pub multi_core: bool,
+    /// `Eco sound`: while it plays, tracks at full quality run as if set to ECO. Files are not touched by it.
+    #[serde(rename = "ecoSound")]
+    pub eco_sound: bool,
+    /// `Eco screen`: fewer pictures a second while the song plays.
+    #[serde(rename = "ecoScreen")]
+    pub eco_screen: bool,
     /// When the audio output sleeps while nothing sounds (our own key): 0 never, 1 while the app is in the background, 2
     /// also after [`SLEEP_AFTER_S`] on the screen. The first note wakes it.
     #[serde(rename = "audioSleep")]
@@ -308,6 +314,9 @@ pub struct Settings {
     /// import without asking ([`crate::project_files::ProjectFiles::import_accepted`]).
     #[serde(rename = "importNoticeAccepted")]
     pub import_notice_accepted: bool,
+    /// The rack presets of `My Racks` were put into the folders of their instruments (our own key; once).
+    #[serde(rename = "racksSorted")]
+    pub racks_sorted: bool,
     /// The plugin folders the user added in SETTINGS (our own key), searched besides the standard ones
     /// (`plugins::scan::default_folders`). Desktop only.
     #[serde(rename = "pluginFolders")]
@@ -347,7 +356,7 @@ pub struct Settings {
     pub last_song: String,
     /// The screen at the last exit (our own key): the view and the open rack, as `view[;rack:n]` with the view `playlist`,
     /// `mixer` or `piano:n`, `drum:n`, `automation:n`, `audio:n` for channel n. The next start opens it again with the
-    /// song ([`crate::app`]); "" for the playlist.
+    /// song ([`crate::app`]); "" for the playlist. As the app leaves the screen, `|` and how these stand follow.
     #[serde(rename = "lastScreen")]
     pub last_screen: String,
     /// A start is opening [`Self::last_song`]: still set at the next start, that one was cut short, and it opens no song.
@@ -466,6 +475,8 @@ impl Default for Settings {
         Self {
             midi_device: ANY.to_owned(),
             multi_core: false,
+            eco_sound: false,
+            eco_screen: false,
             audio_sleep: 1,
             mcp_enabled: false,
             mcp_port: MCP_DEFAULT_PORT,
@@ -515,6 +526,7 @@ impl Default for Settings {
             module_browser_ordering: -1,
             song_browser_ordering: Sort::AZ.id(),
             import_notice_accepted: false,
+            racks_sorted: false,
             plugin_folders: Vec::new(),
             sounds_notice_seen: String::new(),
             automation_ghosts: true,
@@ -965,6 +977,8 @@ mod tests {
         Settings {
             midi_device: "Keys 49".into(),
             multi_core: !d.multi_core,
+            eco_sound: !d.eco_sound,
+            eco_screen: !d.eco_screen,
             audio_sleep: 2,
             mcp_enabled: !d.mcp_enabled,
             mcp_port: 57999,
@@ -1016,6 +1030,7 @@ mod tests {
             module_browser_ordering: 1,
             song_browser_ordering: 2,
             import_notice_accepted: !d.import_notice_accepted,
+            racks_sorted: !d.racks_sorted,
             plugin_folders: vec!["/plugins".into()],
             sounds_notice_seen: "0.1.4".into(),
             automation_ghosts: !d.automation_ghosts,
@@ -1327,6 +1342,8 @@ mod tests {
                 "continuousScroll",
                 "deckLayout",
                 "demoSongsVersion",
+                "ecoScreen",
+                "ecoSound",
                 "editorRibbonShift",
                 "enableAnimations",
                 "enableInertia",
@@ -1371,6 +1388,7 @@ mod tests {
                 "rackScrollbar",
                 "rackTabPlace",
                 "rackTabShift",
+                "racksSorted",
                 "recInputGainDb",
                 "recLatencyCompensation",
                 "recMetronome",

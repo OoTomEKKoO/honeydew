@@ -2470,3 +2470,42 @@ fn a_modules_menu_has_its_levels_and_its_actions() {
     }
     assert!(open(&rig), "it stays open");
 }
+
+/// The browser of an instrument: its key is OK, before and after a pick, and OK keeps what was tapped. And the ≡ menu of the
+/// rack with QUALITY.
+#[test]
+fn an_instruments_browser_has_ok_and_the_racks_menu_its_quality() {
+    let mut rig = rig();
+    rig.app.files.factory = crate::content::factory();
+    song(&mut rig);
+    rig.app.song.channels[2]
+        .rack
+        .add(honeydew_audio::wavetable_osc::WAVETABLE_OSC);
+    let osc = rig.app.song.channels[2].rack.modules.last().unwrap();
+    let (module, before) = (osc.instance_id, osc.clone());
+    let still = |rig: &mut Rig| (0..40).for_each(|_| rig.frame(vec![]));
+    rig.app.navigate(Nav::Open(Overlay::Rack(2)));
+    still(&mut rig);
+    rig.click_id(egui::Id::new(("rack", 2_usize)).with("rack menu button"));
+    still(&mut rig);
+    assert!(rig.painted("FULL"));
+    picture(&mut rig, "app_rack_quality");
+    rig.frame(escape());
+    still(&mut rig);
+    rig.app.navigate(Nav::Open(Overlay::ModuleSamplePicker {
+        channel: 2,
+        module,
+    }));
+    still(&mut rig);
+    assert!(rig.painted("OK"));
+    picture(&mut rig, "app_browser_ok");
+    super::rack_wiring::picker_row(&mut rig, 1);
+    still(&mut rig);
+    picture(&mut rig, "app_browser_ok_picked");
+    let now = |rig: &Rig| rig.app.song.channels[2].rack.get(module).unwrap().clone();
+    let picked = now(&rig);
+    assert_ne!(picked, before, "it is in the osc at once");
+    super::rack_wiring::ok_picker(&mut rig);
+    assert_eq!(rig.overlays(), [Overlay::Rack(2)]);
+    assert_eq!(now(&rig), picked);
+}

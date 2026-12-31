@@ -141,6 +141,8 @@ pub struct Control<'a> {
     /// The item a value reads where that is not [`menu_index`] (a `ParamKind::MenuBy` law): drags snap to it, so a
     /// tie lands on the item the text shows.
     pub item: Option<fn(f32) -> usize>,
+    /// Places a drag is held at a little and clicks at, with everything between them free ([`table_marks`]).
+    pub marks: &'a [f32],
     /// Sliders: the value readout strip at the bottom. Toggles: the `On` / `Off` strip. Knobs always show the value
     /// inside the ring; leave it off for them.
     pub value_text: bool,
@@ -230,6 +232,7 @@ impl<'a> Control<'a> {
             bipolar: default == 0.5,
             steps: None,
             item: None,
+            marks: &[],
             value_text: false,
             disabled: false,
             flat: None,
@@ -416,6 +419,42 @@ fn snap(v: f32, steps: Option<usize>, item: Option<fn(f32) -> usize>) -> f32 {
     steps.map_or(v, |n| menu_value(item_at(v, n, item), n))
 }
 
+/// How near a mark holds a drag, and how far from it the drag is free again.
+const MARK: [f32; 2] = [0.008, 0.022];
+
+/// `v`, or the mark near it that holds it; it comes free without a jump.
+fn held_at(v: f32, marks: &[f32]) -> f32 {
+    let [near, far] = MARK;
+    let by = |m: &f32| (v - m).abs();
+    match marks.iter().min_by(|a, b| by(a).total_cmp(&by(b))) {
+        Some(m) if by(m) <= near => *m,
+        Some(m) if by(m) < far => m + (v - m).signum() * (by(m) - near) * far / (far - near),
+        _ => v,
+    }
+}
+
+/// Whether a drag from `from` to `to` comes onto a mark, or over one.
+fn passes(from: f32, to: f32, marks: &[f32]) -> bool {
+    let (low, high) = (from.min(to), from.max(to));
+    from != to
+        && marks
+            .iter()
+            .any(|&m| m != from && (low..=high).contains(&m))
+}
+
+/// The marks of a knob that goes through a wavetable of `frames` waves: where a real one stands, not a blend, nine of
+/// them at most, evenly over the way; `shapes` in place of nine where the table is a row of so many named waves.
+pub(crate) fn table_marks(frames: usize, shapes: Option<usize>) -> Vec<f32> {
+    let marks = shapes.unwrap_or(9).min(frames);
+    let (last, gaps) = (frames.saturating_sub(1), marks.saturating_sub(1));
+    if gaps == 0 {
+        return Vec::new();
+    }
+    (0..marks)
+        .map(|k| (k as f32 * last as f32 / gaps as f32).round() / last as f32)
+        .collect()
+}
+
 /// The item of `n` that `v` reads: `item`'s law (a `ParamKind::MenuBy`), else the nearest ([`menu_index`]).
 fn item_at(v: f32, n: usize, item: Option<fn(f32) -> usize>) -> usize {
     item.map_or_else(|| menu_index(v, n), |f| f(v).min(n.saturating_sub(1)))
@@ -484,7 +523,7 @@ fn drag_control(
         let fine = crate::keymap::held(ui.ctx(), "fineTweak");
         let acc = drag(acc, law.delta(delta, cx.m), fine);
         ui.data_mut(|d| d.insert_temp(acc_id, acc));
-        v = snap(acc, c.steps, c.item);
+        v = held_at(snap(acc, c.steps, c.item), c.marks);
         edited = true;
     }
     if !c.disabled
@@ -529,7 +568,15 @@ fn drag_control(
             // A crisper tick at a stop: the ends, the centre and the default.
             let stop =
                 v <= 0.0 || v >= 1.0 || (v - 0.5).abs() < 0.004 || (v - c.default).abs() < 0.004;
-            crate::haptics::step(ui.ctx(), stop);
+            // With marks those are its stops, and they click below.
+            if c.marks.is_empty() {
+                crate::haptics::step(ui.ctx(), stop);
+            } else if !passes(*value, v, c.marks) {
+                crate::haptics::step(ui.ctx(), false);
+            }
+        }
+        if dragged && passes(*value, v, c.marks) {
+            crate::haptics::step(ui.ctx(), true);
         }
         *value = v;
         response.mark_changed();

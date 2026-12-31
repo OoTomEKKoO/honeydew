@@ -315,6 +315,8 @@ pub struct ChannelFileState {
     pub modulations: Vec<Modulation>,
     /// Honeydew's own `HDMo`: the sources of its MOD bar (the master's: the song's).
     pub mods: Vec<super::mods::ModSource>,
+    /// Honeydew's own `HDQu`: how finely its costly parts are worked out (the rack menu's QUALITY).
+    pub quality: honeydew_audio::instrument::Quality,
 }
 
 /// A Modulator's target (Honeydew's own, `honeydew_audio::modulator`): the param its signal moves, any automatable
@@ -381,6 +383,7 @@ impl Default for ChannelFileState {
             midi_sends: Vec::new(),
             modulations: Vec::new(),
             mods: Vec::new(),
+            quality: Default::default(),
         }
     }
 }

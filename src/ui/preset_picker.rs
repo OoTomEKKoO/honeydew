@@ -874,6 +874,22 @@ impl PresetPicker {
         self.held_plays = plays;
     }
 
+    /// Its strip's key is OK: picks load at once, and it keeps the last ([`Self::take_ok`]).
+    pub(crate) fn keeps(&mut self) {
+        self.panel.ok = true;
+        if let Some(strip) = &mut self.panel.sample {
+            strip.ok = strip.ok.or(Some(false));
+        }
+    }
+
+    /// OK was tapped.
+    pub(crate) fn take_ok(&mut self) -> bool {
+        match &mut self.panel.sample {
+            Some(SampleStrip { ok: Some(ok), .. }) => std::mem::take(ok),
+            _ => false,
+        }
+    }
+
     /// Whether the file `path` is a wavetable, by its type.
     pub(crate) fn is_table(&self, path: &Path) -> bool {
         let name = path.file_name().unwrap_or_default().to_string_lossy();

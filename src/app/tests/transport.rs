@@ -1012,5 +1012,11 @@ fn a_playing_phone_redraws_at_most_60_times_a_second() {
         } else {
             assert_eq!(ms, 0.0);
         }
+        // `Eco screen`: half as often, everywhere, once the repaint asked for before is through.
+        ctx.data_mut(|d| d.insert_temp(eco_screen_id(), true));
+        pass();
+        pass();
+        let ms = pass().as_secs_f64() * 1e3;
+        assert!((31.0..33.4).contains(&ms), "{ms}");
     }
 }

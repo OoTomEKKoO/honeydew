@@ -159,9 +159,27 @@ fn live_analysis_within(ui: &Ui, instance_id: i32, millis: u64) -> Option<Arc<[f
     let shown_id = analysis_id(ui, instance_id).with("shown");
     let shown: Option<Arc<[f32]>> = ui.data(|d| d.get_temp(shown_id));
     if slab.is_some() && slab != shown {
+        let millis = match crate::app::eco_screen(ui.ctx()) {
+            true => millis.max(33),
+            false => millis,
+        };
         ui.ctx()
             .request_repaint_after(std::time::Duration::from_millis(millis));
         ui.data_mut(|d| d.insert_temp(shown_id, slab.clone().unwrap_or_default()));
     }
     slab
+}
+
+/// Where a wave of the Wavetable Osc's table stands by itself on the way of its WT POS ([`widgets::table_marks`]).
+pub(crate) fn wavetable_marks(module: &crate::song::ModuleInstance) -> Vec<f32> {
+    use honeydew_audio::wavetable_osc as w;
+    let item = w::table_item(module.params.get(w::TABLE).copied().unwrap_or(0.0));
+    if item == w::CUSTOM_TABLE {
+        let own = module.file.tables[0].as_ref();
+        return own.map_or_else(Vec::new, |t| {
+            crate::ui::widgets::table_marks(t.frames(), None)
+        });
+    }
+    let shapes = (item == w::BASIC_TABLE).then_some(crate::ui::mod_bar::BASIC_SHAPES);
+    crate::ui::widgets::table_marks(w::table(item).frames(), shapes)
 }

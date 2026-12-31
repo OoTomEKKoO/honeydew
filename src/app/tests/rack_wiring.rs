@@ -125,6 +125,15 @@ fn card_menu(rig: &mut Rig, channel: usize, index: usize, item: (usize, usize)) 
 pub(super) const BROWSER: &str = "modules_browser";
 
 /// Waits out the browser's slide-in, searches for `query` and picks the first match (row 1, under its section).
+/// Taps OK on the open module picker's strip.
+#[track_caller]
+pub(super) fn ok_picker(rig: &mut Rig) {
+    rig.frame(vec![]);
+    rig.click_id(Id::new("preset_picker").with("sample play"));
+    rig.frame(vec![]);
+    rig.frame(vec![]);
+}
+
 /// Widgets are looked up two frames back (egui swaps its pass states), so each step waits a frame more.
 /// Closes the open picker or Modules browser with Escape: they stay open after a pick.
 pub(super) fn close_picker(rig: &mut Rig) {
@@ -1672,7 +1681,8 @@ fn save_rack_preset_writes_the_racks_chain_into_my_racks() {
     assert_eq!(rig.overlays(), [Overlay::Rack(2), dialog]);
     dialog_save(&mut rig);
     assert_eq!(rig.overlays(), [Overlay::Rack(2)]);
-    let path = Path::new("My Racks").join(format!("{name}.flmrack"));
+    // The chain has no instrument.
+    let path = Path::new("My Racks/Effects").join(format!("{name}.flmrack"));
     assert_eq!(mem.0.borrow().saves, [(path.clone(), false)]);
     let mut last = 1;
     let bytes = rig.app.files.read_user_file(&path).unwrap();
@@ -1852,6 +1862,8 @@ fn load_rack_preset_replaces_the_racks_modules_staying_open_with_no_undo_step() 
         rig.overlays(),
         [Overlay::Rack(2), picker(2, PresetTarget::RackReplace)]
     );
+    // `My Files`, the folder of its instrument, the preset.
+    picker_row(&mut rig, 0);
     picker_row(&mut rig, 0);
     picker_row(&mut rig, 0);
     assert_eq!(
@@ -1904,10 +1916,11 @@ fn the_browsers_rack_preset_lists_in_its_panel_and_each_pick_replaces_the_rack_s
     rig.click_id(Id::new(BROWSER).with("back"));
     let browser = Overlay::ModulesBrowser { channel: 1, at };
     assert_eq!(rig.overlays(), [Overlay::Rack(1), browser]);
-    // My Files, the preset: it replaces the whole rack (the Distortion goes, the modules are new), and the list stays
+    // My Files, the instrument's folder, the preset: it replaces the whole rack (the Distortion goes, the modules are new), and the list stays
     // open.
     let before = instance_id(&rig, 1, 2);
     nested_row(&mut rig, 1);
+    nested_row(&mut rig, 0);
     nested_row(&mut rig, 0);
     nested_row(&mut rig, 0);
     assert_eq!(types(&rig, 1), [0, 11]);
@@ -1957,6 +1970,8 @@ fn the_add_channel_rack_picks_a_rack_preset_for_a_new_selected_channel() {
     assert_eq!((rig.overlays(), rig.app.song.channels.len()), (vec![], 3));
     // A pick adds a Rack channel holding the preset, selected: one edit.
     add_rack(&mut rig);
+    // `My Files`, the folder of its instrument, the preset.
+    picker_row(&mut rig, 0);
     picker_row(&mut rig, 0);
     picker_row(&mut rig, 0);
     assert_eq!(rig.app.song.channels.len(), 4);
@@ -3134,6 +3149,8 @@ fn a_rack_preset_for_a_new_channel_past_the_id_limit_adds_nothing_and_says_why()
     rig.app.song.file.next_channel_id = crate::song::CHANNEL_ID_LIMIT;
     let song = rig.app.song.clone();
     rig.app.add_channel(ChannelKind::Rack, 0);
+    // `My Files`, the folder of its instrument, the preset.
+    picker_row(&mut rig, 0);
     picker_row(&mut rig, 0);
     picker_row(&mut rig, 0);
     assert_eq!(message(&rig), Some(vec![CHANNEL_LIMIT.to_owned()]));

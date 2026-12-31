@@ -521,3 +521,34 @@ fn help_is_broken_at_spaces_into_short_lines() {
     assert!(super::wrap_help("", 20).is_empty());
     assert_eq!(super::wrap_help("Superlangeswort", 5), ["Superlangeswort"]);
 }
+
+/// POSITION holds a little at the real waves of a table and clicks there (owner, 31.12.); between them every value can be
+/// had, without a jump.
+#[test]
+fn a_table_knob_holds_at_its_real_waves_and_nowhere_else() {
+    use super::{held_at, passes, table_marks};
+    assert_eq!(table_marks(65, Some(5)), [0.0, 0.25, 0.5, 0.75, 1.0]);
+    assert_eq!(table_marks(4, None).len(), 4);
+    assert_eq!(table_marks(256, None).len(), 9);
+    assert!(table_marks(1, None).is_empty() && table_marks(0, None).is_empty());
+    // Each mark is a wave of the table, not a blend.
+    for m in table_marks(20, None) {
+        let at = m * 19.0;
+        assert!((at - at.round()).abs() < 1e-4, "{m}");
+    }
+    let marks = table_marks(65, Some(5));
+    assert_eq!(held_at(0.255, &marks), 0.25);
+    assert_eq!(held_at(0.3, &marks), 0.3);
+    assert_eq!(held_at(0.3, &[]), 0.3);
+    let mut last = 0.0;
+    for k in 0..=1000 {
+        let v = held_at(k as f32 / 1000.0, &marks);
+        assert!(
+            v >= last && v - last < 0.004,
+            "a jump at {k}: {last} to {v}"
+        );
+        last = v;
+    }
+    assert!(passes(0.24, 0.25, &marks) && passes(0.2, 0.3, &marks));
+    assert!(!passes(0.25, 0.26, &marks) && !passes(0.3, 0.4, &marks));
+}

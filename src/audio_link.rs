@@ -224,6 +224,7 @@ pub struct AudioLink {
     metronome_flag: Option<(bool, f32)>,
     /// Effective desktop multi-core setting; new renderers receive it too.
     multi_core: bool,
+    eco: bool,
     /// The beats of the count-in last sent (`AudioCommand::CountIn`), armed or running, until Stop, `CountIn(0)` or
     /// a poll that sees it end: a new engine counts in again before it plays.
     count_in: Option<u32>,
@@ -277,6 +278,14 @@ impl AudioLink {
         if self.multi_core != enabled {
             self.multi_core = enabled;
             self.send(AudioCommand::SetMultiCore(enabled));
+        }
+    }
+
+    /// `Eco sound`: the playing song only; an export builds its own engine.
+    pub fn set_eco(&mut self, on: bool) {
+        if self.eco != on {
+            self.eco = on;
+            self.send(AudioCommand::SetEco(on));
         }
     }
 
@@ -751,6 +760,9 @@ impl AudioLink {
         if self.multi_core {
             self.send(AudioCommand::SetMultiCore(true));
         }
+        if self.eco {
+            self.send(AudioCommand::SetEco(true));
+        }
         if let Some((on, click, level)) = self.metronome {
             self.send(AudioCommand::Metronome { on, click, level });
         }
@@ -920,6 +932,7 @@ impl AudioLink {
         match (built, edit, last) {
             (Ok(mut engine), Some(edit), Some(last)) => {
                 engine.set_multi_core(self.multi_core);
+                engine.set_eco(self.eco);
                 // The new engine takes over the playing one, its transport and state included. Play keeps the
                 // output's own Play/Stop record.
                 (self.song, self.tempo) = (Some(song.clone()), None);
@@ -941,6 +954,7 @@ impl AudioLink {
             }
             (Ok(mut engine), _, _) => {
                 engine.set_multi_core(self.multi_core);
+                engine.set_eco(self.eco);
                 (self.song, self.tempo) = (Some(song.clone()), None);
                 self.controllers.clear();
                 self.send(AudioCommand::ReplaceSong(Box::new(engine)));
@@ -1121,6 +1135,7 @@ pub(crate) mod testing {
             }
             AudioCommand::MetronomeFlag { on, level } => format!("MetronomeFlag {on} {level:.3}"),
             AudioCommand::SetMultiCore(on) => format!("SetMultiCore {on}"),
+            AudioCommand::SetEco(on) => format!("SetEco {on}"),
             AudioCommand::Ping(id) => format!("Ping {id}"),
             AudioCommand::LiveLane { channel, notes } => format!("LiveLane {channel} {notes}"),
             AudioCommand::Preview(Some((data, from))) => {
@@ -1170,6 +1185,7 @@ pub(crate) mod testing {
                 }
                 (AudioCommand::Play, Some(engine)) => engine.play(),
                 (AudioCommand::SetMultiCore(on), Some(engine)) => engine.set_multi_core(on),
+                (AudioCommand::SetEco(on), Some(engine)) => engine.set_eco(on),
                 (AudioCommand::Stop, Some(engine)) => engine.stop(),
                 (AudioCommand::Seek(tick), Some(engine)) => engine.seek(tick),
                 (AudioCommand::ResetSound, Some(engine)) => engine.reset_sound(),

@@ -375,7 +375,7 @@ pub fn random_table(seed: u64, unlike: Option<&[Vec<f32>]>) -> (String, Vec<Vec<
     let old = unlike.map(portrait);
     let mut best = (f64::MIN, Vec::new());
     for _ in 0..3 {
-        let frames = tidy(thrown(&mut draw));
+        let frames = mown(tidy(thrown(&mut draw)));
         let score = moves(&frames) + old.as_ref().map_or(0.0, |o| apart(o, &portrait(&frames)));
         if score > best.0 {
             best = (score, frames);
@@ -389,7 +389,7 @@ pub fn random_table(seed: u64, unlike: Option<&[Vec<f32>]>) -> (String, Vec<Vec<
         "ra", "mon", "lis", "vek", "tan", "ro", "nix", "du", "sha", "len", "bor", "mi", "gan",
         "tor", "wen", "ka",
     ];
-    let frames = mown(best.1);
+    let frames = best.1;
     let mut name = FIRST[draw.whole(0, 15)].to_owned();
     (0..draw.whole(1, 2)).for_each(|_| name += LAST[draw.whole(0, 15)]);
     (name, frames)
@@ -709,7 +709,9 @@ mod random_tests {
         assert!(far[0] > 0.35 && far[far.len() / 2] > 0.7, "{far:?}");
         for (i, a) in all.iter().enumerate() {
             for b in &all[..i] {
-                assert!(apart(a, b) > 0.25, "{i}: {}", apart(a, b));
+                // Of all 780 pairs. It was 0.25 before the throws were mown ("etwas glatter", owner, 31.12.), which
+                // brings the tops of all of them nearer to each other; the nearest pair stands at 0.235.
+                assert!(apart(a, b) > 0.2, "{i}: {}", apart(a, b));
             }
         }
     }

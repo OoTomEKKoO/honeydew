@@ -20,6 +20,14 @@ pub(super) const MARKS: [(f32, &str); 8] = [
     (10_000.0, "10K"),
 ];
 
+/// Where the display on `rect` has its window and its groove.
+pub(super) fn rooms(cx: &UiCtx, rect: Rect) -> (Rect, Rect) {
+    let m = cx.m;
+    let inner = rect.shrink(m.u(0.1)).shrink(m.u(0.13));
+    let groove = inner.with_min_y(inner.bottom() - m.u(0.56));
+    (inner.with_max_y(groove.top() - m.u(0.11)), groove)
+}
+
 /// The window and the groove of the display on `rect`.
 pub(super) fn display(ui: &Ui, cx: &UiCtx, rect: Rect) -> (Rect, Rect) {
     let m = cx.m;
@@ -29,9 +37,7 @@ pub(super) fn display(ui: &Ui, cx: &UiCtx, rect: Rect) -> (Rect, Rect) {
     let of = |t: f32| gear::mix(gear::shade(cx, -0.62), Color32::WHITE, t);
     gear::slab(painter, plate, m.u(0.22), of(0.075), of(0.05));
     gear::well(painter, cx, plate, m.u(0.22), m.u(0.09));
-    let inner = plate.shrink(m.u(0.13));
-    let groove = inner.with_min_y(inner.bottom() - m.u(0.56));
-    let window = inner.with_max_y(groove.top() - m.u(0.11));
+    let (window, groove) = rooms(cx, rect);
     for r in [window, groove] {
         picture::recess(painter, cx, r, m.u(0.15));
     }

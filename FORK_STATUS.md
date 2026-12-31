@@ -52,20 +52,20 @@ Neu gemeldet, mit prüfen (nicht kritisch): Seit einem der letzten Builds kommt 
 
 Baufortschritt (Häkchen = im Zweig, geprüft in den eigenen Tests):
 - [x] 1 Klang-Wächter gegen `2bc7d7e`
-- [ ] 2 FM-Wavetables neu (Basic Shapes Rund, Lean, Fold, Kick, Stack, Zap, Deep, Twist, Metal, Growl; alt bleiben Vowels, Phase Scramble), Liste nur Wavetables, RING raus
-- [ ] 3 Würfel etwas glatter
-- [ ] 4 DROPS Langer Fall, Kurve mit Deckel
-- [ ] 5 SPACE neu
-- [ ] 6 OTT: Klang Fett, Karte A
-- [ ] 7 Filter One: eine Seite rechnen, wenn beide gleich sind
-- [ ] 8 Mehrere Kerne auch bei bewegtem ENVELOPE
-- [ ] 9 QUALITY je Spur, Eco sound, Eco screen, Frage vor dem Export
-- [ ] 10 Rack: Modul im Fokus bleibt oben
-- [ ] 11 Browser mit OK aus dem Instrument
-- [ ] 12 Rack-Presets in Ordnern, auch die alten
-- [ ] 13 FM-Platte: POSITION rechts, Welle mit BITE/FEEDBACK, lange Spalte, POSITION rastet leicht ein
-- [ ] 14 MSEG: Punkte 5 s nach DRAW; CAPTURE: Play rechts; Ring am Knob; Begriffe; VAR und Überlappung; Envelope-Linie
-- [ ] 15 Schwarzes Bild beim Zurückkommen
+- [x] 2 FM-Wavetables neu (Basic Shapes Rund, Lean, Fold, Kick, Stack, Zap, Deep, Twist, Metal, Growl; alt bleiben Vowels, Phase Scramble), Liste nur Wavetables, RING raus
+- [x] 3 Würfel etwas glatter
+- [x] 4 DROPS Langer Fall, Kurve mit Deckel
+- [x] 5 SPACE neu
+- [x] 6 OTT: Klang Fett, Karte A
+- [x] 7 Filter One: eine Seite rechnen, wenn beide gleich sind
+- [x] 8 Mehrere Kerne auch bei bewegtem ENVELOPE
+- [x] 9 QUALITY je Spur, Eco sound, Eco screen, Frage vor dem Export
+- [x] 10 Rack: Modul im Fokus bleibt oben
+- [x] 11 Browser mit OK aus dem Instrument
+- [x] 12 Rack-Presets in Ordnern, auch die alten
+- [x] 13 FM-Platte: POSITION rechts, Welle mit BITE/FEEDBACK, lange Spalte, POSITION rastet leicht ein
+- [x] 14 MSEG: Punkte 5 s nach DRAW; CAPTURE: Play rechts; Ring am Knob; Begriffe; VAR und Überlappung; Envelope-Linie
+- [x] 15 Schwarzes Bild beim Zurückkommen
 - [ ] 16 Prüfungen, APK, Umfrage, Push-Nachricht
 
 **Dritte Rückmeldung (Besitzer, 31.12.): Umfrage, Hörseite, Chat. Alles gelesen:**

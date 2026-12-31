@@ -467,6 +467,39 @@ mod tests {
         assert!((last - 0.8).abs() < 0.01, "{last}");
     }
 
+    /// QUALITY and `Eco sound` reach what bends at a higher rate, and only that; a full song is the same to the bit.
+    #[test]
+    fn a_lower_quality_changes_fm_and_filter_one_and_nothing_else() {
+        use honeydew_audio::instrument::Quality;
+        let play = |fine: bool, quality: Quality, eco: bool| {
+            let mut song = Song::default();
+            song.add_channel(ChannelKind::Rack);
+            let rack = &mut song.channels[1].rack;
+            rack.add(honeydew_audio::wavetable_osc::WAVETABLE_OSC);
+            if fine {
+                let filter = rack.add(honeydew_audio::filter::FILTER);
+                rack.get_mut(filter).unwrap().params[honeydew_audio::filter::DRIVE] = 0.8;
+            }
+            song.channels[1].file.quality = quality;
+            let mut engine = SongAudioEngine::new(&song, 48_000.0).unwrap();
+            engine.set_eco(eco);
+            engine.note_on(1, 72, 0.8);
+            let mut out = vec![0.0; 2 * 9600];
+            engine.render(&mut out, 2);
+            out
+        };
+        let full = play(true, Quality::Full, false);
+        assert_eq!(full, play(true, Quality::Full, false));
+        let eco = play(true, Quality::Eco, false);
+        let low = play(true, Quality::Low, false);
+        assert!(full != eco && eco != low && full != low);
+        // The switch is ECO for whoever is full, and takes LOW from nobody.
+        assert_eq!(low, play(true, Quality::Low, true));
+        let plain = play(false, Quality::Full, false);
+        assert!(plain.iter().any(|v| *v != 0.0));
+        assert_eq!(plain, play(false, Quality::Low, true));
+    }
+
     #[test]
     fn steps_and_motion_go_round() {
         let mut steps = ModSource::new(ModKind::Steps, &[]);

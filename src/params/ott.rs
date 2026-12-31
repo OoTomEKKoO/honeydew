@@ -23,6 +23,7 @@ static PARAM_SPECS: [P; o::PARAMS] = {
     p[o::LOW] = P::cont("Low", o::DEFAULTS[o::LOW], DECIBELS);
     p[o::MID] = P::cont("Mid", o::DEFAULTS[o::MID], DECIBELS);
     p[o::HIGH] = P::cont("High", o::DEFAULTS[o::HIGH], DECIBELS);
+    p[o::FAT] = P::cont("Fat", o::DEFAULTS[o::FAT], PERCENT);
     // The bands' own lines, moved by dragging them in the picture (the knobs' lines stay): ±24 dB.
     let names = [
         "Low Down",

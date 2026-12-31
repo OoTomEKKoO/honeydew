@@ -1,70 +1,129 @@
-//! OTT (`honeydew_audio::ott`), Honeydew's own multiband compressor. The card (laid out by the owner from preview
-//! pictures, `src/ui/snapshot.rs`) has the picture of the three bands on top, the band levels under it and one row of
-//! the five knobs that shape the sound. Output level and dry/wet mix are the module's common Post Gain and Mix.
+//! OTT (`honeydew_audio::ott`), Honeydew's own multiband compressor. The card (the owner's choice from preview pictures,
+//! 31.12.) shows the three bands side by side in one window: what comes in stands there in grey, what is pressed away is
+//! orange, what is lifted green, and the zones and lines say where each begins. LOW, MID and HIGH stand right under their
+//! bands, under them what makes the sound in three groups. Output level and dry/wet mix are the module's common Post Gain
+//! and Mix.
 
-use eframe::egui::{Align2, Color32, FontId, Id, Rect, Sense, Stroke, Ui, pos2, vec2};
+use eframe::egui::{Align2, Color32, Id, Rect, Sense, Stroke, Ui, pos2, vec2};
 use honeydew_audio::analysis;
+use honeydew_audio::filter::view;
 use honeydew_audio::ott as o;
 
+use super::display as shown;
 use super::live_analysis_fast;
 use crate::metrics::FontSize;
 use crate::panels::build::*;
 use crate::panels::{Ink, PanelState};
 use crate::song::ModuleInstance;
 use crate::theme::Tint;
-use crate::ui::widgets::gear;
+use crate::ui::widgets::{gear, picture as pic};
 use crate::ui::{Touch, UiCtx, touches};
 
-/// The panel's rows in U: the picture, the band levels, the five knobs.
-const ROWS: [f32; 3] = [HEIGHT - 2.0 - 2.4 - 3.1, 2.4, 3.1];
-/// The card's height in U: the rows, the card's header and bottom edge.
+/// The card's height in U.
 pub const HEIGHT: f32 = crate::panels::BLOCK;
 
 const UP: Tint = Tint::Green;
 const DOWN: Tint = Tint::Orange;
-
-fn knob_cell(id: u32, label: &'static str, param: usize) -> Part {
-    knob(id, label)
-        .p(param)
-        .label_ink(Ink::TextMuted)
-        .font(FontSize::Pt10)
-        .margins(0.1, 0.1, 0.1, 0.1)
-}
+/// The bars of one band.
+const BARS: usize = 26;
+/// The bands' edges in the window, Hz.
+const EDGES: [f32; 4] = [25.0, o::LOW_HZ, o::HIGH_HZ, 18_000.0];
 
 pub(in crate::panels) fn panel() -> Panel {
-    Panel::new(vstack([
-        hstack([display(1).draw(picture).margins(0.1, 0.1, 0.1, 0.1)]).h(Size::U(ROWS[0])),
-        hstack([
-            knob_cell(2, "LOW", o::LOW),
-            knob_cell(3, "MID", o::MID),
-            knob_cell(4, "HIGH", o::HIGH),
-        ])
-        .h(Size::U(ROWS[1])),
-        hstack([
-            knob_cell(5, "IN", o::IN_GAIN),
-            knob_cell(6, "UP", o::UP),
-            knob_cell(7, "DEPTH", o::DEPTH).w(Size::U(4.2)),
-            knob_cell(8, "DOWN", o::DOWN),
-            knob_cell(9, "TIME", o::TIME),
-        ])
-        .h(Size::U(ROWS[2])),
-    ]))
+    let row = |first: u32, all: &[(&'static str, usize, Ink)]| {
+        hstack(all.iter().enumerate().map(|(k, &(label, p, ink))| {
+            knob(first + k as u32, label)
+                .font(FontSize::Pt8)
+                .ink(ink)
+                .value_text()
+                .margins(0.05, 0.05, 0.0, 0.05)
+                .p(p)
+        }))
+    };
+    let (own, up, down) = (Ink::Channel, Ink::Hue(UP), Ink::Hue(DOWN));
+    let bands = [
+        ("LOW", o::LOW, own),
+        ("MID", o::MID, own),
+        ("HIGH", o::HIGH, own),
+    ];
+    let sound = [
+        ("GAIN", o::IN_GAIN, own),
+        ("DEPTH", o::DEPTH, own),
+        ("UP", o::UP, up),
+        ("DOWN", o::DOWN, down),
+        ("TIME", o::TIME, own),
+        ("FAT", o::FAT, own),
+    ];
+    Panel::new(vstack([vstack([
+        display(1)
+            .draw(picture)
+            .h(Size::Flex(1.0))
+            .margins(0.0, 0.0, 0.05, 0.0),
+        row(2, &bands).h(Size::U(2.35)),
+        display(11).draw(groups).h(Size::U(0.6)),
+        row(5, &sound).h(Size::U(2.85)),
+    ])
+    .margins(0.08, 0.12, -0.32, 0.12)]))
 }
 
-/// The picture's drawing area inside `rect` (the dB tracks): [`draw_bands`] and the drag on the lines share it.
-fn tracks(m: &crate::metrics::Metrics, rect: Rect) -> Rect {
-    let (pad, head, foot) = (m.u(0.3), m.u(0.8), m.u(0.9));
-    Rect::from_min_max(
-        pos2(rect.left() + pad, rect.top() + head),
-        pos2(rect.right() - pad, rect.bottom() - foot),
-    )
+/// The names of the three groups over their knobs, each on a fine line as wide as the group.
+fn groups(
+    ui: &mut Ui,
+    cx: &UiCtx,
+    _: Id,
+    rect: Rect,
+    _: &mut ModuleInstance,
+    _: &mut PanelState,
+    _: Color32,
+) -> Vec<usize> {
+    let m = cx.m;
+    let painter = ui.painter();
+    let one = rect.width() / 6.0;
+    let mut left = rect.left();
+    for (knobs, word) in [(1.0, "INPUT"), (4.0, "COMPRESSION"), (1.0, "COLOR")] {
+        let r = Rect::from_x_y_ranges(
+            left + m.u(0.12)..=left + knobs * one - m.u(0.12),
+            rect.y_range(),
+        );
+        left += knobs * one;
+        let half = gear::width(painter, cx, word, 7.0) * 0.5 + m.u(0.15);
+        let line = Stroke::new(m.t() * 0.5, gear::engraved(cx, 0.3));
+        let (x, y) = (r.center().x, r.center().y);
+        for (end, inner) in [(r.left(), x - half), (r.right(), x + half)] {
+            if (end - x).abs() > half {
+                painter.line_segment([pos2(end, y), pos2(inner, y)], line);
+                painter.line_segment([pos2(end, y), pos2(end, y + m.u(0.18))], line);
+            }
+        }
+        let c = gear::engraved(cx, 0.75);
+        gear::label(painter, cx, r, Align2::CENTER_CENTER, word, 7, c);
+    }
+    Vec::new()
+}
+
+/// The place of `db` in the window `hole`, and back.
+fn y_of(m: &crate::metrics::Metrics, hole: Rect, db: f32) -> f32 {
+    let top = hole.top() + m.u(0.12);
+    top + (hole.bottom() - top) * (-db.clamp(-60.0, 0.0) / 60.0)
+}
+
+fn db_of(m: &crate::metrics::Metrics, hole: Rect, y: f32) -> f32 {
+    let top = hole.top() + m.u(0.12);
+    -60.0 * ((y - top) / (hole.bottom() - top).max(1.0)).clamp(0.0, 1.0)
 }
 
 /// The two lines of each band (down, up), dB, as the module's params put them: the Up and Down knobs' lines moved by
 /// the band's own offsets.
 fn lines_of(params: &[f32]) -> [(f32, f32); 3] {
     let v = |i: usize| params.get(i).copied().unwrap_or(o::DEFAULTS[i]);
-    [0, 1, 2].map(|b| o::band_lines(v(o::DOWN), v(o::UP), v(o::DOWN_OFF + b), v(o::UP_OFF + b)))
+    [0, 1, 2].map(|b| {
+        o::band_lines(
+            b,
+            v(o::DOWN),
+            v(o::UP),
+            [v(o::DOWN_OFF + b), v(o::UP_OFF + b)],
+        )
+    })
 }
 
 /// The picture from the module's analysis ([`analysis::ott`]); at rest (no stream) the bands stand empty. A drag on a
@@ -76,20 +135,20 @@ fn picture(
     id: Id,
     rect: Rect,
     module: &mut ModuleInstance,
-    _: &mut PanelState,
+    state: &mut PanelState,
     ink: Color32,
 ) -> Vec<usize> {
-    let levels = live_analysis_fast(ui, module.instance_id)
-        .and_then(|slab| analysis::ott(&slab))
-        .unwrap_or([[-90.0; 2]; 3]);
+    view::look();
+    let slab = live_analysis_fast(ui, module.instance_id).filter(|_| module.params[0] >= 0.5);
+    let levels = slab.as_deref().and_then(analysis::ott);
+    let heard = slab.as_deref().and_then(|s| view::heard(&s[6..]));
+    // The window is worked out before the knobs, which are drawn after it.
+    let hole = shown::rooms(cx, rect).0;
     let mut changed = Vec::new();
     if module.params.len() >= o::PARAMS {
         let m = cx.m;
-        let inner = tracks(m, rect);
-        let third = inner.width() / 3.0;
-        let band_at = |x: f32| (((x - inner.left()) / third).floor().max(0.0) as usize).min(2);
-        let y_of = |db: f32| inner.top() + inner.height() * (-db.clamp(-60.0, 0.0) / 60.0);
-        let db_of = |y: f32| -60.0 * ((y - inner.top()) / inner.height().max(1.0)).clamp(0.0, 1.0);
+        let third = hole.width() / 3.0;
+        let band_at = |x: f32| (((x - hole.left()) / third).floor().max(0.0) as usize).min(2);
         // Any finger works, also while another one holds a keyboard key (egui's pointer follows the first only).
         ui.interact(rect, id, Sense::click_and_drag());
         let grab_id = id.with("grabbed line");
@@ -100,7 +159,8 @@ fn picture(
                 Touch::Press(p) => {
                     let b = band_at(p.x);
                     let (down, up) = lines_of(&params)[b];
-                    let is_down = (y_of(down) - p.y).abs() <= (y_of(up) - p.y).abs();
+                    let is_down =
+                        (y_of(m, hole, down) - p.y).abs() <= (y_of(m, hole, up) - p.y).abs();
                     ui.data_mut(|d| d.insert_temp(grab_id, (b, is_down)));
                     crate::haptics::fine(ui.ctx());
                 }
@@ -109,11 +169,11 @@ fn picture(
                     else {
                         continue;
                     };
-                    let db = db_of(p.y);
+                    let db = db_of(m, hole, p.y);
                     let (knob_line, at) = if is_down {
-                        (o::down_threshold(knob(o::DOWN)), o::DOWN_OFF + b)
+                        (o::down_threshold(b, knob(o::DOWN)), o::DOWN_OFF + b)
                     } else {
-                        (o::up_threshold(knob(o::UP)), o::UP_OFF + b)
+                        (o::up_threshold(b, knob(o::UP)), o::UP_OFF + b)
                     };
                     let value = o::offset_for(db, knob_line);
                     if module.params[at] != value {
@@ -142,123 +202,172 @@ fn picture(
             }
         }
     }
-    draw_bands(ui, cx, rect, ink, levels, lines_of(&module.params));
+    let sound = levels.zip(heard);
+    draw_bands(
+        ui,
+        cx,
+        rect,
+        sound.as_ref(),
+        lines_of(&module.params),
+        light(ui, id, state.held_shown),
+        ink,
+    );
     changed
 }
 
-/// The picture: three bands side by side. Each has a dark track in dB (0 at the top, −60 at the bottom) with two zones:
-/// below the lower line the compression lifts quiet parts (up arrow, green), above the upper line it presses loud
-/// ones down (down arrow, orange). The bar in the channel's colour is the level that goes out, a faint tick across it the
-/// level that came in; the two lines are where DOWN and UP begin: the knobs move all of them, a drag on a band moves its own. Under each band stands what the module did in dB. The two dividers are the crossovers, with their
-/// frequencies. `levels` are per band the level in and out, dB.
-pub(crate) fn draw_bands(
+/// Which knob is held and how far the window has come round to showing it (0 none, 1 fully).
+fn light(ui: &Ui, id: Id, held: Option<usize>) -> (Option<usize>, f32) {
+    let key = id.with("held knob");
+    if held.is_some() {
+        ui.data_mut(|d| d.insert_temp(key, held));
+    }
+    let last = ui.data(|d| d.get_temp::<Option<usize>>(key)).flatten();
+    let way = ui.ctx().animate_bool(id.with("light"), held.is_some());
+    (last, way)
+}
+
+/// The parts of the window a knob can light up.
+#[derive(Clone, Copy, PartialEq)]
+enum Lit {
+    /// What comes in.
+    Sound,
+    /// What is lifted and where that begins; what is pressed and where that begins.
+    Up,
+    Down,
+}
+
+/// Whether `knob` does something to `part` of band `b`.
+fn works_on(knob: usize, part: Lit, b: usize) -> bool {
+    match knob {
+        o::IN_GAIN => part == Lit::Sound,
+        o::UP => part == Lit::Up,
+        o::DOWN => part == Lit::Down,
+        o::DEPTH | o::TIME => part != Lit::Sound,
+        o::LOW | o::MID | o::HIGH => b == knob - o::LOW,
+        _ => true,
+    }
+}
+
+/// The three bands side by side. The bars are the sound over the band's pitches, moved so that the tallest stands where
+/// the band's level is: so it is right to read them against the two lines. `sound`: per band the level in and out in dB, and
+/// the pitches. While a knob is held (`light`), what it does nothing to steps back.
+fn draw_bands(
     ui: &Ui,
     cx: &UiCtx,
     rect: Rect,
-    ink: Color32,
-    levels: [[f32; 2]; 3],
+    sound: Option<&([[f32; 2]; 3], view::Heard)>,
     lines: [(f32, f32); 3],
+    (knob, way): (Option<usize>, f32),
+    ink: Color32,
 ) {
     let m = cx.m;
+    let t = m.t();
+    let (hole, groove) = shown::display(ui, cx, rect);
     let painter = ui.painter();
-    let colors = &cx.theme.colors;
-    let text = colors.text.to_color32();
-    let muted = text.gamma_multiply(0.55);
-    painter.rect_filled(rect, m.u(0.3), colors.control_fill.to_color32());
-    let (head, foot) = (m.u(0.8), m.u(0.9));
-    let inner = tracks(m, rect);
-    let db = |v: f32| inner.top() + inner.height() * (-v.clamp(-60.0, 0.0) / 60.0);
-    let third = inner.width() / 3.0;
-    let stroke = |w: f32, c: Color32| Stroke::new(w, c);
-    let hair = 1.0 / m.ppp();
-    let name_font = FontId::proportional(m.u(0.5));
-    let small_font = FontId::proportional(m.u(0.36));
-    for (b, name) in ["LOW", "MID", "HIGH"].into_iter().enumerate() {
-        let col = Rect::from_min_size(
-            pos2(inner.left() + third * b as f32, inner.top()),
-            vec2(third, inner.height()),
-        )
-        .shrink2(vec2(m.u(0.2), 0.0));
-        let (down_line, up_line) = lines[b];
-        let top_zone = Rect::from_x_y_ranges(col.x_range(), db(0.0)..=db(down_line));
-        let low_zone = Rect::from_x_y_ranges(col.x_range(), db(up_line)..=db(-60.0));
-        painter.rect_filled(top_zone, m.u(0.1), gear::hue(DOWN).gamma_multiply(0.13));
-        painter.rect_filled(low_zone, m.u(0.1), gear::hue(UP).gamma_multiply(0.13));
-        for (y, color) in [
-            (db(down_line), gear::hue(DOWN)),
-            (db(up_line), gear::hue(UP)),
+    let (up, down) = (gear::hue(UP), gear::hue(DOWN));
+    let glass = gear::shade(cx, -0.6);
+    let plain = gear::mix(glass, Color32::from_rgb(170, 178, 188), 0.8);
+    let third = hole.width() / 3.0;
+    let y = |db: f32| y_of(m, hole, db);
+    let on = |part: Lit, b: usize| match knob {
+        Some(k) if !works_on(k, part, b) => 1.0 - 0.72 * way,
+        _ => 1.0,
+    };
+    let cols: [Rect; 3] = std::array::from_fn(|b| {
+        let left = hole.left() + third * b as f32;
+        Rect::from_x_y_ranges(left + m.u(0.1)..=left + third - m.u(0.1), hole.y_range())
+    });
+    for (b, col) in cols.iter().enumerate() {
+        let (top, bottom) = lines[b];
+        for (part, a, z, c) in [
+            (Lit::Down, hole.top(), y(top), down),
+            (Lit::Up, y(bottom), hole.bottom(), up),
         ] {
-            painter.line_segment(
-                [pos2(col.left(), y), pos2(col.right(), y)],
-                stroke(hair, color.gamma_multiply(0.8)),
-            );
-        }
-        // One bar per band: the level that comes out, in the channel's colour; a faint tick across it marks the level
-        // that went in. Where the tick sits above the bar's top the band is pressed, below it lifted.
-        let [input, output] = levels[b];
-        let bar = Rect::from_x_y_ranges(
-            (col.center().x - col.width() * 0.2)..=(col.center().x + col.width() * 0.2),
-            db(output)..=db(-60.0),
-        );
-        painter.rect_filled(bar, m.u(0.08), ink.gamma_multiply(0.5));
-        if input > -85.0 {
-            painter.line_segment(
-                [
-                    pos2(bar.left() - m.u(0.15), db(input)),
-                    pos2(bar.right() + m.u(0.15), db(input)),
-                ],
-                stroke(m.u(0.05), text.gamma_multiply(0.45)),
-            );
-        }
-        painter.text(
-            pos2(col.center().x, rect.top() + head * 0.5),
-            Align2::CENTER_CENTER,
-            name,
-            name_font.clone(),
-            muted,
-        );
-        painter.text(
-            top_zone.left_top() + vec2(m.u(0.2), m.u(0.15)),
-            Align2::LEFT_TOP,
-            "DOWN",
-            small_font.clone(),
-            gear::hue(DOWN).gamma_multiply(0.85),
-        );
-        painter.text(
-            low_zone.left_bottom() + vec2(m.u(0.2), -m.u(0.15)),
-            Align2::LEFT_BOTTOM,
-            "UP",
-            small_font.clone(),
-            gear::hue(UP).gamma_multiply(0.85),
-        );
-        // What the band did, signed: lifted green, pressed down orange. Nothing to say without a signal.
-        if input > -85.0 {
-            let change = output - input;
-            painter.text(
-                pos2(col.center().x, rect.bottom() - foot * 0.5),
-                Align2::CENTER_CENTER,
-                format!("{change:+.1} dB"),
-                name_font.clone(),
-                if change > 0.0 {
-                    gear::hue(UP)
-                } else {
-                    gear::hue(DOWN)
-                },
+            let more = match knob {
+                Some(k) if works_on(k, part, b) => 0.17 + 0.12 * way,
+                _ => 0.17,
+            };
+            painter.rect_filled(
+                Rect::from_x_y_ranges(col.x_range(), a..=z),
+                m.u(0.08),
+                c.gamma_multiply(more * on(part, b)),
             );
         }
     }
-    for (b, hz) in ["88 Hz", "2.5 kHz"].into_iter().enumerate() {
-        let x = inner.left() + third * (b + 1) as f32;
-        painter.line_segment(
-            [pos2(x, rect.top() + head * 0.55), pos2(x, inner.bottom())],
-            stroke(hair, muted.gamma_multiply(0.5)),
-        );
-        painter.text(
-            pos2(x, rect.bottom() - foot * 0.5),
-            Align2::CENTER_CENTER,
-            hz,
-            small_font.clone(),
-            muted,
-        );
+    // Silence: nothing stands there, and no number says anything.
+    let sound = sound.filter(|(levels, _)| levels.iter().any(|l| l[0] > -72.0));
+    if let Some((levels, heard)) = sound {
+        let mut bars = pic::Bars::default();
+        for (b, col) in cols.iter().enumerate() {
+            let [level, out] = levels[b];
+            let (lo, hi) = (EDGES[b], EDGES[b + 1]);
+            let hz = |i: usize| lo * (hi / lo).powf(i as f32 / BARS as f32);
+            let mut own: [f32; BARS] =
+                std::array::from_fn(|i| shown::loudness(heard, hz(i), hz(i + 1))[0]);
+            let most = own.iter().copied().fold(-120.0, f32::max);
+            for v in &mut own {
+                *v += level - most;
+            }
+            let step = col.width() / BARS as f32;
+            let change = out - level;
+            for (i, came) in own.into_iter().enumerate() {
+                let goes = came + change;
+                let left = col.left() + step * i as f32;
+                let mut bar = |a: f32, z: f32, part: Lit, c: Color32, foot: f32| {
+                    let c = gear::mix(glass, c, on(part, b));
+                    let r = Rect::from_x_y_ranges(left..=left + 0.72 * step, y(z)..=y(a));
+                    if r.height() > 0.25 * t {
+                        bars.add(r, c, gear::mix(glass, c, foot));
+                    }
+                };
+                bar(-60.0, came.min(goes), Lit::Sound, plain, 0.4);
+                if goes > came {
+                    bar(came, goes, Lit::Up, up, 0.8);
+                } else {
+                    bar(goes, came, Lit::Down, down, 0.8);
+                }
+            }
+        }
+        bars.paint(painter);
+    }
+    for (b, col) in cols.iter().enumerate() {
+        let (l, r) = (col.left(), col.right());
+        for (part, db, x, c) in [
+            (Lit::Down, lines[b].0, l + m.u(0.45), down),
+            (Lit::Up, lines[b].1, r - m.u(0.45), up),
+        ] {
+            let c = gear::mix(glass, c, on(part, b));
+            let line = Rect::from_x_y_ranges(l..=r, y(db) - 0.35 * t..=y(db) + 0.35 * t);
+            painter.rect_filled(line, 0.0, c);
+            let grip = Rect::from_center_size(pos2(x, y(db)), vec2(m.u(0.7), m.u(0.36)));
+            gear::cap(painter, cx, grip);
+            let mark = Rect::from_center_size(grip.center(), vec2(m.u(0.34), m.u(0.07)));
+            painter.rect_filled(mark, 1.0, c);
+        }
+        let word = |a: f32, z: f32| Rect::from_x_y_ranges(l + m.u(0.1)..=r - m.u(0.1), a..=z);
+        let head = word(hole.top() + m.u(0.05), hole.top() + m.u(0.65));
+        let foot = word(hole.bottom() - m.u(0.65), hole.bottom() - m.u(0.05));
+        for (at, side, text, part, c) in [
+            (head, Align2::LEFT_CENTER, "DOWN", Lit::Down, down),
+            (foot, Align2::RIGHT_CENTER, "UP", Lit::Up, up),
+        ] {
+            let c = gear::mix(glass, c, on(part, b));
+            gear::label(painter, cx, at, side, text, 7, c);
+        }
+        // What the band gets, in the colour of what is done to it.
+        let g = Rect::from_x_y_ranges(col.x_range(), groove.y_range());
+        let (text, c) = match sound.map(|s| s.0[b]).filter(|l| l[0] > -72.0) {
+            Some([a, z]) if z >= a => (format!("+{:.0} dB", z - a), up),
+            Some([a, z]) => (format!("\u{2212}{:.0} dB", a - z), down),
+            None => ("0 dB".to_owned(), gear::mix(glass, ink, 0.6)),
+        };
+        gear::label(painter, cx, g, Align2::CENTER_CENTER, &text, 9, c);
+        if b > 0 {
+            let x = hole.left() + third * b as f32;
+            painter.line_segment(
+                [pos2(x, hole.top()), pos2(x, groove.bottom())],
+                Stroke::new(1.2 * t, gear::shade(cx, -0.95)),
+            );
+        }
     }
 }

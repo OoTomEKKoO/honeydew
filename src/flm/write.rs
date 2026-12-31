@@ -593,6 +593,10 @@ fn write_channel(writer: &mut ChunkWriter, channel: &Channel, row: usize) -> Res
             Ok(())
         })?;
     }
+    // Honeydew's own QUALITY of a track, only when it is not full.
+    if channel.file.quality != Default::default() {
+        writer.chunk(*b"HDQu", |writer| writer.u32(channel.file.quality as u32))?;
+    }
     // Honeydew's own `Freeze track`: an `HDFz`, the audio's `CLIP`.
     if let Some(frozen) = &channel.rack.frozen {
         writer.chunk(*b"HDFz", |writer| {

@@ -278,6 +278,7 @@ impl AudioEditor {
                 default: row.default_of(ctl),
                 text,
                 steps: row.steps_of(ctl),
+                marks: &[],
                 off: one && !matches!(ctl, Ctl::Sens | Ctl::CutStep | Ctl::SliceFade),
             })
             .collect();

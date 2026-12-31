@@ -126,6 +126,34 @@ impl Instrument for MiniSynth {
 /// Panel `#n` keys are small, so this one never meets a `CSTM` setting.
 pub const KEY_LEARN: u32 = u32::MAX;
 
+/// The engine-only setting key of a track's [`Quality`], as its number: what bends at a higher rate takes it.
+pub const QUALITY: u32 = u32::MAX - 1;
+
+/// How finely a track's most costly parts are worked out: Filter One and FM run at a multiple of the rate, which is most
+/// of what they cost (owner, 31.12.: a phone needs a way out, and nothing changes unless it is asked for).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, PartialOrd, Ord)]
+pub enum Quality {
+    #[default]
+    Full,
+    Eco,
+    Low,
+}
+
+impl Quality {
+    pub const ALL: [Self; 3] = [Self::Full, Self::Eco, Self::Low];
+    pub const NAMES: [&str; 3] = ["FULL", "ECO", "LOW"];
+
+    /// By its number, as a file and [`QUALITY`] hold it.
+    pub fn of(number: usize) -> Self {
+        Self::ALL.get(number).copied().unwrap_or_default()
+    }
+
+    /// How many times the rate anything runs at, at most.
+    pub(crate) fn most(self) -> usize {
+        [usize::MAX, 2, 1][self as usize]
+    }
+}
+
 /// An instrument in a rack: its Enable (p0), its common params, its key range and a scratch block. It runs at its own
 /// rack position, in place on the channel's running buffer: the
 /// instrument renders into the scratch block, and the common params mix with dry = the running buffer (the audio from

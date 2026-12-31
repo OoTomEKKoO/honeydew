@@ -72,3 +72,52 @@ fn a_start_opens_the_view_and_the_rack_of_the_last_exit_again() {
     assert_eq!(app.nav.view, View::Playlist);
     assert!(app.nav.overlays.is_empty());
 }
+
+/// Android ends the app while it is away: it comes back with the rack at its height, on its module, with the MOD plate open,
+/// and an editor as high as a hand made it (owner, 31.12.: windows were no longer open as before).
+#[test]
+fn a_start_puts_the_windows_back_where_they_stood_as_the_app_left() {
+    use crate::song::mods::{ModKind, ModSource};
+    let mut rig = Rig::with_synth();
+    rig.app.song.channels[1].rack.add(6);
+    let last = rig.app.song.channels[1].rack.modules.last().unwrap();
+    let on = last.instance_id;
+    let source = ModSource::new(ModKind::Random, &[]);
+    let key = (rig.app.song.channels[1].id, source.id);
+    rig.app.song.channels[1].file.mods.push(source);
+    rig.app.nav.view = View::Mixer;
+    rig.app.nav.overlays.push(Overlay::Rack(1));
+    rig.frame(vec![]);
+    let coarse = rig.app.settings.last_screen.clone();
+    assert_eq!(coarse, "mixer;rack:1", "no detail while it runs");
+    rig.app.slots.rack.rest = Some(312.5);
+    rig.app.slots.rack.go(on);
+    for _ in 0..30 {
+        rig.frame(vec![]);
+    }
+    rig.app.main_screen.fitted = Some((View::Mixer, false));
+    rig.app.main_screen.split.target = 0.3;
+    // (This look has no MOD bar, which would shut its plate with the next frame.)
+    rig.app.slots.rack.mods.open(key);
+    let places = rig.app.screen_places();
+    assert!(places.contains(&format!("module:{on}")), "{places}");
+    rig.frame(vec![egui::Event::WindowFocused(false)]);
+    let stored = rig.app.settings.last_screen.clone();
+    assert!(stored.starts_with("mixer;rack:1|"), "{stored}");
+    // A new start of the same song.
+    let mut next = Rig::with_synth();
+    next.app.song = rig.app.song.clone();
+    next.app.settings.last_screen = format!("{coarse}|{places}");
+    next.app.restore_screen();
+    assert_eq!(next.app.nav.view, View::Mixer);
+    assert_eq!(next.app.slots.rack.rest, Some(312.5));
+    assert_eq!(next.app.slots.rack.mods.opened(), Some(key));
+    assert_eq!(next.app.main_screen.split.target, 0.3);
+    assert_eq!(next.app.main_screen.fitted, Some((View::Mixer, false)));
+    // What does not read, or is gone, opens nothing.
+    next.app.slots.rack.mods.back();
+    next.app.settings.last_screen =
+        "mixer;rack:1|split:x;height:nan;module:;plate:9:9;new:1".into();
+    next.app.restore_screen();
+    assert_eq!(next.app.slots.rack.mods.opened(), None);
+}

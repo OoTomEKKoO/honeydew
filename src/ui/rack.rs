@@ -43,7 +43,7 @@ use eframe::egui::{
 };
 use honeydew_audio::MeterSnapshot;
 use honeydew_audio::device::{AudioCommand, ModuleKey, ModuleMeter};
-use honeydew_audio::instrument::KEY_LEARN;
+use honeydew_audio::instrument::{KEY_LEARN, Quality};
 use honeydew_audio::sampler::SAMPLER;
 
 use crate::audio_engine::settings;
@@ -1590,12 +1590,14 @@ enum RackItem {
     MaximizeAll,
     /// Switches between free scrolling and snapping to the cards.
     ScrollMode,
+    /// How finely the track's costly parts are worked out.
+    Quality(Quality),
 }
 
 /// The rack ≡ menu, one column. `Load Drumset` is only there for a drums channel. `Save Rack preset` is disabled
 /// while the rack is `empty`: a preset of nothing. `Copy Rack` copies an empty rack too: nothing, which `Paste` then
 /// flashes.
-fn rack_menu(drums: bool, empty: bool, snap: bool) -> Vec<PopupItem<RackItem>> {
+fn rack_menu(drums: bool, empty: bool, snap: bool, quality: Quality) -> Vec<PopupItem<RackItem>> {
     use RackItem::*;
     [
         (LoadDrumset, "Load Drumset"),
@@ -1617,6 +1619,18 @@ fn rack_menu(drums: bool, empty: bool, snap: bool) -> Vec<PopupItem<RackItem>> {
         disabled: item == SavePreset && empty,
         ..PopupItem::new(item, 0, row, label)
     })
+    .chain([PopupItem::header(0, 20, "Quality of this track")])
+    .chain(
+        ["FULL: as built", "ECO: less load", "LOW: least load"]
+            .into_iter()
+            .zip(honeydew_audio::instrument::Quality::ALL)
+            .enumerate()
+            .map(|(k, (label, q))| PopupItem {
+                current: q == quality,
+                dot: true,
+                ..PopupItem::new(RackItem::Quality(q), 0, 21 + k, label)
+            }),
+    )
     .collect()
 }
 
@@ -2084,6 +2098,8 @@ pub struct RackPanel {
     pub nav_step: i32,
     /// The module with this instance id is to be brought into sight, as a tap on its name does (the mixer's rows).
     pub nav_go: Option<i32>,
+    /// The module it stands on, by instance id.
+    pub at: Option<i32>,
     /// Where a tap on a pill or a stepper sends the content (points), and the module it is for with the offset it rests
     /// at: that module is the active one while the content rests there, which the last cards of a rack (their tops lie
     /// past the end of the scroll) could not be otherwise.
@@ -2091,6 +2107,12 @@ pub struct RackPanel {
     nav_active: Option<(usize, f32)>,
     /// Where a hand left the names on the strip over the cards.
     strip: strip::Slid,
+    /// A MOD bar plate stands open: the host sets it. The rack grows then, and the card at its top is to stay there.
+    pub plate: bool,
+    /// The height of its window in the last frame (points), and the offset it keeps past the end of the scroll since a
+    /// plate made the window taller (owner, 31.12.: the last card went down and the one over it took its place).
+    window_h: f32,
+    stay: Option<f32>,
     /// Each card's panel state (its settings and tab page), by channel index, instance id and module type, so a
     /// reused id of another type starts afresh.
     panels: HashMap<(usize, i32, u16), Card>,
@@ -2592,6 +2614,7 @@ impl RackPanel {
                 nav_step: self.nav_step,
                 nav_go: self.nav_go,
                 tab_y: self.tab_y,
+                plate: self.plate,
                 housed,
                 mod_bar: self.mod_bar,
                 on_side: self.on_side,
@@ -2639,11 +2662,23 @@ impl RackPanel {
         // One axis, y in points over the whole rack. Not while a card is held: neither its finger nor the wheel scrolls
         // (the card steps instead), and the offset is not clamped, keeping the card in place as the cards shrink and
         // grow, until the scroller lets go of the touch with the hold and springs back from there.
+        let content = (end - rack.top()) / ppp;
+        let natural = content - rect.height();
+        let grown = rect.height() > self.window_h && self.window_h > 0.0;
+        self.window_h = rect.height();
+        self.stay = match self.stay {
+            None if self.plate && grown && self.scroll > natural => Some(self.scroll),
+            // Scrolled up on its own, the room goes with it.
+            Some(at) if self.scroller.is_idle() => Some(at.min(self.scroll)),
+            stay => stay,
+        }
+        .filter(|&at| at > natural);
+        let reach = self.stay.map_or(content, |at| at + rect.height());
         let axes = |scroll: f32| {
             let y = Axis {
                 pos: f64::from(scroll),
                 zoom: 1.0,
-                range: [0.0, f64::from((end - rack.top()) / ppp)],
+                range: [0.0, f64::from(reach)],
                 zoom_range: [1.0; 2],
                 view: rect.y_range(),
             };
@@ -2939,6 +2974,7 @@ impl RackPanel {
         } else {
             strip::show(ui, cx, room, &tabs, active, &self.strip, (ink, housed))
         };
+        self.at = tabs.get(active).map(|tab| tab.id);
         let go = self.nav_go.take();
         let go = go.and_then(|id| tabs.iter().position(|tab| tab.id == id));
         match tapped.or(go.map(strip::Tap::Go)) {
@@ -4738,7 +4774,12 @@ impl RackPanel {
                 ui.id().with("rack menu"),
                 at,
                 screen,
-                &rack_menu(drums, channel.rack.modules.is_empty(), self.scroll_snap),
+                &rack_menu(
+                    drums,
+                    channel.rack.modules.is_empty(),
+                    self.scroll_snap,
+                    channel.file.quality,
+                ),
                 cx,
             );
             if r.close {
@@ -4753,6 +4794,10 @@ impl RackPanel {
                     actions.minimized = true;
                 }
                 Some(RackItem::ScrollMode) => actions.toggle_scroll_snap = true,
+                Some(RackItem::Quality(quality)) => {
+                    actions.replace_song |= channel.file.quality != quality;
+                    channel.file.quality = quality;
+                }
                 Some(RackItem::ClearRack) => {
                     let before = channel.clone();
                     if clear(&mut channel.rack) == Outcome::ChainChanged {

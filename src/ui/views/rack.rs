@@ -64,6 +64,16 @@ pub struct State {
 }
 
 impl State {
+    /// The module the rack stands on, by instance id.
+    pub(crate) fn at(&self) -> Option<i32> {
+        self.panel.at
+    }
+
+    /// Whether a MOD bar plate stands open under it ([`RackPanel::plate`]).
+    pub(crate) fn plate(&mut self, open: bool) {
+        self.panel.plate = open;
+    }
+
     /// Brings the module with instance id `module` into sight in the rack that is open next.
     pub(crate) fn go(&mut self, module: i32) {
         self.panel.nav_go = Some(module);

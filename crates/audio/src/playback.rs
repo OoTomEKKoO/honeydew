@@ -146,6 +146,13 @@ impl AudioPlayback {
         Some(entry.cost.take())
     }
 
+    /// Gives every effect of `channel` the track's quality.
+    pub fn set_quality(&mut self, channel: usize, quality: crate::instrument::Quality) {
+        for entry in (self.channels.get_mut(channel).into_iter()).flat_map(|c| &mut c.effects) {
+            entry.effect.set_quality(quality);
+        }
+    }
+
     pub fn effect_mut(&mut self, channel: usize, instance_id: i32) -> Option<&mut AudioEffect> {
         self.channels
             .get_mut(channel)?

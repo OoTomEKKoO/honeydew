@@ -420,13 +420,13 @@ impl Split {
 /// Twice the rate and back ([`Half`]) for `L` sounds at once: they all go the same way, so the processor takes them in one
 /// step.
 #[derive(Clone)]
-struct Halves<const N: usize, const L: usize> {
+pub(crate) struct Halves<const N: usize, const L: usize> {
     coefs: [f32; N],
     memory: [[[f32; L]; 2]; N],
 }
 
 impl<const N: usize, const L: usize> Halves<N, L> {
-    fn new(band: f64) -> Self {
+    pub(crate) fn new(band: f64) -> Self {
         Self {
             coefs: Half::<N>::new(band).coefs,
             memory: [[[0.0; L]; 2]; N],
@@ -449,12 +449,12 @@ impl<const N: usize, const L: usize> Halves<N, L> {
     }
 
     #[inline]
-    fn up(&mut self, x: [f32; L]) -> [[f32; L]; 2] {
+    pub(crate) fn up(&mut self, x: [f32; L]) -> [[f32; L]; 2] {
         self.rows([x, x])
     }
 
     #[inline]
-    fn down(&mut self, a: [f32; L], b: [f32; L]) -> [f32; L] {
+    pub(crate) fn down(&mut self, a: [f32; L], b: [f32; L]) -> [f32; L] {
         let [a, b] = self.rows([b, a]);
         std::array::from_fn(|k| 0.5 * (a[k] + b[k]))
     }

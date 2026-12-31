@@ -7,7 +7,10 @@ use eframe::egui;
 use super::HoneydewApp;
 use crate::project_files::export::{Done, Job, NO_AUDIO_RATE, Split, slice, tags};
 use crate::sample_cache;
-use crate::ui::views::{Nav, Overlay};
+use crate::ui::views::{Answer, Nav, Overlay};
+
+/// The question of what quality eased tracks are exported in.
+const QUALITY_TAG: &str = "export quality";
 
 fn dialog(o: &Overlay) -> bool {
     matches!(o, Overlay::SaveDialog { .. })
@@ -19,7 +22,18 @@ impl HoneydewApp {
     /// the project's sample rate where the song has one (PR #87), else the engine rate (no resampling; 44 100 Hz without
     /// an output), tagged with the song's metadata while `Write tags on export` is on (#139).
     pub(super) fn export_started(&mut self, ctx: &egui::Context) {
-        let Some(export) = self.files.take_export() else {
+        let answered = (self.export_asked.is_some())
+            .then(|| self.nav.take_choice(QUALITY_TAG))
+            .flatten();
+        let (export, full) = match answered {
+            Some(Answer::No) => {
+                self.export_asked = None;
+                return;
+            }
+            Some(answer) => (self.export_asked.take(), answer == Answer::Yes),
+            None => (self.files.take_export(), false),
+        };
+        let Some(export) = export else {
             if !self.nav.overlays.iter().any(dialog) {
                 self.slots.export.dialog = None;
             }
@@ -30,6 +44,24 @@ impl HoneydewApp {
         ctx.request_repaint();
         if !export.format.is_audio() && export.split != Split::Flp {
             return;
+        }
+        if answered.is_none() && self.song.eases() {
+            // Before anything is rendered: a track that was eased for the phone may be meant to stay so, or not
+            // (owner, 31.12.: ask).
+            self.export_asked = Some(export);
+            return self.navigate(Nav::Open(Overlay::Message {
+                tag: QUALITY_TAG,
+                lines: vec![
+                    "Some tracks are set to ECO or LOW.".into(),
+                    "Export them in full quality?".into(),
+                ],
+                confirm: Some(("Full".into(), "Cancel".into())),
+                extra: Some("As set".into()),
+            }));
+        }
+        let mut song = std::borrow::Cow::Borrowed(&self.song);
+        if full {
+            song.to_mut().full_quality();
         }
         self.audio
             .samples
@@ -43,7 +75,7 @@ impl HoneydewApp {
             true => tags(&self.song),
             false => Vec::new(),
         };
-        match Job::new(&self.song, &self.audio.samples, export, page, rate) {
+        match Job::new(&song, &self.audio.samples, export, page, rate) {
             Ok(job) => {
                 self.navigate(Nav::Open(Overlay::Busy { title: job.title() }));
                 self.export = Some(job.with_tags(tags));

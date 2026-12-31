@@ -1019,6 +1019,9 @@ public final class HoneydewActivity extends NativeActivity {
         getSystemService(AudioManager.class).unregisterAudioDeviceCallback(outputs);
         super.onDestroy();
         onDisplayDpi(0);
-        if (quitting) System.exit(0);
+        // Always, not only as it quits: the app thread starts once per process, so an activity Android destroyed and makes
+        // anew in this one would find no app, a black window (owner, 31.12.). Everything was written in onPause; the new
+        // process opens the song and the windows again.
+        System.exit(0);
     }
 }

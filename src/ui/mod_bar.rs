@@ -24,7 +24,7 @@ use crate::theme::{Accent, Tint, channel_color};
 use crate::ui::popup::{self, PopupItem};
 use crate::ui::rack::ParamChange;
 use crate::ui::views::AppCtx;
-use crate::ui::widgets::{Control, ParamMenu, gear, h_slider};
+use crate::ui::widgets::{self, Control, ParamMenu, gear, h_slider};
 use crate::ui::{UiCtx, anim, block, leaving, mod_window, sheet};
 
 /// The bar's height in U.
@@ -293,9 +293,17 @@ impl ModBar {
         self.plate = Some(Plate::Knob(channel, target));
     }
 
-    #[cfg(test)]
+    /// Opens the plate of the source `key`: channel id, and its own.
     pub(crate) fn open(&mut self, key: (i32, i32)) {
         self.plate = Some(Plate::Source(key));
+    }
+
+    /// The source whose plate is open.
+    pub(crate) fn opened(&self) -> Option<(i32, i32)> {
+        match self.plate {
+            Some(Plate::Source(key)) => Some(key),
+            _ => None,
+        }
     }
 
     #[cfg(test)]
@@ -1868,6 +1876,16 @@ fn knobs(
         ],
         ModKind::Touch => vec![("VALUE", RATE, &hundred, None), depth, smooth],
     };
+    // Where a wave of the table stands by itself.
+    let marks = match (&s.table, s.tabled() && s.kind == ModKind::Fm) {
+        (_, false) => Vec::new(),
+        (Some(own), _) => widgets::table_marks(own.frames(), None),
+        (None, _) => {
+            let item = usize::from(s.ours);
+            let shapes = (item == fm_tables::BASIC).then_some(BASIC_SHAPES);
+            widgets::table_marks(fm_tables::table(item).frames(), shapes)
+        }
+    };
     let list: Vec<block::Knob> = (all.iter())
         .map(|&(name, at, text, steps)| block::Knob {
             name,
@@ -1875,6 +1893,7 @@ fn knobs(
             default: new.params[at],
             text,
             steps,
+            marks: if name == "POSITION" { &marks } else { &[] },
             // A plain wave has one place only.
             off: (name == "VALUE" && s.picks[FROM] != 0) || (name == "POSITION" && !s.tabled()),
         })
@@ -1889,6 +1908,8 @@ fn knobs(
     }
 }
 
+/// How many waves `Basic Shapes` goes through, one a quarter of its way.
+pub(crate) const BASIC_SHAPES: usize = 5;
 /// What [`List::Wave`] gives beside [`fm_tone::TABLE`] with a table's number.
 const OWN_TABLE: usize = 1000;
 const FROM_FILE: usize = 1001;

@@ -4,7 +4,7 @@
 //! asking where:
 //! - a module preset to `My Presets/<module folder>/<name>.flmpst` ([`preset_folder`]; a plugin module's folder is its
 //!   plugin's, [`module_folder`]);
-//! - a rack preset to `My Racks/<name>.flmrack`;
+//! - a rack preset to `My Racks/<main instrument>/<name>.flmrack` ([`rack_folder`]);
 //! - a drum kit to `My Drumsets/<name>.tmpl`.
 //!
 //! The chord set picker lists `My Chord Sets` (`.chords`, [`ProjectFiles::chord_sets_dir`]). The keyboard settings'
@@ -186,7 +186,43 @@ pub fn module_folder(module: &ModuleInstance) -> Option<String> {
         .or_else(|| preset_folder(module.type_id).map(str::to_owned))
 }
 
+/// The folder in `My Racks` of a rack of only effects.
+pub const EFFECT_RACKS: &str = "Effects";
+
+/// The folder in `My Racks` of a rack preset of `modules` (owner, 30.12.): its main instrument's, the first one's, by
+/// the name its own presets are under ([`module_folder`]); [`EFFECT_RACKS`] without one.
+pub fn rack_folder(modules: &[ModuleInstance]) -> String {
+    (modules.iter())
+        .find(|m| crate::ui::rack::is_instrument(m.type_id))
+        .and_then(module_folder)
+        .unwrap_or_else(|| EFFECT_RACKS.to_owned())
+}
+
 impl ProjectFiles {
+    /// Puts the rack presets that lie loose in `My Racks` into the folders new ones are saved to ([`rack_folder`]). None
+    /// is ever written over (`<name> (n)`); one that does not read or move stays where it is.
+    pub fn sort_racks(&mut self) {
+        let Some(dir) = self.racks_dir().filter(|_| !self.copies) else {
+            return;
+        };
+        for path in self.user_files(&dir, RACK_EXT) {
+            let Ok(bytes) = std::fs::read(&path) else {
+                continue;
+            };
+            let modules = crate::flm::read_rack(&bytes, &mut 1).unwrap_or_default();
+            if modules.is_empty() {
+                continue;
+            }
+            let folder = dir.join(rack_folder(&modules));
+            let name = path.file_stem().unwrap_or_default().to_string_lossy();
+            let free = self.free_name(Some(&folder), &name, RACK_EXT, None);
+            if std::fs::create_dir_all(&folder).is_ok() {
+                // One that does not move is still listed where it is.
+                let _ = std::fs::rename(&path, folder.join(format!("{free}.{RACK_EXT}")));
+            }
+        }
+    }
+
     /// `My Presets/<folder>` of `module` ([`module_folder`]). `None` without a user folder or for an unknown type.
     pub fn module_presets_dir(&self, module: &ModuleInstance) -> Option<PathBuf> {
         let folder = module_folder(module)?;
@@ -217,7 +253,9 @@ impl ProjectFiles {
     fn dir_of(&self, source: &PresetSource) -> Option<PathBuf> {
         match source {
             PresetSource::Module(module) => self.module_presets_dir(module),
-            PresetSource::Rack { .. } => self.racks_dir(),
+            PresetSource::Rack { modules, .. } => {
+                Some(self.racks_dir()?.join(rack_folder(modules)))
+            }
             PresetSource::Drumset { .. } => self.drumsets_dir(),
             PresetSource::ChordSet(_) => self.chord_sets_dir(),
         }

@@ -21,8 +21,11 @@ fn own(type_id: u16, name: &str) -> Option<&'static str> {
         (ott::OTT, "In") => "Pegel vor dem Effekt: lauter hinein heißt stärker komprimiert.",
         (ott::OTT, "Up") => "Hebt leise Stellen an (grün): macht den Klang dicht und präsent.",
         (ott::OTT, "Down") => "Drückt laute Stellen herunter (orange): zähmt Spitzen.",
-        (ott::OTT, "Low") => "Lautstärke des Bassbands (unter 88 Hz) nach der Kompression.",
-        (ott::OTT, "Mid") => "Lautstärke des Mittenbands (88 Hz bis 2,5 kHz) nach der Kompression.",
+        (ott::OTT, "Fat") => "Sättigt jedes Band für sich: mehr Obertöne, dichter und wärmer.",
+        (ott::OTT, "Low") => "Lautstärke des Bassbands (unter 100 Hz) nach der Kompression.",
+        (ott::OTT, "Mid") => {
+            "Lautstärke des Mittenbands (100 Hz bis 2,5 kHz) nach der Kompression."
+        }
         (ott::OTT, "High") => "Lautstärke des Höhenbands (über 2,5 kHz) nach der Kompression.",
         (mseg::RANDOM, "Rate") => "Wie schnell neue Zufallswerte gewählt werden.",
         (mseg::RANDOM, "Chaos") => "Wie stark die Werte springen: wenig bleibt nah am Vorigen.",
