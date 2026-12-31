@@ -383,7 +383,7 @@ fn field(cx: &UiCtx, rect: Rect) -> Rect {
 }
 
 /// How a time is written on a ruler.
-fn word(t: f32) -> String {
+pub fn word(t: f32) -> String {
     match t {
         0.0 => "0".to_owned(),
         t if t < 1.0 => format!("{:.0} ms", 1000.0 * t),

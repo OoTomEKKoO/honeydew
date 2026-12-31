@@ -71,6 +71,26 @@ fn bars(painter: &Painter, cx: &UiCtx, r: Rect, all: &[f32], floor: f32, ink: Co
     }
 }
 
+/// The line of an MSEG as it is drawn, through every one of its points: steps beside them left them out, and an edge leant
+/// over (owner, 30.12.).
+fn drawn_line(painter: &Painter, cx: &UiCtx, r: Rect, s: &ModSource, ink: Color32, width: f32) {
+    let n = fine(cx, r);
+    let mut all: Vec<Pos2> = (0..=n)
+        .map(|k| k as f32 / n as f32)
+        .filter(|x| s.nodes.iter().all(|p| (p[0] - x).abs() > 1.5e-3))
+        .map(|x| at(r, x, mods::nodes(&s.nodes, x)))
+        .chain(s.nodes.iter().map(|p| at(r, p[0], p[1])))
+        .collect();
+    // Points on one place keep their order.
+    all.sort_by(|a, b| a.x.total_cmp(&b.x));
+    painter.add(gear::wire(all, width * cx.m.t(), ink));
+}
+
+/// The signal is the points of an MSEG as they are.
+fn by_points(s: &ModSource) -> bool {
+    s.kind == ModKind::Curve && !s.nodes.is_empty()
+}
+
 fn fine(cx: &UiCtx, r: Rect) -> usize {
     (r.width() / (0.5 * cx.m.t()).max(0.5)).clamp(48.0, 400.0) as usize
 }
@@ -115,7 +135,10 @@ pub(super) fn small(
     let mut all = s.trace((from, s.shown_cycles()), secs, fine(cx, r).min(160));
     all.iter_mut().for_each(|v| *v = reached(s, *v));
     bars(painter, cx, r, &all, floor(s), ink.gamma_multiply(0.3));
-    line(painter, cx, r, &all, ink, 1.0);
+    match by_points(s) && s.params[SMOOTH] < 0.02 {
+        true => drawn_line(painter, cx, r, s, ink, 1.0),
+        false => line(painter, cx, r, &all, ink, 1.0),
+    }
     if let Some(p) = now.and_then(|n| place(s, &all, n, x)) {
         let light = gear::mix(ink, Color32::WHITE, 0.6);
         painter.circle_filled(at(r, p.x, p.y), cx.m.u(0.1), light);
@@ -218,7 +241,7 @@ pub(super) fn large(
     ui: &Ui,
     cx: &UiCtx,
     window: Rect,
-    (s, bpm): (&ModSource, f64),
+    (s, bpm, bar): (&ModSource, f64, f32),
     ink: Color32,
     (now, heard): (Option<Now>, Id),
 ) {
@@ -277,6 +300,9 @@ pub(super) fn large(
                 _ => 8,
             };
             grid(&painter, cx, field, parts);
+            if s.kind == ModKind::Curve {
+                ruler(&painter, cx, field, &marks(s, bpm, bar));
+            }
             let (from, x) = page(s, now);
             let secs = s.cycle_secs(bpm) as f32;
             let (span, n) = ((from, s.shown_cycles()), fine(cx, field));
@@ -293,7 +319,10 @@ pub(super) fn large(
                 // What SMOOTH rounds.
                 let mut raw = s.clone();
                 raw.params[SMOOTH] = 0.0;
-                line(&painter, cx, field, &raw.trace(span, secs, n), ghost, 0.8);
+                match by_points(s) {
+                    true => drawn_line(&painter, cx, field, s, ghost, 0.8),
+                    false => line(&painter, cx, field, &raw.trace(span, secs, n), ghost, 0.8),
+                }
             }
             bars(
                 &painter,
@@ -303,7 +332,10 @@ pub(super) fn large(
                 floor(s),
                 ink.gamma_multiply(0.26),
             );
-            line(&painter, cx, field, &all, ink, 1.8);
+            match by_points(s) && s.params[SMOOTH] < 0.02 {
+                true => drawn_line(&painter, cx, field, s, ink, 1.8),
+                false => line(&painter, cx, field, &all, ink, 1.8),
+            }
             if let Some(p) = now.and_then(|n| place(s, &all, n, x)) {
                 head(&painter, cx, field, p, ink);
                 crate::ui::anim::follows(ui.ctx(), heard.with("x"), p.x);
@@ -318,8 +350,61 @@ pub(super) fn field(cx: &UiCtx, window: Rect) -> Rect {
     window.shrink2(vec2(cx.m.u(0.34), cx.m.u(0.42)))
 }
 
-/// How high the band over an MSEG is where its loop's ends are held.
-const HOLD_H: f32 = 0.95;
+/// How high the band over an MSEG is where its loop's ends are held, and the ruler over its line.
+const HOLD_H: f32 = 0.74;
+const RULER_H: f32 = 0.62;
+
+/// What an MSEG's ruler says, and where: bars and beats, or times where it runs on by itself or is shorter than a beat.
+fn marks(s: &ModSource, bpm: f64, bar: f32) -> Vec<(f32, String, bool)> {
+    let beats = s.cycle() as f32;
+    if s.freerun() || beats < 1.0 {
+        let secs = s.cycle_secs(bpm) as f32;
+        let ten = 10.0_f32.powf((secs / 8.0).max(1e-4).log10().floor());
+        let step = [1.0, 2.0, 5.0, 10.0]
+            .map(|k| k * ten)
+            .into_iter()
+            .find(|step| secs / step <= 8.0)
+            .unwrap_or(secs);
+        return (0..)
+            .map(|k| k as f32 * step)
+            .take_while(|t| *t < 0.97 * secs)
+            .map(|t| (t / secs, envelope::word(t), t == 0.0))
+            .collect();
+    }
+    let step = [1.0, 2.0, bar, 2.0 * bar, 4.0 * bar, 8.0 * bar, 16.0 * bar]
+        .into_iter()
+        .find(|step| beats / step <= 8.0)
+        .unwrap_or(beats);
+    (0..)
+        .map(|k| k as f32 * step)
+        .take_while(|b| *b < beats - 0.01)
+        .map(|b| {
+            let (whole, beat) = ((b / bar) as i32 + 1, (b % bar) as i32 + 1);
+            let word = match beat {
+                1 => whole.to_string(),
+                _ => format!("{whole}.{beat}"),
+            };
+            (b / beats, word, beat == 1)
+        })
+        .collect()
+}
+
+/// The ruler over `field`, as every envelope has one ([`envelope`]).
+fn ruler(painter: &Painter, cx: &UiCtx, field: Rect, marks: &[(f32, String, bool)]) {
+    let m = cx.m;
+    let row = field.top() - m.u(0.54)..=field.top() - m.u(0.04);
+    for (k, (x, word, strong)) in marks.iter().enumerate() {
+        let x = field.left() + x * field.width();
+        let line = Rect::from_x_y_ranges(x..=x + 0.5 * m.t(), field.y_range());
+        let light = if *strong { 0.24 } else { 0.12 };
+        painter.rect_filled(line, 0.0, gear::grid(cx, Color32::WHITE, light));
+        let next = marks.get(k + 1).map_or(1.0, |n| n.0);
+        let to = (field.left() + next * field.width()).max(x + m.u(1.0));
+        let r = Rect::from_x_y_ranges(x..=to, row.clone());
+        let ink = gear::ink(cx, if *strong { 0.8 } else { 0.55 });
+        text(painter, cx, r, LEFT, word, 7, ink);
+    }
+}
 
 fn loops(s: &ModSource) -> bool {
     s.kind == ModKind::Curve && s.picks[PLAYS] == 1
@@ -328,9 +413,12 @@ fn loops(s: &ModSource) -> bool {
 /// [`field`] of `s`: under the band of its loop, if it has one.
 fn signal(cx: &UiCtx, s: &ModSource, window: Rect) -> Rect {
     let field = field(cx, window);
-    match loops(s) {
-        true => field.with_min_y(window.top() + cx.m.u(HOLD_H + 0.2)),
-        false => field,
+    let band = if loops(s) { HOLD_H } else { 0.12 };
+    match s.kind {
+        ModKind::Curve => field
+            .with_min_y(window.top() + cx.m.u(band + RULER_H))
+            .with_max_y(window.bottom() - cx.m.u(0.3)),
+        _ => field,
     }
 }
 
@@ -468,15 +556,22 @@ fn bend_at(s: &ModSource, k: usize) -> [f32; 2] {
     [x, mods::nodes(&s.nodes, x)]
 }
 
+/// The way from point `k` to the next has a ring: it goes up or down, and there is room for one.
+fn ringed(cx: &UiCtx, field: Rect, s: &ModSource, k: usize) -> bool {
+    let (a, b) = (s.nodes[k], s.nodes[k + 1]);
+    (b[0] - a[0]) * field.width() > cx.m.u(1.2) && (b[1] - a[1]).abs() > 0.02
+}
+
 /// The points of an MSEG over its picture, and the hand on them: a point is pulled, the way between two is bent by the ring
-/// on its middle, a tap sets a point, two take one away, and a pull across the glass draws.
+/// on its middle, a tap sets a point, two take one away, and a pull across the glass draws. With `draws` (DRAW under SHAPE)
+/// the hand only draws, over the points too.
 pub(super) fn mseg(
     ui: &Ui,
     cx: &UiCtx,
     (id, window): (Id, Rect),
     s: &mut ModSource,
     ink: Color32,
-    grab: &mut Option<Grab>,
+    (grab, draws): (&mut Option<Grab>, bool),
 ) -> Did {
     let m = cx.m;
     let field = signal(cx, s, window);
@@ -498,14 +593,7 @@ pub(super) fn mseg(
     match hand {
         Some(p) => {
             let q = to(p);
-            if s.nodes.is_empty() {
-                // One that was drawn once becomes points at the first touch.
-                let n = s.steps.len().clamp(2, 33) - 1;
-                s.nodes = (0..=n)
-                    .map(|k| k as f32 / n as f32)
-                    .map(|x| [x, mods::curve(&s.steps, x.min(0.9999)), 0.5])
-                    .collect();
-            }
+            s.pointed();
             let near = |x: f32, v: f32| at(field, x, v).distance(p);
             let held = grab.get_or_insert_with(|| {
                 let reach = m.u(0.75);
@@ -516,7 +604,7 @@ pub(super) fn mseg(
                     .filter(|n| n.0 < reach);
                 let bend = (0..s.nodes.len() - 1)
                     // Two close by one another have no room for it.
-                    .filter(|&k| (s.nodes[k + 1][0] - s.nodes[k][0]) * field.width() > m.u(1.2))
+                    .filter(|&k| ringed(cx, field, s, k))
                     .map(|k| (k, bend_at(s, k)))
                     .map(|(k, b)| (near(b[0], b[1]), Grab::Bend(k)))
                     .min_by(|a, b| a.0.total_cmp(&b.0))
@@ -526,6 +614,10 @@ pub(super) fn mseg(
                 let hold = usize::from((s.hold[1] - q[0]).abs() < (s.hold[0] - q[0]).abs());
                 match (strip, node, bend) {
                     (true, ..) => Grab::Hold(hold),
+                    _ if draws => {
+                        drawn(s, q, q);
+                        Grab::Draws(q)
+                    }
                     (_, Some(n), Some(b)) => {
                         if n.0 <= b.0 {
                             n.1
@@ -568,7 +660,7 @@ pub(super) fn mseg(
                 Grab::Free(from) if near(from[0], from[1]) > m.u(0.4) => {
                     *held = Grab::Draws(from);
                 }
-                Grab::Draws(from) if moved && (q[0] - from[0]).abs() >= 1.0 / 32.0 => {
+                Grab::Draws(from) if moved && (draws || (q[0] - from[0]).abs() >= 1.0 / 32.0) => {
                     drawn(s, from, q);
                     *held = Grab::Draws(q);
                 }
@@ -606,6 +698,18 @@ pub(super) fn mseg(
             {
                 s.nodes.remove(k);
                 crate::haptics::play(ui.ctx(), crate::haptics::Kind::Off);
+            } else if r.double_clicked()
+                && !draws
+                && let Some(p) = r.interact_pointer_pos()
+                && on(p).is_none()
+                && let Some(k) = (0..s.nodes.len().saturating_sub(1)).find(|&k| {
+                    let b = bend_at(s, k);
+                    ringed(cx, field, s, k) && at(field, b[0], b[1]).distance(p) < m.u(0.75)
+                })
+            {
+                // A ring tapped twice stands straight again, as an envelope's.
+                s.nodes[k][2] = 0.5;
+                crate::haptics::play(ui.ctx(), crate::haptics::Kind::Off);
             }
         }
     }
@@ -637,15 +741,17 @@ pub(super) fn mseg(
             painter.rect_filled(line, 0.0, loops.gamma_multiply(0.55));
         }
     }
-    for k in 0..s.nodes.len().saturating_sub(1) {
-        if (s.nodes[k + 1][0] - s.nodes[k][0]) * field.width() > m.u(1.2) {
+    for k in (0..s.nodes.len().saturating_sub(1)).filter(|_| !draws) {
+        if ringed(cx, field, s, k) {
             let b = bend_at(s, k);
             let c = at(field, b[0], b[1]);
-            painter.circle_filled(c, m.u(0.11), gear::shade(cx, -0.5));
-            painter.circle_stroke(c, m.u(0.11), Stroke::new(m.t(), ink));
+            let held = *grab == Some(Grab::Bend(k));
+            let big = m.u(if held { 0.2 } else { 0.14 });
+            painter.circle_filled(c, big, gear::shade(cx, -0.5));
+            painter.circle_stroke(c, big, Stroke::new(m.t(), ink));
         }
     }
-    for (k, n) in s.nodes.iter().enumerate() {
+    for (k, n) in s.nodes.iter().enumerate().filter(|_| !draws) {
         let size = if *grab == Some(Grab::Node(k)) {
             0.3
         } else {

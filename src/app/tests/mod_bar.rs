@@ -298,6 +298,34 @@ fn the_plates_show_what_each_source_does_and_leave_the_rest_alone() {
     }
     frames(&mut r, 3);
     assert_eq!(mods(&r)[1].nodes.len(), 3);
+    // A ring tapped twice is straight again.
+    r.app.song.channels[1].file.mods[1].nodes[0][2] = 0.9;
+    let far = r.ctx.input(|i| i.time) + 1.0;
+    while r.ctx.input(|i| i.time) < far {
+        frames(&mut r, 10);
+    }
+    let field = window;
+    let ring = {
+        let v = crate::song::mods::nodes(&mods(&r)[1].nodes, 0.25);
+        let u =
+            crate::metrics::Metrics::from_pixels_per_point(1.0, crate::metrics::DEFAULT_UI_SCALE)
+                .u(1.0);
+        let (top, foot) = (field.top() + 1.36 * u, field.bottom() - 0.3 * u);
+        let (left, right) = (field.left() + 0.34 * u, field.right() - 0.34 * u);
+        pos2(left + 0.25 * (right - left), foot - v * (foot - top))
+    };
+    for pressed in [true, false, true, false] {
+        r.frame(vec![egui::Event::PointerMoved(ring), press(ring, pressed)]);
+    }
+    frames(&mut r, 3);
+    assert_eq!((mods(&r)[1].nodes.len(), mods(&r)[1].nodes[0][2]), (3, 0.5));
+    // Its line goes through every point, an edge stands upright.
+    let curve = &mut r.app.song.channels[1].file.mods[1];
+    curve.nodes = crate::song::mods::shapes::ready(10);
+    curve.picks[4] = 0;
+    curve.params[crate::song::mods::SMOOTH] = 0.2;
+    frames(&mut r, 5);
+    picture(&mut r, "mod_plate_mseg_gallop");
 }
 
 /// A knob tapped while a source's plate is open is moved by it; one that is turned is not (owner, 29.12.).

@@ -6,6 +6,8 @@
 
 use super::AutomationTarget;
 
+pub mod shapes;
+
 pub const MAX_TARGETS: usize = 8;
 /// Sources a channel has at most.
 pub const MAX_SOURCES: usize = 16;
@@ -387,6 +389,17 @@ impl ModSource {
         let ends = [0.0, a, h, d, held, 1.0];
         let k = (place.max(0.0) as usize).min(4);
         ends[k] + (ends[k + 1] - ends[k]) * (place - k as f32).clamp(0.0, 1.0)
+    }
+
+    /// An MSEG that was drawn once (before Build 10) becomes points.
+    pub fn pointed(&mut self) {
+        if self.nodes.is_empty() {
+            let n = self.steps.len().clamp(2, 33) - 1;
+            self.nodes = (0..=n)
+                .map(|k| k as f32 / n as f32)
+                .map(|x| [x, curve(&self.steps, x.min(0.9999)), 0.5])
+                .collect();
+        }
     }
 
     /// FM's wavetable (app thread: it is built the first time).

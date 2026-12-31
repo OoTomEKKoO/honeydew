@@ -17,7 +17,7 @@ use crate::song::mods::{
     self, BEGINS, BEND, CHANCE, DEPTH, FADE, FM_TYPE, FROM, MAX_SOURCES, MAX_STEPS, MAX_TARGETS,
     ModKind, ModSource, ModTarget, PER_BEAT, PLAYING, PLAYS, RATE, RATES, RELEASE, SHAPE, SHAPES,
     SKEW, SMOOTH, SNAP, SNAPS, SPEEDS, START, STARTS, SUSTAIN, SWINGS, THROWS, TOUCHES, WAYS,
-    chosen,
+    chosen, shapes,
 };
 use crate::song::{AutomationTarget, Channel, PPQ, Rack, Song};
 use crate::theme::{Accent, Tint, channel_color};
@@ -98,6 +98,8 @@ enum List {
     Pick(usize),
     /// FM's wave, or its wavetable.
     Wave,
+    /// An MSEG's curve ([`shapes`]).
+    Curve,
     Count,
     Hears,
     /// The instrument FM bends.
@@ -129,6 +131,8 @@ pub(crate) struct ModBar {
     shaped: bool,
     /// What it holds in an MSEG's window.
     grab: Option<mod_window::Grab>,
+    /// The hand draws in it, over its points too.
+    draws: bool,
     along: f32,
     pub(crate) asked: Option<Asked>,
     /// The FM source (by its instance) that a wavetable is to be picked for.
@@ -952,6 +956,7 @@ impl ModBar {
         };
         if close {
             (self.plate, self.list, self.grab) = (None, None, None);
+            self.draws = false;
         }
     }
 
@@ -1118,6 +1123,10 @@ impl ModBar {
             (true, Some(own)) => own.name.to_uppercase(),
             (true, None) => wavetable_osc::table_name(s.ours.into()).to_uppercase(),
         };
+        let shape = match self.draws {
+            true => "DRAW",
+            false => shapes::name(&s.nodes).unwrap_or("OWN"),
+        };
         use List::{Count, Hears, Into, Pick, Wave};
         let (keys, lists): (Vec<block::Key>, Vec<List>) = match s.kind {
             ModKind::Lfo => (
@@ -1130,8 +1139,15 @@ impl ModBar {
                     list("SNAP", pick(SNAP, &SNAPS.map(|s| s.0))),
                     ways,
                     starts,
+                    list("SHAPE", shape),
                 ],
-                vec![Pick(PLAYS), Pick(SNAP), Pick(SWINGS), Pick(STARTS)],
+                vec![
+                    Pick(PLAYS),
+                    Pick(SNAP),
+                    Pick(SWINGS),
+                    Pick(STARTS),
+                    List::Curve,
+                ],
             ),
             ModKind::Random => (
                 vec![list("MODE", pick(PLAYS, &THROWS)), ways, starts],
@@ -1296,9 +1312,12 @@ impl ModBar {
             mod_window::fm(ui, cx, window, s, ink);
             return did;
         }
-        mod_window::large(ui, cx, window, (s, bpm), ink, (now, heard(s.id, c)));
+        let bar = app.song.time_sig.bar_beats() as f32;
+        let feed = (now, heard(s.id, c));
+        mod_window::large(ui, cx, window, (s, bpm, bar), ink, feed);
         if s.kind == ModKind::Curve {
-            did = mod_window::mseg(ui, cx, (id, window), s, ink, &mut self.grab);
+            let hand = (&mut self.grab, self.draws);
+            did = mod_window::mseg(ui, cx, (id, window), s, ink, hand);
         }
         did
     }
@@ -1355,6 +1374,19 @@ impl ModBar {
                 }
                 add(FROM_FILE, "From a file...".to_owned(), false);
             }
+            List::Curve => {
+                add(DRAW, "Draw".to_owned(), self.draws);
+                for (q, word) in ["Random", "Mirror", "Upside down", "Shift"]
+                    .iter()
+                    .enumerate()
+                {
+                    add(CHANGES + q, (*word).to_owned(), false);
+                }
+                let now = shapes::name(&s.nodes).filter(|_| !self.draws);
+                for (q, word) in shapes::NAMES.iter().enumerate() {
+                    add(q, (*word).to_owned(), now == Some(word));
+                }
+            }
             List::Count => {
                 for n in COUNTS {
                     add(n, n.to_string(), s.steps.len() == n);
@@ -1395,6 +1427,29 @@ impl ModBar {
                 if picked != OWN_TABLE {
                     (s.ours, s.table) = ((picked - fm_tone::TABLE) as u8, None);
                 }
+            }
+            List::Curve if picked == DRAW => {
+                self.draws ^= true;
+                return Did::Nothing;
+            }
+            List::Curve => {
+                self.draws = false;
+                s.pointed();
+                let cells = SNAPS[usize::from(s.picks[SNAP]).min(SNAPS.len() - 1)].1;
+                s.nodes = match picked.checked_sub(CHANGES) {
+                    None => shapes::ready(picked),
+                    Some(0) => {
+                        // Never the same twice: the clock's last bits.
+                        let seed = ui
+                            .input(|i| i.time)
+                            .to_bits()
+                            .wrapping_mul(0x9e37_79b9_7f4a_7c15);
+                        shapes::thrown(seed, cells)
+                    }
+                    Some(1) => shapes::mirrored(&s.nodes),
+                    Some(2) => shapes::turned(&s.nodes),
+                    Some(_) => shapes::shifted(&s.nodes, 1.0 / cells.max(8) as f32),
+                };
             }
             List::Count => {
                 // A longer row goes on with what is there.
@@ -1825,6 +1880,9 @@ fn knobs(
 /// What [`List::Wave`] gives beside a wave's number and [`fm_tone::TABLE`] with a table's item.
 const OWN_TABLE: usize = 1000;
 const FROM_FILE: usize = 1001;
+/// What [`List::Curve`] gives beside a ready curve's number.
+const DRAW: usize = 1000;
+const CHANGES: usize = 1001;
 
 /// The items of our wavetables, each once.
 fn tables() -> impl Iterator<Item = usize> {
