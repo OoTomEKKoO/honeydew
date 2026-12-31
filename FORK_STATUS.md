@@ -63,6 +63,17 @@ Kurz halten: nur, was jetzt gilt. Ist ein Auftrag erledigt und vom Besitzer best
 - **OTT** klanglich und optisch auf das neue Niveau heben, klingt nicht so fett, wie er sollte.
 - **Qualität je Spur:** eigentlich nicht global, sondern in den Track- oder Rack-Optionen ein Schalter mit etwa 3 Stufen, der Klangqualität und CPU senkt („überleg dir mal, was da sinnvoll wäre“). Die beiden ECO-Schalter in den Einstellungen bleiben zusätzlich.
 
+**Entschieden nach der dritten Rückmeldung (31.12., Fragen-Panel):**
+- **Ein Build, vorher zweite Hörseite** (OTT, DROPS, Würfel, SPACE, Basic Shapes, Ersatz für Stairs) **und Bilder** (OTT-Karte, Begriffe, Ring am Knob, QUALITY, CAPTURE). Dann „so bauen“.
+- **QUALITY je Spur** im Menü ☰ des Racks: FULL (genau wie heute), ECO (Filter One und FM 2x), LOW (1x). **Vor dem Export fragen**, ob alles auf FULL gerechnet wird oder wie eingestellt (nur wenn eine Spur nicht auf FULL steht).
+- **RING komplett raus**, ohne Rücksicht auf alte Songs (es gibt noch keine damit). TYPE fällt weg.
+- Formeln, Karten und Hörproben dürfen auf den Arbeitszweig (baut keine APK).
+
+**Ursachen, am Code gelesen (31.12.):**
+- **OTT zu dünn:** Jedes Band wird auf −28 dB gehalten, und danach hebt nichts den Pegel wieder an (`crates/audio/src/ott.rs`). Laute Klänge werden dadurch leiser statt fetter.
+- **DROPS wie parallel:** Es sind nur Allpässe: jede Höhe bleibt gleich laut und kommt nur später, und zwar fast nur an einer Stelle. Man hört es an kurzen Schlägen, an gehaltenen Tönen kaum. Die Kurve (`Eq::shown`) hat keinen Deckel.
+- **Ring am Knob, SWINGS, RUNS, STARTS, MOVES NOTHING:** `src/ui/mod_bar.rs` um 1095–1220, `WAYS` in `src/song/mods.rs`.
+
 **Dazu gemessen (31.12., Cloud):**
 - **Multicore bringt fast nichts:** 6 Spuren mit Wavetable Osc und Filter One: ein Kern 29 %, mehrere 23 %. **Bewegt sich ein MOD-ENVELOPE, ist es ganz aus** (26 gegen 34 %): dann rechnet die Engine in Stücken von 64 Frames (`FINE` in `mod_sources.rs`), und mehrere Kerne gibt es erst ab 128 (`run_racks` in `src/audio_engine/mod.rs`). Eine einzelne Spur läuft immer auf einem Kern, auf Android höchstens 4 Arbeiter.
 - **GPU:** zeichnet die Oberfläche (glow/OpenGL), der Klang rechnet auf der CPU. So richtig: die GPU antwortet für Echtzeit-Klang zu langsam.
