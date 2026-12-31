@@ -81,6 +81,8 @@ Kurz halten: nur, was jetzt gilt. Ist ein Auftrag erledigt und vom Besitzer best
 - **Basic Shapes:** als Lead „Rund“, als Bass „Voll“. Vorschlag: Basic Shapes ist Rund (automatisch geladen), Voll kommt als eigenes Wavetable „Full Shapes“ dazu.
 - **Bilder 5 bis 8 „sehen gut aus“**, Begriffe damit ok. **Nur OTT noch nicht:** die alten farbigen Balken machten es klarer, „es fehlt was“; Bedienung klarer, „nicht ganz klar, was welcher Knob tut“. Neues Bild zeigen.
 
+**OTT, zweites Bild gezeigt (31.12.):** drei gleich breite Bänder, Zonen DOWN (orange) und UP (grün) wieder farbig, was weggedrückt wird orange, was angehoben wird grün, darunter die Zahl je Band; LOW/MID/HIGH genau unter ihrem Band; Knobs in Gruppen in der Reihenfolge des Signals: INPUT (GAIN), COMPRESSION (DEPTH, UP grün, DOWN orange, TIME), COLOR (FAT). A feine Balken, B ein breiter Balken je Band. Idee: Beim Anfassen eines Knobs leuchtet im Fenster auf, was er bewegt.
+
 **Ursachen, am Code gelesen (31.12.):**
 - **OTT zu dünn:** Jedes Band wird auf −28 dB gehalten, und danach hebt nichts den Pegel wieder an (`crates/audio/src/ott.rs`). Laute Klänge werden dadurch leiser statt fetter.
 - **DROPS wie parallel:** Es sind nur Allpässe: jede Höhe bleibt gleich laut und kommt nur später, und zwar fast nur an einer Stelle. Man hört es an kurzen Schlägen, an gehaltenen Tönen kaum. Die Kurve (`Eq::shown`) hat keinen Deckel.
