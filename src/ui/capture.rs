@@ -12,6 +12,7 @@ use eframe::egui::{Align2, Color32, Context, Id, Painter, Rect, Sense, Ui, pos2,
 use honeydew_audio::capture::Part;
 pub use honeydew_audio::capture::{CaptureBank, MIX};
 
+use crate::icons::IconId;
 use crate::song::{PPQ, Song};
 use crate::theme::{Tint, channel_color};
 use crate::ui::block::{self, Key};
@@ -350,12 +351,15 @@ impl Capture {
                 None => {}
             }
         }
-        // Listen; into the song; keep it.
+        // How it is cut; into the song; keep it; listen, under the thumb.
         let row = strip(1.6, 0.3);
         let light = gear::light(cx);
         let free = self.tray.iter().position(Option::is_none);
         let keys = [
-            Key::lit(if sounds { "STOP" } else { "PLAY" }, sounds),
+            Key {
+                weight: 0.9,
+                ..Key::lit("SNAP", !self.free)
+            },
             Key {
                 weight: 2.0,
                 disabled: self.pick.is_none(),
@@ -367,15 +371,18 @@ impl Capture {
                 ..Key::new("+ TRAY")
             },
             Key {
-                weight: 0.9,
-                ..Key::lit("SNAP", !self.free)
+                icon: Some(match sounds {
+                    true => IconId::Stop,
+                    false => IconId::Play,
+                }),
+                ..Key::lit("PLAY", sounds)
             },
         ];
         match block::keys(ui, cx, (id.with("keys"), row), &keys, light) {
-            Some((0, _)) => asked = Some(Asked::Hear),
+            Some((3, _)) => asked = Some(Asked::Hear),
             Some((1, _)) => asked = Some(Asked::IntoSong),
             Some((2, _)) => asked = free.map(Asked::Keep),
-            Some((3, _)) => {
+            Some((0, _)) => {
                 self.free = !self.free;
                 self.seen = None;
             }

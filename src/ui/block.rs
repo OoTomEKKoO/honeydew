@@ -309,6 +309,8 @@ pub(crate) struct Key<'a> {
     pub list: bool,
     /// Its width, in keys.
     pub weight: f32,
+    /// A sign in place of its name.
+    pub icon: Option<crate::icons::IconId>,
 }
 
 impl<'a> Key<'a> {
@@ -320,6 +322,7 @@ impl<'a> Key<'a> {
             disabled: false,
             list: false,
             weight: 1.0,
+            icon: None,
         }
     }
 
@@ -413,6 +416,11 @@ pub(crate) fn key(
         let at = pos2(rect.right() - 0.55 * way, rect.center().y);
         gear::list_sign(painter, cx, at, ink.gamma_multiply(0.85));
         room.max.x = rect.right() - way;
+    }
+    if let Some(icon) = key.icon {
+        let color = gear::key_ink(cx, light, strength.max(0.9));
+        crate::icons::draw_icon(painter, room, icon, color, 1.0, m);
+        return response;
     }
     let centre = Align2::CENTER_CENTER;
     match key.value {

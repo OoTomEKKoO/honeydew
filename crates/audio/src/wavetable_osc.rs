@@ -19,7 +19,7 @@
 use std::sync::{Arc, OnceLock};
 
 use crate::ProcessContext;
-use crate::fm_mod::{AmountEnv, EnvRates, MAX_RATE, RING_GAIN, driven, soft};
+use crate::fm_mod::{AmountEnv, EnvRates, MAX_RATE, driven, soft};
 use crate::fm_tone::{Hiss, Patch};
 use crate::halfband::{HalfBand, down_all, up_all};
 use crate::instrument::Instrument;
@@ -1253,7 +1253,6 @@ impl WavetableOsc {
             // songs keep the sound they were made with.
             let tone = fm.and_then(|f| f.tone.as_ref());
             let clean = tone.is_some();
-            let ring = fm.is_some_and(|f| f.settings.ring);
             // What folds back stays above 20 kHz up to a rate less that, and the way down takes it out.
             let high = self.sample_rate * oversample as f32;
             let free = (0.5 / (1.0 - 20_000.0 / high)).clamp(0.5, 1.0);
@@ -1332,11 +1331,7 @@ impl WavetableOsc {
                     }
                     _ => 0.0,
                 };
-                // RING turns the voice's own wave down as it brings the product up.
-                let (offset, product) = match ring {
-                    true => (0.0, depth.clamp(0.0, 1.0)),
-                    false => (depth * FM_CYCLES, 0.0),
-                };
+                let offset = depth * FM_CYCLES;
                 let (mut l, mut r, mut mono) = (0.0, 0.0, 0.0);
                 // FM makes a wide spectrum. With anti-alias on, the modulator's offset is interpolated up to 2x or
                 // 4x by half-band filters, the carrier is read at that rate (its phase moving by the upsampled
@@ -1378,14 +1373,14 @@ impl WavetableOsc {
                         false => (spot, amount1, amount2, bends),
                     };
                     let pair = table.pair_at(table_level, spot);
-                    // The tone's next value: what it moves the phase by, and what the wave is multiplied by.
+                    // The tone's next value: what it moves the phase by.
                     let (from, noise) = (&mut voice.tone[u], &mut voice.hiss[u]);
                     let mut push = |sub: u32| {
                         let (patch, against) = tone?;
                         let step = (f64::from(sub) * against).min(0.45 * 4_294_967_296.0);
                         let m = patch.read(*from, step as f32 * to_unit, noise);
                         *from = from.wrapping_add(step as u32);
-                        Some((offset * m, 1.0 - product + product * RING_GAIN * m))
+                        Some(offset * m)
                     };
                     let read = |phase: u32, offset: f32, way: f32| {
                         if straight {
@@ -1443,10 +1438,10 @@ impl WavetableOsc {
                     };
                     if oversample <= 1 {
                         voice.phase[u] = voice.phase[u].wrapping_add(inc);
-                        let (moved, times) = push(inc).unwrap_or((offsets[0], 1.0));
+                        let moved = push(inc).unwrap_or(offsets[0]);
                         let way = tone_way(inc, moved - voice.fm_last[u]);
                         voice.fm_last[u] = moved;
-                        let s = times * read(voice.phase[u], moved, way);
+                        let s = read(voice.phase[u], moved, way);
                         l += s * gl;
                         r += s * gr;
                         mono += s * mono_weight[u];
@@ -1454,10 +1449,10 @@ impl WavetableOsc {
                         let sub = inc / oversample as u32;
                         for k in 0..oversample {
                             voice.phase[u] = voice.phase[u].wrapping_add(sub);
-                            let (moved, times) = push(sub).unwrap_or((offsets[k], 1.0));
+                            let moved = push(sub).unwrap_or(offsets[k]);
                             let way = tone_way(sub, moved - voice.fm_last[u]);
                             voice.fm_last[u] = moved;
-                            let s = times * read(voice.phase[u], moved, way);
+                            let s = read(voice.phase[u], moved, way);
                             high_l[k] += s * gl;
                             if !alone {
                                 high_r[k] += s * gr;

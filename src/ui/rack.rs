@@ -4299,7 +4299,7 @@ impl RackPanel {
         if let Some(on) = self.mod_bar {
             let id = ui.id().with("rack mod bar");
             let response = crate::ui::focus::interact(ui, mods, id, Sense::click());
-            crate::ui::tooltip::tip(ui, mods, "What moves knobs by itself", None);
+            crate::ui::tooltip::tip(ui, mods, "Modulators", None);
             crate::haptics::pressed(ui.ctx(), &response, crate::haptics::Kind::Key);
             let light = gear::light(cx);
             gear::key_face(ui, cx, &response, mods, (on, light));

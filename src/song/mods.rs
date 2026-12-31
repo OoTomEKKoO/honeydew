@@ -147,8 +147,6 @@ pub fn fm_param(index: usize) -> Option<usize> {
 pub const SHAPE: usize = 0;
 /// Both ways from the knob, up only, or down only.
 pub const SWINGS: usize = 1;
-/// What FM does ([`honeydew_audio::fm_tone::TYPES`]).
-pub const FM_TYPE: usize = SWINGS;
 /// With the song, or on each note.
 pub const STARTS: usize = 2;
 /// What TOUCH takes: its own knob, how hard the last note was, how high.
@@ -163,7 +161,7 @@ pub const SHAPES: [&str; 12] = [
     "DOUBLE", "WOBBLE",
 ];
 pub const PLAYING: [&str; 3] = ["LOOP", "HOLD LOOP", "ONCE"];
-pub const THROWS: [&str; 3] = ["STEPS", "GLIDE", "A NOTE EACH"];
+pub const THROWS: [&str; 3] = ["STEPPED", "SMOOTH", "PER NOTE"];
 /// Cells of an MSEG's cycle; 0: free.
 pub const SNAPS: [(&str, usize); 5] = [
     ("FREE", 0),
@@ -172,12 +170,12 @@ pub const SNAPS: [(&str, usize); 5] = [
     ("1/16", 16),
     ("1/32", 32),
 ];
-pub const WAYS: [&str; 3] = ["BOTH WAYS", "UP", "DOWN"];
+pub const WAYS: [&str; 3] = ["BIPOLAR", "UNIPOLAR +", "UNIPOLAR -"];
 /// [`STARTS`]: with the song, on each note, or on and on by itself, at a rate in Hz (owner, 29.12.).
-pub const START: [&str; 3] = ["SONG", "ON NOTE", "FREERUN"];
+pub const START: [&str; 3] = ["SYNC", "NOTE", "FREE"];
 pub const FREERUN: u8 = 2;
 /// [`STARTS`] of the ENVELOPE: on every note, or only on one that is played while no other is held.
-pub const BEGINS: [&str; 2] = ["EVERY NOTE", "FIRST NOTE"];
+pub const BEGINS: [&str; 2] = ["RETRIGGER", "LEGATO"];
 pub const TOUCHES: [&str; 3] = ["KNOB", "HARD", "HIGH"];
 
 /// A cycle's lengths, in beats.
@@ -246,7 +244,7 @@ pub struct ModSource {
     pub hold: [f32; 2],
     /// The module FM bends, by its instance id; `None`: the first there is.
     pub into: Option<i32>,
-    /// FM's wavetable: one of ours by its item ([`honeydew_audio::wavetable_osc::table`]), or a file's.
+    /// FM's wavetable: one of ours by its item ([`honeydew_audio::fm_tables`]), or a file's.
     pub ours: u8,
     pub table: Option<super::TableData>,
     pub targets: Vec<ModTarget>,
@@ -303,6 +301,7 @@ impl ModSource {
                 (params[FM_RISES], params[FM_FALLS]) = (0.5, 0.5);
                 params[FM_BITE] = 0.35;
                 picks[SNAP] = 2;
+                picks[SHAPE] = honeydew_audio::fm_tone::TABLE as u8;
             }
         }
         Self {
@@ -317,7 +316,7 @@ impl ModSource {
             nodes,
             hold: [0.25, 0.75],
             into: None,
-            ours: honeydew_audio::wavetable_osc::BASIC_TABLE as u8,
+            ours: honeydew_audio::fm_tables::BASIC as u8,
             table: None,
             targets: Vec::new(),
         }
@@ -409,7 +408,7 @@ impl ModSource {
                 honeydew_audio::wavetable::FrameTable::from_cycles(&t.cycles())
             })
         });
-        own.unwrap_or_else(|| honeydew_audio::wavetable_osc::table(usize::from(self.ours)))
+        own.unwrap_or_else(|| honeydew_audio::fm_tables::table(usize::from(self.ours)))
     }
 
     /// FM's wave is a wavetable.

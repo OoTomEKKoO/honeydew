@@ -1273,10 +1273,10 @@ fn knob_lights(painter: &Painter, cx: &UiCtx, center: Pos2, d: f32, v: f32, c: &
             }
             painter.add(wire(way, 0.48 * w, color));
         };
+        light((from, to), c.channel);
         if let Some((moved, color)) = span {
             light(moved, color);
         }
-        light((from, to), c.channel);
         return;
     }
     let n = if d > cx.m.u(2.4) { 30 } else { 22 };

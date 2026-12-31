@@ -57,17 +57,12 @@ pub const MAX_RATE: usize = 16;
 
 /// The setting of a link only the MOD bar's FM has: how hard its tone's edges are, and how hard what it bends is driven.
 pub(crate) const BITE: usize = PARAMS;
-/// The others only it has: how long the amount stays at its top, where it falls to, how its rise and its fall bend, and
-/// whether the tone multiplies instead of bending ([`FmSettings::ring`]).
+/// The others only it has: how long the amount stays at its top, where it falls to, and how its rise and its fall bend.
 pub(crate) const HOLD: usize = PARAMS + 1;
 pub(crate) const FLOOR: usize = PARAMS + 2;
 pub(crate) const BEND_UP: usize = PARAMS + 3;
 pub(crate) const BEND_DOWN: usize = PARAMS + 4;
-pub(crate) const RING: usize = PARAMS + 5;
-const SETTINGS: usize = PARAMS + 6;
-
-/// What RING multiplies by at its most, times the tone: what is multiplied stays about as loud.
-pub(crate) const RING_GAIN: f32 = 1.3;
+const SETTINGS: usize = PARAMS + 5;
 
 /// A soft clip: straight at first, ±1 from ±3 on.
 #[inline]
@@ -110,8 +105,6 @@ pub(crate) struct FmSettings {
     pub hold: f32,
     pub sustain: f32,
     pub bends: [f32; 2],
-    /// The tone multiplies what it is given to, by as much as the amount says.
-    pub ring: bool,
 }
 
 /// The amount's envelope: rise, hold, and the fall to where it stays. The FM Mod's falls to nothing.
@@ -493,7 +486,6 @@ impl FmLink {
             hold: self.get(HOLD),
             sustain: self.get(FLOOR),
             bends: [self.get(BEND_UP), self.get(BEND_DOWN)],
-            ring: self.get(RING) >= 0.5,
             multiplier: [1.0, 2.0, 4.0, 8.0][mult],
         }
     }

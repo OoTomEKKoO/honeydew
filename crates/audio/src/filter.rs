@@ -225,7 +225,7 @@ const GROWL_OCTAVES: f32 = 2.5;
 
 const CELLS: usize = 24;
 /// The most all-passes DROPS has in a row.
-const DROPLETS: usize = 48;
+const DROPLETS: usize = 80;
 /// A cell's numbers: its gain g, its damping, and how much of its low, band and high output it gives.
 type Cell = [f32; 5];
 const THROUGH: Cell = [0.1, 1.4, 1.0, 1.4, 1.0];
@@ -557,11 +557,12 @@ impl Setup {
                 Shape::Chain(steep.len())
             }
             DROPS => {
-                // PINCH: how much of the turning lies at one pitch.
-                let q = 0.4 * 12.0_f32.powf(res);
+                // One long fall over all pitches (owner, 31.12.): each cell is two plain all-passes of one pole. PINCH: how
+                // much of the turning lies at one pitch.
+                let q = 0.5 * 10.0_f32.powf(res);
                 cells[0] = cell(rate, near(hz), q, |d| [1.0, -d, 1.0]);
                 v[TWO] = shape;
-                Shape::Drops([12, 28, DROPLETS][option])
+                Shape::Drops([20, 45, DROPLETS][option])
             }
             _ => {
                 // Each partial dies in its own time, the high ones sooner.
@@ -660,9 +661,16 @@ impl Setup {
         };
         let [g, d, ..] = self.cells[0];
         let x = (PI * hz / self.rate).tan() / g;
-        // The turning of an all-pass by the octave, against the most of the longest at its sharpest.
+        // The turning of an all-pass by the octave; the longest at its sharpest stays under the top of the window.
         let late = x * d * (1.0 + x * x) / ((1.0 - x * x).powi(2) + (d * x).powi(2));
-        -40.0 + 14.0 * (1.0 + late * n as f32 * self.v[TWO]).log2()
+        let most = 5.0 * 2.0 * DROPLETS as f32;
+        -36.0 + 50.0 * (late * n as f32 * self.v[TWO]).ln_1p() / most.ln_1p()
+    }
+
+    /// Two of the same settings. Their numbers glide in step, so the first cell and what is beside the cells tell.
+    #[inline]
+    fn is(&self, other: &Self) -> bool {
+        self.cells[0] == other.cells[0] && self.v == other.v && self.shape == other.shape
     }
 
     /// A step of `share` of the way to `to`.
@@ -766,6 +774,29 @@ struct Side {
 }
 
 impl Side {
+    /// Takes the memory of `other`, which is as large, without a new allocation.
+    fn take(&mut self, other: &Self) {
+        let mut line = std::mem::take(&mut self.line);
+        line.copy_from_slice(&other.line);
+        *self = Self {
+            line,
+            outer: other.outer.clone(),
+            inner: other.inner.clone(),
+            ..*other
+        };
+    }
+
+    /// Both remember the same.
+    fn like(&self, other: &Self) -> bool {
+        let all = |s: &Self| (s.ring, s.damp, s.lean, s.inside, s.still, s.at);
+        self.cells == other.cells
+            && all(self) == all(other)
+            && self.droplets == other.droplets
+            && self.outer == other.outer
+            && self.inner == other.inner
+            && self.line == other.line
+    }
+
     fn clear(&mut self) {
         self.cells = [[0.0; 2]; CELLS];
         self.droplets = [[0.0; 2]; DROPLETS];
@@ -967,7 +998,7 @@ fn hold(character: usize, x: f32) -> f32 {
 }
 
 /// Twice the rate and back: two rows of all-passes in turn.
-#[derive(Clone)]
+#[derive(Clone, PartialEq)]
 pub(crate) struct Half<const N: usize> {
     pub(crate) coefs: [f32; N],
     up: [[f32; 2]; N],
@@ -1071,7 +1102,14 @@ pub struct FilterState {
     /// The module's WET and Post Gain ([`Self::mixed`]), and WET as it is followed.
     mix: (f32, f32),
     wet: f32,
+    /// Both sides remember the same: while they also get the same, one is worked out for both. `alike`: for how many frames
+    /// they got the same since they did not.
+    twin: bool,
+    alike: u32,
 }
+
+/// How long both sides get the same before it is looked whether they remember the same again (frames).
+const ALIKE: u32 = 4096;
 
 impl FilterState {
     pub fn new(params: &[f32], sample_rate: f32) -> Self {
@@ -1115,7 +1153,19 @@ impl FilterState {
             gain: 10.0_f32.powf(level_db(params[LEVEL]) / 20.0),
             mix: (1.0, 1.0),
             wet: 1.0,
+            twin: true,
+            alike: 0,
         }
+    }
+
+    /// As if the sides had got something else: both are worked out.
+    #[cfg(test)]
+    fn sides_apart(&mut self) {
+        if self.twin {
+            let [a, b] = &mut self.sides;
+            b.take(a);
+        }
+        (self.twin, self.alike) = (false, 0);
     }
 
     pub fn refresh(&mut self, params: &[f32], sample_rate: f32) {
@@ -1136,6 +1186,7 @@ impl FilterState {
         (self.env, self.attacking, self.gate, self.hit) = (0.0, false, false, false);
         (self.released_from, self.seen_hits) = (0.0, None);
         (self.held, self.growl, self.by) = (0.0, 0.0, 1.0);
+        (self.twin, self.alike) = (true, 0);
     }
 
     /// The WET and the gain every module has. The filter mixes itself: its way through the higher rate turns the phase a
@@ -1233,17 +1284,31 @@ impl FilterState {
         let by = [self.by, self.growls()];
         self.by = by[1];
         let mut out = [l, r];
-        for (((side, setup), goal), x) in self
-            .sides
-            .iter_mut()
-            .zip(&mut self.setups)
-            .zip(&self.goals)
-            .zip(&mut out)
-        {
-            if self.moves {
-                setup.glide(goal, share);
+        // A mono sound with STEREO off costs one side: the other one would come to the same, bit by bit.
+        let same = l == r && self.now[STEREO] == 0.0 && self.setups[0].is(&self.setups[1]);
+        if self.twin && !same {
+            let [a, b] = &mut self.sides;
+            b.take(a);
+            (self.twin, self.alike) = (false, 0);
+        } else if !self.twin {
+            self.alike = if same { self.alike + 1 } else { 0 };
+            if self.alike >= ALIKE {
+                self.alike = 0;
+                self.twin = self.sides[0].like(&self.sides[1]);
             }
-            *x = side.frame(setup, *x, wet, gain, by);
+        }
+        let many = if self.twin { 1 } else { 2 };
+        for (k, x) in out[..many].iter_mut().enumerate() {
+            if self.moves {
+                self.setups[k].glide(&self.goals[k], share);
+            }
+            *x = self.sides[k].frame(&self.setups[k], *x, wet, gain, by);
+        }
+        if self.twin {
+            if self.moves {
+                self.setups[1] = self.setups[0];
+            }
+            out[1] = out[0];
         }
         out.into()
     }

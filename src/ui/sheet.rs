@@ -544,7 +544,8 @@ pub(crate) fn list<T: Copy>(
         let labels = items.iter().filter(|i| !i.is_header());
         labels.fold(0.0f32, |w, i| {
             let laid = f.layout_no_wrap(i.label.to_string(), font.clone(), Color32::PLACEHOLDER);
-            w.max(laid.size().x)
+            // One long name (a file's) does not make a list of one column.
+            w.max(laid.size().x.min(width / 3.0 - m.u(0.9 + SEAM)))
         })
     });
     let columns = ((width + m.u(SEAM)) / (widest + m.u(0.9 + SEAM))).floor();

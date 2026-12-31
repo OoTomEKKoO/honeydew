@@ -289,7 +289,7 @@ pub(crate) fn fm_carriers(channel: &Channel) -> Vec<i32> {
 
 /// The params of an FM source's module ([`fm_tone`]).
 pub(super) fn fm_values(s: &ModSource) -> [f32; fm_tone::PARAMS] {
-    use crate::song::mods::{FM_TYPE, PLAYS, SHAPE, SNAP, fm_param};
+    use crate::song::mods::{PLAYS, SHAPE, SNAP, fm_param};
     let mut all = [0.0; fm_tone::PARAMS];
     all[0] = f32::from(u8::from(s.on));
     for (k, &v) in s.params.iter().enumerate() {
@@ -299,7 +299,6 @@ pub(super) fn fm_values(s: &ModSource) -> [f32; fm_tone::PARAMS] {
     }
     let pick = |k: usize, n: usize| (f32::from(s.picks[k]) / (n - 1) as f32).min(1.0);
     all[fm_tone::WAVE] = pick(SHAPE, fm_tone::WAVES.len() + 1);
-    all[fm_tone::TYPE] = pick(FM_TYPE, fm_tone::TYPES.len());
     all[fm_tone::MULTIPLIER] = pick(PLAYS, honeydew_audio::fm_mod::MULTIPLIER_ITEMS.len());
     all[fm_tone::ALIAS] = pick(SNAP, honeydew_audio::fm_mod::TONE_ALIAS_ITEMS.len());
     all

@@ -280,6 +280,41 @@ fn drops_draw_a_click_out() {
     assert!(power(&y[..200]) < 0.97 * all && power(&y[12_000..]) < 1e-3 * all);
 }
 
+/// One side worked out for both comes to what two would, and they part and meet again without a step.
+#[test]
+fn a_mono_sound_costs_one_side_and_sounds_the_same() {
+    for (kind, character) in [
+        (LOW_PASS, LADDER),
+        (COMB, WARM),
+        (DROPS, CLEAN),
+        (VOWEL, ACID),
+    ] {
+        let mut p = params(kind, character, 1);
+        (p[CUTOFF], p[RESO], p[DRIVE]) = (0.5, 0.6, 0.5);
+        let mut one = FilterState::new(&p, SR);
+        let mut two = FilterState::new(&p, SR);
+        let mut seed = 1_u32;
+        for t in 0..40_000 {
+            seed = seed.wrapping_mul(1_664_525).wrapping_add(1_013_904_223);
+            let x = (seed >> 16) as f32 / 65_536.0 - 0.5;
+            // Apart for a while in the middle, then silent, then alike again.
+            let (l, r) = match t {
+                9_000..12_000 => (x, 0.3 * x),
+                12_000..14_000 => (0.0, 0.0),
+                _ => (x, x),
+            };
+            if t == 6_000 {
+                p[CUTOFF] = 0.7;
+                one.refresh(&p, SR);
+                two.refresh(&p, SR);
+            }
+            two.sides_apart();
+            let (a, b) = (one.process_frame(l, r), two.process_frame(l, r));
+            assert_eq!(a, b, "{kind} {character} {t}");
+        }
+    }
+}
+
 /// HOLD keeps the envelope up, a module of before has none, and AMOUNT goes over the whole range only in a new one.
 #[test]
 fn hold_and_the_wide_amount_are_a_new_modules_only() {

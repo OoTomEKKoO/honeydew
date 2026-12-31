@@ -806,7 +806,7 @@ const STACK: Field = Field {
 const SUB: Field = percent("SUB", w::SUB);
 const DRIFT: Field = percent("DRIFT", w::DRIFT);
 /// How far apart the unison voices stand in the table and in its warps.
-const VARY: Field = percent("VARY", w::VARY);
+const VARY: Field = percent("VAR", w::VARY);
 
 const fn percent(label: &'static str, param: usize) -> Field {
     Field {
@@ -908,19 +908,27 @@ pub(in crate::panels) fn field(
     let painter = ui.painter();
     gear::glass(painter, cx, rect.shrink(m.t() * 0.5), m.t() * 3.0);
     let pad = m.t() * 4.0;
-    painter.text(
-        pos2(rect.left() + pad, rect.center().y),
-        Align2::LEFT_CENTER,
-        spec.label,
-        m.font_id(FontSize::Pt10),
-        gear::ink(cx, 0.6),
-    );
-    painter.text(
+    let value = painter.text(
         pos2(rect.right() - pad, rect.center().y),
         Align2::RIGHT_CENTER,
         (spec.show)(if changed { next } else { live.unwrap_or(next) }),
         m.font_id(FontSize::Pt12),
         gear::ink(cx, 1.0),
+    );
+    // The name has what the value leaves: 100 beside it, it is set smaller.
+    let name = Rect::from_min_max(
+        pos2(rect.left() + pad, rect.top()),
+        pos2(value.left() - m.t() * 2.0, rect.bottom()),
+    );
+    let quiet = gear::ink(cx, 0.6);
+    gear::label(
+        painter,
+        cx,
+        name,
+        Align2::LEFT_CENTER,
+        spec.label,
+        10,
+        quiet,
     );
     if let Some(ring) = ring {
         painter.rect_stroke(

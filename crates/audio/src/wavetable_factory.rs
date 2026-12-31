@@ -389,9 +389,10 @@ pub fn random_table(seed: u64, unlike: Option<&[Vec<f32>]>) -> (String, Vec<Vec<
         "ra", "mon", "lis", "vek", "tan", "ro", "nix", "du", "sha", "len", "bor", "mi", "gan",
         "tor", "wen", "ka",
     ];
+    let frames = mown(best.1);
     let mut name = FIRST[draw.whole(0, 15)].to_owned();
     (0..draw.whole(1, 2)).for_each(|_| name += LAST[draw.whole(0, 15)]);
-    (name, best.1)
+    (name, frames)
 }
 
 /// How loud the partials of a table are against one another, in dB, at its start, in its middle and at its end.
@@ -606,6 +607,39 @@ fn tidy(mut table: Vec<Vec<f64>>) -> Vec<Vec<f32>> {
     let scale = 0.98 / most.max(1.0);
     (table.into_iter())
         .map(|c| c.into_iter().map(|v| (v * scale) as f32).collect())
+        .collect()
+}
+
+/// Takes the fizz out of a finished table (owner, 31.12.: "a little smoother"): above the 16th partial none is louder than
+/// twice a saw's of that height, and from the 160th on it falls once more as quick. An edge stays an edge; only what is grass
+/// between them goes. The whole comes back to full scale.
+fn mown(table: Vec<Vec<f32>>) -> Vec<Vec<f32>> {
+    let n = POINTS;
+    let mut all: Vec<Vec<f64>> = (table.iter())
+        .map(|cycle| {
+            let mut re: Vec<f64> = cycle.iter().map(|v| f64::from(*v)).collect();
+            let mut im = vec![0.0; n];
+            crate::wavetable::fft(&mut re, &mut im, false);
+            let loud = |re: &[f64], im: &[f64], h: usize| re[h].hypot(im[h]);
+            // The power of the low ones, as a saw would share it out.
+            let low = (1..=16).map(|h| loud(&re, &im, h).powi(2)).sum::<f64>();
+            let low = low.sqrt() / 1.26;
+            for h in 17..n / 2 {
+                let x = h as f64;
+                let most = 2.0 * low / x * (160.0 / x).min(1.0);
+                let g = (most / loud(&re, &im, h).max(1e-12)).min(1.0);
+                for k in [h, n - h] {
+                    re[k] *= g;
+                    im[k] *= g;
+                }
+            }
+            crate::wavetable::fft(&mut re, &mut im, true);
+            re
+        })
+        .collect();
+    let top = all.iter().flatten().fold(1e-9_f64, |t, v| t.max(v.abs()));
+    all.iter_mut()
+        .map(|c| c.iter().map(|v| (0.98 * v / top) as f32).collect())
         .collect()
 }
 

@@ -15,9 +15,7 @@ use std::sync::Arc;
 
 use crate::ProcessContext;
 use crate::fm_carrier::{MAX_INDEX, MAX_WIDE, MIN_CENTRE, SWING_KEY, SWING_SECONDS, glide};
-use crate::fm_mod::{
-    AmountEnv, EnvRates, FM_RELEASE_SECONDS, FmLink, FmSettings, RING_GAIN, driven, soft,
-};
+use crate::fm_mod::{AmountEnv, EnvRates, FM_RELEASE_SECONDS, FmLink, FmSettings, driven, soft};
 use crate::halfband::{HalfBand, down_all, up_all};
 use crate::instrument::Instrument;
 use crate::wavetable_osc::MAX_VOICES;
@@ -260,15 +258,7 @@ impl FmLanes {
             let swing = lane.wide * SWING_SECONDS * sample_rate;
             lane.centre += (MIN_CENTRE + target * swing - lane.centre) * b.centre_glide;
             let reach = (lane.centre - MIN_CENTRE).max(0.0);
-            let depth = match s.ring {
-                true => 0.0,
-                false => lane.amount * env * swing,
-            };
-            // RING multiplies instead, by all of it at the most.
-            let ring = match s.ring {
-                true => (lane.amount * env).clamp(0.0, 1.0),
-                false => 0.0,
-            };
+            let depth = lane.amount * env * swing;
             let mut delays = [0.0; RATE];
             for (j, delay) in delays[..rate].iter_mut().enumerate() {
                 let bent = tone.map_or(0.0, |t| depth * t[i * rate + j]);
@@ -282,14 +272,9 @@ impl FmLanes {
                 let mut high = [x; RATE];
                 up_all(&mut line.up, &mut high[..rate]);
                 let mut last = lane.last;
-                for (j, (v, &delay)) in high[..rate].iter_mut().zip(&delays).enumerate() {
+                for (v, &delay) in high[..rate].iter_mut().zip(&delays) {
                     line.push(*v);
                     *v = line.pass(last, delay);
-                    if ring > 0.0
-                        && let Some(t) = tone
-                    {
-                        *v *= 1.0 - ring + ring * RING_GAIN * t[i * rate + j];
-                    }
                     if s.bite > 0.0 {
                         *v = back * soft(hard * *v);
                     }

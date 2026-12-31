@@ -208,9 +208,9 @@ pub fn space_seconds(v: f32) -> f32 {
     }
 }
 
-/// The longest DELAY of SPACE, in seconds: each band has its own part of it.
-pub fn space_delay(v: f32) -> f32 {
-    0.64 * v
+/// Over how many sixteenths DELAY of SPACE spreads the bands: each comes back on one of them.
+pub fn space_delay(v: f32) -> usize {
+    (8.0 * v.clamp(0.0, 1.0)).round() as usize
 }
 
 /// What RING goes with: the note, notes above it, a slow one, and one that no key moves.
@@ -1314,7 +1314,8 @@ impl Instrument for Sampler {
                 let on = item(self.params[MODE], MODES.len()) == SPECTRAL;
                 let set = after::Set {
                     release: space_seconds(self.now[X_RELEASE]),
-                    delay: space_delay(self.now[X_DELAY]),
+                    delay: space_delay(self.params[X_DELAY]),
+                    sixteenth: 15.0 / self.tempo.clamp(20.0, 999.0),
                     tilt: 2.0 * self.now[X_TILT] - 1.0,
                     feedback: self.now[X_FEEDBACK],
                 };

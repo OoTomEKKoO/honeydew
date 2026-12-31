@@ -500,7 +500,29 @@ pub(super) fn fm(ui: &Ui, cx: &UiCtx, window: Rect, s: &ModSource, ink: Color32)
     if s.tabled() {
         let table = s.frames();
         let quiet = [0.0; honeydew_audio::wavetable_osc::PARAMS];
-        let wave = |at: f32| crate::panels::table_wave(&table, at, &quiet);
+        // As the engine plays it: FEEDBACK leans it, BITE gives it edges.
+        let (back, bite) = (s.params[mods::FM_FEEDBACK], s.params[mods::FM_BITE]);
+        let gain = std::f32::consts::FRAC_1_SQRT_2 / honeydew_audio::wavetable::FRAME_RMS;
+        let wave = |at: f32| {
+            let plain = crate::panels::table_wave(&table, at, &quiet);
+            if back <= 0.0 && bite <= 0.0 {
+                return plain;
+            }
+            let last = plain.len() - 1;
+            (0..=last)
+                .map(|k| {
+                    let x = k as f32 / last as f32;
+                    let mut near = x;
+                    for _ in 0..4 {
+                        near = honeydew_audio::fm_tone::fed(0, x, back, near).0;
+                    }
+                    let spot = near.rem_euclid(1.0) * last as f32;
+                    let (i, part) = (spot as usize, spot.fract());
+                    let v = plain[i] + (plain[(i + 1).min(last)] - plain[i]) * part;
+                    honeydew_audio::fm_tone::edged(gain * v, bite) / gain
+                })
+                .collect()
+        };
         let pos = s.params[mods::FM_POSITION];
         crate::panels::table_drive(&painter, cx, all, &wave, pos, ink);
         return;

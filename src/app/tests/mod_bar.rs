@@ -150,7 +150,7 @@ fn a_source_is_made_given_to_a_knob_and_written_into_the_song() {
     // Its signal as automation: a lane with a clip, and the source rests.
     tap_id(
         &mut r,
-        Id::new(("mod", (id, 1))).with("foot").with("INTO SONG"),
+        Id::new(("mod", (id, 1))).with("foot").with("TO AUTOMATION"),
     );
     let ch = &r.app.song.channels[1];
     let lane = (ch.lanes.iter())

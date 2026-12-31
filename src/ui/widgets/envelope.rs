@@ -94,6 +94,23 @@ impl Axis {
     }
 }
 
+/// The way `of` a stage that falls as it is drawn: one that stays up to the last and then drops comes down to its point in a
+/// bow, where the true line would fall upon it like a wall (owner, 31.12.). No ear tells these last milliseconds apart.
+fn landed(of: &dyn Fn(f32) -> f32, t: f32) -> f32 {
+    const FROM: f32 = 0.8;
+    if t <= FROM {
+        return of(t);
+    }
+    // What is left there, and how quickly it goes at that place.
+    let left = 1.0 - of(FROM);
+    let falls = (of(FROM) - of(FROM - 0.01)) * (1.0 - FROM) / 0.01;
+    if falls >= left {
+        return of(t);
+    }
+    let u = (1.0 - t) / (1.0 - FROM);
+    of(t).max(1.0 - u * (2.0 * left - falls + (falls - left) * u))
+}
+
 /// The envelope as it lies on its axis.
 struct Drawn<'a, 'b> {
     v: &'a Values,
@@ -129,7 +146,14 @@ impl<'a, 'b> Drawn<'a, 'b> {
         let [a, h, d, r] = self.times;
         let ends = self.ends();
         let sustain = self.v[SUSTAIN];
-        let way = |k: usize, t: f32| (self.look.way)(k, self.v[BENDS[k]], t.clamp(0.0, 1.0));
+        let way = |k: usize, t: f32| {
+            let of = |t: f32| (self.look.way)(k, self.v[BENDS[k]], t);
+            let t = t.clamp(0.0, 1.0);
+            match k {
+                0 => of(t),
+                _ => landed(&of, t),
+            }
+        };
         let up = self.axis.held_to();
         if x >= up && self.look.release {
             let t = time_at((x - up) / (1.0 - up), self.axis.after);

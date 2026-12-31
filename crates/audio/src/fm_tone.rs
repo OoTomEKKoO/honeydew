@@ -19,9 +19,6 @@ pub const WAVES: [&str; 8] = [
 /// The wave past [`WAVES`]: a wavetable ([`FmTone::set_table`]), read at [`POSITION`].
 pub const TABLE: usize = WAVES.len();
 
-/// What the tone does to what it is given to.
-pub const TYPES: [&str; 2] = ["FM", "RING"];
-
 /// Its pitch against the key's: as far down as up (owner, 29.12.).
 pub const RATIOS: [(&str, f32); 27] = [
     ("1 : 16", 1.0 / 16.0),
@@ -79,9 +76,7 @@ pub const SUSTAIN: usize = 15;
 /// How the amount's rise and fall bend.
 pub const BEND_UP: usize = 16;
 pub const BEND_DOWN: usize = 17;
-/// Of [`TYPES`].
-pub const TYPE: usize = 18;
-pub const PARAMS: usize = 19;
+pub const PARAMS: usize = 18;
 
 /// How long a tone that starts anew while its last one is still heard takes to let go of that (s).
 const SLIP_S: f32 = 0.003;
@@ -620,7 +615,6 @@ impl Instrument for FmToneModule {
             SUSTAIN => fm_mod::FLOOR,
             BEND_UP => fm_mod::BEND_UP,
             BEND_DOWN => fm_mod::BEND_DOWN,
-            TYPE => fm_mod::RING,
             BITE => {
                 self.with(|tone| tone.set_parameter(index, value));
                 fm_mod::BITE
@@ -936,9 +930,9 @@ mod hits {
             ("MONO", 0.5, 0.0),
             ("MONO of 7", 0.5, 6.0 / 7.0),
         ] {
-            for kind in [0.0, 1.0] {
+            {
                 let mut osc = bent(
-                    &[(TYPE, kind), (WAVE, 0.25)],
+                    &[(WAVE, 0.25)],
                     &[(w::PLAY, play_mode), (w::UNISON, unison), (w::RELEASE, 0.2)],
                     None,
                 );
@@ -956,7 +950,7 @@ mod hits {
                     .collect();
                 for hit in &hits[1..] {
                     let off = apart(&hits[0], hit);
-                    assert!(off < -50.0, "{name}, kind {kind}: {off} dB");
+                    assert!(off < -50.0, "{name}: {off} dB");
                 }
             }
         }
