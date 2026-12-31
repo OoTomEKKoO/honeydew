@@ -2,11 +2,15 @@
 
 Kurz halten: nur, was jetzt gilt. Ist ein Auftrag erledigt und vom Besitzer bestätigt, wandert er ins `FORK_ARCHIV.md` (dort gilt: nur im Notfall lesen).
 
-## 0. Stand (31.12.): der Klang-Build ist gebaut, die Rückmeldung fehlt
+## 0. Stand (31.12.): der Build „Performance, OTT, Browser mit OK“ ist gebaut, die Rückmeldung fehlt
 
-**Umfrage:** https://claude.ai/artifact/TUc8sS91TLVqYReEwpMhYc (slug `d668570f-ad05-40ae-a2d8-8547e431b959`, Sammlung `answers`). **APK:** Actions-Lauf 52878799323, Stand `2bc7d7e`.
+**Umfrage:** https://claude.ai/artifact/JB35tiMgAMzK5c5sfA9ASw (slug `8b121456-190d-473f-a2e5-786114aa7634`, Sammlung `answers`). **APK:** der jüngste Lauf von „Android debug APK“ auf dem Zweig.
 
-**Jetzt dran:** auf „Fertig“ zur Umfrage warten, Antworten lesen, hier sichern, den nächsten Build abstimmen. **Nicht sofort losbauen.**
+**Jetzt dran:** auf „Fertig“ warten, Antworten lesen, hier sichern, den nächsten Build abstimmen. **Nicht sofort losbauen.** Danach stehen an: Distortion One, Room One, Drums, Einzelstücke, EQ One, Gruppen-Solo.
+
+**Geprüft:** alle Tests, clippy, wasm, Klang-Wächter gegen `2bc7d7e`. **Nur am Handy prüfbar:** Zurückkommen aus dem Hintergrund (schwarzes Bild), Last, Rasten von POSITION, Klang.
+
+**Von Claude selbst entschieden:** DROPS SHORT/MID/LONG 20/45/80; SPACE DELAY bis 8/16; FOLLOW heißt THRESHOLD/ATTACK/RELEASE; FAT im OTT ab Werk 90 %, gilt auch in vorhandenen Songs; Eco screen 30 Bilder/s; Racks ohne Instrument in „Effects“; POSITION höchstens 9 Rasten; OK nicht bei Slicer-Loops, Effekten, Plugins.
 
 **Erste Rückmeldung (Besitzer, 31.12., Chat; Genaueres folgt), erst nur prüfen, Commit nur nach Absprache und nur lokal:**
 - Klang „tausend mal besser“, FM „deutlich deutlich besser“, Filter One deutlich besser: **so lassen.**
@@ -66,7 +70,7 @@ Baufortschritt (Häkchen = im Zweig, geprüft in den eigenen Tests):
 - [x] 13 FM-Platte: POSITION rechts, Welle mit BITE/FEEDBACK, lange Spalte, POSITION rastet leicht ein
 - [x] 14 MSEG: Punkte 5 s nach DRAW; CAPTURE: Play rechts; Ring am Knob; Begriffe; VAR und Überlappung; Envelope-Linie
 - [x] 15 Schwarzes Bild beim Zurückkommen
-- [ ] 16 Prüfungen, APK, Umfrage, Push-Nachricht
+- [x] 16 Prüfungen, APK, Umfrage, Push-Nachricht
 
 **Dritte Rückmeldung (Besitzer, 31.12.): Umfrage, Hörseite, Chat. Alles gelesen:**
 - **Klang ist „wirklich gut“: Stand `2bc7d7e` als optimal sichern**, Verbesserungen im nächsten Build. GRANULAR mit DENSITY „unfassbar viel besser, genau was ich wollte“, FORM › TONE „perfekt“, SPECTRAL „wirklich gut“. FM flüssig: 16x, 7 Stimmen und Akkord bei 50 % ohne Knacken, „angemessen“.

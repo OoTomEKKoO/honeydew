@@ -58,6 +58,9 @@
 //! ([`name_instrument_channel`]). An audio file or `.instr` in `My Files` loads nothing. Opened for a new channel, it
 //! first picks `Close Grand` where the content has it, else our bundled grand piano ([`close_grand`]), as a tap would.
 //!
+//! A picker opened over an instrument has OK on its strip (Honeydew fork): a tap loads at once, OK keeps the last, and any
+//! other way out gives the instrument and its channel's name back ([`State::put_back`]). Not the Slicer's, nor a plugin's.
+//!
 //! A load is a final song edit with a new engine: a module's or a rack's preset makes no undo step (the rack and
 //! presets are not covered by undo), a new Rack channel, a drum kit or a chord set one. A module's preset button, a
 //! rack preset opened from the rack and a drum kit keep the picker open after a pick; the others close it

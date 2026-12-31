@@ -7,7 +7,7 @@
 - **SPACE** in SPECTRAL is new: a cloud that stays clear and never runs away, DELAY in sixteenths.
 - **QUALITY** for a whole track (≡ of the rack): FULL, ECO or LOW, for Filter One and FM. Freeze and bounce always take FULL, and an export asks. **Eco sound** and **Eco screen** in the settings do it for all that plays, and for the picture.
 - Less processor: Filter One works out one side where both are the same, and several cores share a heavy song also while envelopes move.
-- **Browser of an instrument**: a tap loads the sound at once, OK keeps it, any other way out brings the old one back.
+- **Browser of an instrument** (samples, wavetables, presets): a tap loads the sound at once, OK keeps it, any other way out brings the old one back.
 - **Rack presets** lie in folders by their instrument, those you have too.
 - **Rack**: the module at the top stays there as a MOD plate opens and shuts.
 - **Coming back**: when Android has ended the app in the background, rack, MOD plate and editor stand again as they did, and settings changed in Android no longer make it start anew.
