@@ -12,7 +12,9 @@ Kurz halten: nur, was jetzt gilt. Ist ein Auftrag erledigt und vom Besitzer best
 
 **Neu gemeldet (Besitzer, 31.12., nach dem Build), für später gemerkt, noch nicht gebaut:**
 - **Fehler, Spur klonen:** Die Modulatoren werden mitgeklont, zeigen in der UI aber noch die alten Mappings. Sie steuern in der geklonten Spur nicht dieselben Parameter, sondern keine, oder es wird in der ursprünglichen Spur dazugerechnet.
+  **Ursache (im Code gelesen):** `Song::clone_channel` kopiert `file.mods` samt `ModTarget.channel`, der noch die alte Spur nennt. Lösung: Ziele auf die eigene Spur (auch `file.modulations`, `hears`, `sidechain` auf sich selbst) auf die neue ID umschreiben, Ziele auf fremde Spuren lassen; Test über die ganze App. Schon geklonte Spuren lassen sich nicht sicher reparieren (neu klonen).
 - **Last, nur wenn sichtbar:** Wavetable Osc mit mehreren Modulatoren auf POSITION und den WARP-Modi braucht viel CPU, aber nur, solange er eingeblendet ist. Öffnet man das Performance-Fenster, geht der Verbrauch sofort schnell runter.
+  **Wahrscheinliche Ursache (gelesen, noch nicht gemessen):** `tunnel`/`drive` in `src/panels/fx/wavetable_osc.rs` rechnet bei bewegten WARPs jedes Bild bis zu 10 Wellen neu; bei PULL/SHIFT/SMEAR baut `bent` dafür je Welle eine ganze Tabelle, und sein Speicher greift nicht, weil sich der Wert jedes Bild ändert. Idee: hintere Wellen seltener oder gröber rechnen, die vordere bleibt flüssig. Klang bleibt unberührt. Erst messen.
 
 **Von Claude selbst entschieden:** DROPS SHORT/MID/LONG 20/45/80; SPACE DELAY bis 8/16; FOLLOW heißt THRESHOLD/ATTACK/RELEASE; FAT im OTT ab Werk 90 %, gilt auch in vorhandenen Songs; Eco screen 30 Bilder/s; Racks ohne Instrument in „Effects“; POSITION höchstens 9 Rasten; OK nicht bei Slicer-Loops, Effekten, Plugins.
 
