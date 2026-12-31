@@ -10,6 +10,10 @@ Kurz halten: nur, was jetzt gilt. Ist ein Auftrag erledigt und vom Besitzer best
 
 **Geprüft:** alle Tests, clippy, wasm, Klang-Wächter gegen `2bc7d7e`. **Nur am Handy prüfbar:** Zurückkommen aus dem Hintergrund (schwarzes Bild), Last, Rasten von POSITION, Klang.
 
+**Neu gemeldet (Besitzer, 31.12., nach dem Build), für später gemerkt, noch nicht gebaut:**
+- **Fehler, Spur klonen:** Die Modulatoren werden mitgeklont, zeigen in der UI aber noch die alten Mappings. Sie steuern in der geklonten Spur nicht dieselben Parameter, sondern keine, oder es wird in der ursprünglichen Spur dazugerechnet.
+- **Last, nur wenn sichtbar:** Wavetable Osc mit mehreren Modulatoren auf POSITION und den WARP-Modi braucht viel CPU, aber nur, solange er eingeblendet ist. Öffnet man das Performance-Fenster, geht der Verbrauch sofort schnell runter.
+
 **Von Claude selbst entschieden:** DROPS SHORT/MID/LONG 20/45/80; SPACE DELAY bis 8/16; FOLLOW heißt THRESHOLD/ATTACK/RELEASE; FAT im OTT ab Werk 90 %, gilt auch in vorhandenen Songs; Eco screen 30 Bilder/s; Racks ohne Instrument in „Effects“; POSITION höchstens 9 Rasten; OK nicht bei Slicer-Loops, Effekten, Plugins.
 
 **Erste Rückmeldung (Besitzer, 31.12., Chat; Genaueres folgt), erst nur prüfen, Commit nur nach Absprache und nur lokal:**
