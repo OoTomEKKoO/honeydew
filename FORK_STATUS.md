@@ -76,6 +76,11 @@ Kurz halten: nur, was jetzt gilt. Ist ein Auftrag erledigt und vom Besitzer best
 - Bilder: OTT-Karte (Balken wie Distortion One, je Band zwei Linien mit Griff, Zahl je Band, neuer Knob FAT), Begriffe, Ring am Knob, QUALITY im Menü ☰ des Racks, CAPTURE.
 - Vorgeschlagene Begriffe: SWINGS → POLARITY (BIPOLAR, UNIPOLAR +, UNIPOLAR -), RUNS → TRIGGER (SYNC, NOTE, FREE), STARTS → TRIGGER (RETRIGGER, LEGATO), HEARS → INPUT, FROM → SOURCE, MODE STEPPED/SMOOTH/PER NOTE, MOVES n KNOBS → n TARGETS, INTO SONG → TO AUTOMATION, „moves knobs by itself“ → Modulators.
 
+**Hörseite 5 beantwortet (Besitzer, 31.12.):**
+- **OTT: „Fett“** (dreimal). **DROPS: „Langer Fall“** (zweimal). **Ersatz für Stairs/Bit Crush: Twist** (Chop entfällt). **SPACE: „Neu“.** **Würfel: „Etwas glatter“** (dreimal; einmal „Heute“), also `mown(2.0, 160.0)`.
+- **Basic Shapes:** als Lead „Rund“, als Bass „Voll“. Vorschlag: Basic Shapes ist Rund (automatisch geladen), Voll kommt als eigenes Wavetable „Full Shapes“ dazu.
+- **Bilder 5 bis 8 „sehen gut aus“**, Begriffe damit ok. **Nur OTT noch nicht:** die alten farbigen Balken machten es klarer, „es fehlt was“; Bedienung klarer, „nicht ganz klar, was welcher Knob tut“. Neues Bild zeigen.
+
 **Ursachen, am Code gelesen (31.12.):**
 - **OTT zu dünn:** Jedes Band wird auf −28 dB gehalten, und danach hebt nichts den Pegel wieder an (`crates/audio/src/ott.rs`). Laute Klänge werden dadurch leiser statt fetter.
 - **DROPS wie parallel:** Es sind nur Allpässe: jede Höhe bleibt gleich laut und kommt nur später, und zwar fast nur an einer Stelle. Man hört es an kurzen Schlägen, an gehaltenen Tönen kaum. Die Kurve (`Eq::shown`) hat keinen Deckel.
