@@ -39,6 +39,13 @@ Kurz halten: nur, was jetzt gilt. Ist ein Auftrag erledigt und vom Besitzer best
 - FM-Liste: **nur Wavetables** (Basic Shapes und die neuen, ohne NOISE). Alte Songs behalten ihre Welle.
 - Notizen dürfen auf den Arbeitszweig hochgeladen werden (gilt nur für Notizen).
 
+**Hörseite und Bilder gezeigt (31.12.), warten auf Antwort:**
+- Hörseite „Hörproben FM-Wavetables“, 13 Karten: https://claude.ai/artifact/Ht5hSMCoMEw1sQ5ihs29sQ (slug `88b40baa-e223-401d-99f7-51bf0c087213`, Sammlung `answers`). Die Formeln der neuen (Lean, Fold, Kick, Stack, Zap, Talk, Deep, Stairs, Swirl, Metal, Growl, Basic Shapes mit steigender Saw) stehen in `examples/klang8.rs`, die Karten in `tools/fork/klang/cards4.json`.
+- Bilder: FM-Platte (POSITION rechts, Welle mit FEEDBACK und BITE auch bei Wavetables), FM-Liste, Browser mit OK, Gruppe ECO in Einstellungen → Audio.
+- **Ursache der langen Spalte:** Ein langer Dateiname macht jede Spalte so breit wie er selbst (`widest` in `src/ui/sheet.rs`). Lösung: seine Breite auf ein Drittel begrenzen.
+- **„Multi core“ ist auf Android von Haus aus aus** (`src/settings.rs`). Erst die Lücke mit den 64 Frames schließen, dann neu messen und über den Startwert reden.
+- Alte Songs müssen die alten FM-Wavetables behalten (Nummer in `ours`): neue Nummern hinten anhängen, alte nur nicht mehr anbieten.
+
 **Dazu gemessen (31.12., Cloud):**
 - **Multicore bringt fast nichts:** 6 Spuren mit Wavetable Osc und Filter One: ein Kern 29 %, mehrere 23 %. **Bewegt sich ein MOD-ENVELOPE, ist es ganz aus** (26 gegen 34 %): dann rechnet die Engine in Stücken von 64 Frames (`FINE` in `mod_sources.rs`), und mehrere Kerne gibt es erst ab 128 (`run_racks` in `src/audio_engine/mod.rs`). Eine einzelne Spur läuft immer auf einem Kern, auf Android höchstens 4 Arbeiter.
 - **GPU:** zeichnet die Oberfläche (glow/OpenGL), der Klang rechnet auf der CPU. So richtig: die GPU antwortet für Echtzeit-Klang zu langsam.
