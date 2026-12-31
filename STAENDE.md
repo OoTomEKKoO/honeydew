@@ -15,6 +15,7 @@ Die APK eines alten Standes lässt sich auch ohne Zurücksetzen neu bauen: GitHu
 
 | Commit | Datum | Was funktioniert | Build |
 |---|---|---|---|
+| `2bc7d7e` | 31.12. | **Klang-Build, Referenz für FM und Wavetable Osc:** „tausend mal besser“, FM klingt „so, wie ich mir das vorgestellt habe“ (Besitzer). Bei Klangproblemen hierher vergleichen | Lauf 52878799323 |
 | `32fc07b` | 29.12. | **Sampler-Build:** neuer Sampler mit SAMPLE, SLICE, GRAINS, CYCLES, SPECTRAL und FORM, Modulatoren und Wavetable Osc neu; vom Besitzer getestet („schon mal deutlich besser“), Liste der Korrekturen in `FORK_STATUS.md` | Lauf 52433017027 |
 | `f613b11` | 28.12. | **Gehäuse-Build 9:** Tasten versenkt, MOD-Leiste, FLIP, CAPTURE, ROUNDS, AUTO-Modi, Slices ziehen; vom Besitzer getestet, danach Build 10 beauftragt | Lauf 52294854684 |
 | `54b81f0` | 27.12. | **Gehäuse-Build 8:** gefräste Reihen, Gruppen-Rahmen, CUT-Reihe, Swing je Zeile; vom Besitzer getestet, danach Build 9 beauftragt | Lauf 52188795796 |

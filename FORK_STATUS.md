@@ -8,6 +8,36 @@ Kurz halten: nur, was jetzt gilt. Ist ein Auftrag erledigt und vom Besitzer best
 
 **Jetzt dran:** auf „Fertig“ zur Umfrage warten, Antworten lesen, hier sichern, den nächsten Build abstimmen. **Nicht sofort losbauen.**
 
+**Erste Rückmeldung (Besitzer, 31.12., Chat; Genaueres folgt), erst nur prüfen, Commit nur nach Absprache und nur lokal:**
+- Klang „tausend mal besser“, FM „deutlich deutlich besser“, Filter One deutlich besser: **so lassen.**
+- Filter One braucht zu viel CPU (S26: 15 % für ein Modul, der Wavetable Osc mit FM 0,1 % laut Anzeige). Ursache suchen, **Klang darf nicht schlechter werden.**
+- FM mit Sinus: Beim Drehen von AMOUNT springt der Klang etwa alle 10 Schritte schlagartig. Normal oder Fehler?
+- Rack: Filter One stand oben im Fokus (letztes Modul). Öffnet man die MOD-Platte (RANDOM auf CUTOFF), springt das Rack zum Wavetable Osc darüber. Das Modul im Fokus soll oben bleiben.
+
+**Geprüft (31.12.), noch nichts geändert, wartet auf Absprache:**
+- **Rack, Fehler bestätigt:** Mit offener Platte wird das Rack höher (`TWO_U` in `src/app.rs`), der Scrollbereich dadurch kürzer, und die Position wird aufs Ende geklemmt. Auch nach dem Schließen bleibt der Synth oben. Lösung: Modul im Fokus merken und unter dem letzten Modul leeren Platz erlauben, solange die Platte offen ist. Test: Rack mit Wavetable Osc und Filter One, RANDOM, auf „Filter One“ im Header tippen, Platte auf und zu, das Filter bleibt oben.
+- **Filter One:** Fast alles kostet das Rechnen mit 4-facher Abtastrate für zwei Seiten (Cloud: Clean 1,6 %, Warm 3,1 %, Ladder/Acid 3,9 %; das Ausrechnen der Knöpfe nur 0,2 %, RANDOM kostet nichts extra). Ideen ohne Klangverlust: sind beide Seiten gleich, nur eine rechnen (etwa halbe Last, bitgleich); sonst beide Seiten zusammen in einem Schritt rechnen (Gewinn noch zu messen).
+- **FM-Stufen, kein Rechenfehler:** Mit Sinus als Träger ist alles stufenlos. Bei Trägern mit steiler Kante (Säge, Rechteck) läuft die Welle ab einer Schwelle an der Kante kurz rückwärts, und eine neue Falte erscheint auf einen Schlag (1:1 und 1x bei AMOUNT 38,5; bei 4x bei 10; Verlauf passt zur Theorie). Gilt für jede FM dieser Art. Der Startpunkt der FM-Welle könnte das verschieben, wäre aber eine neue Funktion.
+
+**Zweite Rückmeldung (Besitzer, 31.12.), noch nicht gebaut, Plan wird abgestimmt:**
+- **Klang von FM und Wavetable Osc im Stand `2bc7d7e` ist gut: sichern, darf nicht wieder kaputtgehen** (Eintrag in `STAENDE.md`). „Der Sound ist heilig“: CPU nie auf Kosten des Klangs sparen.
+- FM-Stufen: klingen echt, so lassen. Erledigt.
+- Rack: die Lösung „perfekt, genau so“.
+- Filter One: Halbierung bei gleichen Seiten gewünscht. Mehr Last bei echtem Stereo ist ok, FM darf auch etwas kosten; das Filter soll nicht noch einmal so viel brauchen.
+- Prüfen, ob Multicore und GPU sauber genutzt werden. Dazu Einstellungen, mit denen man **bewusst und zeitweise** Leistung gewinnt (außer Puffergröße).
+- **FM-Wavetables überarbeiten:** die eingebauten klingen nicht gut (Saw in Basic Shapes nicht wie besprochen). Alle prüfen, Unnötige raus, vielseitige sinnvolle Startpunkte für FM. Statt Sinus, Saw usw. einzeln **ein Wavetable „Basic Shapes“**, automatisch geladen, Start auf Sinus, saubere Wellen.
+- **POSITION rastet ganz leicht ein** und klickt kurz, wo eine echte Welle des Wavetables steht (alle Wavetables, darf die normale Knob-Vibration nicht stören).
+- FM-Platte: POSITION (Scan) ganz nach rechts wie im Wavetable Osc, FEEDBACK und BITE rücken eins nach links.
+- FM-Fenster: BITE und FEEDBACK auch bei Wavetables in der Welle zeigen, nicht nur bei den Grundwellen. Klang bleibt gleich.
+- Fehler: Mit eigenem Wavetable im FM wird die Liste der Standard-Wavetables eine einzige lange Spalte, obwohl Platz ist.
+- **Browser, wenn er über ein Instrument geöffnet wird (Preset, Sample, Wavetable):** Tipp lädt den Sound sofort ins Instrument, die Sequenz läuft damit weiter; kein normales Vorhören. Der Play-Knopf wird zum OK-Knopf, sobald ein anderer Sound probiert wird. OK behält und schließt. Schließen ohne OK (runterschieben, Pfeil) stellt den alten Sound wieder her. Über SAMPLES in der Transportplatte bleibt alles wie bisher, Wavetables sweepen dort einmal durch.
+- **Rack-Presets:** beim Speichern automatisch in einen Ordner mit dem Namen des Hauptinstruments (das erste Instrument im Rack; Note-Effekte davor zählen nicht).
+
+**Dazu gemessen (31.12., Cloud):**
+- **Multicore bringt fast nichts:** 6 Spuren mit Wavetable Osc und Filter One: ein Kern 29 %, mehrere 23 %. **Bewegt sich ein MOD-ENVELOPE, ist es ganz aus** (26 gegen 34 %): dann rechnet die Engine in Stücken von 64 Frames (`FINE` in `mod_sources.rs`), und mehrere Kerne gibt es erst ab 128 (`run_racks` in `src/audio_engine/mod.rs`). Eine einzelne Spur läuft immer auf einem Kern, auf Android höchstens 4 Arbeiter.
+- **GPU:** zeichnet die Oberfläche (glow/OpenGL), der Klang rechnet auf der CPU. So richtig: die GPU antwortet für Echtzeit-Klang zu langsam.
+- **Saw im Basic-Shapes-Wavetable fällt**, für FM war die umgedrehte (steigende) abgesprochen. Die einzelne Welle SAW ist umgedreht, das Wavetable nicht. Die zwölf anderen FM-Wavetables sind die alten Entwürfe.
+
 **Im Build** (Zweig-Stand mit `RELEASE_NOTES.md` oben; Umfang in 0a): FM in den Stimmen des Wavetable Osc, jeder Wavetable als Modulator, RING; Unisono mit festen Startpunkten, PULL/SHIFT/SMEAR, VARY, Würfel nur extrem; Filter One neu gesättigt, MORPH, DROPS, GROWL; ein Envelope-Fenster für alle; MSEG mit Lineal, Ringen und SHAPE; GRANULAR mit DENSITY FREE/NO GAPS/KEY, Seiten GRAIN und TONE, HITS; SPECTRAL mit LIFE und SPACE; CYCLES in Stereo; Fader im Modulmenü stehen still (Ursache: `gear::is_low`, die Zeile war genau so hoch wie die Grenze).
 
 **Von Claude selbst entschieden** (er kann widersprechen): neues GRANULAR beginnt mit NO GAPS, OVERLAP 4x; LIFE steht in neuen Modulen auf 40, alte Songs behalten ihren Stillstand; bei DENSITY KEY steht FORMANT am Platz von DENSITY; TO BEAT mit NO GAPS zählt wieder Körner; SAMPLE und CYCLES behalten LOOP…KEY auf FORM; das Filter des Samplers bekam auch SUSTAIN, CUTOFF und RESO stehen nur noch auf FILTER; Namen PULL/SHIFT/SMEAR und VARY; MONO beginnt jeden Schlag neu, auch ohne FM; zwölf fertige MSEG-Formen.
