@@ -88,6 +88,12 @@ const PARAM_SPECS: [P; w::PARAMS] = {
     p[w::STACK] = P::menu("Stack", 0.0, &w::STACKS);
     p[w::SUB] = P::cont("Sub", 0.0, Display::linear(0.0, 100.0, 0, " %"));
     p[w::DRIFT] = P::cont("Drift", 0.0, Display::linear(0.0, 100.0, 0, " %"));
+    p[w::HOLD] = P::cont(
+        "Hold",
+        w::DEFAULTS[w::HOLD],
+        Display::exp(1.0, 5000.0, 0, " ms"),
+    );
+    p[w::VARY] = P::cont("Vary", 0.0, Display::linear(0.0, 100.0, 0, " %"));
     p
 };
 

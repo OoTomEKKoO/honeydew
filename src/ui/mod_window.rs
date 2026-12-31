@@ -14,7 +14,7 @@ use crate::song::mods::{
 };
 use crate::theme::Tint;
 use crate::ui::UiCtx;
-use crate::ui::widgets::gear;
+use crate::ui::widgets::{envelope, gear};
 
 /// How many seconds FOLLOW shows.
 const HEARD_S: f64 = 4.0;
@@ -149,7 +149,7 @@ fn place(s: &ModSource, all: &[f32], now: Now, x: Option<f32>) -> Option<Pos2> {
         ModKind::Fm | ModKind::Follow => None,
         ModKind::Envelope => {
             // The engine says where in the picture it is; what it puts out is how far it moves its knobs.
-            now.place.map(|x| pos2(x, reached(s, now.signal)))
+            (now.place).map(|x| pos2(s.stage_at(x), reached(s, now.signal)))
         }
         ModKind::Touch => Some(pos2(1.0, now.signal)),
         _ => x.map(|x| on(((x * last as f32).round() as usize).min(last))),
@@ -276,9 +276,7 @@ pub(super) fn large(
                 ModKind::Motion => (s.beats as usize).clamp(4, 64),
                 _ => 8,
             };
-            if s.kind != ModKind::Envelope {
-                grid(&painter, cx, field, parts);
-            }
+            grid(&painter, cx, field, parts);
             let (from, x) = page(s, now);
             let secs = s.cycle_secs(bpm) as f32;
             let (span, n) = ((from, s.shown_cycles()), fine(cx, field));
@@ -286,14 +284,12 @@ pub(super) fn large(
             if s.kind != ModKind::Curve {
                 all.iter_mut().for_each(|v| *v = reached(s, *v));
             }
-            if s.kind == ModKind::Envelope {
-                stages(ui, &painter, cx, field, s, ink);
-            } else if s.kind == ModKind::Lfo && s.params[mods::DEPTH] < 0.99 {
+            if s.kind == ModKind::Lfo && s.params[mods::DEPTH] < 0.99 {
                 // How far it could go.
                 let whole = s.trace(span, secs, n);
                 line(&painter, cx, field, &whole, ghost, 0.7);
             }
-            if s.params[SMOOTH] > 0.02 && s.kind != ModKind::Envelope && s.kind != ModKind::Touch {
+            if s.params[SMOOTH] > 0.02 && s.kind != ModKind::Touch {
                 // What SMOOTH rounds.
                 let mut raw = s.clone();
                 raw.params[SMOOTH] = 0.0;
@@ -338,62 +334,89 @@ fn signal(cx: &UiCtx, s: &ModSource, window: Rect) -> Rect {
     }
 }
 
-/// Which stage of the ENVELOPE `id` its SKEW bends: the last that was moved, and when.
-pub(super) fn stage_id(id: i32) -> Id {
-    Id::new(("mod envelope stage", id))
-}
+/// The knobs of the ENVELOPE and of FM's amount as [`envelope`] has them; FM's has no release.
+const KNOBS: [usize; 8] = [
+    mods::RATE,
+    mods::HOLD,
+    mods::SKEW,
+    mods::SUSTAIN,
+    mods::RELEASE,
+    mods::BEND,
+    mods::BEND_FALL,
+    mods::BEND_OUT,
+];
+const FM_KNOBS: [usize; 8] = [
+    mods::FM_ATTACK,
+    mods::FM_HOLD,
+    mods::FM_DECAY,
+    mods::FM_SUSTAIN,
+    usize::MAX,
+    mods::FM_RISES,
+    mods::FM_FALLS,
+    usize::MAX,
+];
 
-pub(super) fn stage(ctx: &Context, id: i32) -> (usize, f64) {
-    ctx.data(|d| d.get_temp(stage_id(id)))
-        .unwrap_or((1, f64::NEG_INFINITY))
-}
-
-/// Before the ENVELOPE's picture: its three stages parted by fine lines, and for a second the one whose knob was moved
-/// last in light, with how long it is: that is the one SKEW bends (owner, 29.12.).
-fn stages(ui: &Ui, painter: &Painter, cx: &UiCtx, field: Rect, s: &ModSource, ink: Color32) {
-    let m = cx.m;
-    let [a, d, held] = s.stages();
-    let (k, since) = stage(ui.ctx(), s.id);
-    let x = |v: f32| field.left() + v * field.width();
-    let ends = [(0.0, a), (a, d), (held, 1.0)][k];
-    let left = 1.0 - (ui.input(|i| i.time) - since) as f32;
-    if left > 0.0 {
-        ui.ctx().request_repaint();
-        let light = (3.0 * left).min(1.0);
-        let r = Rect::from_x_y_ranges(
-            x(ends.0)..=x(ends.1).max(x(ends.0) + m.u(0.1)),
-            field.y_range(),
-        );
-        painter.rect_filled(r, 0.0, ink.gamma_multiply(0.2 * light));
-        let name = ["ATTACK", "DECAY", "RELEASE"][k];
-        let secs = s.times()[k];
-        let long = match secs < 1.0 {
-            true => format!("{name}  {:.0} ms", 1000.0 * secs),
-            false => format!("{name}  {secs:.2} s"),
-        };
-        let word = Rect::from_center_size(
-            pos2(
-                r.center().x.clamp(x(0.0) + m.u(2.0), x(1.0) - m.u(2.0)),
-                field.top() + m.u(0.25),
-            ),
-            vec2(m.u(4.0), m.u(0.5)),
-        );
-        text(painter, cx, word, MID, &long, 7, gear::ink(cx, light));
+/// The window of the ENVELOPE and of FM's OVER TIME: the envelope as the whole app has it ([`envelope`]).
+pub(super) fn over_time(
+    ui: &mut Ui,
+    cx: &UiCtx,
+    (id, window): (Id, Rect),
+    s: &mut ModSource,
+    ink: Color32,
+    now: Option<f32>,
+) -> Did {
+    use honeydew_audio::wavetable_osc as w;
+    let fm = s.kind == ModKind::Fm;
+    let knobs = if fm { FM_KNOBS } else { KNOBS };
+    let mut v = knobs.map(|k| s.params.get(k).copied().unwrap_or(0.5));
+    let fm_secs = |k: usize, v: f32| match k {
+        envelope::HOLD => w::hold_seconds(v),
+        _ => w::envelope_seconds(v),
+    };
+    let fm_way = |k: usize, bend: f32, t: f32| match k {
+        0 => w::rise(t, bend),
+        _ => 1.0 - w::fall((-4.6 * t).exp(), bend),
+    };
+    let look = envelope::Look {
+        secs: if fm { &fm_secs } else { &mods::stage_secs },
+        way: if fm { &fm_way } else { &mods::bent_stage },
+        reach: if fm {
+            (0.0, 1.0)
+        } else {
+            (reached(s, 0.0), reached(s, 1.0))
+        },
+        ink,
+        release: !fm,
+        now,
+    };
+    let moved = envelope::edit(ui, cx, (id.with("envelope"), window), &mut v, &look);
+    for &k in &moved {
+        if let Some(p) = s.params.get_mut(knobs[k]) {
+            *p = v[k];
+        }
     }
-    for v in [a, d, held] {
-        let line = Rect::from_x_y_ranges(x(v)..=x(v) + 0.5 * m.t(), field.y_range());
-        painter.rect_filled(line, 0.0, gear::grid(cx, Color32::WHITE, 0.14));
+    match moved.is_empty() {
+        true => Did::Nothing,
+        false => Did::Live,
     }
 }
 
 /// FM's window: the tone that bends, and nothing else (owner, 29.12.): whole waves of it, more the higher its RATIO, as high as
-/// AMOUNT.
+/// AMOUNT. A wavetable is the drive into it that the Wavetable Osc shows (owner, 31.12.).
 pub(super) fn fm(ui: &Ui, cx: &UiCtx, window: Rect, s: &ModSource, ink: Color32) {
     let m = cx.m;
     let painter = ui
         .painter()
         .with_clip_rect(window.intersect(ui.clip_rect()));
     let all = field(cx, window);
+    if s.tabled() {
+        let table = s.frames();
+        let quiet = [0.0; honeydew_audio::wavetable_osc::PARAMS];
+        let wave = |at: f32| crate::panels::table_wave(&table, at, &quiet);
+        let pos = s.params[mods::FM_POSITION];
+        crate::panels::table_drive(&painter, cx, all, &wave, pos, ink);
+        return;
+    }
     let ratio = honeydew_audio::fm_tone::RATIOS;
     let ratio = mods::chosen(&ratio, s.params[FM_RATIO]).1;
     let waves = (2.0 * ratio).clamp(1.0, 8.0).round();

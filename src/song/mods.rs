@@ -95,7 +95,9 @@ pub const CHANCE: usize = 8;
 /// The ENVELOPE's bends: BEND is its rise's, these are its fall's and its release's.
 pub const BEND_FALL: usize = 9;
 pub const BEND_OUT: usize = 10;
-pub const PARAMS: usize = 12;
+/// How long the ENVELOPE stays at its top ([`ModSource::times`]).
+pub const HOLD: usize = 11;
+pub const PARAMS: usize = 16;
 
 // FM's, on the same places.
 pub const FM_RATIO: usize = RATE;
@@ -107,6 +109,14 @@ pub const FM_DECAY: usize = FADE;
 pub const FM_AMOUNT: usize = DEPTH;
 pub const FM_KEY: usize = BEND;
 pub const FM_BITE: usize = CHANCE;
+/// Where in its wavetable FM's tone is; how long its amount holds and where it stays; how that rises and falls.
+pub const FM_POSITION: usize = 9;
+pub const FM_HOLD: usize = 10;
+pub const FM_SUSTAIN: usize = 11;
+pub const FM_RISES: usize = 12;
+pub const FM_FALLS: usize = 13;
+/// HOLD's start: 10 ms, as long as a hit takes to be one (owner, 30.12.).
+pub const HOLD_AT: f32 = honeydew_audio::wavetable_osc::HOLD_DEFAULT;
 
 /// The param of FM's module in the engine ([`honeydew_audio::fm_tone`]) that its knob `index` sets.
 pub fn fm_param(index: usize) -> Option<usize> {
@@ -121,6 +131,11 @@ pub fn fm_param(index: usize) -> Option<usize> {
         FM_AMOUNT => f::AMOUNT,
         FM_KEY => f::KEY_TRACK,
         FM_BITE => f::BITE,
+        FM_POSITION => f::POSITION,
+        FM_HOLD => f::HOLD,
+        FM_SUSTAIN => f::SUSTAIN,
+        FM_RISES => f::BEND_UP,
+        FM_FALLS => f::BEND_DOWN,
         _ => return None,
     })
 }
@@ -130,6 +145,8 @@ pub fn fm_param(index: usize) -> Option<usize> {
 pub const SHAPE: usize = 0;
 /// Both ways from the knob, up only, or down only.
 pub const SWINGS: usize = 1;
+/// What FM does ([`honeydew_audio::fm_tone::TYPES`]).
+pub const FM_TYPE: usize = SWINGS;
 /// With the song, or on each note.
 pub const STARTS: usize = 2;
 /// What TOUCH takes: its own knob, how hard the last note was, how high.
@@ -157,6 +174,8 @@ pub const WAYS: [&str; 3] = ["BOTH WAYS", "UP", "DOWN"];
 /// [`STARTS`]: with the song, on each note, or on and on by itself, at a rate in Hz (owner, 29.12.).
 pub const START: [&str; 3] = ["SONG", "ON NOTE", "FREERUN"];
 pub const FREERUN: u8 = 2;
+/// [`STARTS`] of the ENVELOPE: on every note, or only on one that is played while no other is held.
+pub const BEGINS: [&str; 2] = ["EVERY NOTE", "FIRST NOTE"];
 pub const TOUCHES: [&str; 3] = ["KNOB", "HARD", "HIGH"];
 
 /// A cycle's lengths, in beats.
@@ -225,6 +244,9 @@ pub struct ModSource {
     pub hold: [f32; 2],
     /// The module FM bends, by its instance id; `None`: the first there is.
     pub into: Option<i32>,
+    /// FM's wavetable: one of ours by its item ([`honeydew_audio::wavetable_osc::table`]), or a file's.
+    pub ours: u8,
+    pub table: Option<super::TableData>,
     pub targets: Vec<ModTarget>,
 }
 
@@ -255,6 +277,7 @@ impl ModSource {
             ModKind::Envelope => {
                 (params[RATE], params[SKEW]) = (0.0, 0.3);
                 (params[SUSTAIN], params[RELEASE]) = (0.4, 0.2);
+                params[HOLD] = HOLD_AT;
                 (params[BEND_FALL], params[BEND_OUT]) = (0.5, 0.5);
                 picks[SWINGS] = 1;
             }
@@ -273,7 +296,9 @@ impl ModSource {
                 params = [0.0; PARAMS];
                 // As high as the note.
                 (params[FM_RATIO], params[FM_FINE]) = (0.5, 0.5);
-                (params[FM_AMOUNT], params[FM_DECAY]) = (0.3, 1.0);
+                (params[FM_AMOUNT], params[FM_DECAY]) = (0.3, 0.6);
+                (params[FM_HOLD], params[FM_SUSTAIN]) = (HOLD_AT, 1.0);
+                (params[FM_RISES], params[FM_FALLS]) = (0.5, 0.5);
                 params[FM_BITE] = 0.35;
                 picks[SNAP] = 2;
             }
@@ -290,6 +315,8 @@ impl ModSource {
             nodes,
             hold: [0.25, 0.75],
             into: None,
+            ours: honeydew_audio::wavetable_osc::BASIC_TABLE as u8,
+            table: None,
             targets: Vec::new(),
         }
     }
@@ -316,12 +343,13 @@ impl ModSource {
             }
             ModKind::Random => self.throw(f64::from(phase) * 8.0),
             ModKind::Envelope => {
-                let [a, d, held] = self.stages();
+                let [a, h, d, held] = self.stages();
                 let part = |from: f32, to: f32| (phase - from) / (to - from).max(1e-6);
                 let sustain = self.params[SUSTAIN];
                 match phase {
                     x if x < a => self.stage(0, part(0.0, a)),
-                    x if x < d => 1.0 + (sustain - 1.0) * self.stage(1, part(a, d)),
+                    x if x < h => 1.0,
+                    x if x < d => 1.0 + (sustain - 1.0) * self.stage(1, part(h, d)),
                     x if x < held => sustain,
                     _ => sustain * (1.0 - self.stage(2, part(held, 1.0))),
                 }
@@ -339,38 +367,47 @@ impl ModSource {
         }
     }
 
-    /// How long the ENVELOPE rises, falls and goes out, in seconds.
-    pub fn times(&self) -> [f32; 3] {
-        [
-            time(self.params[RATE], 0.001, 3.0),
-            time(self.params[SKEW], 0.005, 5.0),
-            time(self.params[RELEASE], 0.005, 5.0),
-        ]
+    /// How long the ENVELOPE rises, holds, falls and goes out, in seconds.
+    pub fn times(&self) -> [f32; 4] {
+        let knobs = [RATE, HOLD, SKEW, RELEASE];
+        std::array::from_fn(|k| stage_secs(k, self.params[knobs[k]]))
     }
 
-    /// Where the envelope's picture stops rising, where it has fallen, and where the key goes up in it. The picture is to
+    /// Where the envelope's picture stops rising and holding, where it has fallen, and where the key goes up in it. The picture is to
     /// scale: every stage is as wide as it is long, with a fifth of that between them for the key held.
-    pub fn stages(&self) -> [f32; 3] {
-        let [a, d, r] = self.times();
-        let all = 1.2 * (a + d + r);
-        [a / all, (a + d) / all, 1.0 - r / all]
+    pub fn stages(&self) -> [f32; 4] {
+        let [a, h, d, r] = self.times();
+        let all = 1.2 * (a + h + d + r);
+        [a / all, (a + h) / all, (a + h + d) / all, 1.0 - r / all]
+    }
+
+    /// Where the envelope is in that picture, at `place` (whole numbers: rise, hold, fall, held, release).
+    pub fn stage_at(&self, place: f32) -> f32 {
+        let [a, h, d, held] = self.stages();
+        let ends = [0.0, a, h, d, held, 1.0];
+        let k = (place.max(0.0) as usize).min(4);
+        ends[k] + (ends[k + 1] - ends[k]) * (place - k as f32).clamp(0.0, 1.0)
+    }
+
+    /// FM's wavetable (app thread: it is built the first time).
+    pub fn frames(&self) -> std::sync::Arc<honeydew_audio::wavetable::FrameTable> {
+        let own = self.table.as_ref().and_then(|t| {
+            honeydew_audio::gmsynth::custom_table(t.key, || {
+                honeydew_audio::wavetable::FrameTable::from_cycles(&t.cycles())
+            })
+        });
+        own.unwrap_or_else(|| honeydew_audio::wavetable_osc::table(usize::from(self.ours)))
+    }
+
+    /// FM's wave is a wavetable.
+    pub fn tabled(&self) -> bool {
+        usize::from(self.picks[SHAPE]) >= honeydew_audio::fm_tone::TABLE
     }
 
     /// How much of its way the ENVELOPE's stage `k` (rise, fall, release) has gone `t` (0 … 1) of its time in, bent by that
     /// stage's SKEW. The engine and the picture both read it here.
     pub fn stage(&self, k: usize, t: f32) -> f32 {
-        let bend = self.params[[BEND, BEND_FALL, BEND_OUT][k]] - 0.5;
-        // Straight up and quick at first down, where the knob is in the middle.
-        let k = if k == 0 {
-            12.0 * bend
-        } else {
-            4.0 - 16.0 * bend
-        };
-        let t = t.clamp(0.0, 1.0);
-        match k.abs() < 1e-2 {
-            true => t,
-            false => (1.0 - (-k * t).exp()) / (1.0 - (-k).exp()),
-        }
+        bent_stage(k, self.params[[BEND, BEND_FALL, BEND_OUT][k]], t)
     }
 
     /// How many cycles its picture shows.
@@ -401,7 +438,9 @@ impl ModSource {
     /// FM's wave at `x` cycles, −1 … 1, leaning on itself as FEEDBACK has it.
     pub fn tone(&self, x: f32) -> f32 {
         use honeydew_audio::fm_tone::{edged, fed, wave};
+        // A wavetable's shape is its window's own to draw ([`Self::frames`]).
         let (shape, mut at) = (usize::from(self.picks[SHAPE]), x);
+        let shape = if self.tabled() { 0 } else { shape };
         // From far off it takes a few rounds more than from where it was last.
         for _ in 0..4 {
             at = fed(shape, x, self.params[FM_FEEDBACK], at).0;
@@ -486,6 +525,32 @@ impl ModSource {
 /// How long the smoothing takes for 63 % of its way at `v` of the knob, in seconds: a little always, so that no edge clicks.
 pub fn tau(v: f32) -> f32 {
     0.002 + 0.6 * v * v
+}
+
+/// See [`ModSource::stage`]: stage `k` with its bend at `bend`.
+pub fn bent_stage(k: usize, bend: f32, t: f32) -> f32 {
+    let bend = bend - 0.5;
+    // Straight up and quick at first down, where the ring is in the middle.
+    let k = if k == 0 {
+        12.0 * bend
+    } else {
+        4.0 - 16.0 * bend
+    };
+    let t = t.clamp(0.0, 1.0);
+    match k.abs() < 1e-2 {
+        true => t,
+        false => (1.0 - (-k * t).exp()) / (1.0 - (-k).exp()),
+    }
+}
+
+/// How long the ENVELOPE's rise (0), hold, fall and release (3) take with the knob at `v`.
+pub fn stage_secs(k: usize, v: f32) -> f32 {
+    match k {
+        0 => time(v, 0.001, 3.0),
+        1 if v <= 0.0 => 0.0,
+        1 => time(v, 0.001, 5.0),
+        _ => time(v, 0.005, 5.0),
+    }
 }
 
 /// A knob's time in seconds: `low` … `high`, evenly by ear.

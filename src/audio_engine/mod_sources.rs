@@ -25,6 +25,12 @@ pub(super) struct Struck {
     pub velocity: f32,
 }
 
+/// The frames of a segment while an envelope is on its way.
+const FINE: usize = 64;
+
+/// The envelope's last stage.
+const OUT: usize = 3;
+
 /// What of a source goes on through an edit.
 #[derive(Clone, Copy)]
 struct State {
@@ -35,7 +41,7 @@ struct State {
     turns: f64,
     /// Cycles since it was built, of one that runs on by itself.
     free: f64,
-    /// The envelope's stage (rise, fall, release), how long it is in it and the level that began on.
+    /// The envelope's stage (rise, hold, fall, release), how long it is in it and the level that began on.
     stage: usize,
     stage_secs: f32,
     from: f32,
@@ -81,7 +87,7 @@ impl Source {
                 secs: f32::NAN,
                 turns: 0.0,
                 free: 0.0,
-                stage: 2,
+                stage: OUT,
                 stage_secs: f32::INFINITY,
                 from: 0.0,
                 level: 0.0,
@@ -101,6 +107,15 @@ impl Source {
             ) || self.plan.picks[STARTS] == 1
                 || self.plan.freerun()
                 || self.plan.kind == ModKind::Random && self.plan.picks[PLAYS] == 2)
+    }
+
+    /// It is on its way quicker than a block shows.
+    fn moves(&self, struck: u32) -> bool {
+        self.plan.on
+            && self.plan.kind == ModKind::Envelope
+            && !self.plan.targets.is_empty()
+            && (self.seen != struck
+                || self.state.stage_secs < self.plan.times()[self.state.stage] + 0.02)
     }
 
     /// One of its knobs, live.
@@ -138,7 +153,11 @@ impl Source {
         let s = &mut self.state;
         if std::mem::replace(&mut self.seen, struck.count) != struck.count {
             (s.beats, s.secs, s.turns) = (0.0, 0.0, 0.0);
-            (s.stage, s.stage_secs, s.from) = (0, 0.0, s.level);
+            // Legato: a key played while another is held lets the envelope run on.
+            let runs = self.plan.picks[STARTS] == 1 && s.stage != OUT && !s.out.is_nan();
+            if self.plan.kind != ModKind::Envelope || !runs {
+                (s.stage, s.stage_secs, s.from) = (0, 0.0, s.level);
+            }
             s.note = (struck.velocity, f32::from(struck.key) / 127.0);
         } else {
             s.beats += beats;
@@ -188,26 +207,27 @@ impl Source {
             ModKind::Envelope => {
                 let times = plan.times();
                 // A hit that is let go at once rises all the way too.
-                if !down && s.stage == 1 {
-                    (s.stage, s.stage_secs, s.from) = (2, 0.0, s.level);
+                if !down && (1..OUT).contains(&s.stage) {
+                    (s.stage, s.stage_secs, s.from) = (OUT, 0.0, s.level);
                 }
                 s.stage_secs += secs;
                 if s.stage == 0 && s.stage_secs >= times[0] {
-                    let next = if down { 1 } else { 2 };
+                    let next = if down { 1 } else { OUT };
                     // Its top is always heard, however short the way up is beside a block.
                     (s.stage, s.stage_secs, s.from) = (next, 0.0, 1.0);
+                } else if s.stage == 1 && s.stage_secs >= times[1] {
+                    (s.stage, s.stage_secs) = (2, s.stage_secs - times[1]);
                 }
                 let k = s.stage;
-                let part = (s.stage_secs / times[k]).min(1.0);
-                let goal = [1.0, p[SUSTAIN], 0.0][k];
-                s.level = s.from + (goal - s.from) * plan.stage(k, part);
-                // Where that is in its picture; held, it goes on through the room between fall and release.
-                let [a, d, held] = plan.stages();
+                let part = (s.stage_secs / times[k].max(1e-6)).min(1.0);
+                let (goal, bend) = [(1.0, 0), (1.0, 1), (p[SUSTAIN], 1), (0.0, 2)][k];
+                s.level = s.from + (goal - s.from) * plan.stage(bend, part);
+                // Where that is in its window ([`crate::ui::widgets::envelope`]); held, it goes on through the room it has.
                 self.phase = match k {
-                    0 => part * a,
-                    1 if part < 1.0 => a + part * (d - a),
-                    1 => held + (d - held) * (-(s.stage_secs - times[1]) / 0.3).exp(),
-                    _ if part < 1.0 => held + part * (1.0 - held),
+                    0 | 1 => k as f32 + part.min(0.999),
+                    2 if part < 1.0 => 2.0 + part,
+                    2 => 3.8 - 0.8 * (-(s.stage_secs - times[2]) / 0.6).exp(),
+                    _ if part < 1.0 => 4.0 + part,
                     _ => f32::NAN,
                 };
                 s.level
@@ -286,6 +306,17 @@ impl SongAudioEngine {
         }
     }
 
+    /// The most frames the next segment may have: an envelope on its way is followed closely, or it would go up and down in
+    /// steps of 20 ms (owner, 30.12.).
+    pub(super) fn mods_step(&self) -> usize {
+        let m = &self.modulation;
+        let moves = m.plans.iter().any(|s| {
+            let struck = m.struck.get(s.channel).map_or(0, |s| s.count);
+            s.moves(struck)
+        });
+        if moves { FINE } else { super::BLOCK_FRAMES }
+    }
+
     /// The sources' next `frames` frames, added to their targets' sums.
     pub(super) fn run_mods(&mut self, on: bool, frames: usize) {
         let secs = frames as f32 / self.sample_rate;
@@ -318,7 +349,18 @@ impl SongAudioEngine {
                     }
                 }
             }
-            let (signal, phase) = m.plans[at].shown();
+            let source = &m.plans[at];
+            let (signal, phase) = match source.plan.kind {
+                // FM's envelope runs in the voices of what it bends.
+                ModKind::Fm if down => {
+                    let id = mods::instance(source.plan.id);
+                    let tone = (self.instruments.get(source.channel))
+                        .and_then(|all| all.iter().find(|(i, _)| *i == id));
+                    let place = tone.and_then(|(_, t)| t.analysis().first());
+                    (0.0, place.copied().unwrap_or(f32::NAN))
+                }
+                _ => source.shown(),
+            };
             let first = m.shown.len() - 2 * m.plans.len() + 2 * at;
             m.shown[first].value = signal;
             m.shown[first + 1].value = phase;

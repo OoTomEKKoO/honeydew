@@ -365,17 +365,32 @@ fn write_module_body(writer: &mut ChunkWriter, module: &ModuleInstance) -> Resul
     {
         writer.chunk(*b"HDWt", |writer| {
             writer.u8(osc as u8)?;
-            writer.u16(table.frame_len)?;
-            let name = table.name.as_bytes();
-            writer.u16(name.len() as u16)?;
-            writer.raw(name)?;
-            for value in table.data.iter() {
-                writer.raw(&value.to_le_bytes())?;
-            }
-            Ok(())
+            write_table_body(writer, table)
         })?;
     }
     write_raw(writer, &module.file.unknown_chunks)
+}
+
+/// A wavetable as an `HDWt` holds it: u16 frame length, u16 name length, the name, and the 16-bit values.
+fn write_table_body(
+    writer: &mut ChunkWriter,
+    table: &crate::song::TableData,
+) -> Result<(), FlmError> {
+    writer.u16(table.frame_len)?;
+    let name = table.name.as_bytes();
+    writer.u16(name.len() as u16)?;
+    writer.raw(name)?;
+    for value in table.data.iter() {
+        writer.raw(&value.to_le_bytes())?;
+    }
+    Ok(())
+}
+
+/// The same with its length in front (`u32` bytes), for a place where more follows.
+fn write_table(writer: &mut ChunkWriter, table: &crate::song::TableData) -> Result<(), FlmError> {
+    let long = 4 + table.name.len() + 2 * table.data.len();
+    writer.u32(long as u32)?;
+    write_table_body(writer, table)
 }
 
 /// A plugin module's plugin, `PLUG`: `vstr16` format, id, name and vendor, `vstr32` path, `u32` n, then per param `u32`
@@ -537,7 +552,7 @@ fn write_channel(writer: &mut ChunkWriter, channel: &Channel, row: usize) -> Res
     // Honeydew's own MOD bar, only when it has a source: `u32` a version, then each source (`flm::read`).
     if !channel.file.mods.is_empty() {
         writer.chunk(*b"HDMo", |writer| {
-            writer.u32(4)?;
+            writer.u32(5)?;
             for s in &channel.file.mods {
                 writer.i32(s.id)?;
                 writer.u32(s.kind as u32)?;
@@ -560,6 +575,12 @@ fn write_channel(writer: &mut ChunkWriter, channel: &Channel, row: usize) -> Res
                 writer.u32(s.nodes.len() as u32)?;
                 for v in s.nodes.iter().flatten() {
                     writer.f32(*v)?;
+                }
+                // FM's wavetable: ours by its item, then how many of its own follow (0 or 1) and that.
+                writer.u32(s.ours.into())?;
+                writer.u32(s.table.is_some().into())?;
+                if let Some(table) = &s.table {
+                    write_table(writer, table)?;
                 }
                 writer.u32(s.targets.len() as u32)?;
                 for t in &s.targets {

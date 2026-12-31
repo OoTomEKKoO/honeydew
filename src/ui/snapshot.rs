@@ -260,6 +260,7 @@ fn the_wavetable_osc_envelope_shows_while_its_knob_turns() {
     module.params[w::ATTACK_SKEW] = 0.8;
     module.params[w::DECAY_SKEW] = 0.3;
     module.params[w::RELEASE_SKEW] = 0.7;
+    module.params[w::HOLD] = 0.5;
     render_card(
         "wavetable_osc_envelope",
         &mut module,

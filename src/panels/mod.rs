@@ -103,6 +103,7 @@ pub(crate) use fx::sampler::PAGE as SAMPLER_PAGE;
 pub(crate) use fx::sampler::{
     LOAD as SAMPLER_LOAD, STEP as SAMPLER_STEP, window_rect as sampler_window,
 };
+pub(crate) use fx::wavetable_osc::{drive as table_drive, wave as table_wave};
 
 /// Where a Sting's second block starts, in U under the card's top.
 pub fn fx_sting_lower_top() -> f32 {

@@ -917,7 +917,14 @@ pub fn show_module(
     module: i32,
     held: Option<(usize, u32)>,
 ) -> Option<Nav> {
-    let type_id = app.song.find_module(channel, module).map(|m| m.type_id);
+    // An FM source of the MOD bar takes a wavetable as the Wavetable Osc does.
+    let source = (app.song.channels.get(channel)).and_then(|c| {
+        (c.file.mods.iter()).position(|s| crate::song::mods::instance(s.id) == module)
+    });
+    let type_id = match source {
+        Some(_) => Some(honeydew_audio::wavetable_osc::WAVETABLE_OSC),
+        None => app.song.find_module(channel, module).map(|m| m.type_id),
+    };
     if opening(state, ui) {
         state.module_type = type_id;
     }
@@ -970,7 +977,14 @@ pub fn show_module(
             return Some(outcome(Err(TOO_SHORT.into())));
         };
         remember_table(channel, id, &path);
-        if let Some(module) = module {
+        if let Some(at) = source {
+            let ours = factory_item(&path);
+            let source = &mut app.song.channels[channel].file.mods[at];
+            source.picks[crate::song::mods::SHAPE] = honeydew_audio::fm_tone::TABLE as u8;
+            source.ours = ours.map_or(source.ours, |item| item as u8);
+            source.table = ours.is_none().then_some(table);
+            app.song_edited(true);
+        } else if let Some(module) = module {
             if module.type_id == honeydew_audio::wavetable_osc::WAVETABLE_OSC {
                 give_table(module, &path, table);
             } else {
@@ -1196,11 +1210,16 @@ pub(crate) fn drop_table(
 /// any other with all its waves.
 fn give_table(module: &mut ModuleInstance, path: &Path, table: crate::song::TableData) {
     use honeydew_audio::wavetable_osc as w;
-    let ours = (0..w::CUSTOM_TABLE)
-        .find(|&item| factory_table(item) == path)
-        .filter(|_| crate::content::is_factory(path));
+    let ours = factory_item(path);
     module.params[w::TABLE] = w::table_value(ours.unwrap_or(w::CUSTOM_TABLE));
     module.file.tables[0] = ours.is_none().then_some(table);
+}
+
+/// Which of our tables the sound file `path` is.
+fn factory_item(path: &Path) -> Option<usize> {
+    (0..honeydew_audio::wavetable_osc::CUSTOM_TABLE)
+        .find(|&item| factory_table(item) == path)
+        .filter(|_| crate::content::is_factory(path))
 }
 
 /// The sound file our table `item` is in the browser.

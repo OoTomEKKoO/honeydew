@@ -878,6 +878,9 @@ impl Reader {
                         if type_id == honeydew_audio::filter::FILTER {
                             honeydew_audio::filter::upgrade(&mut module.params, saved);
                         }
+                        if type_id == honeydew_audio::wavetable_osc::WAVETABLE_OSC {
+                            honeydew_audio::wavetable_osc::upgrade(&mut module.params, saved);
+                        }
                         if type_id == honeydew_audio::sampler::SAMPLER {
                             honeydew_audio::sampler::upgrade(&mut module.params, saved);
                         }
@@ -1063,7 +1066,7 @@ impl Reader {
                 b"HDMo" => {
                     let mut reader = child.reader();
                     let version = reader.u32_or(0);
-                    if (1..=4).contains(&version) {
+                    if (1..=5).contains(&version) {
                         while channel.file.mods.len() < MAX_SOURCES
                             && let Some(source) = mod_source(&mut reader, version)
                         {
@@ -1261,6 +1264,12 @@ impl Reader {
 /// oscillator, or holds no whole frame.
 fn table_chunk(payload: &[u8]) -> Option<(usize, crate::song::TableData)> {
     let (&osc, rest) = payload.split_first()?;
+    let table = table_body(rest)?;
+    (osc < 2).then_some((usize::from(osc), table))
+}
+
+/// A wavetable as an `HDWt` has it after its oscillator.
+fn table_body(rest: &[u8]) -> Option<crate::song::TableData> {
     let (frame_len, rest) = rest.split_first_chunk::<2>()?;
     let (name_len, rest) = rest.split_first_chunk::<2>()?;
     let name_len = usize::from(u16::from_le_bytes(*name_len));
@@ -1271,12 +1280,11 @@ fn table_chunk(payload: &[u8]) -> Option<(usize, crate::song::TableData)> {
         .iter()
         .map(|b| i16::from_le_bytes(*b))
         .collect();
-    let table = crate::song::TableData::new(
+    crate::song::TableData::new(
         &String::from_utf8_lossy(name),
         usize::from(u16::from_le_bytes(*frame_len)),
         data,
-    )?;
-    (osc < 2).then_some((usize::from(osc), table))
+    )
 }
 
 /// One source of an `HDMo`; `None` for one that is cut short or holds what no source has.
@@ -1289,7 +1297,11 @@ fn mod_source(r: &mut Cursor<'_>, version: u32) -> Option<ModSource> {
     let mut source = ModSource::new(kind, &[]);
     (source.id, source.on) = (id, r.u32().ok()? != 0);
     // Version 1 had eight knobs, and used seven of them.
-    let knobs = if version == 1 { 8 } else { source.params.len() };
+    let knobs = match version {
+        1 => 8,
+        2..=4 => 12,
+        _ => source.params.len(),
+    };
     for k in 0..knobs {
         let v = unit(r)?;
         if version > 1 || k < 7 {
@@ -1308,6 +1320,26 @@ fn mod_source(r: &mut Cursor<'_>, version: u32) -> Option<ModSource> {
             ModKind::Envelope => {
                 for k in [BEND, BEND_FALL, BEND_OUT] {
                     source.params[k] = 0.5;
+                }
+            }
+            _ => {}
+        }
+    }
+    if version < 5 {
+        // Neither envelope held its top, and FM's fell to nothing or not at all.
+        use crate::song::mods::{FM_DECAY, FM_HOLD, FM_SUSTAIN, HOLD};
+        match kind {
+            ModKind::Envelope => source.params[HOLD] = 0.0,
+            ModKind::Fm => {
+                let stays = source.params[FM_DECAY] >= 0.995;
+                source.params[FM_HOLD] = 0.0;
+                source.params[FM_SUSTAIN] = f32::from(u8::from(stays));
+                for k in [
+                    crate::song::mods::FM_POSITION,
+                    crate::song::mods::FM_RISES,
+                    crate::song::mods::FM_FALLS,
+                ] {
+                    source.params[k] = ModSource::new(kind, &[]).params[k];
                 }
             }
             _ => {}
@@ -1343,6 +1375,13 @@ fn mod_source(r: &mut Cursor<'_>, version: u32) -> Option<ModSource> {
             source.nodes.push([unit(r)?, unit(r)?, unit(r)?]);
         }
         source.nodes.sort_by(|a, b| a[0].total_cmp(&b[0]));
+    }
+    if version > 4 {
+        source.ours = u8::try_from(r.u32().ok()?).ok()?;
+        for _ in 0..r.u32().ok().filter(|&n| n <= 1)? {
+            let long = r.u32().ok()? as usize;
+            source.table = table_body(r.take(long).ok()?);
+        }
     }
     for _ in 0..r.u32().ok().filter(|&n| n as usize <= MAX_TARGETS)? {
         source.targets.push(ModTarget {
@@ -1937,14 +1976,16 @@ mod mod_tests {
     /// FM's ratios of before they went as far down as up are the same ones.
     #[test]
     fn an_older_fm_keeps_its_ratio() {
-        use crate::song::mods::{FM_RATIO, PARAMS, chosen};
+        use crate::song::mods::{FM_DECAY, FM_HOLD, FM_RATIO, FM_SUSTAIN, chosen};
         for (k, ratio) in [(0, 0.25), (2, 1.0), (3, 1.5), (15, 16.0)] {
             let mut bytes: Vec<u8> = Vec::new();
             for word in [1_u32, ModKind::Fm as u32, 1] {
                 bytes.extend(word.to_le_bytes());
             }
-            let mut params = [0.0_f32; PARAMS];
+            let mut params = [0.0_f32; 12];
             params[FM_RATIO] = k as f32 / 15.0;
+            // Its amount fell to nothing, or not at all.
+            params[FM_DECAY] = if k == 0 { 1.0 } else { 0.6 };
             params.iter().for_each(|v| bytes.extend(v.to_le_bytes()));
             bytes.extend([0; 8]);
             bytes.extend(i32::MIN.to_le_bytes());
@@ -1956,6 +1997,35 @@ mod mod_tests {
             let s = mod_source(&mut Cursor::new(&bytes, "test"), 3).unwrap();
             let now = chosen(&honeydew_audio::fm_tone::RATIOS, s.params[FM_RATIO]).1;
             assert_eq!(now, ratio);
+            let stays = f32::from(u8::from(k == 0));
+            assert_eq!((s.params[FM_HOLD], s.params[FM_SUSTAIN]), (0.0, stays));
+            assert!(!s.tabled() && s.table.is_none());
         }
+    }
+
+    /// An ENVELOPE of before it had a HOLD goes over its top as it did.
+    #[test]
+    fn an_older_envelope_has_no_hold() {
+        use crate::song::mods::{HOLD, SKEW, SUSTAIN};
+        let mut bytes: Vec<u8> = Vec::new();
+        for word in [1_u32, ModKind::Envelope as u32, 1] {
+            bytes.extend(word.to_le_bytes());
+        }
+        let mut params = ModSource::new(ModKind::Envelope, &[]).params;
+        (params[SKEW], params[SUSTAIN]) = (0.4, 0.2);
+        for v in &params[..12] {
+            bytes.extend(v.to_le_bytes());
+        }
+        bytes.extend([0, 1, 0, 0, 0, 0, 0, 0]);
+        bytes.extend(i32::MIN.to_le_bytes());
+        bytes.extend(4.0_f32.to_le_bytes());
+        bytes.extend(0_u32.to_le_bytes());
+        bytes.extend([0; 8]);
+        bytes.extend(i32::MIN.to_le_bytes());
+        bytes.extend([0; 8]);
+        let s = mod_source(&mut Cursor::new(&bytes, "test"), 4).unwrap();
+        assert_eq!(s.times()[1], 0.0);
+        assert_eq!((s.params[SKEW], s.params[SUSTAIN]), (0.4, 0.2));
+        assert!(s.params[HOLD] == 0.0 && s.at(0.0) < 0.01);
     }
 }

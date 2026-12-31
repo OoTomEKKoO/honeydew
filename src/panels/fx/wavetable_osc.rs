@@ -20,7 +20,7 @@ use honeydew_audio::wavetable_osc as w;
 use crate::metrics::FontSize;
 use crate::panels::build::*;
 use crate::ui::UiCtx;
-use crate::ui::widgets::gear;
+use crate::ui::widgets::{envelope, gear};
 
 /// The panel's rows in U: the value fields, the picture, and two rows of knobs.
 const ROWS: [f32; 4] = [1.45, HEIGHT - 2.2 - 1.45 - 2.0 * KNOBS, KNOBS, KNOBS];
@@ -115,7 +115,14 @@ fn outline(
     if !warped(w::WARP1_MODE) && !warped(w::WARP2_MODE) {
         return table.outline(frame, POINTS);
     }
-    let source = table.outline_boosted(frame, SOURCE_POINTS, w::boosts(params));
+    through(
+        &table.outline_boosted(frame, SOURCE_POINTS, w::boosts(params)),
+        params,
+    )
+}
+
+/// The cycle `source` of [`SOURCE_POINTS`] points read through the warps of `params`.
+fn through(source: &[f32], params: &[f32]) -> Vec<f32> {
     let read = |phase: f32| {
         // Linear between two source points, wrapping at the end of the cycle.
         let at = phase * SOURCE_POINTS as f32;
@@ -134,8 +141,50 @@ fn outline(
         .collect()
 }
 
+thread_local! {
+    /// The waves whose partials a warp has bent, by table, place and what bends them: the ones behind stand still.
+    static BENT: std::cell::RefCell<std::collections::HashMap<[u64; 4], Vec<f32>>> =
+        std::cell::RefCell::default();
+}
+
+/// One cycle of `table` at `pos` with its partials bent as `params` say; `None` when nothing bends them.
+fn bent(
+    table: &honeydew_audio::wavetable::FrameTable,
+    pos: f32,
+    params: &[f32],
+) -> Option<Vec<f32>> {
+    let bends = w::partials(params);
+    bends.iter().find(|b| b.0 > 0 && b.1 > 0.0)?;
+    let of = |b: (usize, f32)| ((b.0 as u64) << 32) | u64::from(b.1.to_bits());
+    // The table's place in memory may be another one's later; its first partials tell them apart well enough.
+    let like = table
+        .outline(0, 4)
+        .iter()
+        .fold(0_u64, |h, v| h.rotate_left(13) ^ u64::from(v.to_bits()));
+    let place = std::ptr::from_ref(table) as u64 ^ like;
+    let key = [place, u64::from(pos.to_bits()), of(bends[0]), of(bends[1])];
+    BENT.with_borrow_mut(|all| {
+        if all.len() > 64 && !all.contains_key(&key) {
+            all.clear();
+        }
+        let made = all.entry(key).or_insert_with(|| {
+            honeydew_audio::wavetable::Bent::cycle(table, pos, bends)
+                .table()
+                .outline(0, SOURCE_POINTS)
+        });
+        Some(made.clone())
+    })
+}
+
 /// The wave of position `pos` between two frames: `outline` of the table's neighbours, mixed.
-fn wave(table: &honeydew_audio::wavetable::FrameTable, pos: f32, params: &[f32]) -> Vec<f32> {
+pub(crate) fn wave(
+    table: &honeydew_audio::wavetable::FrameTable,
+    pos: f32,
+    params: &[f32],
+) -> Vec<f32> {
+    if let Some(source) = bent(table, pos, params) {
+        return through(&source, params);
+    }
     let at = pos.clamp(0.0, 1.0) * (table.frames() - 1) as f32;
     let first = at.floor() as usize;
     let mix = at - first as f32;
@@ -200,7 +249,7 @@ fn tunnel(
 }
 
 /// [`tunnel`] of any waves: `wave` gives the one at a place, 0 … 1.
-pub(super) fn drive(
+pub(crate) fn drive(
     painter: &egui::Painter,
     cx: &UiCtx,
     rect: Rect,
@@ -336,28 +385,14 @@ fn stack(
     } else if let Some((held, None)) = state.shown {
         state.shown = Some((held, Some(now)));
     }
-    let overlay = state.shown.and_then(|(held, since)| {
-        let linger = match stage_of(held) > 0 || held == w::SUSTAIN {
-            true => ENVELOPE_LINGER,
-            false => 0.0,
-        };
-        let strength = since.map_or(1.0, |at| {
-            1.0 - (now - at - linger).max(0.0) as f32 / OVERLAY_FADE
-        });
-        let has = (w::ATTACK..=w::RELEASE).contains(&held)
-            || (w::ATTACK_SKEW..=w::RELEASE_SKEW).contains(&held)
-            || UNISON_PARAMS.contains(&held)
-            || [w::PHASE, w::RAND].contains(&held);
-        (has && strength > 0.0).then_some((held, strength.min(1.0)))
-    });
+    let overlay = overlay(state, now);
     match (overlay, state.shown) {
         (None, _) => state.shown = None,
         (_, Some((_, Some(_)))) => ui.ctx().request_repaint(),
         _ => {}
     }
-    state
-        .flags
-        .insert(SKEW_STAGE, overlay.map_or(0, |(held, _)| stage_of(held)));
+    let enveloped = overlay.is_some_and(|(held, _)| of_envelope(held));
+    state.flags.insert(ENVELOPED, usize::from(enveloped));
     let painter = ui.painter();
     let whole = window(cx, rect);
     let rect = screen(cx, whole);
@@ -403,8 +438,6 @@ fn stack(
             phase_picture(ui, cx, place, &live, &samples, held);
         } else if UNISON_PARAMS.contains(&held) {
             unison_picture(ui, cx, place, (&live, &module.params), held);
-        } else {
-            envelope_picture(ui, cx, place, &live, held);
         }
         ui.set_opacity(opacity);
     }
@@ -413,133 +446,84 @@ fn stack(
 
 /// How long an overlay takes to fade out once its knob is let go, in seconds.
 const OVERLAY_FADE: f32 = 0.25;
-/// How long the envelope's overlay stays whole after its knob is let go, so that a thumb can reach the Skew knob that
-/// the Level knob turns into (seconds).
-const ENVELOPE_LINGER: f64 = 1.2;
-/// Which envelope stage's Skew knob the Level knob has turned into (0 none, 1 attack, 2 decay, 3 release).
-const SKEW_STAGE: &str = "wavetable skew stage";
+/// How long the envelope's overlay stays whole after its knob is let go, so that a thumb can reach its points, its rings and
+/// the HOLD knob that the Level knob turns into (seconds).
+const ENVELOPE_LINGER: f64 = 2.5;
+/// 1 while the envelope shows: the Level knob is its HOLD then.
+const ENVELOPED: &str = "wavetable envelope";
 
-/// The envelope stage a control belongs to (1 attack, 2 decay, 3 release: the knob and its skew), else 0.
-fn stage_of(param: usize) -> usize {
-    match param {
-        w::ATTACK | w::ATTACK_SKEW => 1,
-        w::DECAY | w::DECAY_SKEW => 2,
-        w::RELEASE | w::RELEASE_SKEW => 3,
-        _ => 0,
-    }
+/// Whether `param` is a control of the envelope.
+fn of_envelope(param: usize) -> bool {
+    (w::ATTACK..=w::RELEASE).contains(&param)
+        || (w::ATTACK_SKEW..=w::RELEASE_SKEW).contains(&param)
+        || param == w::HOLD
 }
 
-/// The envelope of the level (Attack, Decay, Sustain, Release) drawn over the picture in `rect`: a dim plate, then the
-/// curve with a faint area, a short hold (the key held down) before the release, and the knob being held named with
-/// its value.
-fn envelope_picture(
+/// How strongly the overlay [`PanelState::shown`] stands over the picture, and which control it is of.
+fn overlay(state: &PanelState, now: f64) -> Option<(usize, f32)> {
+    let (held, since) = state.shown?;
+    let linger = if of_envelope(held) {
+        ENVELOPE_LINGER
+    } else {
+        0.0
+    };
+    let strength = since.map_or(1.0, |at| {
+        1.0 - (now - at - linger).max(0.0) as f32 / OVERLAY_FADE
+    });
+    let has =
+        of_envelope(held) || UNISON_PARAMS.contains(&held) || [w::PHASE, w::RAND].contains(&held);
+    (has && strength > 0.0).then_some((held, strength.min(1.0)))
+}
+
+/// The envelope over the picture ([`envelope`]), as long as one of its controls is held and a while after, so that a thumb
+/// reaches its points and rings; a hand on them keeps it there.
+fn envelope_over(
     ui: &mut Ui,
     cx: &UiCtx,
-    (display, rect, color): (Rect, Rect, Color32),
-    params: &[f32],
-    touched: usize,
-) {
-    let at = |i: usize| params.get(i).copied().unwrap_or(0.0);
-    let times = [at(w::ATTACK), at(w::DECAY), at(w::RELEASE)].map(w::envelope_seconds);
-    let sustain = at(w::SUSTAIN).clamp(0.0, 1.0);
-    // The picture's time axis is squeezed (square roots) so that a 1 ms attack and a 5 s release both show.
-    let widths = [
-        times[0].sqrt(),
-        times[1].sqrt(),
-        0.5 * (times[0] + times[1] + times[2]).sqrt(),
-        times[2].sqrt(),
+    (id, rect): (Id, Rect),
+    module: &mut ModuleInstance,
+    (state, strength): (&mut PanelState, f32),
+    color: Color32,
+) -> Vec<usize> {
+    const PLACES: [usize; 8] = [
+        w::ATTACK,
+        w::HOLD,
+        w::DECAY,
+        w::SUSTAIN,
+        w::RELEASE,
+        w::ATTACK_SKEW,
+        w::DECAY_SKEW,
+        w::RELEASE_SKEW,
     ];
-    let total: f32 = widths.iter().sum();
-    let plate = rect.shrink2(vec2(rect.width() * 0.04, rect.height() * 0.06));
-    let x_at = |t: f32| plate.left() + plate.width() * t / total;
-    // The stage letters stand under the baseline, inside the picture.
-    let base = rect.bottom() - cx.m.u(0.62);
-    let y_at = |level: f32| base - (base - plate.top()) * level;
-    let painter = ui.painter();
-
-    // The curve: the attack up, the decay as the glide it is, the held sustain, the release down.
-    let mut points = vec![pos2(x_at(0.0), y_at(0.0))];
-    let (a_end, d_end, h_end) = (
-        widths[0],
-        widths[0] + widths[1],
-        widths[0] + widths[1] + widths[2],
-    );
-    // Each stage as its skew bends it (a straight attack and release, the decay's glide, at the middle).
-    for k in 1..=24 {
-        let t = k as f32 / 24.0;
-        let level = w::rise(t, at(w::ATTACK_SKEW));
-        points.push(pos2(x_at(a_end * t), y_at(level)));
-    }
-    for k in 1..=24 {
-        let t = k as f32 / 24.0;
-        let level = sustain + (1.0 - sustain) * w::fall((-4.6 * t).exp(), at(w::DECAY_SKEW));
-        points.push(pos2(x_at(a_end + widths[1] * t), y_at(level)));
-    }
-    points.push(pos2(x_at(h_end), y_at(sustain)));
-    for k in 1..=24 {
-        let t = k as f32 / 24.0;
-        let level = sustain * w::fall(1.0 - t, at(w::RELEASE_SKEW));
-        points.push(pos2(x_at(h_end + widths[3] * t), y_at(level)));
-    }
-    let mut area = Mesh::default();
-    let tint = color.gamma_multiply(0.3);
-    for p in &points {
-        area.colored_vertex(*p, tint);
-        area.colored_vertex(pos2(p.x, y_at(0.0)), tint);
-    }
-    for i in 0..points.len() as u32 - 1 {
-        let k = 2 * i;
-        area.add_triangle(k, k + 1, k + 2);
-        area.add_triangle(k + 1, k + 3, k + 2);
-    }
-    painter.add(Shape::mesh(area));
-    painter.add(Shape::line(points, Stroke::new(2.6_f32, wave_light(color))));
-
-    // The stage lines and the name of each stage; the one being turned is lit.
-    let dim = cx.theme.colors.text.to_color32().gamma_multiply(0.45);
-    let lit = wave_light(color);
-    let stages = [
-        ("A", w::ATTACK, 0.0, a_end),
-        ("D", w::DECAY, a_end, d_end),
-        ("S", w::SUSTAIN, d_end, h_end),
-        ("R", w::RELEASE, h_end, total),
-    ];
-    for (name, param, from, to) in stages {
-        let on = param == touched || (stage_of(param) > 0 && stage_of(param) == stage_of(touched));
-        painter.line_segment(
-            [
-                pos2(x_at(from), y_at(0.0)),
-                pos2(x_at(from), y_at(0.0) + 4.0),
-            ],
-            Stroke::new(1.0_f32, dim),
-        );
-        painter.text(
-            pos2(x_at((from + to) / 2.0), base + cx.m.t()),
-            Align2::CENTER_TOP,
-            name,
-            cx.m.font_id(FontSize::Pt10),
-            if on { lit } else { dim },
-        );
-    }
-    let skewed = (w::ATTACK_SKEW..=w::RELEASE_SKEW).contains(&touched);
-    let name = if skewed {
-        ["Attack skew", "Decay skew", "Release skew"][touched - w::ATTACK_SKEW]
-    } else {
-        ["Attack", "Decay", "Sustain", "Release"][touched - w::ATTACK]
+    let now = crate::panels::live_analysis_fast(ui, module.instance_id)
+        .and_then(|slab| slab.first().copied());
+    let mut v = PLACES.map(|k| module.params.get(k).copied().unwrap_or(0.5));
+    let look = envelope::Look {
+        secs: &super::filter_one::stage_seconds,
+        way: &|stage, bend, t| match stage {
+            0 => w::rise(t, bend),
+            1 => 1.0 - w::fall((-4.6 * t).exp(), bend),
+            _ => 1.0 - w::fall(1.0 - t, bend),
+        },
+        reach: (0.0, 1.0),
+        ink: wave_light(color),
+        release: true,
+        now,
     };
-    let value = if skewed {
-        format!("{:+.0}", (at(touched) - 0.5) * 200.0)
-    } else if touched == w::SUSTAIN {
-        format!("{:.0} %", sustain * 100.0)
-    } else {
-        let ms = w::envelope_seconds(at(touched)) * 1000.0;
-        if ms >= 1000.0 {
-            format!("{:.2} s", ms / 1000.0)
-        } else {
-            format!("{ms:.0} ms")
-        }
-    };
-    title(painter, cx, display, format!("{name}  {value}"), lit);
+    let opacity = ui.opacity();
+    ui.multiply_opacity(strength);
+    let id = id.with("envelope");
+    let moved = envelope::edit(ui, cx, (id, rect), &mut v, &look);
+    ui.set_opacity(opacity);
+    if envelope::held(ui, id) {
+        state.shown = Some((w::ATTACK, None));
+    }
+    (moved.into_iter())
+        .map(|k| {
+            module.params[PLACES[k]] = v[k];
+            PLACES[k]
+        })
+        .collect()
 }
 
 /// The params whose held knob shows the unison voices: the voice count, Detune, Blend and Spread.
@@ -821,6 +805,8 @@ const STACK: Field = Field {
 };
 const SUB: Field = percent("SUB", w::SUB);
 const DRIFT: Field = percent("DRIFT", w::DRIFT);
+/// How far apart the unison voices stand in the table and in its warps.
+const VARY: Field = percent("VARY", w::VARY);
 
 const fn percent(label: &'static str, param: usize) -> Field {
     Field {
@@ -992,6 +978,7 @@ field_draw!(glide_field, GLIDE);
 field_draw!(stack_field, STACK);
 field_draw!(sub_field, SUB);
 field_draw!(drift_field, DRIFT);
+field_draw!(vary_field, VARY);
 
 /// Which set of value fields the row shows: 0 the tuning, 1 the playing.
 const FIELDS: &str = "wavetable fields";
@@ -1088,6 +1075,13 @@ fn keys(
     color: Color32,
 ) -> Vec<usize> {
     let screen = screen(cx, window(cx, rect));
+    let now = ui.input(|i| i.time);
+    if let Some((_, strength)) = overlay(state, now).filter(|(held, _)| of_envelope(*held)) {
+        let edits = envelope_over(ui, cx, (id, screen), module, (state, strength), color);
+        if !edits.is_empty() {
+            return edits;
+        }
+    }
     let corner = Rect::from_min_max(
         pos2(screen.right() - cx.m.u(1.9), screen.top()),
         pos2(screen.right(), screen.top() + cx.m.u(1.3)),
@@ -1175,6 +1169,7 @@ pub(in crate::panels) fn panel() -> Panel {
             slot(72, stack_field, w::STACK, Some(3.3), 1),
             slot(73, sub_field, w::SUB, None, 1),
             slot(74, drift_field, w::DRIFT, None, 1),
+            slot(76, vary_field, w::VARY, None, 1),
         ])
         .h(Size::U(ROWS[0])),
         hstack([
@@ -1184,20 +1179,14 @@ pub(in crate::panels) fn panel() -> Panel {
             caption(5, "BLEND").p(w::BLEND),
             caption(3, "SPREAD").p(w::SPREAD),
             caption(7, "PAN").p(w::PAN),
-            // While an envelope knob is held the Level knob is that stage's Skew knob.
+            // While the envelope shows, the Level knob is its HOLD (owner, 31.12.: the rings bend, no SKEW any more).
             hstack([
                 caption(8, "LEVEL")
                     .p(w::LEVEL)
-                    .show(Show::Flag(SKEW_STAGE, 0)),
-                caption(60, "SKEW")
-                    .p(w::ATTACK_SKEW)
-                    .show(Show::Flag(SKEW_STAGE, 1)),
-                caption(61, "SKEW")
-                    .p(w::DECAY_SKEW)
-                    .show(Show::Flag(SKEW_STAGE, 2)),
-                caption(62, "SKEW")
-                    .p(w::RELEASE_SKEW)
-                    .show(Show::Flag(SKEW_STAGE, 3)),
+                    .show(Show::Flag(ENVELOPED, 0)),
+                caption(60, "HOLD")
+                    .p(w::HOLD)
+                    .show(Show::Flag(ENVELOPED, 1)),
             ]),
         ])
         .h(Size::U(ROWS[2])),

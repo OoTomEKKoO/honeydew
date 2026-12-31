@@ -11,13 +11,13 @@ use eframe::egui::{
 };
 use honeydew_audio::device::AudioCommand;
 use honeydew_audio::fm_mod::MULTIPLIER_ITEMS;
-use honeydew_audio::{fm_tone, mseg, snake};
+use honeydew_audio::{fm_tone, mseg, snake, wavetable_osc};
 
 use crate::song::mods::{
-    self, BEND, BEND_FALL, BEND_OUT, CHANCE, DEPTH, FADE, FROM, MAX_SOURCES, MAX_STEPS,
-    MAX_TARGETS, ModKind, ModSource, ModTarget, PER_BEAT, PLAYING, PLAYS, RATE, RATES, RELEASE,
-    SHAPE, SHAPES, SKEW, SMOOTH, SNAP, SNAPS, SPEEDS, START, STARTS, SUSTAIN, SWINGS, THROWS,
-    TOUCHES, WAYS, chosen,
+    self, BEGINS, BEND, CHANCE, DEPTH, FADE, FM_TYPE, FROM, MAX_SOURCES, MAX_STEPS, MAX_TARGETS,
+    ModKind, ModSource, ModTarget, PER_BEAT, PLAYING, PLAYS, RATE, RATES, RELEASE, SHAPE, SHAPES,
+    SKEW, SMOOTH, SNAP, SNAPS, SPEEDS, START, STARTS, SUSTAIN, SWINGS, THROWS, TOUCHES, WAYS,
+    chosen,
 };
 use crate::song::{AutomationTarget, Channel, PPQ, Rack, Song};
 use crate::theme::{Accent, Tint, channel_color};
@@ -96,6 +96,8 @@ enum Plate {
 enum List {
     /// The words of one of its picks.
     Pick(usize),
+    /// FM's wave, or its wavetable.
+    Wave,
     Count,
     Hears,
     /// The instrument FM bends.
@@ -129,6 +131,8 @@ pub(crate) struct ModBar {
     grab: Option<mod_window::Grab>,
     along: f32,
     pub(crate) asked: Option<Asked>,
+    /// The FM source (by its instance) that a wavetable is to be picked for.
+    pub(crate) table_for: Option<i32>,
     /// The rack's plate that the last frame drew, a source's or a knob's, and where its top was.
     seen: Option<Plate>,
     top: Option<f32>,
@@ -1082,7 +1086,9 @@ impl ModBar {
             room.height() / m.u(1.0) - KEYS_H - PAGE_H - FOOT_H - 0.3,
             0.12,
         );
-        did = did.max(self.window(ui, app, (c, id), s, window, ink));
+        let page = id.with("page");
+        let mut second = ui.data(|d| d.get_temp::<bool>(page)).unwrap_or(false);
+        did = did.max(self.window(ui, app, (c, id), s, (window, second), ink));
 
         let hears = s
             .hears
@@ -1107,7 +1113,12 @@ impl ModBar {
             weight: 0.7,
             ..block::Key::lit("ON", s.on)
         };
-        use List::{Count, Hears, Into, Pick};
+        let table = match (s.tabled(), &s.table) {
+            (false, _) => pick(SHAPE, &fm_tone::WAVES).to_owned(),
+            (true, Some(own)) => own.name.to_uppercase(),
+            (true, None) => wavetable_osc::table_name(s.ours.into()).to_uppercase(),
+        };
+        use List::{Count, Hears, Into, Pick, Wave};
         let (keys, lists): (Vec<block::Key>, Vec<List>) = match s.kind {
             ModKind::Lfo => (
                 vec![list("SHAPE", pick(SHAPE, &SHAPES)), ways, starts],
@@ -1128,12 +1139,13 @@ impl ModBar {
             ),
             ModKind::Fm => (
                 vec![
-                    list("WAVE", pick(SHAPE, &fm_tone::WAVES)),
+                    list("WAVE", &table),
+                    list("TYPE", pick(FM_TYPE, &fm_tone::TYPES)),
                     list("INTO", &into),
                     list("MULTIPLIER", pick(PLAYS, &MULTIPLIER_ITEMS)),
                     list("ANTI-ALIAS", pick(SNAP, &ALIAS)),
                 ],
-                vec![Pick(SHAPE), Into, Pick(PLAYS), Pick(SNAP)],
+                vec![Wave, Pick(FM_TYPE), Into, Pick(PLAYS), Pick(SNAP)],
             ),
             ModKind::Steps => (
                 vec![list("STEPS", &count), ways, starts],
@@ -1150,7 +1162,10 @@ impl ModBar {
                 ],
                 vec![Pick(STARTS)],
             ),
-            ModKind::Envelope => (vec![ways], vec![Pick(SWINGS)]),
+            ModKind::Envelope => (
+                vec![ways, list("STARTS", pick(STARTS, &BEGINS))],
+                vec![Pick(SWINGS), Pick(STARTS)],
+            ),
             ModKind::Follow => (vec![list("HEARS", &hears), ways], vec![Hears, Pick(SWINGS)]),
             ModKind::Touch => (
                 vec![list("FROM", pick(FROM, &TOUCHES)), ways],
@@ -1173,8 +1188,6 @@ impl ModBar {
         did = did.max(self.lists(ui, app, c, s));
 
         // Its knobs, or what it moves; FM's second four.
-        let page = id.with("page");
-        let mut second = ui.data(|d| d.get_temp::<bool>(page)).unwrap_or(false);
         let rows = strip(PAGE_H, 0.1);
         let fm = s.kind == ModKind::Fm;
         did = did.max(match second {
@@ -1243,7 +1256,7 @@ impl ModBar {
         app: &AppCtx,
         (c, id): (usize, Id),
         s: &mut ModSource,
-        window: Rect,
+        (window, over_time): (Rect, bool),
         ink: Color32,
     ) -> Did {
         let cx = &app.cx;
@@ -1275,6 +1288,10 @@ impl ModBar {
         }
         let now = shown(app, c, s.id);
         let bpm = app.song.tempo_bpm;
+        if s.kind == ModKind::Envelope || (s.kind == ModKind::Fm && over_time) {
+            let place = now.and_then(|n| n.place);
+            return mod_window::over_time(ui, cx, (id, window), s, ink, place);
+        }
         if s.kind == ModKind::Fm {
             mod_window::fm(ui, cx, window, s, ink);
             return did;
@@ -1306,7 +1323,8 @@ impl ModBar {
             List::Pick(k) => {
                 let snaps = SNAPS.map(|s| s.0);
                 let words: &[&str] = match (k, s.kind) {
-                    (SHAPE, ModKind::Fm) => &fm_tone::WAVES,
+                    (FM_TYPE, ModKind::Fm) => &fm_tone::TYPES,
+                    (STARTS, ModKind::Envelope) => &BEGINS,
                     (PLAYS, ModKind::Fm) => &MULTIPLIER_ITEMS,
                     (SNAP, ModKind::Fm) => &ALIAS,
                     (SHAPE, _) => &SHAPES,
@@ -1321,6 +1339,21 @@ impl ModBar {
                 for (q, w) in words.iter().enumerate() {
                     add(q, (*w).to_owned(), usize::from(s.picks[k]) == q);
                 }
+            }
+            List::Wave => {
+                for (q, w) in fm_tone::WAVES.iter().enumerate() {
+                    add(q, (*w).to_owned(), usize::from(s.picks[SHAPE]) == q);
+                }
+                // Then the wavetables: ours, the one it has from a file, and the way to another.
+                for item in tables() {
+                    let on = s.tabled() && s.table.is_none() && usize::from(s.ours) == item;
+                    let name = wavetable_osc::table_name(item).to_owned();
+                    add(fm_tone::TABLE + item, name, on);
+                }
+                if let Some(own) = &s.table {
+                    add(OWN_TABLE, own.name.clone(), s.tabled());
+                }
+                add(FROM_FILE, "From a file...".to_owned(), false);
             }
             List::Count => {
                 for n in COUNTS {
@@ -1352,6 +1385,17 @@ impl ModBar {
         self.list = None;
         match list {
             List::Pick(k) => s.picks[k] = picked as u8,
+            List::Wave if picked == FROM_FILE => {
+                self.table_for = Some(mods::instance(s.id));
+                return Did::Nothing;
+            }
+            List::Wave if picked < fm_tone::TABLE => s.picks[SHAPE] = picked as u8,
+            List::Wave => {
+                s.picks[SHAPE] = fm_tone::TABLE as u8;
+                if picked != OWN_TABLE {
+                    (s.ours, s.table) = ((picked - fm_tone::TABLE) as u8, None);
+                }
+            }
             List::Count => {
                 // A longer row goes on with what is there.
                 let old = s.steps.clone();
@@ -1690,12 +1734,13 @@ fn knobs(
     let ratio = |v: f32| chosen(&fm_tone::RATIOS, v).0.to_owned();
     let cents = |v: f32| format!("{} ct", percent(fm_tone::cents(v) / 100.0));
     let quick = |v: f32| seconds(5000.0_f32.powf(v) / 1000.0);
-    let ends = |v: f32| match v >= 0.995 {
-        true => "HOLDS".to_owned(),
-        false => seconds(5000.0_f32.powf(v) / 1000.0),
+    let or_none = |secs: f32| match secs > 0.0 {
+        true => seconds(secs),
+        false => "OFF".to_owned(),
     };
+    let holds = |v: f32| or_none(wavetable_osc::hold_seconds(v));
+    let hold = |v: f32| or_none(mods::stage_secs(1, v));
     let new = ModSource::new(s.kind, &[]);
-    let stage = mod_window::stage(ui.ctx(), s.id).0;
     type Text<'a> = &'a dyn Fn(f32) -> String;
     let rated: (&str, usize, Text, Option<usize>) = ("RATE", RATE, &rate, rates);
     let depth: (&str, usize, Text, Option<usize>) = ("DEPTH", DEPTH, &hundred, None);
@@ -1726,27 +1771,25 @@ fn knobs(
             ("VELOCITY", mods::FM_VELOCITY, &hundred, None),
             ("KEY TRACK", mods::FM_KEY, &hundred, None),
             ("ATTACK", mods::FM_ATTACK, &quick, None),
-            ("DECAY", mods::FM_DECAY, &ends, None),
+            ("HOLD", mods::FM_HOLD, &holds, None),
+            ("DECAY", mods::FM_DECAY, &quick, None),
+            ("SUSTAIN", mods::FM_SUSTAIN, &hundred, None),
         ],
         ModKind::Fm => vec![
             ("AMOUNT", mods::FM_AMOUNT, &hundred, None),
             ("RATIO", mods::FM_RATIO, &ratio, Some(fm_tone::RATIOS.len())),
             ("FINE", mods::FM_FINE, &cents, None),
+            ("POSITION", mods::FM_POSITION, &hundred, None),
             ("FEEDBACK", mods::FM_FEEDBACK, &hundred, None),
             ("BITE", mods::FM_BITE, &hundred, None),
         ],
         ModKind::Motion => vec![("SPEED", RATE, &speed, Some(SPEEDS.len())), depth, smooth],
         ModKind::Envelope => vec![
             ("ATTACK", RATE, &attack, None),
+            ("HOLD", mods::HOLD, &hold, None),
             ("DECAY", SKEW, &decay, None),
             ("SUSTAIN", SUSTAIN, &hundred, None),
             ("RELEASE", RELEASE, &decay, None),
-            (
-                ["SKEW ATT", "SKEW DEC", "SKEW REL"][stage],
-                [BEND, BEND_FALL, BEND_OUT][stage],
-                &skew,
-                None,
-            ),
             depth,
         ],
         ModKind::Follow => vec![
@@ -1765,28 +1808,28 @@ fn knobs(
             default: new.params[at],
             text,
             steps,
-            off: name == "VALUE" && s.picks[FROM] != 0,
+            // A plain wave has one place only.
+            off: (name == "VALUE" && s.picks[FROM] != 0) || (name == "POSITION" && !s.tabled()),
         })
         .collect();
     let out = block::knobs(ui, cx, (id.with("knobs"), row), &list, ink, false);
     match out.to {
         Some((k, v)) => {
-            if s.kind == ModKind::Envelope {
-                // SKEW bends the stage whose knob was moved last, and the window says which.
-                let to = match all[k].1 {
-                    RATE => 0,
-                    SKEW => 1,
-                    RELEASE => 2,
-                    _ => stage,
-                };
-                let now = ui.input(|i| i.time);
-                ui.data_mut(|d| d.insert_temp(mod_window::stage_id(s.id), (to, now)));
-            }
             s.params[all[k].1] = v;
             Did::Live
         }
         None => Did::Nothing,
     }
+}
+
+/// What [`List::Wave`] gives beside a wave's number and [`fm_tone::TABLE`] with a table's item.
+const OWN_TABLE: usize = 1000;
+const FROM_FILE: usize = 1001;
+
+/// The items of our wavetables, each once.
+fn tables() -> impl Iterator<Item = usize> {
+    let old = (0..wavetable_osc::BASIC_TABLE).step_by(2);
+    std::iter::once(wavetable_osc::BASIC_TABLE).chain(old)
 }
 
 /// All a source moves, a row each; more than fit are pulled along.

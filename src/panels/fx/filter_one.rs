@@ -345,6 +345,7 @@ fn envelope_window(
             (0.0, 1.0)
         },
         ink,
+        release: true,
         now,
     };
     let moved = envelope::edit(ui, cx, (id.with("envelope"), rect), &mut v, &look);

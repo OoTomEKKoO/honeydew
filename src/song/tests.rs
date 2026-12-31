@@ -2350,6 +2350,12 @@ fn the_mod_bars_sources_are_saved_apart_and_forget_a_deleted_track() {
     for kind in ModKind::ALL {
         let mut source = ModSource::new(kind, &song.channels[1].file.mods);
         source.hears = (kind == ModKind::Follow).then_some(b);
+        if kind == ModKind::Fm {
+            source.picks[mods::SHAPE] = honeydew_audio::fm_tone::TABLE as u8;
+            source.ours = 4;
+            source.table = TableData::new("Mine", 4, vec![0, 9000, 0, -9000, 1, 2, 3, 4]);
+            assert!(source.table.is_some());
+        }
         if kind == ModKind::Motion {
             // The longest one, with its end.
             source.beats = 32.0;

@@ -1236,7 +1236,7 @@ impl AudioRenderer for SongAudioEngine {
                 self.apply_actions();
             }
             self.live_due(cursor);
-            let mut frames = (total_frames - cursor).min(BLOCK_FRAMES);
+            let mut frames = (total_frames - cursor).min(self.mods_step());
             if let Some(next) = self.live_next(cursor).filter(|next| *next > 0) {
                 frames = next.min(frames as u64) as usize;
             }

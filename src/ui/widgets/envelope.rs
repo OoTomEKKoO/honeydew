@@ -31,13 +31,16 @@ pub struct Look<'a> {
     /// How high in the window nothing and all of it stand.
     pub reach: (f32, f32),
     pub ink: Color32,
+    /// It has a release; without one the window ends while the key is held.
+    pub release: bool,
     /// Where a note is in it: whole numbers are the stages (rise, hold, fall, held, release), the rest the way in it.
     pub now: Option<f32>,
 }
 
-/// Where the held key's part ends, and how much of the window is there for the stages before it.
-const HELD_TO: f32 = 0.72;
-const BEFORE: f32 = 0.67;
+/// Where the held key's part ends, and how much of the window is there for the stages before it: with a release, and
+/// without.
+const HELD_TO: [f32; 2] = [0.72, 1.0];
+const BEFORE: [f32; 2] = [0.67, 0.94];
 /// How near a finger comes to a point or a ring, in U.
 const REACH: f32 = 0.85;
 /// A stage narrower than this has no room for its ring, in U.
@@ -50,6 +53,8 @@ const SPANS: [f32; 7] = [0.2, 0.5, 1.0, 2.0, 5.0, 10.0, 20.0];
 struct Axis {
     before: f32,
     after: f32,
+    /// Which of [`HELD_TO`] and [`BEFORE`].
+    kind: usize,
 }
 
 /// Where a time stands on its part of the window, 0 … 1, `span` seconds at its end; and back.
@@ -63,20 +68,29 @@ fn time_at(x: f32, span: f32) -> f32 {
 const SHORT: f32 = 0.005;
 
 impl Axis {
-    fn of(times: [f32; 4]) -> Self {
+    fn of(times: [f32; 4], release: bool) -> Self {
         let step = |t: f32| *SPANS.iter().find(|&&s| s >= t).unwrap_or(&SPANS[6]);
         Self {
             before: step(times[0] + times[1] + times[2]),
             after: step(times[3]),
+            kind: usize::from(!release),
         }
     }
 
+    fn held_to(&self) -> f32 {
+        HELD_TO[self.kind]
+    }
+
+    fn wide(&self) -> f32 {
+        BEFORE[self.kind]
+    }
+
     fn x(&self, t: f32) -> f32 {
-        BEFORE * place(t, self.before)
+        self.wide() * place(t, self.before)
     }
 
     fn out(&self, t: f32) -> f32 {
-        HELD_TO + (1.0 - HELD_TO) * place(t, self.after)
+        self.held_to() + (1.0 - self.held_to()) * place(t, self.after)
     }
 }
 
@@ -106,7 +120,7 @@ impl<'a, 'b> Drawn<'a, 'b> {
             self.axis.x(a),
             self.axis.x(a + h),
             self.axis.x(a + h + d),
-            HELD_TO,
+            self.axis.held_to(),
             self.axis.out(r),
         ]
     }
@@ -116,11 +130,12 @@ impl<'a, 'b> Drawn<'a, 'b> {
         let ends = self.ends();
         let sustain = self.v[SUSTAIN];
         let way = |k: usize, t: f32| (self.look.way)(k, self.v[BENDS[k]], t.clamp(0.0, 1.0));
-        if x >= HELD_TO {
-            let t = time_at((x - HELD_TO) / (1.0 - HELD_TO), self.axis.after);
+        let up = self.axis.held_to();
+        if x >= up && self.look.release {
+            let t = time_at((x - up) / (1.0 - up), self.axis.after);
             return sustain * (1.0 - way(2, t / r.max(1e-6)));
         }
-        let t = time_at(x / BEFORE, self.axis.before);
+        let t = time_at(x / self.axis.wide(), self.axis.before);
         if x < ends[0] {
             way(0, t / a.max(1e-6))
         } else if x < ends[1] {
@@ -133,16 +148,14 @@ impl<'a, 'b> Drawn<'a, 'b> {
     }
 
     /// The points a hand pulls: the tops of rise and hold, the ends of fall and held key, the end.
-    fn points(&self) -> [Pos2; 5] {
+    fn points(&self) -> Vec<Pos2> {
         let s = self.v[SUSTAIN];
         let [a, h, d, up, out] = self.ends();
-        [
-            pos2(a, 1.0),
-            pos2(h, 1.0),
-            pos2(d, s),
-            pos2(up, s),
-            pos2(out, 0.0),
-        ]
+        let mut all = vec![pos2(a, 1.0), pos2(h, 1.0), pos2(d, s)];
+        if self.look.release {
+            all.extend([pos2(up, s), pos2(out, 0.0)]);
+        }
+        all
     }
 
     /// The rings, of the stages that are wider than `least` and go anywhere.
@@ -153,7 +166,11 @@ impl<'a, 'b> Drawn<'a, 'b> {
             let x = 0.5 * (from + to);
             (to - from > least && high > 0.05).then(|| pos2(x, self.level(x)))
         };
-        [ring(0.0, a, 1.0), ring(h, d, 1.0 - s), ring(up, out, s)]
+        [
+            ring(0.0, a, 1.0),
+            ring(h, d, 1.0 - s),
+            ring(up, out, if self.look.release { s } else { 0.0 }),
+        ]
     }
 
     /// Where a note stands (see [`Look::now`]).
@@ -166,7 +183,7 @@ impl<'a, 'b> Drawn<'a, 'b> {
             2 => self.axis.x(a + h + t * d),
             3 => {
                 let from = self.axis.x(a + h + d);
-                from + t * (HELD_TO - from)
+                from + t * (self.axis.held_to() - from)
             }
             _ => self.axis.out(t * r),
         }
@@ -215,7 +232,7 @@ pub fn edit(
     let hold_id = id.with("hold");
     let mut hold: Option<Hold> = ui.data(|d| d.get_temp(hold_id));
     let times = [ATTACK, HOLD, DECAY, RELEASE].map(|k| (look.secs)(k, v[k]));
-    let mut axis = Axis::of(times);
+    let mut axis = Axis::of(times, look.release);
     if let Some(h) = &mut hold {
         axis.before = axis.before.max(h.axis.before);
         axis.after = axis.after.max(h.axis.after);
@@ -230,6 +247,7 @@ pub fn edit(
     let axis = Axis {
         before: smooth("before", axis.before),
         after: smooth("after", axis.after),
+        ..axis
     };
     let (low, high) = look.reach;
     let on = |p: Pos2| {
@@ -248,8 +266,8 @@ pub fn edit(
             let first = hold.is_none();
             let now = hold.or_else(|| {
                 let rings = drawn.rings(least);
-                let points = drawn.points().map(Some);
-                (points.into_iter().chain(rings).enumerate())
+                let points = drawn.points().into_iter().map(Some).enumerate();
+                (points.chain((5..).zip(rings)))
                     .filter_map(|(k, q)| Some((k, on(q?) - p)))
                     .filter(|(_, off)| off.length() < m.u(REACH))
                     // Two on one place: the later one, that has room to its right.
@@ -278,7 +296,7 @@ pub fn edit(
                 let x = ((q.x - field.left()) / field.width()).clamp(0.0, 1.0);
                 let up = (field.bottom() - q.y) / field.height();
                 let up = ((up - low) / (high - low)).clamp(0.0, 1.0);
-                let t = time_at((x / BEFORE).min(1.0), axis.before);
+                let t = time_at((x / axis.wide()).min(1.0), axis.before);
                 let [a, hold_s, ..] = drawn.times;
                 let was = *v;
                 let mut put = |k: usize, to: f32| {
@@ -301,7 +319,7 @@ pub fn edit(
                     3 if level => put(SUSTAIN, up),
                     3 => {}
                     4 => {
-                        let x = ((x - HELD_TO) / (1.0 - HELD_TO)).max(0.0);
+                        let x = ((x - axis.held_to()) / (1.0 - axis.held_to())).max(0.0);
                         put(RELEASE, knob(RELEASE, time_at(x, axis.after)));
                     }
                     ring => {
@@ -407,12 +425,14 @@ fn paint(ui: &Ui, cx: &UiCtx, field: Rect, drawn: &Drawn, hold: Option<usize>, l
     };
     for t in TIMES {
         let at = drawn.axis.x(t);
-        if at < BEFORE - 0.02 {
+        if at < drawn.axis.wide() - 0.02 {
             mark(x(at), &word(t), t == 0.0);
         }
     }
-    mark(x(HELD_TO), "UP", true);
-    for t in &TIMES[2..] {
+    if drawn.look.release {
+        mark(x(drawn.axis.held_to()), "UP", true);
+    }
+    for t in TIMES[2..].iter().filter(|_| drawn.look.release) {
         let at = drawn.axis.out(*t);
         if at < 0.99 {
             mark(x(at), &word(*t), false);
@@ -487,20 +507,21 @@ mod tests {
             way: &way,
             reach: (0.0, 1.0),
             ink: Color32::WHITE,
+            release: true,
             now: None,
         };
         let v = [0.3, 0.27, 0.6, 0.4, 0.5, 0.5, 0.5, 0.5];
-        let axis = Axis::of([ATTACK, HOLD, DECAY, RELEASE].map(|k| secs(k, v[k])));
+        let axis = Axis::of([ATTACK, HOLD, DECAY, RELEASE].map(|k| secs(k, v[k])), true);
         let d = Drawn::new(&v, &look, axis);
         let ends = d.ends();
-        let t = time_at(ends[1] / BEFORE, axis.before) - d.times[0];
+        let t = time_at(ends[1] / axis.wide(), axis.before) - d.times[0];
         assert!((knob_for(&secs, HOLD, t) - v[HOLD]).abs() < 0.01);
-        let t = time_at((ends[4] - HELD_TO) / (1.0 - HELD_TO), axis.after);
+        let t = time_at((ends[4] - ends[3]) / (1.0 - ends[3]), axis.after);
         assert!((knob_for(&secs, RELEASE, t) - v[RELEASE]).abs() < 0.01);
         assert_eq!(knob_for(&secs, HOLD, 0.0), 0.0);
         for p in d.points() {
             assert!((d.level(p.x) - p.y).abs() < 0.02, "{p:?}");
         }
-        assert!(ends.is_sorted() && d.at(1.5) > ends[0] && d.at(4.5) > HELD_TO);
+        assert!(ends.is_sorted() && d.at(1.5) > ends[0] && d.at(4.5) > ends[3]);
     }
 }

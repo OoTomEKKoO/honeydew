@@ -872,7 +872,9 @@ impl Slots {
             crate::ui::leaving::under(ui, cut, corner, |ui| self.overlay(overlay, ui, app, top));
         app.covered = was;
         self.rack.mods.show(ui, app, channel);
-        nav
+        let table = self.rack.mods.table_for.take();
+        let table = table.map(|module| Nav::Open(Overlay::ModuleSamplePicker { channel, module }));
+        nav.or(table)
     }
 
     /// The rack that closed on its way out, with its MOD bar.
