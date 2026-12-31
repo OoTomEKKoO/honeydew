@@ -118,10 +118,10 @@ fn survey(rig: &mut Rig, name: &str, playing: bool) {
     // How often the screen is painted over itself: the screen of a phone is large, and each layer costs.
     assert!(
         over < 6.5,
-        "{name}: the screen is painted {over:.1} times over"
+        "{name}: the screen is painted {over:.3} times over"
     );
     println!(
-        "CALM {name:22} full {full:3} soon {some:3} | {verts:6} verts {:4} meshes {over:5.1}x over {ms:5.1} ms | {who:?}",
+        "CALM {name:22} full {full:3} soon {some:3} | {verts:6} verts {:4} meshes {over:6.3}x over {ms:5.1} ms | {who:?}",
         meshes.len()
     );
 }

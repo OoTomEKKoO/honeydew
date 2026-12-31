@@ -405,9 +405,18 @@ fn paint(ui: &Ui, cx: &UiCtx, field: Rect, drawn: &Drawn, hold: Option<usize>, l
     let x = |v: f32| field.left() + v * field.width();
     let ends = drawn.ends();
 
-    // The time the key is held.
-    let kept = Rect::from_x_y_ranges(x(ends[2])..=x(ends[3]), field.y_range());
-    painter.rect_filled(kept, 0.0, ink.gamma_multiply(0.11));
+    // The time the key is held: tinted over the line, and its bars stronger under it, so that nothing is painted twice.
+    let held = x(ends[2])..=x(ends[3]);
+    let level = y(drawn.level(0.5 * (ends[2] + ends[3])));
+    let kept = match high > low {
+        true => field.top()..=level,
+        false => level..=field.bottom(),
+    };
+    painter.rect_filled(
+        Rect::from_x_y_ranges(held.clone(), kept),
+        0.0,
+        ink.gamma_multiply(0.11),
+    );
     // The ruler and its lines.
     let row = field.top() - m.u(0.62)..=field.top() - m.u(0.12);
     let mut free = f32::NEG_INFINITY;
@@ -452,7 +461,8 @@ fn paint(ui: &Ui, cx: &UiCtx, field: Rect, drawn: &Drawn, hold: Option<usize>, l
         let (a, b) = (y(drawn.level(at)), y(0.0));
         let bar =
             Rect::from_x_y_ranges(x(at) - 0.3 * step..=x(at) + 0.3 * step, a.min(b)..=a.max(b));
-        painter.rect_filled(bar, 0.0, ink.gamma_multiply(0.26));
+        let light = if held.contains(&x(at)) { 0.4 } else { 0.26 };
+        painter.rect_filled(bar, 0.0, ink.gamma_multiply(light));
     }
     let count = (field.width() / (0.5 * m.t()).max(0.5)).clamp(64.0, 500.0) as usize;
     let mut line: Vec<Pos2> = (0..=count)

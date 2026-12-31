@@ -1,26 +1,20 @@
-# FORK_STATUS.md – Stand und Auftrag (30.12.)
+# FORK_STATUS.md – Stand und Auftrag (31.12.)
 
 Kurz halten: nur, was jetzt gilt. Ist ein Auftrag erledigt und vom Besitzer bestätigt, wandert er ins `FORK_ARCHIV.md` (dort gilt: nur im Notfall lesen).
 
-## 0. Übergabe an die neue Sitzung (30.12., abends)
+## 0. Stand (31.12.): der Klang-Build ist gebaut, die Rückmeldung fehlt
 
-**Jetzt dran: den nächsten Build im Freitext besprechen. Noch nichts bauen**, erst nach „so bauen“. Alles kommt in eine APK.
+**Jetzt dran:** auf „Fertig“ zur Umfrage warten, Antworten lesen, hier sichern, den nächsten Build abstimmen. **Nicht sofort losbauen.**
 
-**Vom Besitzer für diesen Build festgelegt** (Einzelheiten in 1b, 1e und 1f):
-1. **Wavetable Osc und FM:** mehr Klangvielfalt; AMOUNT, RATIO und die Wahl des Wavetables müssen deutlich hörbar sein. Zuerst fragen, wie es für ihn klingen soll; Hörproben anbieten.
-2. **EQ One** und die EQs im Mixer: LISTEN, FIND, CLASH, ohne ALL; rechnet exakt. Vorher erklären, wo die EQs liegen (Plus-Symbol im Bild).
-3. **Sampler GRANULAR** (am 30.12. abends vorgezogen, „schon im nächsten Build“): **zuerst Vorschläge machen** und abstimmen. „Ein richtiger Granular-Modus“, klare Knob-Namen, Tonhöhen auf eine Skala rasten, einfach zu bedienen; keine mehreren Playheads.
-4. Fader springen beim Aufklappen des Modulmenüs. Fundstellen: `card_sheet` in `src/ui/rack.rs`, `sheet::actions_under`.
-5. Filter One: Vorschau im Auswahlfenster folgt der Modulation von CUTOFF (`src/panels/fx/filter_one.rs`).
-6. Wavetable Osc: SKEW im Envelope wieder zeigen. Parameter gibt es noch (`src/params/wavetable_osc.rs`, ATTACK/DECAY/RELEASE_SKEW), Vorbild `SKEW_STAGE` in `src/panels/fx/dual_filter.rs`.
+**Im Build** (Zweig-Stand mit `RELEASE_NOTES.md` oben; Umfang in 0a): FM in den Stimmen des Wavetable Osc, jeder Wavetable als Modulator, RING; Unisono mit festen Startpunkten, PULL/SHIFT/SMEAR, VARY, Würfel nur extrem; Filter One neu gesättigt, MORPH, DROPS, GROWL; ein Envelope-Fenster für alle; MSEG mit Lineal, Ringen und SHAPE; GRANULAR mit DENSITY FREE/NO GAPS/KEY, Seiten GRAIN und TONE, HITS; SPECTRAL mit LIFE und SPACE; CYCLES in Stereo; Fader im Modulmenü stehen still (Ursache: `gear::is_low`, die Zeile war genau so hoch wie die Grenze).
 
-**Von Claude vorgeschlagen, noch nicht bestätigt (fragen):** Slices Doppeltipp und Löschen; Reverb 2 zurück in die Liste; Freeze sperren mit Option in den Settings; Knob in der Farbe des zuletzt berührten Modulators; Spur mit Sampler zeigt zuerst das Rack.
+**Von Claude selbst entschieden** (er kann widersprechen): neues GRANULAR beginnt mit NO GAPS, OVERLAP 4x; LIFE steht in neuen Modulen auf 40, alte Songs behalten ihren Stillstand; bei DENSITY KEY steht FORMANT am Platz von DENSITY; TO BEAT mit NO GAPS zählt wieder Körner; SAMPLE und CYCLES behalten LOOP…KEY auf FORM; das Filter des Samplers bekam auch SUSTAIN, CUTOFF und RESO stehen nur noch auf FILTER; Namen PULL/SHIFT/SMEAR und VARY; MONO beginnt jeden Schlag neu, auch ohne FM; zwölf fertige MSEG-Formen.
 
-**Danach:** Gruppen-Solo, Room-One-Klang. **Knackser und Performance:** „erstmal nicht, später“. **Rest des Aufräumens** nur auf „Zieh das Aufräumen durch“ (`tools/fork/cleanup/README.md`).
+**Offene Fragen an ihn:** Bass im Unisono mono halten? Start-Presets? Wie viele Stimmen FM schafft sein Handy (gerechnet kostet FM bei 4x gut dreimal so viel wie vorher)? Dazu die älteren: Slices Doppeltipp und Löschen; Reverb 2 zurück in die Liste; Freeze sperren mit Option; Knob in der Farbe des zuletzt berührten Modulators; Spur mit Sampler zeigt zuerst das Rack.
 
-**Code:** letzter App-Stand `9f04f6a`, alle 5036 Unit-Tests grün; danach nur Doku und Hilfsskripte. Seit dem Room-One-Build gibt es keine neue APK. Vor der nächsten stehen noch clippy, wasm, Audio, Integration und Ergänzungen in `RELEASE_NOTES.md` an (Abschnitt 3).
+**Danach:** Distortion One, Room One (mit neuem kleinen Raum), Drums, Einzelstücke (gezupfte Saite, Sub, Flanger, AIR); wann EQ One (LISTEN, FIND, CLASH, ohne ALL; vorher erklären, wo die EQs liegen), noch abstimmen. Gruppen-Solo. **Knackser und Performance:** „erstmal nicht, später“. **Rest des Aufräumens** nur auf „Zieh das Aufräumen durch“ (`tools/fork/cleanup/README.md`).
 
-**Umgang:** Der Besitzer achtet auf Zeit und Kontingent: vor großen Arbeiten Dauer und Kosten nennen, bei deutlich mehr nachfragen. Den Build notfalls in Teilen prüfen und sichern.
+**Umgang:** Der Besitzer achtet auf Zeit und Kontingent: vor großen Arbeiten Dauer und Kosten nennen, bei deutlich mehr nachfragen.
 
 ## 0a. Rückmeldung zur Planung (Besitzer, 30.12., Chat): der Klang ist das Hauptproblem
 

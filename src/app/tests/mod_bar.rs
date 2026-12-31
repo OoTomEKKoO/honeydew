@@ -271,10 +271,10 @@ fn the_plates_show_what_each_source_does_and_leave_the_rest_alone() {
     }
     // FM over time, and with a wavetable for its wave.
     let page = Id::new(("mod", (id, 9))).with("page");
-    r.ctx.data_mut(|d| d.insert_temp(page, true));
-    frames(&mut r, 30);
-    picture(&mut r, "mod_plate_fm_over_time");
-    r.ctx.data_mut(|d| d.insert_temp(page, false));
+    super::audio_tools::picture_of(&mut r, "mod_plate_fm_over_time", |ctx, _| {
+        ctx.data_mut(|d| d.insert_temp(page, true));
+        Vec::new()
+    });
     r.app.song.channels[1].file.mods[8].picks[crate::song::mods::SHAPE] = 8;
     r.app.song.channels[1].file.mods[8].params[crate::song::mods::FM_POSITION] = 0.3;
     frames(&mut r, 10);
