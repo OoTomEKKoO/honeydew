@@ -51,7 +51,7 @@ Kurz halten: nur, was jetzt gilt. Ist ein Auftrag erledigt und vom Besitzer best
 Neu gemeldet, mit prüfen (nicht kritisch): Seit einem der letzten Builds kommt die App nach dem Verlassen manchmal mit **schwarzem Bild** zurück, lädt alles nach, und Fenster sind nicht mehr so offen wie vorher.
 
 Baufortschritt (Häkchen = im Zweig, geprüft in den eigenen Tests):
-- [ ] 1 Klang-Wächter gegen `2bc7d7e`
+- [x] 1 Klang-Wächter gegen `2bc7d7e`
 - [ ] 2 FM-Wavetables neu (Basic Shapes Rund, Lean, Fold, Kick, Stack, Zap, Deep, Twist, Metal, Growl; alt bleiben Vowels, Phase Scramble), Liste nur Wavetables, RING raus
 - [ ] 3 Würfel etwas glatter
 - [ ] 4 DROPS Langer Fall, Kurve mit Deckel
