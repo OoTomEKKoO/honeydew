@@ -69,6 +69,8 @@ Kurz halten: nur, was jetzt gilt. Ist ein Auftrag erledigt und vom Besitzer best
 - **RING komplett raus**, ohne Rücksicht auf alte Songs (es gibt noch keine damit). TYPE fällt weg.
 - Formeln, Karten und Hörproben dürfen auf den Arbeitszweig (baut keine APK).
 
+- **Klang-Wächter zuerst:** Vor der ersten Code-Änderung des Builds Tests schreiben, die den Klang der Sound-Referenz `2bc7d7e` (`STAENDE.md`) festhalten.
+
 **Ursachen, am Code gelesen (31.12.):**
 - **OTT zu dünn:** Jedes Band wird auf −28 dB gehalten, und danach hebt nichts den Pegel wieder an (`crates/audio/src/ott.rs`). Laute Klänge werden dadurch leiser statt fetter.
 - **DROPS wie parallel:** Es sind nur Allpässe: jede Höhe bleibt gleich laut und kommt nur später, und zwar fast nur an einer Stelle. Man hört es an kurzen Schlägen, an gehaltenen Tönen kaum. Die Kurve (`Eq::shown`) hat keinen Deckel.

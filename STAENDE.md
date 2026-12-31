@@ -11,6 +11,15 @@ des alten Standes wiederherstellt (`git revert`), der Verlauf bleibt vollständi
 Die APK eines alten Standes lässt sich auch ohne Zurücksetzen neu bauen: GitHub, Actions, „Android debug APK", „Run workflow", im Feld
 `ref` den Commit eintragen.
 
+## ★ SOUND-REFERENZ: `2bc7d7e` (31.12.)
+
+**Der wichtigste Rücksprungpunkt für den Klang.** Vom Besitzer ausdrücklich als „extrem guter“ Stand markiert: „tausend mal besser“, GRANULAR „unfassbar viel besser, genau
+richtig was ich wollte“, SPECTRAL „wirklich gut“, FM „wirklich sauber“. **Der Klang darf dahinter nicht zurückfallen.**
+- **Gilt für:** Wavetable Osc mit FM, Filter One, Sampler (GRANULAR, SPECTRAL, CYCLES), Envelopes und MSEG. Nicht gut waren dort: OTT, DROPS, RING, SPACE, die eingebauten FM-Wavetables.
+- **Zurück:** „Geh zurück auf die Sound-Referenz“ genügt. Nur den Klang zurückholen (`crates/audio` und `src/audio_engine` von dort) geht auch, dann bleiben neue Bilder und Bedienung.
+- **APK:** Actions-Lauf 52878799323 (Datei bis 30.01.2027, danach mit `ref` = `2bc7d7e` neu bauen).
+- **Vor jeder Klang-Änderung:** Hörprobe gegen diesen Stand, und die Klang-Wächter (Tests, kommen als Erstes im nächsten Build) müssen grün bleiben.
+
 ## Die Stände (neuester oben)
 
 | Commit | Datum | Was funktioniert | Build |
