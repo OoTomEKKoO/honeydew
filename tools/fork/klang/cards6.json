@@ -1,0 +1,898 @@
+[
+ {
+  "id": "st_saw",
+  "g": "Grundklang",
+  "t": "Acid-Line, Saw",
+  "x": "Gleiche Noten, gleiche Knob-Werte. Heute fallen manche Noten fast ganz weg. „Heute, offen“ ist heute mit Cutoff und Env weit aufgedreht, damit der Vergleich fair ist. „Rund“ und „Bissig“ sind zwei Richtungen für das Neue.",
+  "v": [
+   {
+    "n": "Heute",
+    "f": "saw_o",
+    "k": "App"
+   },
+   {
+    "n": "Heute, offen",
+    "f": "saw_f",
+    "k": "App"
+   },
+   {
+    "n": "Neu: Rund",
+    "f": "saw_n",
+    "k": "Entwurf"
+   },
+   {
+    "n": "Neu: Bissig",
+    "f": "saw_b",
+    "k": "Entwurf"
+   }
+  ]
+ },
+ {
+  "id": "st_square",
+  "g": "Grundklang",
+  "t": "Acid-Line, Square",
+  "x": "Dieselbe Line mit der hohlen Rechteck-Welle.",
+  "v": [
+   {
+    "n": "Heute",
+    "f": "square_o",
+    "k": "App"
+   },
+   {
+    "n": "Neu: Rund",
+    "f": "square_n",
+    "k": "Entwurf"
+   },
+   {
+    "n": "Neu: Bissig",
+    "f": "square_b",
+    "k": "Entwurf"
+   }
+  ]
+ },
+ {
+  "id": "st_high",
+  "g": "Grundklang",
+  "t": "Hohe Line",
+  "x": "Zwei Oktaven höher, viel Resonanz.",
+  "v": [
+   {
+    "n": "Heute",
+    "f": "high_o",
+    "k": "App"
+   },
+   {
+    "n": "Neu: Rund",
+    "f": "high_n",
+    "k": "Entwurf"
+   },
+   {
+    "n": "Neu: Bissig",
+    "f": "high_b",
+    "k": "Entwurf"
+   }
+  ]
+ },
+ {
+  "id": "st_sweep",
+  "g": "Grundklang",
+  "t": "Cutoff einmal auf und zu",
+  "x": "Resonanz ganz oben. Beim Neuen reicht der Cutoff weiter hinauf. „Warm“ heißt: Das Filter selbst sättigt.",
+  "v": [
+   {
+    "n": "Heute",
+    "f": "sweep_o",
+    "k": "App"
+   },
+   {
+    "n": "Neu: Klar",
+    "f": "sweep_n",
+    "k": "Entwurf"
+   },
+   {
+    "n": "Neu: Warm",
+    "f": "sweep_w",
+    "k": "Entwurf"
+   }
+  ]
+ },
+ {
+  "id": "st_body",
+  "g": "Grundklang",
+  "t": "Tiefer Bass",
+  "x": "Heute ist Sting frisch geladen unten dünn, erst BODY auf 100 bringt den Bass. Neu ist er von Anfang an da.",
+  "v": [
+   {
+    "n": "Heute",
+    "f": "body_o",
+    "k": "App"
+   },
+   {
+    "n": "Heute, BODY 100",
+    "f": "body_f",
+    "k": "App"
+   },
+   {
+    "n": "Neu",
+    "f": "body_n",
+    "k": "Entwurf"
+   }
+  ]
+ },
+ {
+  "id": "st_thick",
+  "g": "Grundklang",
+  "t": "Dick",
+  "x": "UNISON und DETUNE sind heute zwei Regler und mono. Neu ist es ein Knob, und er geht nach links und rechts auf.",
+  "v": [
+   {
+    "n": "Heute",
+    "f": "thick_o",
+    "k": "App"
+   },
+   {
+    "n": "Neu",
+    "f": "thick_n",
+    "k": "Entwurf"
+   }
+  ]
+ },
+ {
+  "id": "st_sub",
+  "g": "Grundklang",
+  "t": "Sub",
+  "x": "Heute läuft der Sub durch das Filter und verschwindet mit ihm. Neu liegt er dahinter und bleibt stehen.",
+  "v": [
+   {
+    "n": "Heute",
+    "f": "sub_o",
+    "k": "App"
+   },
+   {
+    "n": "Neu",
+    "f": "sub_n",
+    "k": "Entwurf"
+   }
+  ]
+ },
+ {
+  "id": "st_row",
+  "g": "Akzente",
+  "t": "Akzente hintereinander",
+  "x": "Sechs Akzente in Folge. Heute sind sie ein kurzer Knall. Neu baut sich das Filter von Akzent zu Akzent weiter auf.",
+  "v": [
+   {
+    "n": "Heute",
+    "f": "row_o",
+    "k": "App"
+   },
+   {
+    "n": "Neu: Rund",
+    "f": "row_n",
+    "k": "Entwurf"
+   },
+   {
+    "n": "Neu: Bissig",
+    "f": "row_b",
+    "k": "Entwurf"
+   }
+  ]
+ },
+ {
+  "id": "st_dark",
+  "g": "Akzente",
+  "t": "Akzent auf dunklem Bass",
+  "x": "Wenig Cutoff, Akzent ganz auf.",
+  "v": [
+   {
+    "n": "Heute",
+    "f": "dark_o",
+    "k": "App"
+   },
+   {
+    "n": "Neu",
+    "f": "dark_n",
+    "k": "Entwurf"
+   }
+  ]
+ },
+ {
+  "id": "st_bright",
+  "g": "Akzente",
+  "t": "Akzent auf heller Line",
+  "x": "Mehr Cutoff, wenig Resonanz, Akzent ganz auf.",
+  "v": [
+   {
+    "n": "Heute",
+    "f": "bright_o",
+    "k": "App"
+   },
+   {
+    "n": "Neu",
+    "f": "bright_n",
+    "k": "Entwurf"
+   }
+  ]
+ },
+ {
+  "id": "st_two",
+  "g": "Akzente",
+  "t": "Leichte und starke Akzente",
+  "x": "Heute gibt es nur an oder aus. Neu hat jeder Step leicht oder stark.",
+  "v": [
+   {
+    "n": "Heute",
+    "f": "two_o",
+    "k": "App"
+   },
+   {
+    "n": "Neu",
+    "f": "two_n",
+    "k": "Entwurf"
+   }
+  ]
+ },
+ {
+  "id": "st_much",
+  "g": "Akzente",
+  "t": "Wie viel Akzent?",
+  "x": "Nur das Neue, der ACCENT-Knob auf 0, 50 und 100. Welche Mitte ist richtig?",
+  "v": [
+   {
+    "n": "0",
+    "f": "much_0",
+    "k": "Entwurf"
+   },
+   {
+    "n": "50",
+    "f": "much_5",
+    "k": "Entwurf"
+   },
+   {
+    "n": "100",
+    "f": "much_9",
+    "k": "Entwurf"
+   }
+  ]
+ },
+ {
+  "id": "st_slide",
+  "g": "Slides, Rolls, Hüllkurve",
+  "t": "Slides",
+  "x": "Heute sterben gebundene Noten weg, weil das Filter schon zu ist. Neu bleiben sie hörbar.",
+  "v": [
+   {
+    "n": "Heute",
+    "f": "slide_o",
+    "k": "App"
+   },
+   {
+    "n": "Neu",
+    "f": "slide_n",
+    "k": "Entwurf"
+   },
+   {
+    "n": "Neu, langsamer",
+    "f": "slide_l",
+    "k": "Entwurf"
+   }
+  ]
+ },
+ {
+  "id": "st_roll",
+  "g": "Slides, Rolls, Hüllkurve",
+  "t": "Rolls",
+  "x": "Heute würfelt RATCHET, welche Steps doppelt spielen. Neu bestimmst du es je Step: 2, 3 oder 4 Schläge.",
+  "v": [
+   {
+    "n": "Heute",
+    "f": "roll_o",
+    "k": "App"
+   },
+   {
+    "n": "Neu",
+    "f": "roll_n",
+    "k": "Entwurf"
+   }
+  ]
+ },
+ {
+  "id": "st_pluck",
+  "g": "Slides, Rolls, Hüllkurve",
+  "t": "Kurz und trocken",
+  "x": "Kleines DECAY, viel ENV.",
+  "v": [
+   {
+    "n": "Heute",
+    "f": "pluck_o",
+    "k": "App"
+   },
+   {
+    "n": "Neu",
+    "f": "pluck_n",
+    "k": "Entwurf"
+   }
+  ]
+ },
+ {
+  "id": "st_swell",
+  "g": "Slides, Rolls, Hüllkurve",
+  "t": "Langsam aufgehend",
+  "x": "Mit ATTACK.",
+  "v": [
+   {
+    "n": "Heute",
+    "f": "swell_o",
+    "k": "App"
+   },
+   {
+    "n": "Neu",
+    "f": "swell_n",
+    "k": "Entwurf"
+   }
+  ]
+ },
+ {
+  "id": "st_lfo",
+  "g": "Slides, Rolls, Hüllkurve",
+  "t": "Schnelles Wackeln am Cutoff",
+  "x": "Heute springt der Cutoff in kleinen Stufen, neu läuft er glatt. Die Kurven sind nicht ganz gleich.",
+  "v": [
+   {
+    "n": "Heute",
+    "f": "lfo_o",
+    "k": "App"
+   },
+   {
+    "n": "Neu",
+    "f": "lfo_n",
+    "k": "Entwurf"
+   }
+  ]
+ },
+ {
+  "id": "st_w_lean",
+  "g": "Wellen",
+  "t": "SINE>SAW gegen Lean",
+  "x": "Weich, wird mit der Hüllkurve schärfer. Heute hat Sting 41 eigene Wellen. Neu nimmt er dieselben Wavetables wie FM, die du schon ausgesucht hast, plus ACID.",
+  "v": [
+   {
+    "n": "Heute: SINE>SAW",
+    "f": "w_lean_o",
+    "k": "App"
+   },
+   {
+    "n": "Neu: Lean",
+    "f": "w_lean_n",
+    "k": "Entwurf"
+   }
+  ]
+ },
+ {
+  "id": "st_w_fold",
+  "g": "Wellen",
+  "t": "FOLD gegen Fold",
+  "x": "Ein Sinus, der gefaltet wird.",
+  "v": [
+   {
+    "n": "Heute: FOLD",
+    "f": "w_fold_o",
+    "k": "App"
+   },
+   {
+    "n": "Neu: Fold",
+    "f": "w_fold_n",
+    "k": "Entwurf"
+   }
+  ]
+ },
+ {
+  "id": "st_w_talk",
+  "g": "Wellen",
+  "t": "VOWEL gegen Vowels",
+  "x": "Sprechend.",
+  "v": [
+   {
+    "n": "Heute: VOWEL",
+    "f": "w_talk_o",
+    "k": "App"
+   },
+   {
+    "n": "Neu: Vowels",
+    "f": "w_talk_n",
+    "k": "Entwurf"
+   }
+  ]
+ },
+ {
+  "id": "st_w_zap",
+  "g": "Wellen",
+  "t": "SYNC gegen Zap",
+  "x": "Sync-artig, schneidend.",
+  "v": [
+   {
+    "n": "Heute: SYNC",
+    "f": "w_zap_o",
+    "k": "App"
+   },
+   {
+    "n": "Neu: Zap",
+    "f": "w_zap_n",
+    "k": "Entwurf"
+   }
+  ]
+ },
+ {
+  "id": "st_w_deep",
+  "g": "Wellen",
+  "t": "FM CHAIN gegen Deep",
+  "x": "Dichtes FM.",
+  "v": [
+   {
+    "n": "Heute: FM CHAIN",
+    "f": "w_deep_o",
+    "k": "App"
+   },
+   {
+    "n": "Neu: Deep",
+    "f": "w_deep_n",
+    "k": "Entwurf"
+   }
+  ]
+ },
+ {
+  "id": "st_w_growl",
+  "g": "Wellen",
+  "t": "GROWL gegen Growl",
+  "x": "Knurrender Bass.",
+  "v": [
+   {
+    "n": "Heute: GROWL",
+    "f": "w_growl_o",
+    "k": "App"
+   },
+   {
+    "n": "Neu: Growl",
+    "f": "w_growl_n",
+    "k": "Entwurf"
+   }
+  ]
+ },
+ {
+  "id": "st_w_metal",
+  "g": "Wellen",
+  "t": "METAL gegen Metal",
+  "x": "Metallisch, hoch.",
+  "v": [
+   {
+    "n": "Heute: METAL",
+    "f": "w_metal_o",
+    "k": "App"
+   },
+   {
+    "n": "Neu: Metal",
+    "f": "w_metal_n",
+    "k": "Entwurf"
+   }
+  ]
+ },
+ {
+  "id": "st_w_stack",
+  "g": "Wellen",
+  "t": "ORGAN gegen Stack",
+  "x": "Orgelartig, für Minimal.",
+  "v": [
+   {
+    "n": "Heute: ORGAN",
+    "f": "w_stack_o",
+    "k": "App"
+   },
+   {
+    "n": "Neu: Stack",
+    "f": "w_stack_n",
+    "k": "Entwurf"
+   }
+  ]
+ },
+ {
+  "id": "st_w_kick",
+  "g": "Wellen",
+  "t": "PLUCK gegen Kick",
+  "x": "Gezupft, perkussiv.",
+  "v": [
+   {
+    "n": "Heute: PLUCK",
+    "f": "w_kick_o",
+    "k": "App"
+   },
+   {
+    "n": "Neu: Kick",
+    "f": "w_kick_n",
+    "k": "Entwurf"
+   }
+  ]
+ },
+ {
+  "id": "st_w_swirl",
+  "g": "Wellen",
+  "t": "SAW STACK gegen Phase Scramble",
+  "x": "Breit und schwebend.",
+  "v": [
+   {
+    "n": "Heute: SAW STACK",
+    "f": "w_swirl_o",
+    "k": "App"
+   },
+   {
+    "n": "Neu: Phase Scramble",
+    "f": "w_swirl_n",
+    "k": "Entwurf"
+   }
+  ]
+ },
+ {
+  "id": "st_d_acid",
+  "g": "Drive",
+  "t": "303 gegen Transistor",
+  "x": "Der klassische Acid-Drive. Neu kommen die Drives aus Distortion One, immer gleich laut beim Aufdrehen.",
+  "v": [
+   {
+    "n": "Heute",
+    "f": "d_acid_o",
+    "k": "App"
+   },
+   {
+    "n": "Neu",
+    "f": "d_acid_n",
+    "k": "Entwurf"
+   }
+  ]
+ },
+ {
+  "id": "st_d_warm",
+  "g": "Drive",
+  "t": "Tube",
+  "x": "Warm.",
+  "v": [
+   {
+    "n": "Heute",
+    "f": "d_warm_o",
+    "k": "App"
+   },
+   {
+    "n": "Neu",
+    "f": "d_warm_n",
+    "k": "Entwurf"
+   }
+  ]
+ },
+ {
+  "id": "st_d_hard",
+  "g": "Drive",
+  "t": "Clip",
+  "x": "Hart.",
+  "v": [
+   {
+    "n": "Heute",
+    "f": "d_hard_o",
+    "k": "App"
+   },
+   {
+    "n": "Neu",
+    "f": "d_hard_n",
+    "k": "Entwurf"
+   }
+  ]
+ },
+ {
+  "id": "st_d_fold",
+  "g": "Drive",
+  "t": "Fold",
+  "x": "Gefaltet.",
+  "v": [
+   {
+    "n": "Heute",
+    "f": "d_fold_o",
+    "k": "App"
+   },
+   {
+    "n": "Neu",
+    "f": "d_fold_n",
+    "k": "Entwurf"
+   }
+  ]
+ },
+ {
+  "id": "st_d_bits",
+  "g": "Drive",
+  "t": "Crush gegen Bits",
+  "x": "Digital und kaputt.",
+  "v": [
+   {
+    "n": "Heute",
+    "f": "d_bits_o",
+    "k": "App"
+   },
+   {
+    "n": "Neu",
+    "f": "d_bits_n",
+    "k": "Entwurf"
+   }
+  ]
+ },
+ {
+  "id": "st_d_new",
+  "g": "Drive",
+  "t": "Zwei Drives, die Sting noch nicht hat",
+  "x": "Tear und Fuzz aus Distortion One. Tube zum Vergleich.",
+  "v": [
+   {
+    "n": "Tube",
+    "f": "d_warm_n",
+    "k": "Entwurf"
+   },
+   {
+    "n": "Tear",
+    "f": "d_tear_n",
+    "k": "Entwurf"
+   },
+   {
+    "n": "Fuzz",
+    "f": "d_fuzz_n",
+    "k": "Entwurf"
+   }
+  ]
+ },
+ {
+  "id": "st_x_phase",
+  "g": "Effekte",
+  "t": "Phaser",
+  "x": "Neu läuft er im Takt und in Stereo.",
+  "v": [
+   {
+    "n": "Heute",
+    "f": "x_phase_o",
+    "k": "App"
+   },
+   {
+    "n": "Neu",
+    "f": "x_phase_n",
+    "k": "Entwurf"
+   }
+  ]
+ },
+ {
+  "id": "st_x_comb",
+  "g": "Effekte",
+  "t": "Comb",
+  "x": "Heute hat er eine feste Tonhöhe und klingt schnell verstimmt. Neu folgt er der gespielten Note.",
+  "v": [
+   {
+    "n": "Heute",
+    "f": "x_comb_o",
+    "k": "App"
+   },
+   {
+    "n": "Neu",
+    "f": "x_comb_n",
+    "k": "Entwurf"
+   }
+  ]
+ },
+ {
+  "id": "st_x_mouth",
+  "g": "Effekte",
+  "t": "Formant",
+  "x": "Neu bewegt der Akzent den Mund, und der Bass bleibt stehen.",
+  "v": [
+   {
+    "n": "Heute",
+    "f": "x_mouth_o",
+    "k": "App"
+   },
+   {
+    "n": "Neu",
+    "f": "x_mouth_n",
+    "k": "Entwurf"
+   }
+  ]
+ },
+ {
+  "id": "st_x_ring",
+  "g": "Effekte",
+  "t": "Ring",
+  "x": "Neu im festen Verhältnis zur Note, darum tonal.",
+  "v": [
+   {
+    "n": "Heute",
+    "f": "x_ring_o",
+    "k": "App"
+   },
+   {
+    "n": "Neu",
+    "f": "x_ring_n",
+    "k": "Entwurf"
+   }
+  ]
+ },
+ {
+  "id": "st_x_shift",
+  "g": "Effekte",
+  "t": "Shift",
+  "x": "Neu verschiebt er links nach oben und rechts nach unten, der Bass bleibt.",
+  "v": [
+   {
+    "n": "Heute",
+    "f": "x_shift_o",
+    "k": "App"
+   },
+   {
+    "n": "Neu",
+    "f": "x_shift_n",
+    "k": "Entwurf"
+   }
+  ]
+ },
+ {
+  "id": "st_x_ens",
+  "g": "Effekte",
+  "t": "Chorus gegen Ensemble",
+  "x": "Neu bleibt der Bass in der Mitte.",
+  "v": [
+   {
+    "n": "Heute",
+    "f": "x_ens_o",
+    "k": "App"
+   },
+   {
+    "n": "Neu",
+    "f": "x_ens_n",
+    "k": "Entwurf"
+   }
+  ]
+ },
+ {
+  "id": "st_x_wide",
+  "g": "Effekte",
+  "t": "Widener",
+  "x": "Heute verzögert er eine Seite, das löscht in Mono Töne aus. Neu bleibt Mono unverändert.",
+  "v": [
+   {
+    "n": "Heute",
+    "f": "x_wide_o",
+    "k": "App"
+   },
+   {
+    "n": "Neu",
+    "f": "x_wide_n",
+    "k": "Entwurf"
+   }
+  ]
+ },
+ {
+  "id": "st_x_throw",
+  "g": "Effekte",
+  "t": "Akzent-Echo, eine neue Idee",
+  "x": "Nur Akzente gehen ins Echo, der Rest bleibt trocken.",
+  "v": [
+   {
+    "n": "Ohne",
+    "f": "x_throw_d",
+    "k": "Entwurf"
+   },
+   {
+    "n": "Mit",
+    "f": "x_throw_n",
+    "k": "Entwurf"
+   }
+  ]
+ },
+ {
+  "id": "st_z_acid",
+  "g": "Ganze Lines",
+  "t": "Acid",
+  "x": "136 BPM, viel Resonanz, Drive. Kick und Hat sind in beiden gleich.",
+  "v": [
+   {
+    "n": "Heute",
+    "f": "z_acid_o",
+    "k": "App"
+   },
+   {
+    "n": "Neu",
+    "f": "z_acid_n",
+    "k": "Entwurf"
+   }
+  ]
+ },
+ {
+  "id": "st_z_psy",
+  "g": "Ganze Lines",
+  "t": "Psy-Bass",
+  "x": "145 BPM, kurz und rollend. Kick und Hat sind in beiden gleich.",
+  "v": [
+   {
+    "n": "Heute",
+    "f": "z_psy_o",
+    "k": "App"
+   },
+   {
+    "n": "Neu",
+    "f": "z_psy_n",
+    "k": "Entwurf"
+   }
+  ]
+ },
+ {
+  "id": "st_z_lead",
+  "g": "Ganze Lines",
+  "t": "Psy-Lead",
+  "x": "Sync-Welle, breit, neu mit Akzent-Echo. Kick und Hat sind in beiden gleich.",
+  "v": [
+   {
+    "n": "Heute",
+    "f": "z_lead_o",
+    "k": "App"
+   },
+   {
+    "n": "Neu",
+    "f": "z_lead_n",
+    "k": "Entwurf"
+   }
+  ]
+ },
+ {
+  "id": "st_z_dark",
+  "g": "Ganze Lines",
+  "t": "Dark",
+  "x": "132 BPM, Growl, gefaltet, Chorus. Kick und Hat sind in beiden gleich.",
+  "v": [
+   {
+    "n": "Heute",
+    "f": "z_dark_o",
+    "k": "App"
+   },
+   {
+    "n": "Neu",
+    "f": "z_dark_n",
+    "k": "Entwurf"
+   }
+  ]
+ },
+ {
+  "id": "st_z_hard",
+  "g": "Ganze Lines",
+  "t": "Hart",
+  "x": "150 BPM, Clip und Formant. Kick und Hat sind in beiden gleich.",
+  "v": [
+   {
+    "n": "Heute",
+    "f": "z_hard_o",
+    "k": "App"
+   },
+   {
+    "n": "Neu",
+    "f": "z_hard_n",
+    "k": "Entwurf"
+   }
+  ]
+ },
+ {
+  "id": "st_z_minimal",
+  "g": "Ganze Lines",
+  "t": "Minimal",
+  "x": "128 BPM, Orgelwelle mit Sub und Comb. Kick und Hat sind in beiden gleich.",
+  "v": [
+   {
+    "n": "Heute",
+    "f": "z_minimal_o",
+    "k": "App"
+   },
+   {
+    "n": "Neu",
+    "f": "z_minimal_n",
+    "k": "Entwurf"
+   }
+  ]
+ }
+]

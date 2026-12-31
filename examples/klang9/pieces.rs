@@ -1,0 +1,254 @@
+const PLAY: Play = Play {
+    bpm: 138.0,
+    times: 3,
+    oct: 0,
+    gate: 0.78,
+};
+
+/// Today's knobs in the draft's words.
+fn knobs(d: &Sound) -> Vec<(usize, f32)> {
+    vec![
+        (1, d.wave),
+        (2, d.cutoff),
+        (3, d.reso),
+        (4, d.env),
+        (5, d.decay),
+        (6, d.accent),
+        (11, d.pw),
+        (s::SLIDE_TIME, d.slide),
+    ]
+}
+
+fn bank(name: &str) -> (usize, f32) {
+    let banks = honeydew_audio::transistor_bass::BANKS;
+    let i = banks.iter().position(|b| *b == name).expect("a bank");
+    (s::BANK, i as f32 / (banks.len() - 1) as f32)
+}
+
+fn table(name: &str) -> Option<usize> {
+    let all = fm_tables::OFFERED;
+    Some(*all.iter().find(|&&n| fm_tables::name(n) == name).expect("a table"))
+}
+
+fn fine(k: usize) -> (usize, f32) {
+    (s::DIST_MODE, k as f32 / 5.0)
+}
+
+const ACID: &str = "0! 0 12~ 0 - 3 0! 10~ 12 0 - 0! 3~ 5 0 12!";
+const ROLL: &str = "- 0 0! 0 - 0 0 0' - 0 0! 0 - 0 3 0'";
+const HIGHS: &str = "0! 12 7~ 12 0 15! 12~ 10 0 12 19!~ 17 12 0! 10~ 12";
+const LONG: &str = "0! 0= 0 12~ 15 - 0! - 7= 7~ 5 - 0! 0 - 10";
+const ROW: &str = "0 0 0! 0! 0! 0! 0! 0! 0 0 0 0 0! 0 0 0";
+const SPARE: &str = "0! - - 0 - - 12! - 0 - 3 - - 7!~ 5 -";
+
+fn main() {
+    let folder = std::env::args().nth(1).expect("a folder");
+    let only = std::env::args().nth(2);
+    let mut jobs: Jobs = vec![];
+    pieces(&mut jobs);
+    let next = std::sync::atomic::AtomicUsize::new(0);
+    std::thread::scope(|sc| {
+        for _ in 0..4 {
+            sc.spawn(|| {
+                loop {
+                    let i = next.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+                    let Some((name, job)) = jobs.get(i) else { break };
+                    if only.as_ref().is_some_and(|o| !name.starts_with(o.as_str())) {
+                        continue;
+                    }
+                    let b: Vec<u8> = job().iter().flat_map(|v| v.to_le_bytes()).collect();
+                    std::fs::write(format!("{folder}/{name}.st"), b).unwrap();
+                }
+            });
+        }
+    });
+}
+
+type Jobs = Vec<(String, Box<dyn Fn() -> Vec<f32> + Send + Sync>)>;
+
+fn pieces(jobs: &mut Jobs) {
+    // Measures: one held note of every bank and table, and a plain line.
+    for name in honeydew_audio::transistor_bass::BANKS {
+        for w in [0.0, 0.5, 1.0] {
+            let (at, v) = bank(name);
+            jobs.push((
+                format!("m_bank_{}_{w}", name.replace([' ', ':', '>'], "")),
+                Box::new(move || {
+                    let play = Play { times: 1, oct: 1, gate: 1.0, ..PLAY };
+                    let set = [(at, v), (1, w), (2, 1.0), (3, 0.0), (4, 0.0), (5, 1.0), (s::BODY, 1.0)];
+                    today(&line("7= 7= 7= 7= 7= 7= 7= 7"), play, &set, None)
+                }),
+            ));
+        }
+    }
+    for n in fm_tables::OFFERED {
+        for w in [0.0, 0.5, 1.0] {
+            jobs.push((
+                format!("m_table_{}_{w}", fm_tables::name(n).replace(' ', "")),
+                Box::new(move || {
+                    let play = Play { times: 1, oct: 1, gate: 1.0, ..PLAY };
+                    let sound = Sound { table: Some(n), wave: w, cutoff: 1.0, reso: 0.0, env: 0.0, decay: 1.0, warm: 0.0, ..Sound::default() };
+                    draft(&line("7= 7= 7= 7= 7= 7= 7= 7"), play, &sound, None)
+                }),
+            ));
+        }
+    }
+    // The same note through each drive, two octaves up, for what folds back.
+    for (name, was, kind) in [("clip", 3, d1::CLIP), ("fold", 4, d1::FOLD), ("bits", 5, d1::BITS), ("tube", 1, d1::TUBE)] {
+        let sound = Sound { cutoff: 1.0, reso: 0.0, env: 0.8, decay: 1.0, drive: Some((kind, 0.6, 0.4)), ..Sound::default() };
+        let mut set = knobs(&sound);
+        set.extend([fine(was), (9, 0.6), (s::BODY, 1.0)]);
+        let play = Play { times: 1, oct: 3, gate: 1.0, ..PLAY };
+        const HELD: &str = "7= 7= 7= 7= 7= 7= 7= 7";
+        jobs.push((format!("m_drive_{name}_o"), Box::new(move || today(&line(HELD), play, &set, None))));
+        jobs.push((format!("m_drive_{name}_n"), Box::new(move || draft(&line(HELD), play, &sound, None))));
+    }
+    let both = |jobs: &mut Jobs, name: &str, text: &'static str, play: Play, sound: Sound, extra: Vec<(usize, f32)>| {
+        let mut set = knobs(&sound);
+        set.extend(extra);
+        jobs.push((format!("{name}_o"), Box::new(move || today(&line(text), play, &set, None))));
+        jobs.push((format!("{name}_n"), Box::new(move || draft(&line(text), play, &sound, None))));
+    };
+    let high = Play { oct: 1, ..PLAY };
+    let base = Sound { cutoff: 0.6, reso: 0.8, env: 0.65, decay: 0.45, accent: 0.7, ..Sound::default() };
+    let b = || base.clone();
+    let k = |jobs: &mut Jobs, name: &str, text: &'static str, play: Play, sound: Sound| {
+        jobs.push((name.into(), Box::new(move || draft(&line(text), play, &sound, None))));
+    };
+    let o = |jobs: &mut Jobs, name: &str, text: &'static str, play: Play, sound: &Sound, extra: Vec<(usize, f32)>| {
+        let mut set = knobs(sound);
+        set.extend(extra);
+        jobs.push((name.into(), Box::new(move || today(&line(text), play, &set, None))));
+    };
+    // The plain sound.
+    both(jobs, "saw", ACID, high, b(), vec![]);
+    // Today's with its knobs further open, to be fair to it.
+    o(jobs, "saw_f", ACID, high, &Sound { cutoff: 0.95, env: 0.85, ..b() }, vec![(s::BODY, 1.0)]);
+    both(jobs, "square", ACID, high, Sound { wave: 0.0, ..b() }, vec![]);
+    both(jobs, "high", HIGHS, Play { oct: 2, ..PLAY }, Sound { reso: 0.9, ..b() }, vec![]);
+    both(jobs, "body", ROLL, high, Sound { cutoff: 0.5, ..b() }, vec![]);
+    o(jobs, "body_f", ROLL, high, &Sound { cutoff: 0.5, ..b() }, vec![(s::BODY, 1.0)]);
+    let sweep = |x: f32| 0.25 + 0.75 * (1.0 - (2.0 * x - 1.0).abs());
+    let set = knobs(&Sound { reso: 1.0, env: 0.55, ..b() });
+    let long = Play { times: 4, ..high };
+    jobs.push(("sweep_o".into(), Box::new(move || today(&line(ACID), long, &set, Some(&|x| vec![(2, sweep(x))])))));
+    for (name, warm) in [("sweep_n", 0.35), ("sweep_w", 1.0)] {
+        let sound = Sound { reso: 1.0, env: 0.55, warm, ..b() };
+        jobs.push((name.into(), Box::new(move || draft(&line(ACID), long, &sound, Some(&|x, s| s.cutoff = sweep(x))))));
+    }
+    // Two directions: round, and snappy.
+    for (name, text, wave, oct) in [("saw", ACID, 1.0, 1), ("square", ACID, 0.0, 1), ("high", HIGHS, 1.0, 2), ("row", ROW, 1.0, 1)] {
+        let cutoff = if name == "row" { 0.5 } else { 0.6 };
+        k(jobs, &format!("{name}_b"), text, Play { oct, ..PLAY }, Sound { wave, cutoff, warm: 0.15, bite: 1.0, accent: 1.0, ..b() });
+    }
+    // Accents.
+    both(jobs, "row", ROW, high, Sound { cutoff: 0.5, ..b() }, vec![]);
+    both(jobs, "dark", ROLL, high, Sound { cutoff: 0.42, env: 0.45, accent: 1.0, ..b() }, vec![(s::BODY, 1.0)]);
+    both(jobs, "bright", HIGHS, high, Sound { cutoff: 0.75, reso: 0.55, accent: 1.0, ..b() }, vec![]);
+    const TWO: &str = "0! 0 0' 0 7! 0 0' 3 0! 0 0' 12 10! 0 0' 7'";
+    both(jobs, "two", TWO, high, b(), vec![]);
+    for (name, accent) in [("much_0", 0.0), ("much_5", 0.5), ("much_9", 1.0)] {
+        k(jobs, name, ACID, high, Sound { accent, ..b() });
+    }
+    // Slides and rolls.
+    const SLIDES: &str = "0!~ 12~ 0 0 7~ 10~ 12! - 0~ 19~ 7 0! 3~ 0~ 12~ 15";
+    both(jobs, "slide", SLIDES, high, b(), vec![]);
+    k(jobs, "slide_l", SLIDES, high, Sound { slide: 0.68, ..b() });
+    const HITS: &str = "0! 0 0x2 0 7! 0 12x3 - 0! 0x2 3 0 10!x4 0 0x2 12x4";
+    k(jobs, "roll_n", HITS, high, Sound { decay: 0.3, ..b() });
+    o(jobs, "roll_o", HITS, high, &Sound { decay: 0.3, ..b() }, vec![(s::RATCHET, 0.45)]);
+    // Envelopes.
+    both(jobs, "pluck", ROLL, high, Sound { decay: 0.12, cutoff: 0.4, env: 0.8, ..b() }, vec![(s::BODY, 1.0)]);
+    both(jobs, "swell", LONG, high, Sound { decay: 0.85, attack: 0.7, env: 0.8, cutoff: 0.4, ..b() }, vec![(s::ENV_ATTACK, 0.7)]);
+    // Waves: today's bank nearest to the table, on the same line with the same knobs. The envelope moves both.
+    let waves: [(&str, &str, &str, &'static str, i32, f32, f32); 10] = [
+        ("w_lean", "SINE>SAW", "Lean", ROLL, 1, 0.3, 0.6),
+        ("w_fold", "FOLD", "Fold", ACID, 1, 0.1, 0.7),
+        ("w_talk", "VOWEL", "Vowels", LONG, 1, 0.1, 0.8),
+        ("w_zap", "SYNC", "Zap", HIGHS, 1, 0.1, 0.8),
+        ("w_deep", "FM CHAIN", "Deep", ACID, 1, 0.1, 0.8),
+        ("w_growl", "GROWL", "Growl", LONG, 1, 0.1, 0.8),
+        ("w_metal", "METAL", "Metal", HIGHS, 1, 0.2, 0.7),
+        ("w_stack", "ORGAN", "Stack", SPARE, 1, 0.1, 0.8),
+        ("w_kick", "PLUCK", "Kick", ROLL, 1, 0.3, 0.6),
+        ("w_swirl", "SAW STACK", "Phase Scramble", LONG, 1, 0.0, 1.0),
+    ];
+    for (name, was, new, text, oct, wave, wave_env) in waves {
+        let sound = Sound { table: table(new), wave, wave_env, cutoff: 0.72, reso: 0.45, env: 0.75, decay: 0.55, ..b() };
+        both(jobs, name, text, Play { oct, ..PLAY }, sound, vec![bank(was), (s::ENV_WAVE, 0.5 + 0.5 * wave_env), (s::BODY, 1.0)]);
+    }
+    both(jobs, "thick", LONG, high, Sound { thick: 0.7, cutoff: 0.72, ..b() }, vec![(s::UNISON, 0.7), (s::DETUNE, 0.4), (s::BODY, 1.0)]);
+    both(jobs, "sub", ROLL, high, Sound { sub: 0.7, cutoff: 0.4, ..b() }, vec![(s::SUB, 0.7), (s::BODY, 1.0)]);
+    // Drive: today's nearest beside each kind.
+    let drives = [
+        ("d_acid", 2, 0.45, d1::TRANSISTOR, 0.5, 0.1),
+        ("d_warm", 1, 0.35, d1::TUBE, 0.35, 0.4),
+        ("d_hard", 3, 0.6, d1::CLIP, 0.6, 0.6),
+        ("d_fold", 4, 0.45, d1::FOLD, 0.45, 0.2),
+        ("d_bits", 5, 0.55, d1::BITS, 0.35, 0.7),
+    ];
+    for (name, was, amount, kind, much, shape) in drives {
+        let sound = Sound { drive: Some((kind, much, shape)), cutoff: 0.55, ..b() };
+        both(jobs, name, ACID, high, sound, vec![fine(was), (9, amount), (s::DRIVE_LP, 0.0), (s::BODY, 1.0)]);
+    }
+    k(jobs, "d_tear_n", ACID, high, Sound { drive: Some((d1::TEAR, 0.45, 0.4)), cutoff: 0.55, ..b() });
+    k(jobs, "d_fuzz_n", ACID, high, Sound { drive: Some((d1::FUZZ, 0.4, 0.4)), cutoff: 0.55, ..b() });
+    // Effects.
+    let wide = [(s::BODY, 1.0)];
+    let res = |mode: usize, freq: f32, fb: f32, mix: f32| {
+        let mut v = wide.to_vec();
+        v.extend([(s::RES_MODE, mode as f32 / 9.0), (s::RES_FREQ, freq), (s::RES_FB, fb), (s::RES_MIX, mix)]);
+        v
+    };
+    let shift = |mode: usize, amt: f32, mix: f32| {
+        let mut v = wide.to_vec();
+        v.extend([(s::SHIFT_MODE, mode as f32 / 4.0), (s::SHIFT_AMT, amt), (s::SHIFT_MIX, mix)]);
+        v
+    };
+    let space = |mode: usize, rate: f32, depth: f32, mix: f32| {
+        let mut v = wide.to_vec();
+        v.extend([(s::MOD_MODE, mode as f32 / 3.0), (s::MOD_RATE, rate), (s::MOD_DEPTH, depth), (s::MOD_MIX, mix)]);
+        v
+    };
+    let f = |fx: Fx| Sound { fx: vec![fx], cutoff: 0.68, ..b() };
+    both(jobs, "x_phase", LONG, high, f(Fx::Phase(6, 0.125, 0.55, 0.9)), res(3, 0.5, 0.55, 0.9));
+    both(jobs, "x_comb", ACID, high, f(Fx::Tuned(12.0, 0.8, 0.5)), res(5, 0.45, 0.8, 0.5));
+    both(jobs, "x_mouth", SLIDES, high, f(Fx::Mouth(0.1, 0.8, 0.9)), res(9, 0.4, 0.5, 0.9));
+    both(jobs, "x_ring", HIGHS, high, f(Fx::Ring(3.0, 0.6)), shift(1, 0.5, 0.6));
+    both(jobs, "x_shift", LONG, high, f(Fx::Shift(9.0, 0.8)), shift(2, 0.52, 0.8));
+    both(jobs, "x_ens", LONG, high, f(Fx::Ensemble(0.6, 0.8)), space(1, 0.3, 0.6, 0.6));
+    both(jobs, "x_wide", ACID, high, f(Fx::Wide(0.8)), space(3, 0.3, 0.5, 0.8));
+    k(jobs, "x_throw_n", SPARE, high, f(Fx::Throw(3.0, 0.55, 0.8)));
+    k(jobs, "x_throw_d", SPARE, high, Sound { cutoff: 0.68, ..b() });
+    // A quick wobble of the cutoff.
+    {
+        let at = s::LFO_TARGETS.iter().position(|t| t.0 == 2).expect("the cutoff");
+        let calm = Sound { cutoff: 0.6, decay: 0.8, env: 0.4, reso: 0.85, ..b() };
+        o(jobs, "lfo_o", LONG, high, &calm, vec![(s::lfo_amt(at), 0.8), (s::LFO_POLAR, 1.0), (s::LFO_SHAPE, 0.4), (s::LFO_SYNC, 1.0 / 7.0), (s::BODY, 1.0)]);
+        let steps = (LONG.split_whitespace().count() * high.times) as f32;
+        jobs.push(("lfo_n".into(), Box::new(move || {
+            draft(&line(LONG), high, &calm, Some(&|x, s| s.cutoff = 0.6 + 0.3 * (1.0 - 2.0 * (x * steps).fract())))
+        })));
+    }
+    // Whole lines with a beat.
+    let whole = |jobs: &mut Jobs, name: &str, text: &'static str, play: Play, sound: Sound, extra: Vec<(usize, f32)>| {
+        let mut set = knobs(&sound);
+        set.extend(extra);
+        // The line is brought to one level before the beat joins, so that both have the same.
+        let join = move |mut x: Vec<f32>| {
+            let rms = (x.iter().map(|v| v * v).sum::<f32>() / x.len() as f32).sqrt().max(1e-6);
+            x.iter_mut().for_each(|v| *v *= 0.13 / rms);
+            beat(&mut x, play);
+            x
+        };
+        jobs.push((format!("{name}_o"), Box::new(move || join(today(&line(text), play, &set, None)))));
+        jobs.push((format!("{name}_n"), Box::new(move || join(draft(&line(text), play, &sound, None)))));
+    };
+    let four = |bpm: f32, oct: i32| Play { bpm, oct, times: 4, gate: 0.7 };
+    whole(jobs, "z_psy", ROLL, four(145.0, 1), Sound { cutoff: 0.5, reso: 0.4, env: 0.7, decay: 0.2, accent: 0.6, drive: Some((d1::TUBE, 0.3, 0.3)), ..b() }, vec![fine(1), (9, 0.3), (s::BODY, 1.0)]);
+    whole(jobs, "z_acid", ACID, four(136.0, 1), Sound { cutoff: 0.6, reso: 0.95, env: 0.65, drive: Some((d1::TRANSISTOR, 0.5, 0.1)), ..b() }, vec![fine(2), (9, 0.45), (s::BODY, 1.0)]);
+    whole(jobs, "z_lead", HIGHS, four(145.0, 2), Sound { table: table("Zap"), wave: 0.15, wave_env: 0.7, cutoff: 0.75, reso: 0.6, thick: 0.4, fx: vec![Fx::Throw(3.0, 0.5, 0.5)], ..b() }, vec![bank("SYNC"), (s::ENV_WAVE, 0.85), (s::UNISON, 0.4), (s::BODY, 1.0)]);
+    whole(jobs, "z_dark", LONG, four(132.0, 1), Sound { table: table("Growl"), wave: 0.1, wave_env: 0.8, cutoff: 0.6, reso: 0.5, drive: Some((d1::FOLD, 0.25, 0.2)), fx: vec![Fx::Ensemble(0.5, 0.5)], ..b() }, vec![bank("GROWL"), (s::ENV_WAVE, 0.9), fine(4), (9, 0.25), (s::MOD_MODE, 1.0 / 3.0), (s::MOD_MIX, 0.4), (s::BODY, 1.0)]);
+    whole(jobs, "z_hard", SLIDES, four(150.0, 1), Sound { cutoff: 0.6, reso: 0.85, wave: 0.2, drive: Some((d1::CLIP, 0.6, 0.5)), fx: vec![Fx::Mouth(0.2, 0.8, 0.5)], ..b() }, vec![fine(3), (9, 0.6), (s::RES_MODE, 1.0), (s::RES_FREQ, 0.4), (s::RES_FB, 0.5), (s::RES_MIX, 0.5), (s::BODY, 1.0)]);
+    whole(jobs, "z_minimal", SPARE, four(128.0, 1), Sound { table: table("Stack"), wave: 0.1, wave_env: 0.7, cutoff: 0.6, reso: 0.5, sub: 0.4, fx: vec![Fx::Tuned(12.0, 0.7, 0.3)], ..b() }, vec![bank("ORGAN"), (s::ENV_WAVE, 0.85), (s::SUB, 0.4), (s::RES_MODE, 5.0 / 9.0), (s::RES_MIX, 0.3), (s::RES_FB, 0.7), (s::BODY, 1.0)]);
+}
