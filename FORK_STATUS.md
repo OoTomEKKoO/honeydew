@@ -46,6 +46,28 @@ Kurz halten: nur, was jetzt gilt. Ist ein Auftrag erledigt und vom Besitzer best
 - **„Multi core“ ist auf Android von Haus aus aus** (`src/settings.rs`). Erst die Lücke mit den 64 Frames schließen, dann neu messen und über den Startwert reden.
 - Alte Songs müssen die alten FM-Wavetables behalten (Nummer in `ours`): neue Nummern hinten anhängen, alte nur nicht mehr anbieten.
 
+**„SO BAUEN“ (Besitzer, 31.12., nach Hörseite 5). OTT: Fassung A (feine Balken). Basic Shapes: nur Rund.** Ohne Rückfragen durchbauen, Fragen ans Ende. **Wenn nur noch gewartet wird (CI, APK): Push-Nachricht an ihn, damit schon weiter geplant werden kann.**
+
+Neu gemeldet, mit prüfen (nicht kritisch): Seit einem der letzten Builds kommt die App nach dem Verlassen manchmal mit **schwarzem Bild** zurück, lädt alles nach, und Fenster sind nicht mehr so offen wie vorher.
+
+Baufortschritt (Häkchen = im Zweig, geprüft in den eigenen Tests):
+- [ ] 1 Klang-Wächter gegen `2bc7d7e`
+- [ ] 2 FM-Wavetables neu (Basic Shapes Rund, Lean, Fold, Kick, Stack, Zap, Deep, Twist, Metal, Growl; alt bleiben Vowels, Phase Scramble), Liste nur Wavetables, RING raus
+- [ ] 3 Würfel etwas glatter
+- [ ] 4 DROPS Langer Fall, Kurve mit Deckel
+- [ ] 5 SPACE neu
+- [ ] 6 OTT: Klang Fett, Karte A
+- [ ] 7 Filter One: eine Seite rechnen, wenn beide gleich sind
+- [ ] 8 Mehrere Kerne auch bei bewegtem ENVELOPE
+- [ ] 9 QUALITY je Spur, Eco sound, Eco screen, Frage vor dem Export
+- [ ] 10 Rack: Modul im Fokus bleibt oben
+- [ ] 11 Browser mit OK aus dem Instrument
+- [ ] 12 Rack-Presets in Ordnern, auch die alten
+- [ ] 13 FM-Platte: POSITION rechts, Welle mit BITE/FEEDBACK, lange Spalte, POSITION rastet leicht ein
+- [ ] 14 MSEG: Punkte 5 s nach DRAW; CAPTURE: Play rechts; Ring am Knob; Begriffe; VAR und Überlappung; Envelope-Linie
+- [ ] 15 Schwarzes Bild beim Zurückkommen
+- [ ] 16 Prüfungen, APK, Umfrage, Push-Nachricht
+
 **Dritte Rückmeldung (Besitzer, 31.12.): Umfrage, Hörseite, Chat. Alles gelesen:**
 - **Klang ist „wirklich gut“: Stand `2bc7d7e` als optimal sichern**, Verbesserungen im nächsten Build. GRANULAR mit DENSITY „unfassbar viel besser, genau was ich wollte“, FORM › TONE „perfekt“, SPECTRAL „wirklich gut“. FM flüssig: 16x, 7 Stimmen und Akkord bei 50 % ohne Knacken, „angemessen“.
 - **Passt:** Bilder (FM-Platte, FM-Liste, Browser mit OK, ECO-Schalter in den Einstellungen). **Rack-Presets: auch die schon gespeicherten einsortieren.**
