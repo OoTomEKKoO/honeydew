@@ -16,6 +16,8 @@ Kurz halten: nur, was jetzt gilt. Ist ein Auftrag erledigt und vom Besitzer best
 - **Last, nur wenn sichtbar:** Wavetable Osc mit mehreren Modulatoren auf POSITION und den WARP-Modi braucht viel CPU, aber nur, solange er eingeblendet ist. Öffnet man das Performance-Fenster, geht der Verbrauch sofort schnell runter.
   **Wahrscheinliche Ursache (gelesen, noch nicht gemessen):** `tunnel`/`drive` in `src/panels/fx/wavetable_osc.rs` rechnet bei bewegten WARPs jedes Bild bis zu 10 Wellen neu; bei PULL/SHIFT/SMEAR baut `bent` dafür je Welle eine ganze Tabelle, und sein Speicher greift nicht, weil sich der Wert jedes Bild ändert. Idee: hintere Wellen seltener oder gröber rechnen, die vordere bleibt flüssig. Klang bleibt unberührt. Erst messen.
 
+**Auftrag Sting (Besitzer, 31.12.), läuft, nur Entwurf:** dieselbe Modernisierung wie zuletzt Wavetable Osc und FM, vor allem **Klang und Workflow**. Heute: eng gedrungen, schwer zu bedienen, sehr viele Parameter; Wellenformen, Akzente und Effekte klingen „noch nicht so rund“. Gewünscht: komplett prüfen, **viele Klangbeispiele** mit Verbesserungen, **Bilder zur deutlichen Vereinfachung** ohne riesigen Verlust im Sound, genau an unser Theme angepasst, **vor allem auch der Sequencer**. Noch nichts bauen.
+
 **Von Claude selbst entschieden:** DROPS SHORT/MID/LONG 20/45/80; SPACE DELAY bis 8/16; FOLLOW heißt THRESHOLD/ATTACK/RELEASE; FAT im OTT ab Werk 90 %, gilt auch in vorhandenen Songs; Eco screen 30 Bilder/s; Racks ohne Instrument in „Effects“; POSITION höchstens 9 Rasten; OK nicht bei Slicer-Loops, Effekten, Plugins.
 
 **Erste Rückmeldung (Besitzer, 31.12., Chat; Genaueres folgt), erst nur prüfen, Commit nur nach Absprache und nur lokal:**
