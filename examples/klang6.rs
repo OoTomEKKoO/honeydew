@@ -338,6 +338,7 @@ fn main() {
         .play(&long, 48_000, 0.95),
     );
     let mut sum = vec![0.0_f32; 48_000 * 4 * 2];
+    #[allow(clippy::needless_range_loop)]
     for k in 0..7 {
         let x = k as f32 / 3.0 - 1.0;
         let set = [
@@ -388,7 +389,7 @@ fn main() {
         }
         .play(&[41], 62_000, 0.95)
     };
-    let dice = |k: u64| honeydew_audio::wavetable_factory::random_table(k * 7919 + 5).1;
+    let dice = |k: u64| honeydew_audio::wavetable_factory::random_table(k * 7919 + 5, None).1;
     put(
         "dice_old",
         [3, 11, 24, 38, 47]

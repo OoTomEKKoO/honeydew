@@ -1564,6 +1564,13 @@ pub fn marked(cx: &UiCtx) -> bool {
     cx.theme.skin.is_none_or(|s| s.track == Track::Lines)
 }
 
+/// Whether a slider's row has no room for words over the track: the name stands before it then. A row of the limit's own
+/// height has it, wherever it is on the screen: the edges of a plate that rises are rounded anew in every frame, and its
+/// faders jumped between the two (owner, 28.12.).
+fn is_low(row: Rect, m: &crate::metrics::Metrics) -> bool {
+    row.height() < m.u(1.44)
+}
+
 /// The slider: name on the left and value on the right over the track, which has marks above it.
 pub(super) fn slider(
     ui: &mut Ui,
@@ -1576,9 +1583,7 @@ pub(super) fn slider(
     let t = m.t();
     let area = c.rect.shrink2(vec2(m.u(0.3), 0.0));
     // A low row has no room for words over the track: the name stands before it and the value after it.
-    // A row just that high is not low, however its edges are rounded: on a plate that rises they are others in each frame,
-    // and the fader jumped between the two (owner, 28.12.).
-    let low = area.height() < m.u(1.44);
+    let low = is_low(area, m);
     let line = if c.own_scale {
         c.strips(m).1.center().y
     } else if low {
@@ -2535,6 +2540,19 @@ pub fn curve(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// The rows of the module menu, as high as the limit, look the same all the way up, at every size of the screen.
+    #[test]
+    fn a_row_on_a_rising_plate_stays_as_it_is() {
+        for scale in 0..12 {
+            let m = crate::metrics::Metrics::from_pixels_per_point(1.0 + scale as f32 * 0.037, 100);
+            for step in 0..700 {
+                let top = 400.0 + step as f32 * 1.013;
+                let row = Rect::from_x_y_ranges(0.0..=100.0, top..=top + m.u(1.45));
+                assert!(!is_low(row, &m), "{scale} at {top}");
+            }
+        }
+    }
 
     /// The keys share the rail by their weights, without a gap a finger could fall into.
     #[test]

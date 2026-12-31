@@ -91,12 +91,13 @@ fn main() {
         }
     }
     // FM: the carrier over the tone, by table, amount, ratio, wave.
+    #[allow(clippy::type_complexity)]
     let tables: Vec<(String, Option<Vec<Vec<f32>>>, f32)> =
         [("sine", 0.0), ("saw", 0.5), ("square", 0.75)]
             .map(|(n, p)| (n.to_owned(), None, p))
             .into_iter()
             .chain([3u64, 17, 40, 77].map(|s| {
-                let (n, c) = honeydew_audio::wavetable_factory::random_table(s);
+                let (n, c) = honeydew_audio::wavetable_factory::random_table(s, None);
                 (n.replace(' ', "_"), Some(c), 0.7)
             }))
             .collect();
@@ -136,7 +137,7 @@ fn main() {
     }
     // Sixty dice.
     for s in 0..60u64 {
-        let (n, c) = honeydew_audio::wavetable_factory::random_table(s * 7919 + 5);
+        let (n, c) = honeydew_audio::wavetable_factory::random_table(s * 7919 + 5, None);
         let b: Vec<u8> = c.iter().flatten().flat_map(|v| v.to_le_bytes()).collect();
         std::fs::write(
             format!(

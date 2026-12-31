@@ -9,6 +9,7 @@ use honeydew_audio::{fm_tone as t, wavetable_osc as w};
 fn main() {
     let folder = std::env::args().nth(1).expect("a folder");
     let mono = (w::PLAY, 0.5);
+    #[allow(clippy::type_complexity)]
     let ways: [(&str, Vec<(usize, f32)>, bool); 8] = [
         ("poly", vec![], false),
         ("poly_overlap", vec![], true),
