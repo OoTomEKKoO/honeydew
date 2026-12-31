@@ -59,6 +59,7 @@ pub use bubble::set_help as set_bubble_help;
 pub use bubble::set_shown as set_value_bubble;
 mod button;
 pub(crate) use button::{brighter, pressed};
+pub(crate) mod envelope;
 mod fader;
 mod field;
 mod knob;

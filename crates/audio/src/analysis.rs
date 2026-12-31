@@ -263,7 +263,10 @@ impl Probe {
                 }
             }
             (Kind::TranceGate, Processor::TranceGate(state)) => state.shown(slab),
-            (Kind::Filter(_), Processor::FilterOne(state)) => slab[0] = state.octaves(),
+            (Kind::Filter(_), Processor::FilterOne(state)) => {
+                slab[0] = state.octaves();
+                slab[crate::filter::view::PLACE] = state.place();
+            }
             (Kind::DualFilter, Processor::DualFilter(state)) => {
                 slab.copy_from_slice(&state.moves())
             }

@@ -20,6 +20,13 @@ const fn time(name: &'static str, which: usize) -> P {
     )
 }
 
+/// What came after the ten types, over them.
+const MORE: [&str; 3] = ["Off", "Morph", "Drops"];
+/// [`f::GROWL_RATIOS`] as words.
+const RATIOS: [&str; 9] = [
+    "1/4 x", "1/2 x", "1 x", "1.5 x", "2 x", "3 x", "4 x", "5 x", "7 x",
+];
+
 /// The three keys as their places; what each says is the type's ([`f::options`]).
 const KEYS: [&str; 3] = ["1", "2", "3"];
 
@@ -59,6 +66,27 @@ const PARAM_SPECS: [P; f::PARAMS] = {
         Display::linear(-100.0, 100.0, 0, ""),
     )
     .with_reset(0.5);
+    p[f::HOLD] = P::cont(
+        "Hold",
+        f::DEFAULTS[f::HOLD],
+        Display::exp(1.0, 5000.0, 0, " ms"),
+    );
+    p[f::MORE] = P::menu("Type 2", f::DEFAULTS[f::MORE], &MORE);
+    p[f::GROWL] = percent("Growl", f::GROWL);
+    p[f::GROWL_PITCH] = P::menu("Growl Pitch", f::DEFAULTS[f::GROWL_PITCH], &RATIOS);
+    p[f::RANGE] = percent("Env Range", f::RANGE);
+    let names = ["Attack Bend", "Decay Bend", "Release Bend"];
+    let mut k = 0;
+    while k < 3 {
+        let which = f::BENDS[k];
+        p[which] = P::cont(
+            names[k],
+            f::DEFAULTS[which],
+            Display::linear(-100.0, 100.0, 0, ""),
+        )
+        .with_reset(0.5);
+        k += 1;
+    }
     p
 };
 

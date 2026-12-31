@@ -179,6 +179,36 @@ pub fn shaped_level(
     sustain + (1.0 - sustain) * fall((env - sustain) / (1.0 - sustain), skews[1])
 }
 
+/// Where an envelope of [`shaped_level`]'s kind is, for the light in its window: whole numbers are its stages (rise, hold,
+/// fall, held, release), the rest how far it is in the stage; 0 while it rests. `kept`: how much of its hold is left.
+pub fn envelope_place(
+    env: f32,
+    (attacking, gate): (bool, bool),
+    kept: f32,
+    released_from: f32,
+    sustain: f32,
+) -> f32 {
+    if !gate {
+        return match env > 1e-4 {
+            true => 4.0 + (1.0 - env / released_from.max(env)).clamp(0.0, 0.999),
+            false => 0.0,
+        };
+    }
+    if attacking {
+        return env.clamp(1e-4, 0.999);
+    }
+    if kept > 0.0 {
+        return 1.0 + (1.0 - kept).clamp(0.0, 0.999);
+    }
+    let left = ((env - sustain) / (1.0 - sustain).max(1e-4)).max(1e-6);
+    let t = -left.ln() / 4.6;
+    match t < 1.0 {
+        true => 2.0 + t.max(0.0),
+        // Held, the light goes on slowly and stays short of the end.
+        false => 3.0 + (0.8 * (t - 1.0) / 2.0).min(0.8),
+    }
+}
+
 /// The time of an envelope knob `v` (0…1) in seconds: 1 ms to 5 s on an exponential scale (the knobs' display reads the
 /// same law, `Display::exp(1, 5000)` in milliseconds).
 pub fn envelope_seconds(v: f32) -> f32 {

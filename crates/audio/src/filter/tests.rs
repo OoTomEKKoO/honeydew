@@ -259,7 +259,10 @@ fn growl_is_in_tune_and_every_note_alike() {
     // The sine at four times the key gets neighbours a key's pitch away.
     let (own, beside) = (spectrum_line(&one, 4.0 * hz), spectrum_line(&one, 5.0 * hz));
     let between = spectrum_line(&one, 4.5 * hz);
-    assert!(beside > own - 30.0 && beside > between + 25.0, "{own} {beside} {between}");
+    assert!(
+        beside > own - 30.0 && beside > between + 25.0,
+        "{own} {beside} {between}"
+    );
 }
 
 /// DROPS turn a click into a fall: the high comes first and what lies at the cut-off last, as loud as it went in.

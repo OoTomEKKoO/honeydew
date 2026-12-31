@@ -502,10 +502,24 @@ fn the_filter_one_card_is_written_as_pictures() {
     let mut module = ModuleInstance::new(f::FILTER, 1);
     module.params[f::RESO] = 0.45;
     module.params[f::ENV_AMOUNT] = 0.8;
-    for (name, page) in [("filter_one", 0), ("filter_one_env", 1)] {
-        PREVIEW_FLAGS.with(|p| *p.borrow_mut() = vec![("filter page", page)]);
+    (module.params[f::ATTACK], module.params[f::DECAY]) = (0.1, 0.65);
+    let cards = [
+        ("filter_one", f::LOW_PASS, 0, 0),
+        ("filter_one_env", f::LOW_PASS, 1, 0),
+        ("filter_one_growl", f::LOW_PASS, 1, 1),
+        ("filter_one_morph", f::MORPH, 0, 0),
+        ("filter_one_drops", f::DROPS, 0, 0),
+        ("filter_one_vowel", f::VOWEL, 0, 0),
+    ];
+    for (name, kind, page, part) in cards {
+        f::set_kind(&mut module.params, kind);
+        module.params[f::SHAPE] = f::shape_rest(kind);
+        play_saws(&module);
+        let flags = vec![("filter page", page), ("filter part", part)];
+        PREVIEW_FLAGS.with(|p| *p.borrow_mut() = flags);
         let height = panels::fx_dual_filter_height();
         render_card(name, &mut module, "Filter One", height, None, None);
+        PREVIEW_FEED.with(|p| p.borrow_mut().clear());
     }
     PREVIEW_FLAGS.with(|p| p.borrow_mut().clear());
 }

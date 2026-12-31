@@ -14,12 +14,14 @@ use eframe::egui::{
 };
 use honeydew_audio::filter as f;
 use honeydew_audio::filter::view;
+use honeydew_audio::wavetable_osc::{envelope_seconds, fall, rise};
 
 use super::display as shown;
 use crate::metrics::FontSize;
 use crate::panels::build::*;
 use crate::panels::{Ink, PanelState, flag};
 use crate::song::ModuleInstance;
+use crate::ui::widgets::envelope;
 use crate::ui::widgets::gear::{self, Key};
 use crate::ui::widgets::pick;
 use crate::ui::widgets::picture::Picture;
@@ -29,16 +31,21 @@ use crate::ui::{Touch, UiCtx, touches};
 const ROW: &str = "filter row";
 /// The page: 0 FILTER, 1 ENVELOPE (screen only).
 const PAGE: &str = "filter page";
+/// What the ENVELOPE page has: 0 the envelope, 1 GROWL and KEY (screen only).
+const PART: &str = "filter part";
 const RATE: f32 = 48_000.0;
 const GAP: f32 = 0.1;
 
 /// The names the type's own knob goes by.
-const NAMES: [&str; 7] = [
-    "SKEW", "WIDTH", "GAIN", "DAMP", "SPREAD", "VOWEL", "STRETCH",
+const NAMES: [&str; 9] = [
+    "SKEW", "WIDTH", "GAIN", "DAMP", "SPREAD", "VOWEL", "STRETCH", "MORPH", "MIX",
 ];
+/// The rows behind them: the envelope's knobs, and what else moves the cut-off with a key.
+const ENVELOPE_ROW: usize = NAMES.len();
+const GROWL_ROW: usize = NAMES.len() + 1;
 
 fn type_now(p: &[f32]) -> usize {
-    f::type_of(p[f::TYPE])
+    f::kind_of(p)
 }
 
 /// The params as the audio has them.
@@ -46,8 +53,8 @@ fn all(p: &[f32]) -> [f32; f::PARAMS] {
     std::array::from_fn(|i| p.get(i).copied().unwrap_or(f::DEFAULTS[i]))
 }
 
-fn row_of(base: u32, of: [(&'static str, usize); 6]) -> Part {
-    hstack((0u32..).zip(of).map(|(k, (label, p))| {
+fn row_of(base: u32, of: &[(&'static str, usize)]) -> Part {
+    hstack((0u32..).zip(of).map(|(k, &(label, p))| {
         let part = knob(base + k, label)
             .label_ink(Ink::TextMuted)
             .font(FontSize::Pt8)
@@ -57,6 +64,20 @@ fn row_of(base: u32, of: [(&'static str, usize); 6]) -> Part {
             .p(p);
         match label {
             "GAIN" => part.value_fn(|v| format!("{:+.1} dB", 48.0 * v - 24.0)),
+            "HOLD" => part.value_fn(|v| match v > 0.0 {
+                true => format!("{:.0} ms", 1000.0 * envelope_seconds(v)),
+                false => "OFF".to_owned(),
+            }),
+            "MORPH" => part.value_fn(|v| {
+                let word = match (20.0 * v).round() as i32 {
+                    0 => "LOW",
+                    1..=9 => "LOW > BAND",
+                    10 => "BAND",
+                    11..=19 => "BAND > HIGH",
+                    _ => "HIGH",
+                };
+                word.to_owned()
+            }),
             "VOWEL" => part.value_fn(|v| {
                 let names = f::options(f::VOWEL);
                 names[(v * (names.len() - 1) as f32).round() as usize].to_owned()
@@ -70,23 +91,29 @@ pub(in crate::panels) fn panel() -> Panel {
     let own = NAMES.iter().enumerate().map(|(k, name)| {
         let row = [
             ("CUTOFF", f::CUTOFF),
-            ("RESO", f::RESO),
+            (if *name == "MIX" { "PINCH" } else { "RESO" }, f::RESO),
             (*name, f::SHAPE),
             ("DRIVE", f::DRIVE),
             ("STEREO", f::STEREO),
             ("LEVEL", f::LEVEL),
         ];
-        layer([row_of(100 + 10 * k as u32, row)]).show(Show::Flag(ROW, k))
+        layer([row_of(100 + 10 * k as u32, &row)]).show(Show::Flag(ROW, k))
     });
     let env = [
         ("AMOUNT", f::ENV_AMOUNT),
         ("ATTACK", f::ATTACK),
+        ("HOLD", f::HOLD),
         ("DECAY", f::DECAY),
         ("SUSTAIN", f::SUSTAIN),
         ("RELEASE", f::RELEASE),
+    ];
+    let env = layer([row_of(200, &env)]).show(Show::Flag(ROW, ENVELOPE_ROW));
+    let growl = [
+        ("GROWL", f::GROWL),
+        ("PITCH", f::GROWL_PITCH),
         ("KEY", f::KEY),
     ];
-    let env = layer([row_of(200, env)]).show(Show::Flag(ROW, NAMES.len()));
+    let growl = layer([row_of(220, &growl)]).show(Show::Flag(ROW, GROWL_ROW));
     let row = |id, draw: Draw, h: f32| {
         display(id)
             .draw(draw)
@@ -99,7 +126,7 @@ pub(in crate::panels) fn panel() -> Panel {
             .h(Size::Flex(1.0))
             .margins(0.0, 0.0, GAP, 0.0),
         row(1, upper, 1.5),
-        layer(own.chain([env]))
+        layer(own.chain([env, growl]))
             .h(Size::U(3.45))
             .margins(0.0, 0.0, GAP, 0.0),
         display(3).draw(lower).h(Size::U(1.45)),
@@ -112,7 +139,7 @@ fn shape(p: &[f32; f::PARAMS]) -> Picture {
     const POINTS: usize = 160;
     let setup = f::Setup::new(p, 0.0, RATE);
     // Of a type whose teeth stand closer than the points, the highest between two.
-    let at = |i: f32| setup.db(20.0 * 1000.0_f32.powf(i / (POINTS - 1) as f32));
+    let at = |i: f32| setup.shown(20.0 * 1000.0_f32.powf(i / (POINTS - 1) as f32));
     let points = (0..POINTS)
         .map(|i| {
             let top = (0..4).map(|k| at(i as f32 + 0.25 * k as f32));
@@ -125,7 +152,7 @@ fn shape(p: &[f32; f::PARAMS]) -> Picture {
 /// How the list shows a type: in the character that is chosen, clearly set.
 fn typical(kind: usize, character: f32) -> Picture {
     let mut p = f::DEFAULTS;
-    p[f::TYPE] = kind as f32 / (f::TYPES.len() - 1) as f32;
+    f::set_kind(&mut p, kind);
     (p[f::CHARACTER], p[f::CUTOFF]) = (character, 0.55);
     p[f::RESO] = if kind == f::COMB || kind == f::PHASER {
         0.75
@@ -143,12 +170,14 @@ fn typical(kind: usize, character: f32) -> Picture {
 /// The key a type starts with.
 fn first_option(kind: usize) -> f32 {
     match kind {
-        f::LOW_PASS | f::BAND_PASS | f::HIGH_PASS | f::NOTCH | f::PHASER => 0.5,
+        f::LOW_PASS | f::BAND_PASS | f::HIGH_PASS | f::NOTCH | f::PHASER | f::MORPH | f::DROPS => {
+            0.5
+        }
         _ => 0.0,
     }
 }
 
-const TYPES: [&str; 10] = [
+const TYPES: [&str; 12] = [
     "LOW PASS",
     "BAND PASS",
     "HIGH PASS",
@@ -159,6 +188,8 @@ const TYPES: [&str; 10] = [
     "PHASER",
     "VOWEL",
     "RESONATOR",
+    "MORPH",
+    "DROPS",
 ];
 const CHARACTERS: [&str; 5] = ["CLEAN", "WARM", "LADDER", "ACID", "SCREAM"];
 
@@ -177,7 +208,8 @@ fn upper(
     let (mid, right) = right.split_left_right_at_x(right.left() + 0.44 * right.width());
     let p = all(&module.params);
     let kind = type_now(&p);
-    let now = kept_shape(ui, id, &p);
+    // As it sounds: the picture goes along with what moves the cut-off (owner, 30.12.).
+    let now = kept_shape(ui, id, module, st);
     let of = |k: usize| typical(k, p[f::CHARACTER]);
     let field = (id.with("type"), left.with_max_x(left.right() - gap));
     let pictures = pick::Pictures {
@@ -186,11 +218,11 @@ fn upper(
         says: &|_| "",
     };
     if let Some(k) = pick::pick_pictured(ui, cx, field, "TYPE", &TYPES, kind, ink, Some(pictures)) {
-        module.params[f::TYPE] = k as f32 / (TYPES.len() - 1) as f32;
+        f::set_kind(&mut module.params, k);
         // Its own knob and keys mean something else now.
         module.params[f::SHAPE] = f::shape_rest(k);
         module.params[f::OPTION] = first_option(k);
-        changed.extend([f::TYPE, f::SHAPE, f::OPTION]);
+        changed.extend([f::TYPE, f::MORE, f::SHAPE, f::OPTION]);
     }
     let character = f::character_of(p[f::CHARACTER]);
     let field = (id.with("character"), mid.with_max_x(mid.right() - gap));
@@ -209,7 +241,15 @@ fn upper(
 }
 
 /// [`shape`] of what is set, worked out again only when something is.
-fn kept_shape(ui: &Ui, id: Id, p: &[f32; f::PARAMS]) -> Picture {
+fn kept_shape(ui: &Ui, id: Id, module: &ModuleInstance, st: &PanelState) -> Picture {
+    let mut p = all(&super::wavetable_osc::live_params(ui, module, st));
+    let octaves = crate::panels::live_analysis_fast(ui, module.instance_id)
+        .and_then(|slab| view::heard(&slab))
+        .map_or(0.0, |h| h.octaves);
+    // In steps no eye tells apart at this size, so that it is not worked out with every frame.
+    let cutoff = p[f::CUTOFF] + octaves * 2.0_f32.ln() / 1000.0_f32.ln();
+    p[f::CUTOFF] = (cutoff.clamp(0.0, 1.0) * 128.0).round() / 128.0;
+    let p = &p;
     type Kept = ([f32; f::PARAMS], Picture);
     let id = id.with("shape");
     if let Some((_, kept)) = ui.data(|d| d.get_temp::<Kept>(id)).filter(|k| k.0 == *p) {
@@ -226,9 +266,19 @@ fn lower(
     id: Id,
     rect: Rect,
     module: &mut ModuleInstance,
-    _: &mut PanelState,
+    st: &mut PanelState,
     ink: Color32,
 ) -> Vec<usize> {
+    if st.flags.get(PAGE) == Some(&1) {
+        let part = st.flags.get(PART).copied().unwrap_or(0);
+        let on = |k: usize| (part == k).then_some(ink);
+        let keys = [Key::new("ENVELOPE", on(0)), Key::new("GROWL", on(1))];
+        if let Some(k) = gear::rail(ui, cx, id.with("part"), rect, &keys).tapped {
+            st.flags.insert(PART, k);
+            crate::haptics::fine(ui.ctx());
+        }
+        return Vec::new();
+    }
     let kind = type_now(&module.params);
     let words = f::options(kind);
     // VOWEL's keys are places of its knob; the others' are the module's own param.
@@ -252,6 +302,66 @@ fn lower(
         _ => 0.5 * k as f32,
     };
     vec![param]
+}
+
+/// The ENVELOPE page's window.
+fn envelope_window(
+    ui: &mut Ui,
+    cx: &UiCtx,
+    id: Id,
+    rect: Rect,
+    module: &mut ModuleInstance,
+    ink: Color32,
+) -> Vec<usize> {
+    const PLACES: [usize; 8] = [
+        f::ATTACK,
+        f::HOLD,
+        f::DECAY,
+        f::SUSTAIN,
+        f::RELEASE,
+        f::BENDS[0],
+        f::BENDS[1],
+        f::BENDS[2],
+    ];
+    view::look();
+    let now = crate::panels::live_analysis_fast(ui, module.instance_id)
+        .and_then(|slab| view::heard(&slab))
+        .and_then(|h| h.place);
+    let p = all(&module.params);
+    let mut v = PLACES.map(|k| p[k]);
+    gear::glass(ui.painter(), cx, rect, cx.m.u(0.24));
+    let curve = p[f::CURVE];
+    let look = envelope::Look {
+        secs: &stage_seconds,
+        way: &|stage, bend, t| match stage {
+            0 => rise(t, (curve + bend - 0.5).clamp(0.0, 1.0)),
+            1 => 1.0 - fall((-4.6 * t).exp(), (0.5 - curve + bend).clamp(0.0, 1.0)),
+            _ => 1.0 - fall(1.0 - t, (0.5 - curve + bend).clamp(0.0, 1.0)),
+        },
+        // It moves the cut-off down with AMOUNT below its middle, and its line hangs then.
+        reach: if p[f::ENV_AMOUNT] < 0.5 {
+            (1.0, 0.0)
+        } else {
+            (0.0, 1.0)
+        },
+        ink,
+        now,
+    };
+    let moved = envelope::edit(ui, cx, (id.with("envelope"), rect), &mut v, &look);
+    (moved.into_iter())
+        .map(|k| {
+            module.params[PLACES[k]] = v[k];
+            PLACES[k]
+        })
+        .collect()
+}
+
+/// How long a stage of an envelope takes whose knobs go from 1 ms to 5 s; a hold at 0 is none.
+pub(super) fn stage_seconds(stage: usize, v: f32) -> f32 {
+    match stage == envelope::HOLD && v <= 0.0 {
+        true => 0.0,
+        false => envelope_seconds(v),
+    }
 }
 
 /// The lamps across and up, on a phone; on another screen as many as fit whole pixels.
@@ -308,12 +418,16 @@ fn window(
     let kind = type_now(&module.params);
     let own = NAMES.iter().position(|n| *n == f::shape_name(kind));
     let page = st.flags.get(PAGE).copied().unwrap_or(0);
-    let row = if page == 1 {
-        NAMES.len()
-    } else {
-        own.unwrap_or(0)
+    let part = st.flags.get(PART).copied().unwrap_or(0);
+    let row = match (page, part) {
+        (1, 0) => ENVELOPE_ROW,
+        (1, _) => GROWL_ROW,
+        _ => own.unwrap_or(0),
     };
     st.flags.insert(ROW, row);
+    if row == ENVELOPE_ROW {
+        return envelope_window(ui, cx, id, rect, module, ink);
+    }
 
     let mut changed = Vec::new();
     let eye_id = id.with("eye");
@@ -396,7 +510,17 @@ fn window(
     let moved = heard.as_ref().map_or(0.0, |h| h.octaves);
     // Off, it has no sound of its own: the window shows how it is set.
     let heard = heard.filter(|_| p[0] >= 0.5);
-    let field = lamps(ui, cx, field, id, eye.span(), &p, heard.as_ref(), ink);
+    let sounding = all(&super::wavetable_osc::live_params(ui, module, st));
+    let field = lamps(
+        ui,
+        cx,
+        field,
+        id,
+        eye.span(),
+        &sounding,
+        heard.as_ref(),
+        ink,
+    );
     scale(ui, cx, groove, field, eye.span());
     let c4 = st.flags.get(flag::OCTAVE_OFFSET) == Some(&1);
     let key = 69.0 + 12.0 * (f::cutoff_hz(p[f::CUTOFF]) / 440.0).log2();
@@ -513,14 +637,14 @@ fn lamps(
         true => (0..across)
             .map(|x| {
                 let (a, b) = (hz(x as f32), hz(x as f32 + 1.0));
-                let top = (0..=6).map(|k| setup.db(a * (b / a).powf(k as f32 / 6.0)));
+                let top = (0..=6).map(|k| setup.shown(a * (b / a).powf(k as f32 / 6.0)));
                 let sum: f32 = top.map(&level).sum();
                 (sum / 7.0).min(up as f32)
             })
             .collect(),
         false => Vec::new(),
     };
-    let of = [p[f::TYPE], p[f::CHARACTER], p[f::OPTION]];
+    let of = [f::kind_of(p) as f32, p[f::CHARACTER], p[f::OPTION]];
     if glow.of != of {
         if glow.fresh {
             (glow.before, glow.turned) = (std::mem::take(&mut glow.form), now);
@@ -669,7 +793,7 @@ fn needle(
         v if v < 1000.0 => format!("{v:.0} HZ"),
         v => format!("{:.2} KHZ", v / 1000.0),
     };
-    let word = match f::type_of(p[f::TYPE]) {
+    let word = match f::kind_of(p) {
         f::BELL | f::TILT => format!("{hz}   {note}   {:+.1} DB", 48.0 * p[f::SHAPE] - 24.0),
         _ => format!("{hz}   {note}"),
     };

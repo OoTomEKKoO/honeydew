@@ -7,8 +7,10 @@ use std::sync::atomic::{AtomicU32, Ordering::Relaxed};
 
 /// The bands from 20 Hz to 20 kHz, fifty to an octave.
 pub const BANDS: usize = 504;
-/// The octaves the cut-off is moved by, then per band what comes in and goes out, both in one number.
-pub(crate) const LEN: usize = 1 + BANDS;
+/// The octaves the cut-off is moved by, then per band what comes in and goes out, both in one number, then where the
+/// envelope is.
+pub(crate) const LEN: usize = 2 + BANDS;
+pub(crate) const PLACE: usize = 1 + BANDS;
 
 /// Below this a band shows nothing (dB, a full wave is 0).
 pub const QUIET: f32 = -90.0;
@@ -88,7 +90,7 @@ impl Ear {
                 self.awake = self.awake.saturating_sub(HOP);
                 if self.awake == 0 {
                     self.reset();
-                    slab[1..].fill(0.0);
+                    slab[1..PLACE].fill(0.0);
                 }
             }
         }
@@ -134,7 +136,7 @@ impl Ear {
                 }
             }
         }
-        for (out, [a, b]) in slab[1..].iter_mut().zip(&self.levels) {
+        for (out, [a, b]) in slab[1..PLACE].iter_mut().zip(&self.levels) {
             let step = |v: f32| {
                 ((v - QUIET) / (LOUDEST - QUIET) * STEPS)
                     .round()
@@ -175,6 +177,8 @@ fn bin(work: &[[f32; 2]], k: usize) -> [f32; 2] {
 pub struct Heard {
     /// How many octaves the cut-off is moved by.
     pub octaves: f32,
+    /// Where the envelope is ([`crate::wavetable_osc::envelope_place`]).
+    pub place: Option<f32>,
     /// Per band what comes in and goes out, dB.
     pub levels: Vec<[f32; 2]>,
 }
@@ -186,7 +190,8 @@ pub fn heard(slab: &[f32]) -> Option<Heard> {
         let split = |v: &f32| [db((v / (STEPS + 1.0)).floor()), db(v % (STEPS + 1.0))];
         Heard {
             octaves: slab[0],
-            levels: slab[1..].iter().map(split).collect(),
+            place: Some(slab[PLACE]).filter(|p| *p > 0.0),
+            levels: slab[1..PLACE].iter().map(split).collect(),
         }
     })
 }

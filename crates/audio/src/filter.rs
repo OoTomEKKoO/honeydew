@@ -1258,6 +1258,19 @@ impl FilterState {
         (much * GROWL_OCTAVES * (TAU * self.growl).sin()).exp2()
     }
 
+    /// Where its envelope is ([`crate::wavetable_osc::envelope_place`]).
+    pub fn place(&self) -> f32 {
+        let hold = crate::wavetable_osc::envelope_seconds(self.params[HOLD]) * self.sample_rate;
+        let kept = self.held / hold;
+        crate::wavetable_osc::envelope_place(
+            self.env,
+            (self.attacking, self.gate),
+            kept,
+            self.released_from,
+            self.params[SUSTAIN],
+        )
+    }
+
     fn step_envelope(&mut self) {
         let frames = |v: f32| crate::wavetable_osc::envelope_seconds(v) * self.sample_rate;
         if std::mem::take(&mut self.hit) {
