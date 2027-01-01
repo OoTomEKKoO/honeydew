@@ -87,7 +87,7 @@ use crate::ui::modules_browser::{
 };
 use crate::ui::picker_preview::{KeyStrip, Play, SampleStrip, Sound};
 use crate::ui::popup::{self, PopupItem, PopupResult};
-use crate::ui::sample_tags::{Shape, Tag, TagIndex, shape_of};
+use crate::ui::sample_tags::{Shape, Tag, TagIndex, shape_of_file};
 use crate::ui::search_bar::{Found, Mark, Query, Walk, matching};
 use crate::ui::settings_tab::text_key;
 use crate::ui::widgets::gear;
@@ -611,6 +611,11 @@ impl PresetPicker {
     /// What the pick is for, in the title's place: `title`, then whose it is in `color`.
     pub fn for_what(&mut self, title: &str, name: &str, color: eframe::egui::Color32) {
         self.panel.purpose = Some((title.to_owned(), format!("for {name}"), color));
+    }
+
+    /// The editor in `live` stays in reach beside it ([`SidePanel::beside`]).
+    pub(crate) fn beside(&mut self, live: Option<eframe::egui::Rect>) {
+        self.panel.beside(live);
     }
 
     pub fn of_exts(self, exts: &[&'static str]) -> Self {
@@ -1278,16 +1283,19 @@ impl PresetPicker {
             panel.sample = None;
         }
         let chips: Vec<Chip> = match self.tags {
-            true => (Tag::ALL.iter())
-                .map(|&tag| Chip {
-                    label: tag.label(),
-                    on: self.tag_on.contains(&tag),
-                    color: modules_browser::tag_color(tag),
-                })
-                .chain(Shape::ALL.iter().map(|&shape| Chip {
+            // One-shot or loop goes with every tag: in front, always in sight (owner, 1.1.).
+            true => (Shape::ALL.iter())
+                .map(|&shape| Chip {
                     label: shape.label(),
                     on: self.shape_on.contains(&shape),
                     color: cx.theme.colors.accent.to_color32(),
+                    fixed: true,
+                })
+                .chain(Tag::ALL.iter().map(|&tag| Chip {
+                    label: tag.label(),
+                    on: self.tag_on.contains(&tag),
+                    color: modules_browser::tag_color(tag),
+                    fixed: false,
                 }))
                 .collect(),
             false => Vec::new(),
@@ -1329,7 +1337,7 @@ impl PresetPicker {
                             .tag(path, name)
                             .is_some_and(|tag| self.tag_on.contains(&tag)))
                         && (self.shape_on.is_empty()
-                            || shape_of(name).is_some_and(|shape| self.shape_on.contains(&shape)))
+                            || self.shape_on.contains(&shape_of_file(path, name)))
                 };
                 rows.retain(|item| match item {
                     Item::Entry(e) if !e.is_folder => wanted(&e.path, &e.name),
@@ -1554,10 +1562,10 @@ impl PresetPicker {
                 return None;
             }
             Go::Chip(i) => {
-                if let Some(&tag) = Tag::ALL.get(i) {
-                    toggle(&mut self.tag_on, tag);
-                } else if let Some(&shape) = Shape::ALL.get(i - Tag::ALL.len()) {
+                if let Some(&shape) = Shape::ALL.get(i) {
                     toggle(&mut self.shape_on, shape);
+                } else if let Some(&tag) = Tag::ALL.get(i - Shape::ALL.len()) {
+                    toggle(&mut self.tag_on, tag);
                 }
                 self.panel.refreshed();
                 self.panel.scroll_y = 0.0;

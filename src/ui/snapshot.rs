@@ -7,6 +7,8 @@
 //!
 //! The look values of a card (size, colours) are the constants below, apart from the panel's own code.
 
+mod analyzer_draft;
+
 use std::collections::HashMap;
 use std::path::PathBuf;
 

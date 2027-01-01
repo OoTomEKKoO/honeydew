@@ -243,6 +243,29 @@ pub(crate) fn shape_of(name: &str) -> Option<Shape> {
     }
 }
 
+/// Whether the sample at `path` named `name` is a one-shot or a loop: what its name says ([`shape_of`]), else the
+/// folders it lies in, the nearest first, else its tempo (`128bpm`), which only a loop has. Most single sounds do not
+/// say that they are one, so what nothing calls a loop is a one-shot.
+pub(crate) fn shape_of_file(path: &std::path::Path, name: &str) -> Shape {
+    let folders = (path.ancestors().skip(1).take(3))
+        .filter_map(|dir| dir.file_name())
+        .find_map(|dir| shape_of(&dir.to_string_lossy()));
+    let tempo = || {
+        let lower = name.to_lowercase();
+        let digit = |s: &str| {
+            s.trim_end_matches([' ', '_', '-'])
+                .ends_with(|c: char| c.is_ascii_digit())
+        };
+        lower.match_indices("bpm").any(|(at, _)| {
+            digit(&lower[..at]) || lower[at + 3..].starts_with(|c: char| c.is_ascii_digit())
+        })
+    };
+    (shape_of(name).or(folders)).unwrap_or_else(|| match tempo() {
+        true => Shape::Loop,
+        false => Shape::OneShot,
+    })
+}
+
 /// The user's own choices of tag, by file path, kept in `sample_tags.json` in the user's folder (the names stay the
 /// automatic guess for every other sample, which costs next to nothing to work out, so nothing else is cached).
 #[derive(Default)]
@@ -339,6 +362,20 @@ impl TagIndex {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_sample_is_a_loop_by_its_name_its_folder_or_its_tempo_else_a_one_shot() {
+        let of = |path: &str| {
+            let path = std::path::Path::new(path);
+            shape_of_file(path, &path.file_name().unwrap().to_string_lossy())
+        };
+        assert_eq!(of("My Samples/Kick 01.wav"), Shape::OneShot);
+        assert_eq!(of("My Samples/Top Loops/Hats 3.wav"), Shape::Loop);
+        assert_eq!(of("Loops/One Shots/Hat.wav"), Shape::OneShot);
+        assert_eq!(of("Pack/Rumble 145bpm F.wav"), Shape::Loop);
+        assert_eq!(of("Pack/Rumble_145 BPM.wav"), Shape::Loop);
+        assert_eq!(of("Loops/Hat one-shot.wav"), Shape::OneShot);
+    }
 
     #[test]
     fn names_of_the_imported_libraries_get_their_tag() {

@@ -478,6 +478,8 @@ pub struct StepSeqView {
     pub clip: Option<u32>,
     /// The selected row (pad).
     pub selected: usize,
+    /// A row to bring into view with the one after it, above a browser open over the editor's lower part, once.
+    pub reveal: Option<usize>,
     /// The pointer is over an overlay: the wheel, zoom and pinch are not the view's. The host sets it each frame.
     pub covered: bool,
     /// The transport's song tick, playing or stopped (every editor's playhead), 0 without an output; and whether it
@@ -1020,7 +1022,7 @@ impl StepSeqView {
                 zoom_range: STEP_K.map(k_zoom),
                 view: laid.grid().x_range(),
             },
-            rows_axis(view.rows, rows, body, u),
+            rows_axis(view.rows, rows, under_browser(ui.ctx(), body, u), u),
         ];
         let was = axes;
         let follow = self.follow && self.playing && loop_beats > axes[X].span();
@@ -1034,10 +1036,13 @@ impl StepSeqView {
         if self.views.contains_key(&key) {
             self.scroller.spring_back(X, &axes[X]);
         }
+        // A browser over the lower rows went: so do the rows scrolled out from under it.
+        self.scroller.spring_back(Y, &axes[Y]);
         let report = (self.scroller).update(ui, id().with("scroll"), u, &zones, &mut axes, opts);
         if follow {
             scroller::follow(&mut axes[X], drawn / BEAT);
         }
+        reveal_row(ui.ctx(), &mut self.reveal, body, &mut axes[Y]);
         if axes[X].zoom != was[X].zoom {
             view.fitted = false;
             view.k = step_k((axes[X].zoom * f64::from(u * d as f32) / 4.0) as f32);
@@ -2007,6 +2012,12 @@ impl StepSeqView {
         self.last.map(|l| l.cell(row, step))
     }
 
+    /// Where the `+` lay last frame, in sight or not.
+    #[cfg(test)]
+    pub(crate) fn add_rect(&self) -> Option<Rect> {
+        self.last.map(|l| l.add_button())
+    }
+
     /// The last frame's x of content beat 0 and step width, in points.
     #[cfg(test)]
     pub(crate) fn time_axis(&self) -> Option<(f32, f32)> {
@@ -2820,6 +2831,26 @@ pub(crate) fn rows_axis(view: RowView, rows: usize, body: Rect, u: f32) -> Axis 
         range: [0.0, rows as f64 + f64::from(ROOM_ROWS)],
         zoom_range: [PITCH_MAX, PITCH_MIN].map(|p| 1.0 / f64::from(p * u)),
         view: body.y_range(),
+    }
+}
+
+/// What a browser open beside the editor leaves of the rows' area `body`, a row of it at least
+/// ([`crate::ui::modules_browser::deck::roof`]): the rows scroll up from under it.
+pub(crate) fn under_browser(ctx: &egui::Context, body: Rect, u: f32) -> Rect {
+    match crate::ui::modules_browser::deck::roof(ctx, body) {
+        Some(y) => body.with_max_y(y.clamp(body.top() + PITCH_MIN * u, body.bottom())),
+        None => body,
+    }
+}
+
+/// Scrolls the rows' axis until the row asked for shows with the one after it, once the browser stands that hid it.
+pub(crate) fn reveal_row(ctx: &egui::Context, row: &mut Option<usize>, body: Rect, y: &mut Axis) {
+    if let Some(at) = *row
+        && crate::ui::modules_browser::deck::roof(ctx, body).is_some()
+    {
+        *row = None;
+        let (first, last) = (at as f64 + 2.25 - y.span(), at as f64);
+        y.pos = (y.pos.max(first).min(last)).clamp(y.range[0], y.max());
     }
 }
 

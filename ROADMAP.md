@@ -20,6 +20,7 @@ Was als Nächstes dran ist und was geparkt ist. Der laufende Auftrag steht in `F
 
 ## 2. Gewünscht, noch ohne Termin (Besitzer, 29.12. bestätigt)
 
+- **Drum Synth** (Besitzer, 1.1.): gut zu bedienen, Vorbild nur in der Art „Tekno“ von Baby Audio, aber deutlich besser.
 - **Convolution Reverb:** ein eigenes Modul neben Room One (Besitzer, 30.12.).
 - **Zwei Modulatoren am selben Knob** sichtbar trennen (`FORK_STATUS.md`, 1c).
 - **Wavetable-Filter:** Effekt, der aus einer Wavetable einen Filter berechnet; Tabellen laden und durchmorphen.

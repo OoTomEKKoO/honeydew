@@ -153,6 +153,8 @@ pub struct State {
     pub(crate) drums: DrumsState,
     /// The editor was drawn this frame: the transport shows its `Lock` (see [`after_chrome`]).
     drawn: bool,
+    /// The pass it was last drawn in and its room, for a browser that leaves it in reach ([`State::live`]).
+    room: Option<(u64, Rect)>,
     /// The editor's rows stand beside its block, which has the pads: the app sets it ([`beside`]).
     pub(crate) side: bool,
     /// The app may lay it out so.
@@ -298,6 +300,17 @@ impl State {
             _ => self.step.selected = pad,
         }
     }
+
+    /// The editor's room where it shows `channel` this pass: a sample picker for one of its drums leaves it in reach.
+    pub(crate) fn live(&self, ctx: &egui::Context, channel: usize) -> Option<Rect> {
+        let (pass, room) = self.room.filter(|_| self.channel == Some(channel))?;
+        (pass == ctx.cumulative_pass_nr()).then_some(room)
+    }
+
+    /// Row `pad` is to show above a browser open over the lower rows.
+    pub(crate) fn reveal_row(&mut self, pad: usize) {
+        (self.step.reveal, self.grid.reveal) = (Some(pad), Some(pad));
+    }
 }
 
 /// Draws `channel`'s drum editor in `app.regions.editor`; back to the playlist for a channel that is gone or has no
@@ -311,6 +324,7 @@ pub fn show(state: &mut State, ui: &mut egui::Ui, app: &mut AppCtx, channel: usi
         return Some(Nav::Show(View::Playlist));
     };
     switch(state, channel);
+    state.room = Some((ui.ctx().cumulative_pass_nr(), app.regions.editor));
     let steps = state.mode(app.song) != Some(DrumGrid::Notes);
     let (editor, m) = (app.regions.editor, app.cx.m);
     let _color = channel_color(ch.hue, app.cx.theme).to_color32();

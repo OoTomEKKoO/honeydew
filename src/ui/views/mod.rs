@@ -1116,6 +1116,7 @@ pub fn covered(overlays: &[Overlay], regions: &Regions, ui: &egui::Ui) -> bool {
     overlays.iter().any(|o| match o {
         Overlay::Rack(_) => regions.rack.contains(at) && !regions.front.contains(at),
         Overlay::KeyboardSettings => false,
+        Overlay::SamplePicker { .. } => !crate::ui::modules_browser::deck::leaves(ui.ctx(), at),
         _ => true,
     })
 }

@@ -219,6 +219,8 @@ pub struct DrumGridView {
     /// The pointer is over an overlay; the transport's song tick, whether it plays, and whether Preview plays the
     /// shown clip. The host sets them each frame, as the step view's.
     pub covered: bool,
+    /// A row to bring into view with the one after it, above a browser open over the editor's lower part, once.
+    pub reveal: Option<usize>,
     pub playhead: u64,
     /// How far past `playhead` the playhead is drawn, as [`StepSeqView::lead`].
     pub lead: i64,
@@ -376,7 +378,12 @@ impl DrumGridView {
                 zoom_range: edit::K_RANGE.map(k_zoom),
                 view: laid.grid().x_range(),
             },
-            step_seq::rows_axis(view.rows, rows, body, u),
+            step_seq::rows_axis(
+                view.rows,
+                rows,
+                step_seq::under_browser(ui.ctx(), body, u),
+                u,
+            ),
         ];
         let was = axes;
         let opts = scroller::Options {
@@ -384,7 +391,9 @@ impl DrumGridView {
             follow: false,
         };
         let zones = step_seq::zones(&laid);
+        self.scroller.spring_back(Y, &axes[Y]);
         let report = (self.scroller).update(ui, id().with("scroll"), u, &zones, &mut axes, opts);
+        step_seq::reveal_row(ui.ctx(), &mut self.reveal, body, &mut axes[Y]);
         if axes[X].zoom != was[X].zoom {
             view.k = (axes[X].zoom * f64::from(u * f32::from(d.max(1))) / 4.0) as f32;
         }

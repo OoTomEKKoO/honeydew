@@ -7,8 +7,8 @@ use std::path::Path;
 
 use eframe::egui::layers::ShapeIdx;
 use eframe::egui::{
-    Align2, Color32, Context, Id, LayerId, Order, Painter, Rect, Sense, Shape, Stroke, StrokeKind,
-    Ui, Vec2, pos2, vec2,
+    Align2, Color32, Context, Id, LayerId, Order, Painter, Pos2, Rect, Sense, Shape, Stroke,
+    StrokeKind, Ui, Vec2, pos2, vec2,
 };
 
 use super::look::{star, wave};
@@ -62,6 +62,8 @@ pub(super) struct Deck {
     room: Option<f32>,
     /// What the head and the transport leave, and the part of it the browser shows in.
     pub free: Option<Rect>,
+    /// The editor beside it that stays in reach while it is open ([`SidePanel::beside`]).
+    pub live: Option<Rect>,
     held: bool,
 }
 
@@ -76,6 +78,11 @@ impl SidePanel {
     pub(crate) fn stand(&mut self, hint: &'static str) {
         self.deck.on = true;
         self.search.hint = Some(hint);
+    }
+
+    /// The editor in `live` stays in reach: a tap there is the editor's and closes nothing. To be said every frame.
+    pub(crate) fn beside(&mut self, live: Option<Rect>) {
+        self.deck.live = live;
     }
 
     /// Whether it stands there, in the app's look.
@@ -258,6 +265,10 @@ impl SidePanel {
         let parts: Vec<&str> = chrome.title.trim_start().split(" | ").collect();
         let quiet = gear::engraved(cx, 0.6);
         let (title, small, light) = match (&self.purpose, chrome.back, &parts[..]) {
+            // Beside an editor what it is for changes while a folder is open: that goes before the way there.
+            (Some((_, name, color)), true, [.., here]) if self.deck.live.is_some() => {
+                (here.to_uppercase(), name.clone(), *color)
+            }
             (_, true, [way @ .., here]) => {
                 let way = way.get(1..).unwrap_or_default();
                 let way = way.iter().rev().take(2).rev().copied();
@@ -317,8 +328,20 @@ impl SidePanel {
         gear::glass(ui.painter(), cx, trough, m.u(0.24));
         let painter = ui.painter_at(trough);
         let w = trough.width() / SHOWN as f32;
-        let most = (chips.len() as f32 * w - trough.width()).max(0.0);
-        let drag = ui.interact(trough, id.with("chips"), Sense::drag());
+        // The fixed ones have their places in front, a cut after them; the rest is swiped in the room beside.
+        let fixed = chips.iter().take_while(|c| c.fixed).count();
+        let cut = if fixed > 0 { m.u(0.14) } else { 0.0 };
+        let run = trough.with_min_x(trough.left() + fixed as f32 * w + cut);
+        if fixed > 0 {
+            let line = Stroke::new(m.t() * 0.4, gear::ink(cx, 0.3));
+            painter.vline(
+                run.left() - cut / 2.0,
+                trough.y_range().shrink(m.u(0.25)),
+                line,
+            );
+        }
+        let most = ((chips.len() - fixed) as f32 * w - run.width()).max(0.0);
+        let drag = ui.interact(run, id.with("chips"), Sense::drag());
         let ctx = ui.ctx().clone();
         if drag.dragged() {
             self.chip_pos = (self.chip_pos - drag.drag_delta().x).clamp(0.0, most);
@@ -332,7 +355,7 @@ impl SidePanel {
         }
         if let Some(first) = self.chip_first.take() {
             // In the middle, so that its neighbours tell that it is one of many.
-            let to = (first as f32 - (SHOWN / 2) as f32) * w;
+            let to = (first as f32 - ((SHOWN - fixed) / 2) as f32) * w;
             (self.chip_pos, self.chip_to) = (to.clamp(0.0, most), None);
         }
         if let Some(to) = self.chip_to {
@@ -346,12 +369,16 @@ impl SidePanel {
         }
         let mut tapped = None;
         for (k, chip) in chips.iter().enumerate() {
-            let x = trough.left() + k as f32 * w - self.chip_pos;
+            let (room, x) = match k.checked_sub(fixed) {
+                None => (trough, trough.left() + k as f32 * w),
+                Some(k) => (run, run.left() + k as f32 * w - self.chip_pos),
+            };
             let cell = Rect::from_min_size(pos2(x, trough.top()), vec2(w, trough.height()));
-            if cell.right() < trough.left() + 0.5 || cell.left() > trough.right() - 0.5 {
+            if cell.right() < room.left() + 0.5 || cell.left() > room.right() - 0.5 {
                 continue;
             }
-            let seat = cell.intersect(trough);
+            let painter = painter.with_clip_rect(painter.clip_rect().intersect(room));
+            let seat = cell.intersect(room);
             let response = focus::interact(ui, seat, id.with(("chip", k)), Sense::click());
             let face = cell.shrink(m.u(0.07));
             let down = response.is_pointer_button_down_on();
@@ -404,6 +431,39 @@ impl SidePanel {
 
 fn open_id() -> Id {
     Id::new("sample browser in the housing")
+}
+
+fn beside_id() -> Id {
+    Id::new("sample browser beside an editor")
+}
+
+/// The browser in `panel` leaves the editor in `live` in reach, this pass.
+pub(super) fn stands_beside(ctx: &Context, live: Rect, panel: Rect) {
+    let pass = ctx.cumulative_pass_nr();
+    ctx.data_mut(|d| d.insert_temp(beside_id(), (pass, live, panel)));
+}
+
+/// The browser that leaves an editor in reach, as of this pass or the last: the editor's room, and its own.
+fn beside(ctx: &Context) -> Option<(Rect, Rect)> {
+    let pass = ctx.cumulative_pass_nr();
+    ctx.data(|d| d.get_temp::<(u64, Rect, Rect)>(beside_id()))
+        .filter(|(p, ..)| pass.saturating_sub(*p) <= 1)
+        .map(|(_, live, panel)| (live, panel))
+}
+
+/// `at` is the editor's, though a browser is open over its lower part ([`SidePanel::beside`]).
+pub(crate) fn leaves(ctx: &Context, at: Pos2) -> bool {
+    beside(ctx).is_some_and(|(live, panel)| live.contains(at) && !panel.contains(at))
+}
+
+/// Where the browser over the lower part of the editor in `room` begins: the rows under it are to be reached by
+/// scrolling.
+pub(crate) fn roof(ctx: &Context, room: Rect) -> Option<f32> {
+    beside(ctx)
+        .filter(|(live, panel)| {
+            live.contains_rect(room) && panel.x_range().contains(room.center().x)
+        })
+        .map(|(_, panel)| panel.top())
 }
 
 /// A browser stands on the transport plate, as of this pass or the last.

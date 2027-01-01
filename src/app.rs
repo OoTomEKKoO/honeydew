@@ -4145,6 +4145,7 @@ mod tests {
     #[cfg(not(target_arch = "wasm32"))]
     mod audio_tools;
     #[cfg(not(target_arch = "wasm32"))]
+    mod drum_browser;
     mod pictures;
     // The surface resized between frames (a phone's rotation; PR #87).
     mod eq_one;

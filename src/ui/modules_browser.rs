@@ -960,6 +960,8 @@ pub(crate) struct Chip<'a> {
     pub on: bool,
     /// Its colour when lit, and the dot before its label.
     pub color: Color32,
+    /// It keeps its place at the line's front while the others are swiped past it. These come first.
+    pub fixed: bool,
 }
 
 /// How a row looks, and what a click on it gives.
@@ -1302,9 +1304,15 @@ impl SidePanel {
         }
 
         // The popup's backdrop (popup.rs): below the panel, above the screens.
-        let backdrop = match self.deck.free.filter(|_| decked) {
-            Some(free) => crate::ui::backdrop_above(ctx, id, free.bottom()),
-            None => crate::ui::backdrop(ctx, id),
+        let clicked =
+            |r: eframe::egui::Response| r.clicked() || r.secondary_clicked() || r.middle_clicked();
+        let outside = match (self.deck.free.filter(|_| decked), self.deck.live) {
+            (Some(free), Some(live)) => {
+                deck::stands_beside(ctx, live, shown);
+                crate::ui::backdrop_beside(ctx, id, free.bottom(), live)
+            }
+            (Some(free), None) => clicked(crate::ui::backdrop_above(ctx, id, free.bottom())),
+            (None, _) => clicked(crate::ui::backdrop(ctx, id)),
         };
         let (browser_id, rows_id, field) = (id.with("browser"), id.with("rows"), id.with("query"));
         if !std::mem::replace(&mut self.opened, true) {
@@ -1347,8 +1355,6 @@ impl SidePanel {
                 .clamp(0.0, 1.0);
             1.0 - (1.0 - t).powi(3)
         };
-        let outside =
-            backdrop.clicked() || backdrop.secondary_clicked() || backdrop.middle_clicked();
         // A key of the transport plate that leads elsewhere closes it on the way.
         let away = decked
             && ["song", "editor", "mixer", "rack", "sample_browser"]

@@ -303,6 +303,20 @@ fn the_drum_block_pulled_smaller_is_written_as_pictures() {
     }
 }
 
+/// The drum editor with the sounds its `+` opens: the steps stay in sight over them.
+#[test]
+fn a_drum_is_added_beside_the_steps() {
+    shot("drums_add", |r| {
+        drums(r);
+        (0..30).for_each(|_| r.frame(vec![]));
+        r.app.navigate(Nav::Open(Overlay::SamplePicker {
+            channel: 1,
+            pad: None,
+        }));
+        (0..30).for_each(|_| r.frame(vec![]));
+    });
+}
+
 /// The browsers, the settings and the pop-up menus, on a phone upright.
 #[test]
 fn the_menus_are_written_as_pictures() {
@@ -593,7 +607,8 @@ fn a_sample_takes_the_type_chosen_for_it() {
             settle(&mut rig);
         }
     }
-    let chip = Tag::ALL.iter().position(|t| *t == Tag::Kick).unwrap();
+    // After one-shot and loop.
+    let chip = 2 + Tag::ALL.iter().position(|t| *t == Tag::Kick).unwrap();
     rig.click_id(ids.with(("chip", chip)));
     settle(&mut rig);
     rig.click_id(ids.with(("row", 0_usize)));

@@ -228,6 +228,33 @@ pub(crate) fn backdrop_above(ctx: &egui::Context, id: egui::Id, bottom: f32) -> 
     )
 }
 
+/// [`backdrop_above`] with the editor in `live` left in reach: the backdrop is up to four areas round it. Whether a
+/// click landed outside both.
+pub(crate) fn backdrop_beside(
+    ctx: &egui::Context,
+    id: egui::Id,
+    bottom: f32,
+    live: egui::Rect,
+) -> bool {
+    modal_shown(ctx);
+    focus::modal(ctx, egui::Order::Foreground);
+    let pass = ctx.cumulative_pass_nr();
+    ctx.data_mut(|d| d.insert_temp(egui::Id::new(PLAY_PASS), pass));
+    let screen = ctx.content_rect().with_max_y(bottom);
+    let live = live.intersect(screen);
+    let parts = [
+        screen.with_max_y(live.top()),
+        screen.with_min_y(live.bottom()),
+        egui::Rect::from_x_y_ranges(screen.left()..=live.left(), live.y_range()),
+        egui::Rect::from_x_y_ranges(live.right()..=screen.right(), live.y_range()),
+    ];
+    let parts = (parts.into_iter().enumerate()).filter(|(_, r)| r.is_positive());
+    parts.fold(false, |outside, (i, rect)| {
+        let part = backdrop_part(ctx, id.with("backdrop").with(i), rect);
+        outside | part.clicked() | part.secondary_clicked() | part.middle_clicked()
+    })
+}
+
 /// A backdrop area `id` over `rect` ([`backdrop`]).
 fn backdrop_part(ctx: &egui::Context, id: egui::Id, rect: egui::Rect) -> egui::Response {
     egui::Area::new(id)

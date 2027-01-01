@@ -84,6 +84,10 @@ pub struct State {
     /// The channel's kit when the picker opened, or as its own last pick left it: another one (an undo under the
     /// picker) closes it, as its pad may be another pad now.
     kit: Option<DrumKit>,
+    /// A pick began to decode this frame; and the pad the last one is for, which it keeps when the editor beside the
+    /// picker names another meanwhile.
+    fresh: bool,
+    aim: Option<u8>,
     /// The module's type when a module's picker opened: another one (an undo under the picker) closes it.
     module_type: Option<u16>,
     /// The egui pass it was last drawn in: a gap means it was closed in between.
@@ -549,7 +553,7 @@ fn pick(
             if let (true, Some(picker)) = (strip, &mut state.picker) {
                 show_strip(picker, &path, None);
             }
-            state.loading = Some((path, done));
+            (state.loading, state.fresh) = (Some((path, done)), true);
             if !strip {
                 // A 3x Osc's custom sample closes on the pick.
                 close_waiting(state, app.audio);
@@ -683,11 +687,27 @@ pub(crate) fn picker(files: &ProjectFiles) -> PresetPicker {
         .recalled()
 }
 
+/// Where pad `pad` of the kit `was` is in `now`: at its place, or where its slot went. `None` once it is gone.
+fn moved_pad(was: &DrumKit, now: &DrumKit, pad: u8) -> Option<u8> {
+    let slot = was.slots.get(usize::from(pad))?;
+    let same = |s: &SamplerSlot| s == slot;
+    if was.slots.len() == now.slots.len() && !now.slots.iter().any(same)
+        || now.slots.get(usize::from(pad)).is_some_and(same)
+    {
+        return Some(pad);
+    }
+    u8::try_from(now.slots.iter().position(same)?).ok()
+}
+
 /// Draws the picker for `channel`'s pad `pad` (`None`: a new pad, which the first pick adds and later picks reload),
 /// modal, over the left of the screen, opening at the folder of the pad's sample with its row in view (at the root
 /// without one), and gives the pad each pick once it is decoded, with no undo step; the pad becomes the drum editor's
 /// (`drums`) current row. It stays open after a pick; the X, a click outside, Escape, or the channel's kit being gone
 /// or changed by anything else close it. The app re-keys `channel` when channels move.
+///
+/// In the app's look the drum editor it was opened from stays in reach over it (owner, 1.1.): steps are set while sounds
+/// are tried, and the editor's `+` or a row's `Load sample` say what the next pick is for. It then goes on over a
+/// changed kit, its pad where that went.
 pub fn show(
     state: &mut State,
     drums: &mut drum_editor::State,
@@ -697,9 +717,28 @@ pub fn show(
     pad: &mut Option<u8>,
 ) -> Option<Nav> {
     let kit = (app.song.channels.get(channel)).and_then(|c| c.drum_kit.as_ref());
+    // Not one that lies under a rack.
+    let (rack, front) = (app.regions.rack, app.regions.front);
+    let room = drums.live(ui.ctx(), channel).filter(|room| {
+        let seen = room.shrink(app.cx.m.u(0.6));
+        crate::ui::sheet::styled(&app.cx)
+            && (!rack.intersect(seen).is_positive() || front.contains_rect(seen))
+    });
+    let live = room.is_some();
+    if live
+        && let (Some(now), Some(was)) = (kit, state.kit.as_ref())
+        && now != was
+    {
+        let moved = |p: Option<u8>| p.and_then(|p| moved_pad(was, now, p));
+        (*pad, state.aim) = (moved(*pad), moved(state.aim));
+        state.kit = Some(now.clone());
+    }
     let mut start = None;
     if opening(state, ui) {
         state.kit = kit.cloned();
+        // The row it is for, or the last one with the `+` after it, shows above the browser.
+        let last = kit.map_or(0, |k| k.slots.len().saturating_sub(1));
+        drums.reveal_row(pad.map_or(last, usize::from));
         // A pad with a sample opens at its folder, its row in view; an empty pad at the root, and so does a built-in
         // one-shot, which no folder lists.
         let path = pad.and_then(|p| kit?.slots.get(usize::from(p))?.file.path.as_ref());
@@ -722,6 +761,19 @@ pub fn show(
         let name = kit.slots.get(row)?.display_name().to_owned();
         Some((name, crate::ui::drums::lane_color(kit, row)))
     });
+    if let Some(picker) = &mut state.picker {
+        picker.beside(room);
+        if live {
+            let new = || {
+                (
+                    "a new drum".to_owned(),
+                    app.cx.theme.colors.accent.to_color32(),
+                )
+            };
+            let (name, color) = whose.clone().unwrap_or_else(new);
+            picker.for_what("Load sample", &name, color);
+        }
+    }
     let make = |files: &ProjectFiles| {
         let mut picker = picker(files);
         if let Some((name, color)) = &whose {
@@ -732,21 +784,29 @@ pub fn show(
         }
         picker
     };
-    let (path, decoded) = match pick(state, ui, app, make, (true, false, None), slot) {
+    let shown = pick(state, ui, app, make, (true, false, None), slot);
+    if std::mem::take(&mut state.fresh) {
+        state.aim = *pad;
+    }
+    let (path, decoded) = match shown {
         Shown::Open => return None,
         Shown::Closed => return Some(Nav::Close),
         Shown::Picked(path, decoded) => (path, *decoded),
     };
+    let aim = state.aim;
     let kit = app.song.channels[channel].drum_kit.as_mut();
     if let Some(kit) = kit
-        && let Some(row) = load_sample(kit, pad.map(usize::from), &path, app.files)
+        && let Some(row) = load_sample(kit, aim.map(usize::from), &path, app.files)
     {
         // Rack state: no undo step. A pick into a pad that was there (the pad icon's) sets no song-changed flag; Add
         // Drum's pick, which adds the pad, sets it, and its later picks reload that pad with the flag already set.
-        if pad.is_none() {
+        if aim.is_none() {
             app.files.song_changed();
+            drums.reveal_row(row);
         }
-        *pad = u8::try_from(row).ok();
+        if *pad == aim {
+            *pad = u8::try_from(row).ok();
+        }
         state.kit = Some(kit.clone());
         drums.select_row(app.song, row);
         // A new pick tries the samples missing before again, and has the one the worker decoded.
