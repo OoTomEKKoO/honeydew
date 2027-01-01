@@ -93,6 +93,7 @@ Kurz halten: nur, was jetzt gilt. Ist ein Auftrag erledigt und vom Besitzer best
   5. [ ] **Limiter neu (1.1., danach geschrieben):** „ein richtig guter limiter/maximizer … mit ein paar anständigen presets. Nicht zu kompliziert aber universal anwendbar. Auch nicht nur ein Knopf.“ Kennt sich mit Limitern nicht gut aus. Die anderen Entwürfe will er danach ansehen. Erst PNG und Hörprobe.
      **Hörseite 9 (1.1.):** https://claude.ai/artifact/MsF31M9AWPnXJATBcfwvgm, slug `a8fa9c5e-bec7-4310-a27a-5b1245e21da6`, Sammlung `answers`, Karten `tools/fork/klang/cards14.json`. Bild: `src/ui/snapshot/limiter_draft.rs`. Klang-Entwurf: `crates/audio/examples/maximizer` (Stile CLEAN, PUNCH, WARM, HARD; LOUD, BODY, LOW, RELEASE, CEILING). Gemessen bei gleicher Lautheit: Bass unter Schlägen bewegt sich 3 statt 10 dB, Spitzen zwischen den Samples bleiben unter der Decke (heute bis 0,0 dB bei −0,3), etwa 1 bis 2 % eines Kerns hier. Noch nichts davon in der App. Geplante Presets: Club Master, Streaming, Loud Clean, Drum Bus, Bass, Synth, Vocal, Safety.
   6. **Rückmeldung zu den Analyzer-Bildern (1.1., spät):** „sieht schon wirklich ziemlich gut aus“. Ändern:
+     - **Zweite Fassung verschickt (1.1., 22:30):** SCOPE als glatte Linie mit Fläche, LEVEL mit grünem Zielband statt Spitzen-Linie (Kästchen CLIPPING), STEREO von vorn (links/rechts quer, tief unten, hoch oben, rot = in Mono weg), Fenster mit Pin als Montage. Wartet auf seine Meinung.
      - [ ] **SCOPE:** Wellenform „sehr hakelig“, soll „richtig schön sein oder der Realität enorm entsprechen“, damit man damit arbeiten kann.
      - [ ] **STEREO:** gefällt noch nicht, im Visualizer „nicht eindeutig dargestellt“.
      - [ ] **PHASE** soll für alles taugen, nicht nur Kick und Bass.
@@ -100,6 +101,8 @@ Kurz halten: nur, was jetzt gilt. Ist ein Auftrag erledigt und vom Besitzer best
   7. [ ] **Limiter:** Auf dem Master klingt damit „auf einmal vieles besser“. Richtung gut, soll „intelligente Funktionen“ haben, die den Prozess ein wenig automatisieren (Algorithmus oder mehrere), und Presets. Er ist da „noch intermediate“.
      - **Antworten Hörseite 9 (1.1.):** Drums, Beat, Akkorde: „Kaum ein Unterschied“ zwischen heute und allen Stilen; Lead: HARD, auch PUNCH; BODY: auf Drums 100 %, auf Beat und Lead kaum ein Unterschied; LOW und RELEASE: kaum ein Unterschied. Folge: Die Stile liegen bei gleicher Lautheit zu nah beieinander und fünf Regler sind zu viele; was zählt, ist die Lautheit und dass er sich selbst einstellt.
      - **„Die Darstellung von True Peak verstehe ich nicht … wie man die lesen soll … der Visualizer ist verwirrend“** → einfacher, ohne den Begriff.
+     - **Neuer Entwurf:** SAFE · STREAM · CLUB · MAX (Ziel, AUTO findet den Pegel selbst), LOUD, BODY, BITE, CEILING, BEFORE. Bild verschickt; `limiter_draft.rs`.
+     - **Hörseite 10 (1.1.), 20 Karten:** FLIP-Effekte STOP, ROLL, HALF, HOLD, SUCK, THROW; Limiter ohne/mit; FM mit festem Bass: https://claude.ai/artifact/8hBvvqhiJiyM2ti6NCEVCD, slug `3e4c7507-97e8-4085-b655-8a863e409712`, Sammlung `answers`, `cards15.json`, `flip.py`.
   8. [ ] **FM-Klang: erstmal nichts ändern**, nur die Hörprobe mit Claudes Idee (voller Bass) zeigen.
   9. **FLIP im Audio-Editor** („ziemlich nice“, das Würfeln der Flips „ziemlich geil“):
      - [ ] Fehler: Der Stand hält nicht, wenn die App geschlossen wird.

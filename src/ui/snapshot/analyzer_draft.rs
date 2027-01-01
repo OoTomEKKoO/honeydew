@@ -4,7 +4,7 @@
 use std::f32::consts::TAU;
 use std::sync::LazyLock;
 
-use eframe::egui::{self, Align2, Color32, Id, Pos2, Rect, Stroke, Ui, pos2, vec2};
+use eframe::egui::{self, Align2, Color32, Id, Pos2, Rect, Ui, pos2, vec2};
 
 use super::{PREVIEW_FLAGS, render_card};
 use crate::metrics::FontSize;

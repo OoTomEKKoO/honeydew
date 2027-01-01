@@ -1,0 +1,414 @@
+[
+ {
+  "id": "l10_stop_d_drums",
+  "g": "FLIP: STOP",
+  "t": "STOP auf Drums",
+  "x": "Die Slice läuft aus wie eine Bandmaschine, die man anhält. „Mit“ hat es auf zwei Slices. Willst du das im FLIP haben?",
+  "v": [
+   {
+    "n": "Ohne",
+    "f": "d_drums_now",
+    "k": "FLIP heute"
+   },
+   {
+    "n": "Mit",
+    "f": "d_drums_stop",
+    "k": "STOP"
+   }
+  ]
+ },
+ {
+  "id": "l10_stop_o_lead",
+  "g": "FLIP: STOP",
+  "t": "STOP auf Lead",
+  "x": "Die Slice läuft aus wie eine Bandmaschine, die man anhält. „Mit“ hat es auf zwei Slices. Willst du das im FLIP haben?",
+  "v": [
+   {
+    "n": "Ohne",
+    "f": "o_lead_now",
+    "k": "FLIP heute"
+   },
+   {
+    "n": "Mit",
+    "f": "o_lead_stop",
+    "k": "STOP"
+   }
+  ]
+ },
+ {
+  "id": "l10_roll_d_drums",
+  "g": "FLIP: ROLL",
+  "t": "ROLL auf Drums",
+  "x": "Ein Wirbel, der schneller und lauter wird. Anders als REPEAT, das gleichmäßig wiederholt. „Mit“ hat es auf zwei Slices. Willst du das im FLIP haben?",
+  "v": [
+   {
+    "n": "Ohne",
+    "f": "d_drums_now",
+    "k": "FLIP heute"
+   },
+   {
+    "n": "Mit",
+    "f": "d_drums_roll",
+    "k": "ROLL"
+   }
+  ]
+ },
+ {
+  "id": "l10_roll_o_lead",
+  "g": "FLIP: ROLL",
+  "t": "ROLL auf Lead",
+  "x": "Ein Wirbel, der schneller und lauter wird. Anders als REPEAT, das gleichmäßig wiederholt. „Mit“ hat es auf zwei Slices. Willst du das im FLIP haben?",
+  "v": [
+   {
+    "n": "Ohne",
+    "f": "o_lead_now",
+    "k": "FLIP heute"
+   },
+   {
+    "n": "Mit",
+    "f": "o_lead_roll",
+    "k": "ROLL"
+   }
+  ]
+ },
+ {
+  "id": "l10_half_d_drums",
+  "g": "FLIP: HALF",
+  "t": "HALF auf Drums",
+  "x": "Die Slice läuft halb so schnell, über zwei Plätze, eine Oktave tiefer. „Mit“ hat es auf zwei Slices. Willst du das im FLIP haben?",
+  "v": [
+   {
+    "n": "Ohne",
+    "f": "d_drums_now",
+    "k": "FLIP heute"
+   },
+   {
+    "n": "Mit",
+    "f": "d_drums_half",
+    "k": "HALF"
+   }
+  ]
+ },
+ {
+  "id": "l10_half_o_mix",
+  "g": "FLIP: HALF",
+  "t": "HALF auf ganzer Beat",
+  "x": "Die Slice läuft halb so schnell, über zwei Plätze, eine Oktave tiefer. „Mit“ hat es auf zwei Slices. Willst du das im FLIP haben?",
+  "v": [
+   {
+    "n": "Ohne",
+    "f": "o_mix_now",
+    "k": "FLIP heute"
+   },
+   {
+    "n": "Mit",
+    "f": "o_mix_half",
+    "k": "HALF"
+   }
+  ]
+ },
+ {
+  "id": "l10_hold_o_lead",
+  "g": "FLIP: HOLD",
+  "t": "HOLD auf Lead",
+  "x": "Der erste Moment der Slice bleibt als Klang stehen und klingt aus. „Mit“ hat es auf zwei Slices. Willst du das im FLIP haben?",
+  "v": [
+   {
+    "n": "Ohne",
+    "f": "o_lead_now",
+    "k": "FLIP heute"
+   },
+   {
+    "n": "Mit",
+    "f": "o_lead_hold",
+    "k": "HOLD"
+   }
+  ]
+ },
+ {
+  "id": "l10_hold_o_pad",
+  "g": "FLIP: HOLD",
+  "t": "HOLD auf Akkorde",
+  "x": "Der erste Moment der Slice bleibt als Klang stehen und klingt aus. „Mit“ hat es auf zwei Slices. Willst du das im FLIP haben?",
+  "v": [
+   {
+    "n": "Ohne",
+    "f": "o_pad_now",
+    "k": "FLIP heute"
+   },
+   {
+    "n": "Mit",
+    "f": "o_pad_hold",
+    "k": "HOLD"
+   }
+  ]
+ },
+ {
+  "id": "l10_suck_d_drums",
+  "g": "FLIP: SUCK",
+  "t": "SUCK auf Drums",
+  "x": "Die nächste Slice kommt rückwärts angesaugt, direkt vor ihrem Schlag. „Mit“ hat es auf zwei Slices. Willst du das im FLIP haben?",
+  "v": [
+   {
+    "n": "Ohne",
+    "f": "d_drums_now",
+    "k": "FLIP heute"
+   },
+   {
+    "n": "Mit",
+    "f": "d_drums_suck",
+    "k": "SUCK"
+   }
+  ]
+ },
+ {
+  "id": "l10_suck_o_lead",
+  "g": "FLIP: SUCK",
+  "t": "SUCK auf Lead",
+  "x": "Die nächste Slice kommt rückwärts angesaugt, direkt vor ihrem Schlag. „Mit“ hat es auf zwei Slices. Willst du das im FLIP haben?",
+  "v": [
+   {
+    "n": "Ohne",
+    "f": "o_lead_now",
+    "k": "FLIP heute"
+   },
+   {
+    "n": "Mit",
+    "f": "o_lead_suck",
+    "k": "SUCK"
+   }
+  ]
+ },
+ {
+  "id": "l10_throw_d_drums",
+  "g": "FLIP: THROW",
+  "t": "THROW auf Drums",
+  "x": "Nur diese eine Slice bekommt ein Echo, das dem Rest Platz macht. „Mit“ hat es auf zwei Slices. Willst du das im FLIP haben?",
+  "v": [
+   {
+    "n": "Ohne",
+    "f": "d_drums_now",
+    "k": "FLIP heute"
+   },
+   {
+    "n": "Mit",
+    "f": "d_drums_throw",
+    "k": "THROW"
+   }
+  ]
+ },
+ {
+  "id": "l10_throw_o_lead",
+  "g": "FLIP: THROW",
+  "t": "THROW auf Lead",
+  "x": "Nur diese eine Slice bekommt ein Echo, das dem Rest Platz macht. „Mit“ hat es auf zwei Slices. Willst du das im FLIP haben?",
+  "v": [
+   {
+    "n": "Ohne",
+    "f": "o_lead_now",
+    "k": "FLIP heute"
+   },
+   {
+    "n": "Mit",
+    "f": "o_lead_throw",
+    "k": "THROW"
+   }
+  ]
+ },
+ {
+  "id": "l10_all_d_drums",
+  "g": "FLIP: alles",
+  "t": "So könnte ein Wurf klingen: Drums",
+  "x": "Mehrere der neuen Sachen, jede nur einmal. Zu viel, oder genau richtig?",
+  "v": [
+   {
+    "n": "Loop",
+    "f": "d_drums_plain",
+    "k": "Original"
+   },
+   {
+    "n": "Heute",
+    "f": "d_drums_now",
+    "k": "FLIP heute"
+   },
+   {
+    "n": "Neu",
+    "f": "d_drums_all",
+    "k": "Entwurf"
+   }
+  ]
+ },
+ {
+  "id": "l10_all_o_lead",
+  "g": "FLIP: alles",
+  "t": "So könnte ein Wurf klingen: Lead",
+  "x": "Mehrere der neuen Sachen, jede nur einmal. Zu viel, oder genau richtig?",
+  "v": [
+   {
+    "n": "Loop",
+    "f": "o_lead_plain",
+    "k": "Original"
+   },
+   {
+    "n": "Heute",
+    "f": "o_lead_now",
+    "k": "FLIP heute"
+   },
+   {
+    "n": "Neu",
+    "f": "o_lead_all",
+    "k": "Entwurf"
+   }
+  ]
+ },
+ {
+  "id": "l10_all_o_mix",
+  "g": "FLIP: alles",
+  "t": "So könnte ein Wurf klingen: ganzer Beat",
+  "x": "Mehrere der neuen Sachen, jede nur einmal. Zu viel, oder genau richtig?",
+  "v": [
+   {
+    "n": "Loop",
+    "f": "o_mix_plain",
+    "k": "Original"
+   },
+   {
+    "n": "Heute",
+    "f": "o_mix_now",
+    "k": "FLIP heute"
+   },
+   {
+    "n": "Neu",
+    "f": "o_mix_all",
+    "k": "Entwurf"
+   }
+  ]
+ },
+ {
+  "id": "l10_lim",
+  "g": "Limiter",
+  "t": "Vorher und nachher: ganzer Beat",
+  "x": "Diesmal bleibt der Unterschied in der Lautstärke drin, so wie du ihn auf dem Master erlebst. Der Limiter findet den Pegel selbst. Achtung, es wird lauter.",
+  "raw": true,
+  "v": [
+   {
+    "n": "Ohne",
+    "f": "o_mix_plain",
+    "k": "Original"
+   },
+   {
+    "n": "Stream",
+    "f": "lim_stream",
+    "k": "-14 LUFS"
+   },
+   {
+    "n": "Club",
+    "f": "lim_club",
+    "k": "-8 LUFS"
+   },
+   {
+    "n": "Max",
+    "f": "lim_max",
+    "k": "-5,5 LUFS"
+   }
+  ]
+ },
+ {
+  "id": "l10_limd",
+  "g": "Limiter",
+  "t": "Vorher und nachher: Drums",
+  "x": "Diesmal bleibt der Unterschied in der Lautstärke drin, so wie du ihn auf dem Master erlebst. Der Limiter findet den Pegel selbst. Achtung, es wird lauter.",
+  "raw": true,
+  "v": [
+   {
+    "n": "Ohne",
+    "f": "d_drums_plain",
+    "k": "Original"
+   },
+   {
+    "n": "Stream",
+    "f": "limd_stream",
+    "k": "-14 LUFS"
+   },
+   {
+    "n": "Club",
+    "f": "limd_club",
+    "k": "-8 LUFS"
+   },
+   {
+    "n": "Max",
+    "f": "limd_max",
+    "k": "-5,5 LUFS"
+   }
+  ]
+ },
+ {
+  "id": "l10_fm_a",
+  "g": "FM: voller Bass",
+  "t": "FM-Bass, Sinus 1:1",
+  "x": "Nur eine Idee, an der App ändert sich nichts. „Bass bleibt“: Der Grundton steht immer gleich stark, FM formt nur alles darüber. „Wärmer“: dazu etwas Sättigung, oben weicher.",
+  "v": [
+   {
+    "n": "Heute",
+    "f": "fm_a_now",
+    "k": "Nachbau"
+   },
+   {
+    "n": "Bass bleibt",
+    "f": "fm_a_low",
+    "k": "Entwurf"
+   },
+   {
+    "n": "Wärmer",
+    "f": "fm_a_warm",
+    "k": "Entwurf"
+   }
+  ]
+ },
+ {
+  "id": "l10_fm_b",
+  "g": "FM: voller Bass",
+  "t": "FM-Bass, Sinus 2:1",
+  "x": "Nur eine Idee, an der App ändert sich nichts. „Bass bleibt“: Der Grundton steht immer gleich stark, FM formt nur alles darüber. „Wärmer“: dazu etwas Sättigung, oben weicher.",
+  "v": [
+   {
+    "n": "Heute",
+    "f": "fm_b_now",
+    "k": "Nachbau"
+   },
+   {
+    "n": "Bass bleibt",
+    "f": "fm_b_low",
+    "k": "Entwurf"
+   },
+   {
+    "n": "Wärmer",
+    "f": "fm_b_warm",
+    "k": "Entwurf"
+   }
+  ]
+ },
+ {
+  "id": "l10_fm_c",
+  "g": "FM: voller Bass",
+  "t": "FM-Bass, Säge 1:1",
+  "x": "Nur eine Idee, an der App ändert sich nichts. „Bass bleibt“: Der Grundton steht immer gleich stark, FM formt nur alles darüber. „Wärmer“: dazu etwas Sättigung, oben weicher.",
+  "v": [
+   {
+    "n": "Heute",
+    "f": "fm_c_now",
+    "k": "Nachbau"
+   },
+   {
+    "n": "Bass bleibt",
+    "f": "fm_c_low",
+    "k": "Entwurf"
+   },
+   {
+    "n": "Wärmer",
+    "f": "fm_c_warm",
+    "k": "Entwurf"
+   }
+  ]
+ }
+]
