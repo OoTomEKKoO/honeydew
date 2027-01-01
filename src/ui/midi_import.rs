@@ -12,18 +12,17 @@
 //!
 //! The sizes below are in U. A selected channel is filled `accent` with a `background` label, an unselected one
 //! `controlFill` with an `accent` label, an unused one `controlFill` and `text` at the disabled alpha; the toggles are
-//! the Save dialog's render page toggles; `Import` and `Cancel` are its light `SAVE` buttons. Escape and a click
+//! pills with their label at the right; `Import` and `Cancel` are its light `SAVE` buttons. Escape and a click
 //! outside the box cancel, as the other dialog boxes close.
 
-use eframe::egui::{Align2, Area, Context, Id, Order, Rect, Sense, pos2, vec2};
+use eframe::egui::{Align2, Area, Context, Id, Order, Rect, Sense, Ui, pos2, vec2};
 
 use crate::metrics::{FontSize, Metrics};
 use crate::smf::import::{ImportOpts, Scan};
 use crate::theme::DISABLED_ALPHA;
 use crate::ui::UiCtx;
 use crate::ui::dialog;
-use crate::ui::save_dialog::toggle;
-use crate::ui::widgets::{Button, button, truncated};
+use crate::ui::widgets::{Button, Control, ParamMenu, Pill, button, pill_toggle, truncated};
 
 /// The box's width (or the content area's, when narrower) and its inner inset, in U.
 const WIDTH: f32 = 24.0;
@@ -264,6 +263,25 @@ pub fn layout(area: Rect, m: &Metrics, rows: usize) -> Layout {
         rows,
         import,
         cancel: import.translate(vec2(w + gap, 0.0)),
+    }
+}
+
+/// A toggle in `rect`: the pill at its left, `label` right of it, in `text`.
+fn toggle(ui: &mut Ui, cx: &UiCtx, id: Id, rect: Rect, label: &str, on: &mut bool) {
+    let text = cx.theme.colors.text.to_color32();
+    let c = Control {
+        label_font: FontSize::Pt10,
+        // Options, not parameters: no parameter menu.
+        menu: ParamMenu::Unbound,
+        ..Control::new(id.with(label), rect, label, text, 0.0)
+    };
+    let pill = Pill {
+        label_right: true,
+        ..Pill::default()
+    };
+    let mut v = if *on { 1.0 } else { 0.0 };
+    if pill_toggle(ui, cx, &c, pill, &mut v, |_| String::new()).changed() {
+        *on = v >= 0.5;
     }
 }
 

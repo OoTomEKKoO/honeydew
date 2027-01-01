@@ -1622,7 +1622,7 @@ pub(super) fn dialog_save(rig: &mut Rig) {
     let m = Metrics::from_pixels_per_point(1.0, DEFAULT_UI_SCALE);
     let screen = Rect::from_min_size(Pos2::ZERO, vec2(1170.0, 540.0));
     rig.frame(vec![]);
-    rig.click(save_dialog::layout(screen, &m).save.center());
+    rig.click(save_dialog::layout(screen, &m).save());
 }
 
 #[test]

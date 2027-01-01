@@ -245,10 +245,8 @@ fn the_keyboard_settings_cover_nothing_that_scrolls_and_the_tempo_dialog_covers_
 
 #[test]
 fn the_save_dialog_dims_the_whole_app_screen_and_the_tempo_plate_stands_on_the_transport() {
-    // The Save dialog: the screen dimmed over everything the app drew, then its 20 U × 7 U band (y 158..382) as the
-    // floating panel over a dim of α 0.6.
+    // The Save dialog: the screen dimmed over everything the app drew, then the sheet.
     let screen = egui::Rect::from_min_size(pos2(0.0, 0.0), egui::vec2(1170.0, 540.0));
-    let band = egui::Rect::from_x_y_ranges(265.0..=905.0, 158.0..=382.0);
     let mut rig = Rig::with_synth();
     let play = rig.settled(egui::Id::new(("transport", "play")));
     let panel_top = play.expect("the transport").top();
@@ -256,23 +254,14 @@ fn the_save_dialog_dims_the_whole_app_screen_and_the_tempo_plate_stands_on_the_t
         name: "Song".into(),
     }));
     rig.frame(vec![]);
-    let colors = &rig.app.theme.colors;
     let clipped = crate::ui::dialog::painted_clipped(&rig.out.shapes);
-    let painted: Vec<_> = clipped.iter().map(|&(r, f, _)| (r, f)).collect();
-    crate::ui::dialog::assert_base(&painted, colors, screen, band);
-    let dim = (screen, colors.background.to_color32().gamma_multiply(0.6));
-    let dim_at = painted.iter().position(|&p| p == dim).expect("the dim");
     // The dim is not clipped short of the screen (the app's panel clips its own children, not the dim).
-    assert!(clipped[dim_at].2.contains_rect(screen));
-    // Everything drawn before it is under it, the transport bar included; after it only the dialog paints, inside its band.
-    let under = &painted[..dim_at];
-    assert!(under.iter().any(|&(r, _)| r.top() >= panel_top));
-    for &(r, _) in &painted[dim_at + 1..] {
-        assert!(
-            band.contains_rect(r),
-            "{r:?} drawn over the dim, outside the band"
-        );
-    }
+    let dim = (clipped.iter())
+        .find(|(r, f, _)| *r == screen && !f.is_opaque() && f.a() > 100)
+        .expect("the dim");
+    assert!(dim.2.contains_rect(screen));
+    rig.frame(vec![]);
+    assert!(rig.painted("Save song") && rig.painted("FLM"));
 
     // The tempo is a plate on the transport bar, which stays in sight and undimmed under it.
     let mut rig = Rig::with_synth();

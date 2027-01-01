@@ -310,7 +310,7 @@ fn save_new_writes_the_named_file_repoints_the_slot_and_is_one_undo_step() {
     assert!(painted(&rig, "Audio Wave (.wav)").is_some());
     // The current name is taken: asked again.
     let (screen, m) = screen_metrics();
-    let save = save_dialog::layout(screen, &m).save.center();
+    let save = save_dialog::layout(screen, &m).save();
     rig.click(save);
     assert_eq!(message(&rig), Some(vec![SAVE_QUESTION.to_owned()]));
     pick(&mut rig, SAVE_NEW);

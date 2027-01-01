@@ -6179,7 +6179,7 @@ mod tests {
         rig.frame(vec![]);
         let screen = egui::Rect::from_min_size(Pos2::ZERO, vec2(1170.0, 540.0));
         let m = Metrics::from_pixels_per_point(1.0, DEFAULT_UI_SCALE);
-        rig.click(save_dialog::layout(screen, &m).save.center());
+        rig.click(save_dialog::layout(screen, &m).save());
         assert_eq!(rig.overlays(), []);
         assert_eq!(rig.app.song.title, "New Song");
         assert_eq!(
@@ -6571,7 +6571,7 @@ mod tests {
         rig.frame(vec![]);
         let screen = egui::Rect::from_min_size(Pos2::ZERO, vec2(1170.0, 540.0));
         let m = Metrics::from_pixels_per_point(1.0, DEFAULT_UI_SCALE);
-        rig.click(save_dialog::layout(screen, &m).save.center());
+        rig.click(save_dialog::layout(screen, &m).save());
         assert_eq!(rig.overlays(), [Overlay::MainMenu(MenuTab::Songs)]);
         assert!(
             mem.0

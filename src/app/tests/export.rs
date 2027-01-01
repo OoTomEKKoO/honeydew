@@ -14,10 +14,11 @@ use crate::ui::save_dialog::{DialogLayout, ExportFormat, layout};
 /// The Save dialog's places on the rig's screen.
 fn dialog() -> DialogLayout {
     let screen = egui::Rect::from_min_size(Pos2::ZERO, vec2(1170.0, 540.0));
-    layout(
-        screen,
-        &Metrics::from_pixels_per_point(1.0, DEFAULT_UI_SCALE),
-    )
+    layout(screen, &metrics())
+}
+
+fn metrics() -> Metrics {
+    Metrics::from_pixels_per_point(1.0, DEFAULT_UI_SCALE)
 }
 
 const WAV: usize = 4;
@@ -62,8 +63,8 @@ impl Rig {
     /// The render page of the format button `format`.
     fn render_page(&mut self, format: usize) {
         self.open_dialog();
-        self.click(dialog().formats[format].center());
-        self.click(dialog().save.center());
+        self.click(dialog().format(format));
+        self.click(dialog().save());
         self.frame(vec![]);
     }
 
@@ -110,7 +111,7 @@ fn save_wav_render_writes_a_file_that_decodes_back() {
     rig.no_device = true;
     rig.render_page(WAV);
     assert!(rig.shows("New Song.wav"), "the render page");
-    rig.click(dialog().render.center());
+    rig.click(dialog().save());
     // The dialog closes and the busy screen takes its place.
     assert!(matches!(rig.overlays()[..], [Overlay::Busy { .. }]));
     let titles = rig.finish_export();
@@ -149,11 +150,11 @@ fn send_renders_as_save_does_then_shares_the_written_file() {
     let (mut rig, mem) = Rig::exporting();
     rig.no_device = true;
     rig.open_dialog();
-    rig.click(dialog().formats[WAV].center());
-    rig.click(dialog().send.center());
+    rig.click(dialog().format(WAV));
+    rig.click(dialog().send());
     rig.frame(vec![]);
     assert!(rig.shows("New Song.wav"), "the render page");
-    rig.click(dialog().render.center());
+    rig.click(dialog().save());
     rig.finish_export();
     assert!(written(&mem, "My Tracks/New Song.wav").is_some());
     let wav = vec![PathBuf::from("My Tracks/New Song.wav")];
@@ -165,7 +166,7 @@ fn render_stores_its_format_for_quick_render() {
     let (mut rig, mem) = Rig::exporting();
     rig.app.slots.export.page.remainder = Remainder::Cut;
     rig.render_page(FLAC);
-    rig.click(dialog().render.center());
+    rig.click(dialog().save());
     rig.finish_export();
     assert!(written(&mem, "My Tracks/New Song.flac").is_some());
     assert_eq!(rig.app.settings.last_audio_format, ExportFormat::Flac.id());
@@ -176,7 +177,7 @@ fn the_busy_screen_shows_the_title_and_takes_the_clicks() {
     let (mut rig, _) = Rig::exporting();
     rig.app.slots.export.page.remainder = Remainder::Leave;
     rig.render_page(WAV);
-    rig.click(dialog().render.center());
+    rig.click(dialog().save());
     rig.frame(vec![]);
     assert!(rig.app.export.is_some());
     assert!(rig.shows("Rendering \"New Song.wav\""));
@@ -216,16 +217,16 @@ fn split_resets_when_the_dialog_opens_again_and_the_other_options_stay() {
     let (mut rig, _) = Rig::exporting();
     rig.render_page(WAV);
     let l = dialog();
-    rig.click(l.toggles[0].center());
-    rig.click(l.toggles[1].center());
-    rig.click(l.toggles[2].center());
-    rig.click(l.close.center());
+    rig.click(l.switch(0, &metrics()));
+    rig.click(l.switch(1, &metrics()));
+    rig.click(l.switch(2, &metrics()));
+    rig.click(l.close(&metrics()));
     assert_eq!(rig.overlays(), []);
     rig.render_page(WAV);
     let render = rig.app.slots.export.dialog.as_ref().expect("open").render;
     assert!(render.normalize && render.high_quality && !render.split);
     // It opened anew: on the format row, the name the song proposes.
-    rig.click(l.close.center());
+    rig.click(l.close(&metrics()));
     rig.open_dialog();
     let open = rig.app.slots.export.dialog.as_ref().expect("open");
     assert_eq!(open.format, ExportFormat::Flm);
@@ -236,8 +237,8 @@ fn split_resets_when_the_dialog_opens_again_and_the_other_options_stay() {
 fn a_zip_is_saved_from_the_dialog_which_closes_and_flashes_saved() {
     let (mut rig, mem) = Rig::exporting();
     rig.open_dialog();
-    rig.click(dialog().formats[ZIP].center());
-    rig.click(dialog().save.center());
+    rig.click(dialog().format(ZIP));
+    rig.click(dialog().save());
     assert_eq!(rig.overlays(), []);
     assert!(written(&mem, "My Songs/New Song.zip").is_some());
     rig.frame(vec![]);
@@ -251,7 +252,7 @@ fn an_existing_file_asks_cancel_keeps_the_dialog_and_replace_renders_over_it() {
     let old = b"old".to_vec();
     (mem.0.borrow_mut().files).insert("My Tracks/New Song.wav".into(), old.clone());
     rig.render_page(WAV);
-    rig.click(dialog().render.center());
+    rig.click(dialog().save());
     rig.frame(vec![]);
     assert!(matches!(
         &rig.overlays()[..],
@@ -271,7 +272,7 @@ fn an_existing_file_asks_cancel_keeps_the_dialog_and_replace_renders_over_it() {
     assert!(matches!(&rig.overlays()[..], [Overlay::SaveDialog { .. }]));
     assert!(rig.app.export.is_none());
     // Replace files (the first).
-    rig.click(dialog().render.center());
+    rig.click(dialog().save());
     rig.frame(vec![]);
     rig.click_id(message_item(2));
     rig.frame(vec![]);
@@ -311,7 +312,7 @@ fn a_silent_song_shows_the_song_has_no_sound() {
     rig.app.song.channels[1].lanes[0].clips[0].events.clear();
     rig.app.slots.export.page.remainder = Remainder::Cut;
     rig.render_page(WAV);
-    rig.click(dialog().render.center());
+    rig.click(dialog().save());
     rig.finish_export();
     rig.frame(vec![]);
     assert!(matches!(
@@ -336,9 +337,9 @@ fn split_writes_each_stem_into_its_folder_with_its_progress_and_says_where() {
     rig.app.files.saved();
     let name = rig.app.song.channels[1].name.clone();
     rig.render_page(WAV);
-    rig.click(dialog().toggles[2].center());
+    rig.click(dialog().switch(2, &metrics()));
     assert!(rig.shows("Enable master FX"), "shown with Split on");
-    rig.click(dialog().render.center());
+    rig.click(dialog().save());
     rig.frame(vec![]);
     // The two lines of the busy title are each centred.
     let rows = (rig.out.shapes.iter())
@@ -587,7 +588,7 @@ fn an_export_asks_when_a_track_is_eased() {
         rig.no_device = true;
         rig.app.song.channels[1].file.quality = Quality::Low;
         rig.render_page(WAV);
-        rig.click(dialog().render.center());
+        rig.click(dialog().save());
         rig.frame(vec![]);
         rig.frame(vec![]);
         assert!(rig.shows("Some tracks are set to ECO or LOW."), "{word}");

@@ -2043,8 +2043,8 @@ fn save_as_midi_writes_only_that_channel_on_midi_channel_1_into_my_midi() {
         egui::Rect::from_min_size(egui::Pos2::ZERO, vec2(1170.0, 540.0)),
         &crate::metrics::Metrics::from_pixels_per_point(1.0, crate::metrics::DEFAULT_UI_SCALE),
     );
-    rig.click(l.formats[3].center());
-    rig.click(l.save.center());
+    rig.click(l.format(3));
+    rig.click(l.save());
     rig.frame(vec![]);
     let (path, bytes) = saved(&mem);
     assert_eq!(path.parent(), Some(std::path::Path::new("My MIDI")));
