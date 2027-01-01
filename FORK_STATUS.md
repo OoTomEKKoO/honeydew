@@ -11,7 +11,7 @@ Kurz halten: nur, was jetzt gilt. Ist ein Auftrag erledigt und vom Besitzer best
 **Geprüft:** alle Tests, clippy, wasm, Klang-Wächter gegen `2bc7d7e`. **Nur am Handy prüfbar:** Zurückkommen aus dem Hintergrund (schwarzes Bild), Last, Rasten von POSITION, Klang.
 
 **Neu gemeldet (Besitzer, 31.12., nach dem Build), für später gemerkt, noch nicht gebaut:**
-- **Fehler, Spur klonen:** Die Modulatoren werden mitgeklont, zeigen in der UI aber noch die alten Mappings. Sie steuern in der geklonten Spur nicht dieselben Parameter, sondern keine, oder es wird in der ursprünglichen Spur dazugerechnet.
+- **Fehler, Spur klonen (lokal behoben 1.1.):** Die Modulatoren werden mitgeklont, zeigen in der UI aber noch die alten Mappings. Sie steuern in der geklonten Spur nicht dieselben Parameter, sondern keine, oder es wird in der ursprünglichen Spur dazugerechnet.
   **Ursache (im Code gelesen):** `Song::clone_channel` kopiert `file.mods` samt `ModTarget.channel`, der noch die alte Spur nennt. Lösung: Ziele auf die eigene Spur (auch `file.modulations`, `hears`, `sidechain` auf sich selbst) auf die neue ID umschreiben, Ziele auf fremde Spuren lassen; Test über die ganze App. Schon geklonte Spuren lassen sich nicht sicher reparieren (neu klonen).
 - **Last, nur wenn sichtbar:** Wavetable Osc mit mehreren Modulatoren auf POSITION und den WARP-Modi braucht viel CPU, aber nur, solange er eingeblendet ist. Öffnet man das Performance-Fenster, geht der Verbrauch sofort schnell runter.
   **Wahrscheinliche Ursache (gelesen, noch nicht gemessen):** `tunnel`/`drive` in `src/panels/fx/wavetable_osc.rs` rechnet bei bewegten WARPs jedes Bild bis zu 10 Wellen neu; bei PULL/SHIFT/SMEAR baut `bent` dafür je Welle eine ganze Tabelle, und sein Speicher greift nicht, weil sich der Wert jedes Bild ändert. Idee: hintere Wellen seltener oder gröber rechnen, die vordere bleibt flüssig. Klang bleibt unberührt. Erst messen.
@@ -29,6 +29,19 @@ Kurz halten: nur, was jetzt gilt. Ist ein Auftrag erledigt und vom Besitzer best
 **Hörseite Sting, ausgewertet (47 Karten):** fast überall **Neu**, Drives, Effekte und ganze Lines alle Neu. Richtung **Rund** (Bissig nie gewählt), Sweep **Klar**, ACCENT-Mitte bei 50 richtig, neuer Drive **Tear**, Akzent-Echo **Mit**. **Nicht gut:** Rolls (beide), die Welle Lean (und SINE>SAW). „Acid-Line, Saw“: kaum ein Unterschied.
 
 **Sting 2 (Iftah, Max for Live 2.0 bis 2.2 und Plugin), aus Suchergebnissen, die Seiten selbst sind hier gesperrt:** vier Erzeuger Algo (Acid), Arp (spielt aus den gehaltenen Noten), Bass (findet den Grundton und baut einen Bass dazu), Counterpoint (zwei Linien, Akkorde, Bass auf vier Kanälen); Types (von zufällig bis klassisch Acid) und Density; Selective Randomness: Noten, Akzente, Gate, Oktaven einzeln vor dem Würfeln schützen; Begrenzung des Oktavbereichs; Tie; 8 Speicher, zu einer Kette verbunden (Plugin 16); Steps und Offset; Anzeige in Reitern je Spur.
+
+**ARBEITSWEISE JETZT (Besitzer, 1.1.): keine neue APK**, weil er die letzte noch nicht ausführlich testen konnte. Die geplanten Punkte **nacheinander lokal committen, auch EQ One und den EQ im Mixer, aber nicht pushen**, bis er es erlaubt. Achtung: Was nur lokal liegt, geht mit der Cloud-Sitzung verloren; gefragt ist, ob ein Push mit `[skip ci]` (baut keine APK) als Sicherung in Ordnung ist.
+
+**PLAN STING (Hörseite 4 ausgewertet, 1.1.), ergänzt den gültigen Stand unten:**
+- **FLIP kommt:** Playmodi „Alle gut“, Flips kombiniert „Alle sind gut“ (Flip 1 am liebsten: Rhythmus verschoben, Melodie gespiegelt, Swing); einzeln am besten **Melodie** (MIRROR).
+- **GROOVE mit MORPH:** der Morph gefällt („Morph“), die einzelnen Grooves aber nicht („Kaum ein Unterschied“, „Keins davon ist gut“). Also deutlich stärkere Unterschiede: nicht nur Zeit und Anschlag, auch Notenlänge und Akzente je Step; weniger, dafür klare Grooves. Vor dem Festlegen noch einmal kurz anhören lassen.
+- **Filter:** Low Pass **Acid** aus Filter One gewinnt gegen Runde 1 und wird Voreinstellung; dazu Ladder (Runde 1), Clean, Scream und **Vowel**. Band Pass und Phaser nicht gewählt, **High Pass und Comb nicht gut: weglassen**.
+- Altes Sting wird ganz ersetzt. Schritte beim Bau: 1. Stimme und Filter, 2. Sequencer (Reihen, Engines, CHANGE, VARY, CHAIN), 3. FLIP, 4. FX, 5. Karte, 6. Tests und Presets.
+
+**Lokal erledigt:** Spur klonen nimmt die Ziele der Modulatoren auf die neue Spur mit (`Song::clone_channel`, Test `a_cloned_tracks_modulators_move_its_own_knobs`). Danach: Last des sichtbaren Wavetable Osc.
+
+**MULTIEFFEKT, Besprechung (1.1.), noch nicht entschieden.** Handbuch von Infiltrator jetzt ganz gelesen (Datei nur in dieser Cloud-Sitzung). Kern dort: 10 Plätze in Reihe; je Platz ein Hauptknob, den eine eigene gezeichnete Kurve bewegt; ein Raster mit 32 Steps und einer Reihe je Effekt schaltet die Plätze an und aus; Reihen würfeln (auch „immer nur einer je Step“); Kurve neu starten bei lautem Ton oder Note; Hauptknob rastet auf eine Skala; je Platz Glide, Stereo, Gain, Mix; am Ende Drive, Kompressor, Clean Bass; Macros.
+- **Vorschlag:** ein Modul, das auch SHARD ablöst. Sechs Reihen (je ein Effekt) über 16 Steps, der Finger malt je Step die Stärke; Tipp auf eine Reihe zeigt Kurve und Knobs. Effekte aus unseren guten Modulen, wenige und ausgesucht. DICE je Reihe, FLIP und GROOVE wie in Sting, LOW KEEP. Kein eigenes LFO- und Macro-System (MOD-Leiste).
 
 **STING, GÜLTIGER STAND (Besitzer, 1.1.): Klang aus Hörseite 1, einfache und tiefe Bedienung, perfekte Details statt neuer Ideen.**
 - „Die erste Runde war noch am besten, der Rest war nichts mehr.“ **Verworfen: zweiter Klang je Akzent, LOOP, Saiten und Metall.** Nicht wieder vorschlagen. Wichtig sind ihm Abwechslung in den Sequenzen und ein Workflow mit „Flow“.

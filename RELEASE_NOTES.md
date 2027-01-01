@@ -5,6 +5,7 @@
 - **OTT** sounds fuller: heavier on the lows, softer on what is already loud, with FAT, a warm drive at the end. Its window shows each band with what is pressed down and what is lifted, and lights up what the held knob moves.
 - **DROPS** in Filter One falls long and slowly, and passes nothing unfiltered at 100 %.
 - **SPACE** in SPECTRAL is new: a cloud that stays clear and never runs away, DELAY in sixteenths.
+- **Clone Track** takes the modulators with it: they move the clone's own knobs, not those of the track it came from.
 - **QUALITY** for a whole track (≡ of the rack): FULL, ECO or LOW, for Filter One and FM. Freeze and bounce always take FULL, and an export asks. **Eco sound** and **Eco screen** in the settings do it for all that plays, and for the picture.
 - Less processor: Filter One works out one side where both are the same, and several cores share a heavy song also while envelopes move.
 - **Browser of an instrument** (samples, wavetables, presets): a tap loads the sound at once, OK keeps it, any other way out brings the old one back.

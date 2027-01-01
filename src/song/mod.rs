@@ -365,6 +365,25 @@ impl Song {
         // Its names are its own: the base name embeds the id.
         copy.file.names = Raw::default();
         copy.id = id;
+        // What moved its source's own knobs moves its own, by the same amounts (owner, 31.12.); what reaches into
+        // another track still does, as it was set up to.
+        let source = self.channels[index].id;
+        let own = |at: &mut i32| {
+            if *at == source {
+                *at = id;
+            }
+        };
+        for m in &mut copy.file.mods {
+            m.targets.iter_mut().for_each(|t| own(&mut t.channel));
+            m.hears.iter_mut().for_each(own);
+        }
+        copy.file
+            .modulations
+            .iter_mut()
+            .for_each(|m| own(&mut m.channel));
+        for module in &mut copy.rack.modules {
+            module.sidechain.iter_mut().for_each(own);
+        }
         // Its audio is its source's.
         copy.rack.frozen = None;
         if copy.bus_id >= 1 {

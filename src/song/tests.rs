@@ -733,6 +733,49 @@ fn a_cloned_send_owns_a_bus_of_its_own() {
     );
 }
 
+/// A clone's modulators move the clone's own knobs, not its source's; what they reach in another track they still do
+/// (owner, 31.12.: they kept the old track's mappings).
+#[test]
+fn a_cloned_tracks_modulators_move_its_own_knobs() {
+    use crate::song::mods::{ModKind, ModSource, ModTarget};
+    let mut song = Song::default();
+    song.add_channel(ChannelKind::Instrument);
+    song.add_channel(ChannelKind::Instrument);
+    let (own, other) = (song.channels[1].id, song.channels[2].id);
+    let module = song.channels[1].rack.add(23);
+    let target = AutomationTarget {
+        instance_id: module,
+        param: 3,
+    };
+    let to = |channel| ModTarget {
+        channel,
+        target,
+        depth: 0.4,
+    };
+    let mut source = ModSource::new(ModKind::Lfo, &[]);
+    source.targets = vec![to(own), to(other)];
+    source.hears = Some(own);
+    let ch = &mut song.channels[1];
+    ch.file.mods.push(source);
+    ch.file.modulations.push(crate::song::Modulation {
+        modulator: 1,
+        slot: 0,
+        channel: own,
+        target,
+    });
+    ch.rack.modules[0].sidechain = Some(own);
+    let before = song.channels[1].clone();
+    let copy = song.clone_channel(1);
+    let new = song.channels[copy].id;
+    assert_ne!(new, own);
+    let file = &song.channels[copy].file;
+    assert_eq!(file.mods[0].targets, [to(new), to(other)]);
+    assert_eq!(file.mods[0].hears, Some(new));
+    assert_eq!(file.modulations[0].channel, new);
+    assert_eq!(song.channels[copy].rack.modules[0].sidechain, Some(new));
+    assert_eq!(song.channels[1], before, "the source keeps its own");
+}
+
 #[test]
 fn deleting_a_send_routes_its_users_to_the_master_and_the_master_stays() {
     let mut song = Song::default();
