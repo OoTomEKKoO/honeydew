@@ -4150,6 +4150,7 @@ mod tests {
     mod eq_one;
     mod room_one;
     mod rotation;
+    mod sting;
     // SONGS' audio files: preview and `Send to playlist` (#106).
     #[cfg(not(target_arch = "wasm32"))]
     mod songs_audio;
