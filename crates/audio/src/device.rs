@@ -1215,6 +1215,16 @@ impl<R: AudioRenderer> OfflineCallback<R> {
 #[cfg_attr(target_arch = "wasm32", allow(dead_code))]
 const LOAD_AVERAGE_S: f32 = 0.5;
 
+/// The longest the callback worked on a buffer since [`take_load`] asked last, as a share of the buffer's time.
+#[cfg(target_os = "android")]
+static PEAK_LOAD: AtomicU32 = AtomicU32::new(0);
+
+/// Takes that share: 0 when no callback came.
+#[cfg(target_os = "android")]
+pub fn take_load() -> f32 {
+    f32::from_bits(PEAK_LOAD.swap(0, Ordering::AcqRel))
+}
+
 impl<R: AudioRenderer> CallbackState<R> {
     /// One device callback of `frames` frames, started at `now.0` (ns on [`clock`]), whose first frame is heard the
     /// latency the host reports (`now.1`) later (`None` without a clock): rendered into `scratch` a sub-block at a time
@@ -1266,6 +1276,9 @@ impl<R: AudioRenderer> CallbackState<R> {
         #[cfg(not(target_arch = "wasm32"))]
         if frames > 0 {
             let load = start.elapsed().as_secs_f32() * sample_rate as f32 / frames as f32;
+            // The bits of numbers over 0 stand in the numbers' own order.
+            #[cfg(target_os = "android")]
+            PEAK_LOAD.fetch_max(load.max(0.0).to_bits(), Ordering::AcqRel);
             let k = (frames as f32 / sample_rate as f32 / LOAD_AVERAGE_S).min(1.0);
             self.load += k * (load - self.load);
             self.shared

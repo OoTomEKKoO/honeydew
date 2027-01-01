@@ -28,6 +28,29 @@ pub extern "system" fn Java_dev_daijro_honeydew_HoneydewActivity_onDisplayDpi(
     DISPLAY_DPI.store(dpi.to_bits(), Ordering::Relaxed);
 }
 
+/// The threads that make the sound, for `HoneydewActivity.Tempo`.
+#[unsafe(no_mangle)]
+pub extern "system" fn Java_dev_daijro_honeydew_HoneydewActivity_audioThreads(
+    env: jni::JNIEnv<'_>,
+    _class: jni::objects::JClass<'_>,
+) -> jni::sys::jintArray {
+    let ids = crate::audio_engine::threads::ids();
+    let array = env.new_int_array(ids.len() as i32).and_then(|array| {
+        env.set_int_array_region(&array, 0, &ids)?;
+        Ok(array.into_raw())
+    });
+    array.unwrap_or(std::ptr::null_mut())
+}
+
+/// The longest they worked on a buffer since this was asked last, as a share of its time.
+#[unsafe(no_mangle)]
+pub extern "system" fn Java_dev_daijro_honeydew_HoneydewActivity_audioLoad(
+    _env: jni::JNIEnv<'_>,
+    _class: jni::objects::JClass<'_>,
+) -> jni::sys::jfloat {
+    honeydew_audio::device::take_load()
+}
+
 /// The screen's corner radii in pixels, top left and on clockwise, with every change of the window's insets.
 #[unsafe(no_mangle)]
 pub extern "system" fn Java_dev_daijro_honeydew_HoneydewActivity_onCorners(

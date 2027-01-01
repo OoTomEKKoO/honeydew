@@ -60,6 +60,8 @@ public final class HoneydewActivity extends NativeActivity {
     private static native void onTextLive(long requestId, String text, int cursor);
     private static native void onKeyboard(int height);
     private static native void onDisplayDpi(float dpi);
+    private static native int[] audioThreads();
+    private static native float audioLoad();
     private static native void onCorners(int topLeft, int topRight, int bottomRight, int bottomLeft);
     private static native void onDocumentPicked(String path, String error);
     private static native void onFolderPicked(String files, String error);
@@ -72,6 +74,61 @@ public final class HoneydewActivity extends NativeActivity {
     private static native void onLeaving();
     private static native void onBack();
     private static native void onLibraryFolderPicked(String path, String error);
+
+    // Tells Android how long the sound's threads work on a buffer and how long they should (its performance hints,
+    // Android 12 and up). Without it the system sees short work and clocks the processor down until the sound hardly gets
+    // done in time (owner, 1.1.). It asks for no more speed than it takes: below TARGET nothing is raised, so the phone
+    // stays cool with a small song.
+    @android.annotation.TargetApi(Build.VERSION_CODES.S)
+    private final class Tempo implements Runnable {
+        // The share of a buffer's time the work should take, and a buffer's time as it is reported (ns).
+        private static final float TARGET = 0.4f;
+        private static final long BUFFER = 10_000_000L;
+        private final android.os.Handler handler = new android.os.Handler(getMainLooper());
+        private android.os.PerformanceHintManager.Session session;
+        private int[] threads = {};
+
+        void start() {
+            stop();
+            handler.post(this);
+        }
+
+        void stop() {
+            handler.removeCallbacks(this);
+            if (session != null) session.close();
+            session = null;
+            threads = new int[0];
+        }
+
+        @Override
+        public void run() {
+            float load = audioLoad();
+            long next = load > 0.1f ? 50 : 500;
+            try {
+                int[] now = audioThreads();
+                if (now != null && !java.util.Arrays.equals(now, threads)) {
+                    if (session != null) session.close();
+                    threads = now;
+                    android.os.PerformanceHintManager hints =
+                            getSystemService(android.os.PerformanceHintManager.class);
+                    session = hints == null || now.length == 0
+                            ? null : hints.createHintSession(now, (long) (TARGET * BUFFER));
+                }
+                if (session != null && load > 0) {
+                    session.reportActualWorkDuration(Math.max(1, (long) (load * BUFFER)));
+                }
+            } catch (RuntimeException ignored) {
+                // A thread that is just gone, or a phone without hints: the next turn tries again.
+                session = null;
+                threads = new int[0];
+                next = 2000;
+            }
+            // Often only while there is something to do.
+            handler.postDelayed(this, next);
+        }
+    }
+
+    private Tempo tempo;
 
     private static final int OPEN_DOCUMENT = 1;
     private static final int OPEN_FOLDER = 2;
@@ -198,10 +255,18 @@ public final class HoneydewActivity extends NativeActivity {
         });
     }
 
+    @Override
+    protected void onResume() {
+        super.onResume();
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S && tempo == null) tempo = new Tempo();
+        if (tempo != null) tempo.start();
+    }
+
     // Leaving the screen ends a take too: Android gives an app in the background silence for its microphone. Before
     // the app thread pauses, it writes the song's unsaved changes (onLeaving waits for that frame).
     @Override
     protected void onPause() {
+        if (tempo != null) tempo.stop();
         // Once quitting, the app thread has ended and wrote what it keeps: no frame would answer.
         if (!quitting) onLeaving();
         super.onPause();

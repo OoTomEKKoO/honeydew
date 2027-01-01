@@ -13,6 +13,8 @@ pub(crate) use mod_sources::{NODES as MOD_NODES, time as mod_time};
 mod modulation;
 #[cfg(multi_core)]
 mod parallel;
+#[cfg(target_os = "android")]
+pub(crate) mod threads;
 mod prepare;
 mod preview;
 mod routing;
@@ -1290,6 +1292,8 @@ impl AudioRenderer for SongAudioEngine {
         self.spread.stir(self.sample_rate);
     }
     fn render(&mut self, output: &mut [f32], channels: usize) {
+        #[cfg(target_os = "android")]
+        threads::here();
         output.fill(0.0);
         if channels == 0 || self.render_ping(output, channels) {
             return;

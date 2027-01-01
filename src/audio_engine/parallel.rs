@@ -37,6 +37,7 @@ pub(super) fn pool() -> Option<&'static ThreadPool> {
 /// `THREAD_PRIORITY_URGENT_AUDIO`), not behind the UI. A refusal keeps the worker's priority and is logged once.
 #[cfg(target_os = "android")]
 fn raise_priority() {
+    super::threads::here();
     const URGENT_AUDIO: libc::c_int = -19;
     // SAFETY: plain system calls on the calling thread's own id.
     let refused = unsafe {
