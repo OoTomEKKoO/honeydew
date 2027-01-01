@@ -379,7 +379,7 @@ impl TempoEditor {
                 let (name, on) = [("METRONOME", metronome), ("TAP", false)][k];
                 let key_id = id.with(["metronome", "TAP"][k]);
                 let key = crate::ui::focus::interact(ui, slot, key_id, Sense::click());
-                crate::haptics::pressed(ui.ctx(), &key, crate::haptics::Kind::Key);
+                crate::haptics::pressed(ui.ctx(), &key, crate::haptics::Kind::Button);
                 let light = crate::ui::widgets::gear::light(cx);
                 gear::key_face(ui, cx, &key, slot, (on, light));
                 let ink = gear::key_ink(cx, on.then_some(light), 0.85);

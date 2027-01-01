@@ -117,7 +117,7 @@ fn plate(ctx: &egui::Context, app: &mut AppCtx, channel: usize, name: &mut Strin
                 let at = seat.min + vec2(k as f32 * (half + m.u(0.08)), 0.0);
                 let slot = Rect::from_min_size(at, vec2(half, seat.height()));
                 let key = crate::ui::focus::interact(ui, slot, id.with(leaf), Sense::click());
-                crate::haptics::pressed(ui.ctx(), &key, crate::haptics::Kind::Key);
+                crate::haptics::pressed(ui.ctx(), &key, crate::haptics::Kind::Button);
                 if key.clicked() {
                     *on ^= true;
                     edited = true;

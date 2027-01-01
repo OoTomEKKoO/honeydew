@@ -80,7 +80,7 @@ pub(crate) fn show(
         let painter = ui.painter();
         let cap = b.shrink(m.u(0.035));
         if live {
-            crate::haptics::pressed(ui.ctx(), &response, crate::haptics::Kind::Key);
+            crate::haptics::pressed(ui.ctx(), &response, crate::haptics::Kind::Button);
         }
         gear::seated(
             painter,

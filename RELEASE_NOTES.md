@@ -6,7 +6,7 @@
 - **OTT** has larger knobs.
 - **Steps** in automation and in an MSEG are pulled whole: the level up and down, the edge between two of them sideways.
 - **Save and export** come up from below like every other menu.
-- **Haptics**: knobs tick while another key is held, and no click comes late.
+- **Haptics**: new patterns, stronger and drier, for knobs, keys, buttons, switches, lists, Play and more; knobs tick while another key is held, and no click comes late.
 - **Distortion One, OTT, Sting** take less processor and sound the same.
 - **Every track has an EQ One of its own**, at the end of its rack, before the fader. Its window is in the mixer under the name; a tap opens it. It takes no place in the rack.
 - **Distortion One**: TUBE, TAPE and FOLD anew. The tube has two stages and gives way when it gets loud, tape lifts the lows and softens loud highs, FOLD folds four times over. RATE follows the key that plays and stays in tune. **FEEDBACK** lets it hear itself and sing along on the key. Less processor for a sound that is the same on both sides.

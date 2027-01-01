@@ -2,7 +2,8 @@
 //! Settings `Haptic feedback` off, nothing happens.
 //!
 //! Like Android itself, the feel follows the *action*, not just a strength ([Haptics design principles]): each [`Kind`]
-//! is one gesture of the interface with its own pattern. On phones whose motor supports Android's composition
+//! is one gesture of the interface with its own pattern. Most are patterns the owner picked by feel (1.1.,
+//! `HoneydewActivity.chosenHaptic`); the rest are composed. On phones whose motor supports Android's composition
 //! primitives (CLICK, TICK, LOW_TICK, QUICK_RISE, QUICK_FALL, THUD, SLOW_RISE) the patterns are composed from them (a
 //! bounce that fades, a double thud for "no"); on the others the system's own constants stand in
 //! (`HapticFeedbackConstants`, see `HoneydewActivity.haptic`). Rules kept from before: less is more, so quick
@@ -51,6 +52,10 @@ pub enum Kind {
     Stop = 14,
     /// A window falls into its place while a finger pulls it: a firm click with a body, unlike the ticks around it.
     Snap = 15,
+    /// A row of a scrolled list went by.
+    Row = 16,
+    /// A button went down: fuller than a key that is played.
+    Button = 17,
 }
 
 impl Kind {
@@ -59,6 +64,8 @@ impl Kind {
         match self {
             Kind::Tick | Kind::Detent => 0.05,
             Kind::Key => 0.035,
+            Kind::Row => ROW_GAP,
+            Kind::Button => 0.05,
             Kind::DragStart | Kind::DragEnd | Kind::On | Kind::Off => 0.08,
             _ => 0.12,
         }
@@ -69,7 +76,7 @@ impl Kind {
     fn light(self) -> bool {
         matches!(
             self,
-            Kind::Tick | Kind::Detent | Kind::Key | Kind::On | Kind::Off
+            Kind::Tick | Kind::Detent | Kind::Key | Kind::Button | Kind::Row | Kind::On | Kind::Off
         )
     }
 }
@@ -95,11 +102,6 @@ pub fn due(last: Option<f64>, now: f64, gap: f64) -> bool {
 
 /// Plays `kind` unless off, too soon after the last of its kind, or outweighed in this frame.
 pub fn play(ctx: &Context, kind: Kind) {
-    play_spaced(ctx, kind, kind.gap());
-}
-
-/// [`play`] with its own least time since the last of its kind.
-fn play_spaced(ctx: &Context, kind: Kind, gap: f64) {
     let level = ctx.data(|d| d.get_temp::<u8>(level_id())).unwrap_or(0);
     if level == 0 {
         return;
@@ -120,7 +122,7 @@ fn play_spaced(ctx: &Context, kind: Kind, gap: f64) {
     if same_frame(if kind.light() { any } else { heavy }) {
         return;
     }
-    if due(ctx.data(|d| d.get_temp::<f64>(id)), now, gap) {
+    if due(ctx.data(|d| d.get_temp::<f64>(id)), now, kind.gap()) {
         ctx.data_mut(|d| {
             d.insert_temp(id, now);
             d.insert_temp(any, now);
@@ -154,7 +156,7 @@ impl Pressed {
     /// is another finger's. `released`: the pointer goes up in this frame.
     fn covers(self, kind: Kind, now: f64, released: bool) -> bool {
         let keep = match kind {
-            Kind::Tick => TICK_KEEP,
+            Kind::Tick | Kind::Row => TICK_KEEP,
             Kind::On | Kind::Off | Kind::Confirm | Kind::Play | Kind::Stop => PRESSED_KEEP,
             _ => return false,
         };
@@ -238,7 +240,7 @@ pub fn notch(ctx: &Context, id: Id, pos: f32, every: f32) {
     let (row, ticks) = rolled(was, (at, pos), now, down);
     ctx.data_mut(|d| d.insert_temp(id, row));
     if ticks {
-        play_spaced(ctx, Kind::Tick, ROW_GAP);
+        play(ctx, Kind::Row);
     }
 }
 

@@ -987,15 +987,54 @@ public final class HoneydewActivity extends NativeActivity {
         return false;
     }
 
+    // The feels the owner chose by hand (1.1.), as they were felt: how long the motor is on, off, on ... (ms) at Strong.
+    // Null: none was chosen, the kind keeps its composition.
+    private static long[] chosenHaptic(int kind) {
+        switch (kind) {
+            case 0: return new long[] {4}; // a knob's step
+            case 1: return new long[] {8}; // its stop
+            case 2: return new long[] {10}; // a key, a pad
+            case 3: return new long[] {12, 35, 21}; // on
+            case 4: return new long[] {12}; // off
+            case 7: // an action done, a menu
+            case 17: return new long[] {48}; // a button
+            case 8: return new long[] {15, 50, 15}; // not possible
+            case 9: return new long[] {42}; // a long press
+            case 13: return new long[] {24, 24, 57}; // Play
+            case 14: return new long[] {57}; // Stop
+            case 15: return new long[] {21, 18, 33}; // a window falls into place
+            case 16: return new long[] {8}; // a row of a list
+            default: return null;
+        }
+    }
+
+    // Plays the chosen feel. The weaker settings are softer, or shorter where the motor knows only one strength.
+    private boolean chosen(android.os.Vibrator vibrator, int kind) {
+        final long[] feel = chosenHaptic(kind);
+        if (feel == null) return false;
+        final float[] strength = {0f, 0.4f, 0.6f, 0.8f, 1f};
+        final boolean soft = vibrator.hasAmplitudeControl();
+        final long[] times = new long[feel.length];
+        final int[] power = new int[feel.length];
+        for (int i = 0; i < feel.length; i++) {
+            final boolean on = i % 2 == 0;
+            times[i] = on && !soft ? Math.max(1, Math.round(feel[i] * strength[hapticLevel])) : feel[i];
+            power[i] = !on ? 0 : soft ? Math.round(255 * strength[hapticLevel]) : 255;
+        }
+        vibrator.vibrate(android.os.VibrationEffect.createWaveform(times, power, -1));
+        return true;
+    }
+
     private boolean composeHaptic(int kind) {
         if (Build.VERSION.SDK_INT < 30) return false;
         // The phone's own switch for touch vibration.
         if (Settings.System.getInt(getContentResolver(), Settings.System.HAPTIC_FEEDBACK_ENABLED, 1) == 0) return true;
+        android.os.Vibrator vibrator = getSystemService(android.os.Vibrator.class);
+        if (vibrator == null) return false;
+        if (vibrator.hasVibrator() && chosen(vibrator, kind)) return true;
         final int mask = primitives();
         // CLICK and TICK are the minimum: without them the constants are the better choice.
         if ((mask >> 1 & 1) == 0 || (mask >> 7 & 1) == 0) return false;
-        android.os.Vibrator vibrator = getSystemService(android.os.Vibrator.class);
-        if (vibrator == null) return false;
         android.os.VibrationEffect.Composition c = android.os.VibrationEffect.startComposition();
         // Primitive ids: 1 click, 2 thud, 3 spin, 4 quick rise, 5 slow rise, 6 quick fall, 7 tick, 8 low tick.
         boolean ok;
@@ -1031,11 +1070,13 @@ public final class HoneydewActivity extends NativeActivity {
         switch (kind) {
             case 0:
             case 12:
+            case 16:
                 return sdk >= 34 ? HapticFeedbackConstants.SEGMENT_FREQUENT_TICK
                         : sdk >= 27 ? HapticFeedbackConstants.TEXT_HANDLE_MOVE : HapticFeedbackConstants.CLOCK_TICK;
             case 1:
                 return sdk >= 34 ? HapticFeedbackConstants.SEGMENT_TICK : HapticFeedbackConstants.CLOCK_TICK;
             case 2:
+            case 17:
                 return HapticFeedbackConstants.KEYBOARD_TAP;
             case 3:
                 return sdk >= 34 ? HapticFeedbackConstants.TOGGLE_ON : HapticFeedbackConstants.VIRTUAL_KEY;

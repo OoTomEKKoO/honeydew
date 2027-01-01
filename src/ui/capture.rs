@@ -422,7 +422,7 @@ impl Capture {
                 at_id.with("away"),
                 Sense::click(),
             );
-            crate::haptics::pressed(ui.ctx(), &gone, crate::haptics::Kind::Key);
+            crate::haptics::pressed(ui.ctx(), &gone, crate::haptics::Kind::Button);
             gear::trough(painter, cx, cross);
             let key = cross.shrink(m.u(0.05));
             gear::seated(painter, cx, key, gone.is_pointer_button_down_on());

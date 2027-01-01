@@ -665,22 +665,22 @@ pub(super) fn mseg(
                         Some((_, Grab::Node(k))) => steps.holds(k),
                         _ => bend.is_none(),
                     });
-                match (strip, node, bend) {
+                match (strip, step, node, bend) {
                     (true, ..) => Grab::Hold(hold),
                     _ if draws => {
                         drawn(s, q, q);
                         Grab::Draws(q)
                     }
-                    _ if let Some(step) = step => Grab::Step(step),
-                    (_, Some(n), Some(b)) => {
+                    (_, Some(step), ..) => Grab::Step(step),
+                    (_, _, Some(n), Some(b)) => {
                         if n.0 <= b.0 {
                             n.1
                         } else {
                             b.1
                         }
                     }
-                    (_, Some(n), _) => n.1,
-                    (_, _, Some(b)) => b.1,
+                    (_, _, Some(n), _) => n.1,
+                    (.., Some(b)) => b.1,
                     _ => Grab::Free(q),
                 }
             });

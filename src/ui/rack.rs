@@ -4346,7 +4346,7 @@ impl RackPanel {
             let id = ui.id().with("rack mod bar");
             let response = crate::ui::focus::interact(ui, mods, id, Sense::click());
             crate::ui::tooltip::tip(ui, mods, "Modulators", None);
-            crate::haptics::pressed(ui.ctx(), &response, crate::haptics::Kind::Key);
+            crate::haptics::pressed(ui.ctx(), &response, crate::haptics::Kind::Button);
             let light = gear::light(cx);
             gear::key_face(ui, cx, &response, mods, (on, light));
             let word = gear::key_ink(cx, on.then_some(light), 0.9);
@@ -4358,7 +4358,7 @@ impl RackPanel {
             let id = ui.id().with(id);
             let response = crate::ui::focus::interact(ui, rect, id, Sense::click());
             crate::ui::tooltip::tip(ui, rect, tip, None);
-            crate::haptics::pressed(ui.ctx(), &response, crate::haptics::Kind::Key);
+            crate::haptics::pressed(ui.ctx(), &response, crate::haptics::Kind::Button);
             gear::key_face(ui, cx, &response, rect, (false, ink));
             draw_icon(ui.painter(), rect, icon, gear::ink(cx, 0.9), 0.66, m);
             response.clicked()

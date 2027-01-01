@@ -741,7 +741,7 @@ fn tool_keys(
         response.widget_info(|| {
             eframe::egui::WidgetInfo::labeled(eframe::egui::WidgetType::Button, live, word)
         });
-        crate::haptics::pressed(ui.ctx(), &response, crate::haptics::Kind::Key);
+        crate::haptics::pressed(ui.ctx(), &response, crate::haptics::Kind::Button);
         let down = response.is_pointer_button_down_on();
         let mut painter = ui.painter().clone();
         gear::seated(&painter, cx, cap, down);

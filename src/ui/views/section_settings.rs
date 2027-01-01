@@ -62,7 +62,7 @@ fn plate(ctx: &egui::Context, app: &mut AppCtx, section: usize, name: &mut Strin
         let red = sheet::DANGER;
         gear::glass(ui.painter(), cx, last, m.u(0.24));
         let key = crate::ui::focus::interact(ui, last, id.with("delete"), Sense::click());
-        crate::haptics::pressed(ui.ctx(), &key, crate::haptics::Kind::Key);
+        crate::haptics::pressed(ui.ctx(), &key, crate::haptics::Kind::Button);
         gear::key_face(ui, cx, &key, last, (false, red));
         gear::label(
             ui.painter(),

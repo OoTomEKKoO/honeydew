@@ -2904,7 +2904,7 @@ impl MainScreen {
                 .inner;
             // Felt as the finger goes down, not as it leaves (owner, 25.12.).
             if !look.disabled {
-                crate::haptics::pressed(ui.ctx(), &response, crate::haptics::Kind::Key);
+                crate::haptics::pressed(ui.ctx(), &response, crate::haptics::Kind::Button);
             }
             response
         };

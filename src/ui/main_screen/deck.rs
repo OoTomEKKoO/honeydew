@@ -226,13 +226,13 @@ impl MainScreen {
         let add = focus::interact(ui, slots.add, Id::new("add_channel_button"), Sense::click());
         crate::ui::tooltip::tip(ui, slots.add, "Add track", None);
         text_key(ui, &cx, &add, slots.add, "+ TRACK", (false, light));
-        crate::haptics::pressed(ui.ctx(), &add, crate::haptics::Kind::Key);
+        crate::haptics::pressed(ui.ctx(), &add, crate::haptics::Kind::Button);
         if add.clicked() {
             self.add_channel_open = true;
         }
 
         let bpm = focus::interact(ui, slots.bpm, Id::new(("transport", "BPM")), Sense::click());
-        crate::haptics::pressed(ui.ctx(), &bpm, crate::haptics::Kind::Key);
+        crate::haptics::pressed(ui.ctx(), &bpm, crate::haptics::Kind::Button);
         crate::ui::tooltip::tip(ui, slots.bpm, "Tempo", Some("showTempo"));
         gear::key_face(ui, &cx, &bpm, slots.bpm, (false, light));
         if bpm.clicked() {
@@ -275,7 +275,7 @@ impl MainScreen {
         crate::ui::tooltip::tip(ui, slots.auto, "Automation (hold: how it records)", None);
         let map = Id::new(("transport", "navigator"));
         let map = focus::interact(ui, slots.map, map, Sense::click());
-        crate::haptics::pressed(ui.ctx(), &map, crate::haptics::Kind::Key);
+        crate::haptics::pressed(ui.ctx(), &map, crate::haptics::Kind::Button);
         crate::ui::tooltip::tip(ui, slots.map, "Navigator bar", None);
         let on = input.settings.navigator_bar;
         text_key(ui, &cx, &map, slots.map, "MAP", (on, light));
@@ -305,7 +305,7 @@ impl MainScreen {
         );
 
         let menu = focus::interact(ui, slots.menu, Id::new("app_logo"), Sense::click());
-        crate::haptics::pressed(ui.ctx(), &menu, crate::haptics::Kind::Key);
+        crate::haptics::pressed(ui.ctx(), &menu, crate::haptics::Kind::Button);
         crate::ui::tooltip::tip(ui, slots.menu, "Main menu", None);
         gear::key_face(ui, &cx, &menu, slots.menu, (false, light));
         let ink = gear::ink(&cx, 0.95);
@@ -328,7 +328,7 @@ impl MainScreen {
         let mut response = focus::interact(ui, slot, id, Sense::click_and_drag());
         let press = gesture::press(ui, &mut response, cx.m, Vec2::length);
         text_key(ui, cx, &response, slot, text, on);
-        crate::haptics::pressed(ui.ctx(), &response, crate::haptics::Kind::Key);
+        crate::haptics::pressed(ui.ctx(), &response, crate::haptics::Kind::Button);
         if press.long || response.secondary_clicked() {
             crate::haptics::play(ui.ctx(), crate::haptics::Kind::Expand);
             return Some(true);
@@ -508,7 +508,7 @@ impl MainScreen {
             let look = BarButton { light, ..look };
             let response = bar_button(ui, cx, Id::new(("transport", name)), slot, look);
             if !look.disabled {
-                crate::haptics::pressed(ui.ctx(), &response, crate::haptics::Kind::Key);
+                crate::haptics::pressed(ui.ctx(), &response, crate::haptics::Kind::Button);
             }
             response.clicked()
         };
@@ -711,7 +711,7 @@ impl MainScreen {
         let touch = |r: Rect, name: &'static str| {
             let touch = focus::interact(ui, r, Id::new(("head field", name)), Sense::click());
             touch.widget_info(|| egui::WidgetInfo::labeled(egui::WidgetType::Button, true, name));
-            crate::haptics::pressed(ui.ctx(), &touch, crate::haptics::Kind::Key);
+            crate::haptics::pressed(ui.ctx(), &touch, crate::haptics::Kind::Button);
             touch.clicked()
         };
         let (bar, time) = place;

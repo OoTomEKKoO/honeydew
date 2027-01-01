@@ -710,7 +710,7 @@ impl ModBar {
         // Whose sources: the track's or the song's.
         let light = gear::light(&cx);
         let which = ui.interact(left, bar.with("whose"), Sense::click());
-        crate::haptics::pressed(ui.ctx(), &which, crate::haptics::Kind::Key);
+        crate::haptics::pressed(ui.ctx(), &which, crate::haptics::Kind::Button);
         crate::ui::tooltip::tip(ui, left, "Sources of the track or the song", None);
         let cap = left.shrink(m.u(0.1));
         gear::seated(
@@ -749,7 +749,7 @@ impl ModBar {
 
         let all = app.song.channels[owner].file.mods.clone();
         let add = ui.interact(right, bar.with("add"), Sense::click());
-        crate::haptics::pressed(ui.ctx(), &add, crate::haptics::Kind::Key);
+        crate::haptics::pressed(ui.ctx(), &add, crate::haptics::Kind::Button);
         crate::ui::tooltip::tip(ui, right, "New source", None);
         let cap = right.shrink(m.u(0.1));
         gear::seated(&painter, &cx, cap, add.is_pointer_button_down_on());
@@ -823,7 +823,7 @@ impl ModBar {
                 false => Sense::click(),
             };
             let mut r = ui.interact(seen, bar.with(("source", id, source.id)), sense);
-            crate::haptics::pressed(ui.ctx(), &r, crate::haptics::Kind::Key);
+            crate::haptics::pressed(ui.ctx(), &r, crate::haptics::Kind::Button);
             if crate::ui::gesture::long_press(ui, &mut r, m) {
                 crate::haptics::strong(ui.ctx());
                 self.armed = Some(Armed {
@@ -2010,7 +2010,7 @@ fn target_row(
     let shut = right.with_min_x(right.right() - m.u(1.5));
     let seat = Rect::from_center_size(shut.center(), vec2(m.u(1.24), m.u(1.24)));
     let off: Response = ui.interact(shut, id.with("off"), Sense::click());
-    crate::haptics::pressed(ui.ctx(), &off, crate::haptics::Kind::Key);
+    crate::haptics::pressed(ui.ctx(), &off, crate::haptics::Kind::Button);
     gear::glass(&painter, cx, seat, m.u(0.22));
     let down = off.is_pointer_button_down_on();
     gear::seated(&painter, cx, seat.shrink(m.u(0.06)), down);
@@ -2069,7 +2069,7 @@ fn kinds(ui: &mut Ui, cx: &UiCtx, room: Rect, track: bool) -> Option<ModKind> {
         let min = inner.min + vec2(size.x * (k % 3) as f32, size.y * (k / 3) as f32);
         let slot = Rect::from_min_size(min, size).shrink(m.u(0.05));
         let r = ui.interact(slot, Id::new(("mod kind", k)), Sense::click());
-        crate::haptics::pressed(ui.ctx(), &r, crate::haptics::Kind::Key);
+        crate::haptics::pressed(ui.ctx(), &r, crate::haptics::Kind::Button);
         gear::seated(&painter, cx, slot, r.is_pointer_button_down_on());
         let low_h = m.u(1.55);
         let pic = slot.with_max_y(slot.bottom() - low_h).shrink(m.u(0.12));

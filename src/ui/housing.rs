@@ -457,7 +457,7 @@ pub(crate) fn tail(ui: &mut Ui, cx: &UiCtx, bar: Rect, ink: Color32) -> f32 {
     let sense = Sense::click();
     let key = crate::ui::focus::interact(ui, play, Id::new("editor_solo"), sense);
     crate::ui::tooltip::tip(ui, play, "Play this clip alone", None);
-    crate::haptics::pressed(ui.ctx(), &key, crate::haptics::Kind::Key);
+    crate::haptics::pressed(ui.ctx(), &key, crate::haptics::Kind::Button);
     gear::key_face(ui, cx, &key, play, (solo, ink));
     // An S, as every other solo key has: a triangle here read as a second Play.
     let tone = gear::key_ink(cx, solo.then_some(ink), 0.72);
@@ -466,7 +466,7 @@ pub(crate) fn tail(ui: &mut Ui, cx: &UiCtx, bar: Rect, ink: Color32) -> f32 {
     asked.solo = key.clicked();
     let key = crate::ui::focus::interact(ui, close, Id::new("editor_close"), sense);
     crate::ui::tooltip::tip(ui, close, "Close the editor", None);
-    crate::haptics::pressed(ui.ctx(), &key, crate::haptics::Kind::Key);
+    crate::haptics::pressed(ui.ctx(), &key, crate::haptics::Kind::Button);
     gear::key_face(ui, cx, &key, close, (false, ink));
     draw_icon(
         ui.painter(),

@@ -305,7 +305,7 @@ fn paint_head(
     }
     let light = gear::ink(cx, 1.0);
     let key = focus::interact(ui, close, base.with("close"), Sense::click());
-    crate::haptics::pressed(ui.ctx(), &key, crate::haptics::Kind::Key);
+    crate::haptics::pressed(ui.ctx(), &key, crate::haptics::Kind::Button);
     gear::key_face(ui, cx, &key, close, (false, light));
     let ink = gear::ink(cx, 0.85);
     draw_icon(ui.painter(), close, IconId::ChevronDown, ink, 0.8, m);
@@ -399,7 +399,7 @@ fn draw_strip(
             color,
         );
         let tap = focus::interact(ui, parts.eq, base.with((i, "eq")), Sense::click());
-        crate::haptics::pressed(ui.ctx(), &tap, crate::haptics::Kind::Key);
+        crate::haptics::pressed(ui.ctx(), &tap, crate::haptics::Kind::Button);
         if tap.clicked() {
             state.asked = Some(Asked::Eq(i));
         }
@@ -560,7 +560,7 @@ fn devices(
             continue;
         }
         let row = ui.interact(slot, base.with((channel, "module", k)), Sense::click());
-        crate::haptics::pressed(ui.ctx(), &row, crate::haptics::Kind::Key);
+        crate::haptics::pressed(ui.ctx(), &row, crate::haptics::Kind::Button);
         let ask = match modules.get(k) {
             Some(module) => {
                 let on = module.params.first().is_none_or(|&v| v >= 0.5);

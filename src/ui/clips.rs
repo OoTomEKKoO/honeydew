@@ -4060,7 +4060,7 @@ impl FloatingRow {
             );
             let center = slot.center();
             let response = ui.interact(slot, Id::new((id, i)), Sense::click_and_drag());
-            crate::haptics::pressed(ui.ctx(), &response, crate::haptics::Kind::Key);
+            crate::haptics::pressed(ui.ctx(), &response, crate::haptics::Kind::Button);
             let down = response.is_pointer_button_down_on();
             let cap = Rect::from_center_size(
                 card.center() + (center - row.center()) * scale,
