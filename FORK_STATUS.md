@@ -106,6 +106,9 @@ Kurz halten: nur, was jetzt gilt. Ist ein Auftrag erledigt und vom Besitzer best
      - **Antworten Hörseite 10 (1.1.):** FLIP: STOP ja (Drums, Lead), SUCK ja (Drums, Lead), ROLL ja (Lead; Drums offen), HALF nur auf dem ganzen Beat, HOLD nein, THROW nein; die gemischten Würfe alle „Neu“. Limiter: CLUB (Beat und Drums). FM: Sinus 1:1 heute, Sinus 2:1 „Wärmer“, Säge „Bass bleibt“ (nur Idee, nichts ändern).
      - **FLIP: er will noch mehr Ideen hören und die besten sammeln**, „weil das Flip-Prinzip so gut funktioniert“.
        **Hörseite 11, 23 Karten:** LADDER, BOUNCE, BOOMERANG, SPIN UP, DOUBLE, MICRO, DIVE, TRIPLET, LATE, SCRATCH und ganze Würfe: https://claude.ai/artifact/YRxPvaLM8ypF1FsLJfpyow, slug `fe874997-6f46-409a-9938-ca650cbfb99a`, Sammlung `answers`, `cards16.json`. STEREO dritte Fassung verschickt.
+       **Antworten Hörseite 11 (2.1.):** SPIN UP ja (Drums und Lead); nur auf dem Lead ja: LADDER, DIVE, MICRO, TRIPLET; nein: BOUNCE, BOOMERANG, DOUBLE, LATE, SCRATCH. Würfe: A (STOP, ROLL, SUCK) auf Drums und Lead, B auf dem Beat. Notizen: „nicht 3 Mal Roll-Effekte, das wird too much“; „die Rolls wie LADDER in einem einzigen Knob zusammenfassen, der Roll heißt und zufällig die unterschiedlichen verwendet … es dürfen nicht zu viele Knobs werden im Panel“.
+       **Plan (Claude, noch nicht bestätigt):** weiter sechs Knobs: ORDER (+ MICRO), REVERSE (+ SUCK), ROLL (bisher REPEAT; gleichmäßig, schneller werdend, LADDER, TRIPLET), PITCH (+ DIVE), TAPE (STOP, SPIN UP), GATE (mit DROP zusammen).
+     - **STEREO „wird wohl so passen“** (2.1.).
      - **Analyzer: 3D fällt weg** (braucht er nicht). STEREO: „Prinzip ist gut, sieht aber optisch halbgar aus“ → schöner zeichnen.
   8. [ ] **FM-Klang: erstmal nichts ändern**, nur die Hörprobe mit Claudes Idee (voller Bass) zeigen.
   9. **FLIP im Audio-Editor** („ziemlich nice“, das Würfeln der Flips „ziemlich geil“):
