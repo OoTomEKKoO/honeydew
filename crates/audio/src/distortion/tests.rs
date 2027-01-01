@@ -277,3 +277,139 @@ fn each_kind_has_its_own_drive() {
     assert!(third(0.0, 0.6, 0.0) > third(0.0, 0.1, 0.9) + 6.0);
     assert!(third(1.0, 0.0, 0.6) > third(1.0, 0.9, 0.1) + 6.0);
 }
+
+fn with(kind: usize, set: &[(usize, f32)]) -> DistortionState {
+    let mut p = params(kind);
+    for &(i, v) in set {
+        p[i] = v;
+    }
+    DistortionState::new(&p, SR)
+}
+
+/// RATE folds back in tune with the key: nothing lies between the key's overtones.
+#[test]
+fn rate_follows_the_key() {
+    let between = |key: Option<u8>| {
+        let mut state = with(RATE, &[(SHAPE, 0.6)]);
+        if let Some(key) = key {
+            state.set_notes(1 << key);
+        }
+        // An A, 220 Hz; halfway between its overtones there is silence.
+        let y = play(&mut state, 220.0, 0.4, 48_000);
+        let all: f32 = loudness(&y);
+        let tuned: f32 = (1..100)
+            .map(|k| 10.0_f32.powf(line(&y, 220.0 * k as f32) / 10.0) / 2.0)
+            .sum();
+        let rest = 10.0_f32.powf(all / 10.0) - tuned;
+        10.0 * (rest.max(1e-9) / tuned).log10()
+    };
+    let (free, tuned) = (between(None), between(Some(57)));
+    assert!(tuned < -35.0 && free > -15.0, "{free} {tuned}");
+}
+
+/// PUNCH lets a stroke through that the bending flattens, and leaves a tone that stands alone.
+#[test]
+fn punch_keeps_the_attack() {
+    let stroke = |punch: f32| {
+        let mut state = with(CLIP, &[(DRIVE, 0.4), (PUNCH, punch)]);
+        let y: Vec<f32> = (0..48_000)
+            .map(|t| {
+                let at = t % 24_000;
+                let x = 0.9 * (-(at as f32) / 2400.0).exp() * (0.03 * at as f32).sin();
+                state.process_frame(x, x).0
+            })
+            .collect();
+        let peak = |y: &[f32]| y.iter().fold(0.0_f32, |m, y| m.max(y.abs()));
+        20.0 * (peak(&y[24_000..24_600]) / peak(&y[29_000..31_000])).log10()
+    };
+    assert!(
+        stroke(1.0) > stroke(0.0) + 4.0,
+        "{} {}",
+        stroke(0.0),
+        stroke(1.0)
+    );
+    let tone = |punch: f32| loudness(&play(&mut with(CLIP, &[(PUNCH, punch)]), 110.0, 0.4, 9_600));
+    assert!((tone(1.0) - tone(0.0)).abs() < 0.1);
+}
+
+/// FEEDBACK sings an octave over the key and in tune.
+#[test]
+fn feedback_sings_on_the_key() {
+    for key in [45.0, 57.0, 69.0_f32] {
+        let hz = 440.0 * 2.0_f32.powf((key - 69.0) / 12.0);
+        let mut ring = Ring::new(SR);
+        ring.tune(hz, SR);
+        ring.clear();
+        // Struck once, it goes on by itself.
+        let y: Vec<f32> = (0..144_000)
+            .map(|t| {
+                let _ = ring.run([0.5 * f32::from(u8::from(t < 20)); 2], 1.0);
+                ring.turns[0][ring.at]
+            })
+            .collect();
+        // Whichever of its overtones it sings on.
+        let at = |k: i32, cents: i32| {
+            let hz = 2.0 * k as f32 * hz * 2.0_f32.powf(cents as f32 / 1200.0);
+            line(&y[120_000..], hz)
+        };
+        let all = (1..6).flat_map(|k| (-50..=50).step_by(2).map(move |c| (k, c)));
+        let best = all.max_by(|a, b| at(a.0, a.1).total_cmp(&at(b.0, b.1)));
+        let (k, cents) = best.unwrap();
+        assert!(cents.abs() <= 10, "{key}: {cents} cents at {k}");
+        assert!(at(k, cents) > -12.0, "{key}: {} dB at {k}", at(k, cents));
+    }
+}
+
+/// It is as loud as the sound allows, and ends with it.
+#[test]
+fn feedback_ends_with_the_sound() {
+    let mut state = with(TUBE, &[(FEEDBACK, 1.0)]);
+    state.set_notes(1 << 45);
+    let mut go = |height: f32, n: usize| -> Vec<f32> {
+        let mut step = |t| {
+            let x = wave(110.0, height, t);
+            state.process_frame(x, x).0
+        };
+        (0..n).map(&mut step).collect()
+    };
+    let y = go(0.4, 48_000);
+    assert!(y.iter().all(|y| y.abs() < 1.5));
+    assert!(loudness(&go(0.01, 48_000)[24_000..]) < loudness(&y) - 12.0);
+    assert!(loudness(&go(0.0, 48_000)[40_000..]) < -60.0);
+}
+
+/// One side worked out for both gives what both would have given, and a sound that parts later is heard on both.
+#[test]
+fn the_same_on_both_sides_is_worked_out_once() {
+    each_kind(|kind| {
+        let set = [
+            (DRIVE, 0.4),
+            (FEEDBACK, 0.5),
+            (PUNCH, 0.5),
+            (ON_B, 1.0),
+            (BLEND, 0.4),
+        ];
+        let (mut once, mut twice) = (with(kind, &set), with(kind, &set));
+        for t in 0..9_600 {
+            let l = wave(220.0, 0.5, t);
+            let r = if t < 4_800 { l } else { wave(330.0, 0.5, t) };
+            // All frames but those at a tick take the long way.
+            twice.same = false;
+            let (a, b) = (once.process_frame(l, r), twice.process_frame(l, r));
+            let far = (a.0 - b.0).abs().max((a.1 - b.1).abs());
+            assert!(far < 1e-4, "{} at {t}: {far}", TYPES[kind]);
+        }
+    });
+}
+
+/// Sting's voice has the curves its sounds were made with.
+#[test]
+fn a_steady_one_stands_still() {
+    let mut p = params(TUBE);
+    p[DRIVE] = 0.3;
+    let y = |mut state: DistortionState| play(&mut state, 110.0, 0.5, 4_800);
+    assert_ne!(
+        y(DistortionState::steady(&p, SR)),
+        y(DistortionState::new(&p, SR))
+    );
+}

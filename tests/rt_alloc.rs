@@ -2535,6 +2535,12 @@ fn the_equalizer_at_the_end_of_a_track_does_not_allocate() {
     let mut song = song();
     song.add_channel(ChannelKind::Synth(SynthKind::MiniSynth));
     let key = song.channels[2].id;
+    // And a Distortion One that hears itself, tuned to the keys.
+    let distortion = song.channels[1].rack.add(1020);
+    let module = song.channels[1].rack.get_mut(distortion).unwrap();
+    for (i, v) in [(15, 0.5), (16, 0.8)] {
+        module.params[i] = v;
+    }
     let (id, _) = song.channels[1].rack.open_eq();
     let module = song.channels[1].rack.get_mut(id).unwrap();
     module.sidechain = Some(key);

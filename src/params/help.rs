@@ -39,6 +39,10 @@ fn own(type_id: u16, name: &str) -> Option<&'static str> {
         }
         (DISTORTION, "Shape") => "Der Charakter der gewählten Art, von weich bis hart.",
         (DISTORTION, "Skew") => "Verzerrt die obere und die untere Hälfte der Welle verschieden.",
+        (DISTORTION, "Punch") => "Lässt den Anschlag am Verzerrer vorbei: Drums bleiben knackig.",
+        (DISTORTION, "Feedback") => {
+            "Der Verzerrer hört sich selbst zu und singt auf der gespielten Taste mit."
+        }
         (DISTORTION, "A - B") => {
             "Wie viel von A und wie viel von B zu hören ist. Bei LOW A HIGH B, wo B übernimmt."
         }

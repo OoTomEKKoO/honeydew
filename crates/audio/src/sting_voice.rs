@@ -402,7 +402,7 @@ impl Voice {
             house: FilterState::new(&house_knobs, fs),
             house_knobs,
             every: 0,
-            drive: DistortionState::new(&dials(&sound), fs),
+            drive: DistortionState::steady(&dials(&sound), fs),
             pitch: 0.0,
             target: 0.0,
             sliding: false,

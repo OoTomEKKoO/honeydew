@@ -29,7 +29,11 @@ pub const ROUTE: usize = 11;
 pub const DRIVE_B: usize = 12;
 pub const ON_A: usize = 13;
 pub const ON_B: usize = 14;
-pub const PARAMS: usize = 15;
+/// How much of every attack goes past the bending.
+pub const PUNCH: usize = 15;
+/// How much it hears of itself, tuned to the key that plays.
+pub const FEEDBACK: usize = 16;
+pub const PARAMS: usize = 17;
 
 pub const TUBE: usize = 0;
 pub const TAPE: usize = 1;
@@ -150,42 +154,128 @@ fn sine(turns: f32) -> f32 {
     t * (1.570_790_6 + q * (-0.645_892_7 + q * (0.079_434_4 - q * 0.004_333_1)))
 }
 
+/// What a smoother takes of the way to its goal in a frame: one that lets through up to `hz`.
+fn pole(hz: f32, rate: f32) -> f32 {
+    1.0 - (-std::f32::consts::TAU * hz / rate).exp()
+}
+
+/// The same for one that needs `secs`.
+fn lag(secs: f32, rate: f32) -> f32 {
+    1.0 - (-1.0 / (secs * rate)).exp()
+}
+
+/// How loud it is: up at once, down slowly.
+#[inline]
+fn follow(quick: &mut f32, slow: &mut f32, (up, down): (f32, f32), x: f32) -> f32 {
+    *quick = flush(*quick + up * (x - *quick));
+    *slow = flush(*slow + down * (x - *slow));
+    quick.max(*slow)
+}
+
+/// What a kind remembers of a side.
+type Memory = [f32; 6];
+const FRESH: Memory = [0.0, 1.0, 0.0, 0.0, 0.0, 0.0];
+
+/// How a kind is made: what everything knows of the sound.
+#[derive(Clone, Copy, Debug)]
+struct Room {
+    /// The frames a second it is asked in.
+    rate: f32,
+    /// The pitch of the key that plays (Hz).
+    key: Option<f32>,
+    /// The kinds as Sting's voice has them, whose sounds were made with them: curves and nothing that moves.
+    steady: bool,
+}
+
 /// One kind as SHAPE and SKEW have set it.
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
 struct Bend {
     kind: usize,
+    steady: bool,
     shape: f32,
     /// What SKEW leans the wave by, and where silence then lies.
     lean: f32,
     rest: f32,
     /// What the kind works out once from SHAPE.
     own: f32,
+    /// Its smoothers' numbers.
+    poles: [f32; 5],
 }
 
 impl Bend {
-    /// `rate`: the frames a second it is asked in.
-    fn new(kind: usize, shape: f32, lean: f32, rate: f32) -> Self {
+    fn new(kind: usize, shape: f32, lean: f32, room: Room) -> Self {
+        let Room { rate, key, steady } = room;
         let own = match kind {
             // How fast the tape follows.
-            TAPE => {
-                let hz = 16_000.0 * 0.3_f32.powf(shape);
-                1.0 - (-std::f32::consts::TAU * hz / rate).exp()
-            }
+            TAPE => pole(16_000.0 * 0.3_f32.powf(shape), rate),
             // The steps to either side.
             BITS => 2.0_f32.powf(7.0 - 6.0 * shape),
             // How much of a held value's time a frame is.
-            RATE => 24_000.0 * 0.02_f32.powf(shape) / rate,
+            // A whole number of times the key: what folds back is in tune then.
+            RATE => {
+                let hz = 24_000.0 * 0.02_f32.powf(shape);
+                let hz = key.map_or(hz, |key| key * (hz / key).round().max(2.0));
+                hz / rate
+            }
+            // How much each fold is of the one before.
+            FOLD => 0.5 + 0.6 * shape,
             _ => 0.0,
+        };
+        let poles = match kind {
+            _ if steady => [0.0; 5],
+            TUBE => [
+                lag(0.004, rate),
+                lag(0.09, rate),
+                pole(25.0, rate),
+                pole(11_000.0, rate),
+                0.0,
+            ],
+            TAPE => [
+                lag(0.001, rate),
+                lag(0.05, rate),
+                pole(110.0, rate),
+                pole(45.0, rate),
+                pole(5000.0, rate),
+            ],
+            _ => [0.0; 5],
+        };
+        // Tape is never quite even.
+        let lean = match kind == TAPE && !steady {
+            true => lean + 0.05,
+            false => lean,
         };
         let mut new = Self {
             kind,
+            steady,
             shape,
             lean,
             rest: 0.0,
             own,
+            poles,
         };
-        new.rest = new.curve(lean);
+        new.rest = match new.kind == TUBE && !steady {
+            true => new.grid(lean),
+            false => new.curve(lean),
+        };
         new
+    }
+
+    /// The tube's first stage, which leans.
+    #[inline]
+    fn grid(&self, x: f32) -> f32 {
+        const LEANS: f32 = 0.35;
+        let x = x + LEANS;
+        soft(x.abs()).copysign(x) - soft(LEANS)
+    }
+
+    /// Its second, which gives way sooner below than above.
+    #[inline]
+    fn plate(&self, x: f32) -> f32 {
+        let at = 0.5 * self.shape;
+        match x < 0.0 {
+            true => -knee(-2.4 * x, at) / 1.4,
+            false => knee(1.5 * x, at),
+        }
     }
 
     /// The kind's curve. Every one is a straight line through silence but for those whose sound lies there, and none
@@ -214,6 +304,21 @@ impl Bend {
                 let x = 6.0 * x + 0.8 * h;
                 knee(x.abs(), 0.75).copysign(x)
             }
+            // Four folds that set in one after the other.
+            FOLD if !self.steady => {
+                let x = 1.7 * within(x);
+                let (mut y, mut size, mut all) = (0.0, 1.0, 0.0);
+                for k in 0..4 {
+                    // The last goes on folding.
+                    let most = if k == 3 { f32::MAX } else { 2.0 };
+                    let turns = 0.25 * (x - 1.6 * k as f32).clamp(-2.0, most) + 0.04;
+                    y += size * sine(turns);
+                    all += size;
+                    size *= self.own;
+                }
+                // Silence lies below its middle.
+                0.6 * y / all
+            }
             FOLD => {
                 let turns = 0.35 * within(x);
                 let (round, sharp) = (sine(turns), triangle(turns));
@@ -237,13 +342,39 @@ impl Bend {
     /// The curve, leant, with silence at 0.
     #[inline]
     fn still(&self, x: f32) -> f32 {
-        self.curve(x + self.lean) - self.rest
+        match self.kind == TUBE && !self.steady {
+            true => self.plate(self.grid(x + self.lean) - self.rest),
+            false => self.curve(x + self.lean) - self.rest,
+        }
     }
 
     /// The next frame, with what a kind remembers.
     #[inline]
-    fn run(&self, memory: &mut [f32; 2], x: f32) -> f32 {
+    fn run(&self, memory: &mut Memory, x: f32) -> f32 {
+        let [up, down, c, d, e] = self.poles;
         match self.kind {
+            // Two stages that hand over nothing that stands still, and a supply that gives way when it gets loud.
+            TUBE if !self.steady => {
+                let [out, _, quick, slow, still, _] = memory;
+                let loud = follow(quick, slow, (up, down), x.abs());
+                let x = x / (1.0 + 0.52 * loud / (1.0 + 0.25 * loud));
+                let first = self.grid(x + self.lean) - self.rest;
+                *still = flush(*still + c * (first - *still));
+                *out = flush(*out + d * (self.plate(first - *still) - *out));
+                *out
+            }
+            // The head lifts the lows a little, and loud highs do not fit on the band.
+            TAPE if !self.steady => {
+                let [out, quick, slow, wide, deep, under] = memory;
+                *wide = flush(*wide + c * (x - *wide));
+                *deep = flush(*deep + d * (x - *deep));
+                *under = flush(*under + e * (x - *under));
+                let top = x - *under;
+                let loud = follow(quick, slow, (up, down), top.abs());
+                let x = *under + 1.07 * (*wide - *deep) + top / (1.0 + 2.5 * loud);
+                *out = flush(*out + self.own * (self.still(x) - *out));
+                *out
+            }
             TAPE => {
                 memory[0] = flush(memory[0] + self.own * (self.still(x) - memory[0]));
                 memory[0]
@@ -286,7 +417,7 @@ struct Setup {
 }
 
 impl Setup {
-    fn new(p: &[f32; PARAMS], rate: f32) -> Self {
+    fn new(p: &[f32; PARAMS], room: Room) -> Self {
         let on = [p[ON_A] >= 0.5, p[ON_B] >= 0.5];
         let route = route_of(p[ROUTE]);
         let skew = 2.0 * p[SKEW] - 1.0;
@@ -295,9 +426,9 @@ impl Setup {
         let make = |on: bool, kind: f32, drive: f32| match on {
             true => {
                 let drive = gain(DRIVE_DB * drive);
-                (drive, Bend::new(type_of(kind), p[SHAPE], lean(drive), rate))
+                (drive, Bend::new(type_of(kind), p[SHAPE], lean(drive), room))
             }
-            false => (1.0, Bend::new(OFF, 0.0, 0.0, rate)),
+            false => (1.0, Bend::new(OFF, 0.0, 0.0, room)),
         };
         let (drive_a, a) = make(on[0], p[TYPE_A], p[DRIVE]);
         let (drive_b, b) = make(on[1], p[TYPE_B], p[DRIVE_B]);
@@ -357,19 +488,26 @@ pub fn turn(kind: usize, shape: f32, skew: f32, drive: f32, n: usize) -> Vec<[f3
     p[ON_A] = f32::from(kind != OFF);
     p[TYPE_A] = kind.min(TYPES.len() - 1) as f32 / (TYPES.len() - 1) as f32;
     (p[SHAPE], p[SKEW], p[DRIVE]) = (shape, skew, drive);
-    let mut setup = Setup::new(&p, 48_000.0);
+    let mut setup = Setup::new(
+        &p,
+        Room {
+            rate: 48_000.0,
+            key: None,
+            steady: false,
+        },
+    );
     // As many steps to a turn as one can see.
     if kind == RATE {
         setup.a.own = (18.0 - 14.0 * shape) / n as f32;
     }
     let wave = |i: usize| sine((i as f32 + 0.5) / n as f32);
-    let mut memory = [0.0, 1.0];
+    let mut memory = FRESH;
     let scale = 0.72 / USUAL;
     let made: Vec<f32> = (0..n)
         .map(|i| {
             let x = setup.drive[0] * USUAL * wave(i);
             let y = match kind {
-                TAPE => setup.a.still(x),
+                TAPE | TUBE => setup.a.still(x),
                 _ => setup.a.run(&mut memory, x),
             };
             scale * setup.even[0] * y
@@ -383,7 +521,7 @@ pub fn turn(kind: usize, shape: f32, skew: f32, drive: f32, n: usize) -> Vec<[f3
 }
 
 /// A filter of two poles that gives low, high and what lies between at once.
-#[derive(Clone, Copy, Default)]
+#[derive(Clone, Copy, Default, PartialEq)]
 struct Cell([f32; 2]);
 
 impl Cell {
@@ -406,7 +544,7 @@ impl Cell {
 }
 
 /// Takes the sound apart at one pitch; both parts together are the sound again but for a turn of its phase.
-#[derive(Clone, Copy, Default)]
+#[derive(Clone, Copy, Default, PartialEq)]
 struct Split([Cell; 3]);
 
 impl Split {
@@ -498,11 +636,11 @@ impl<const L: usize> Way<L> {
 }
 
 /// One side's memory.
-#[derive(Clone)]
+#[derive(Clone, Copy, PartialEq)]
 struct Side {
     splits: [Split; 3],
     turns: [Cell; 2],
-    kinds: [[f32; 2]; 2],
+    kinds: [Memory; 2],
     /// What takes out a height that stands still.
     still: f32,
 }
@@ -512,14 +650,110 @@ impl Side {
         Self {
             splits: Default::default(),
             turns: Default::default(),
-            kinds: [[0.0, 1.0]; 2],
+            kinds: [FRESH; 2],
             still: 0.0,
         }
     }
 
     fn clear(&mut self) {
         (self.splits, self.turns) = (Default::default(), Default::default());
-        (self.kinds, self.still) = ([[0.0, 1.0]; 2], 0.0);
+        (self.kinds, self.still) = ([FRESH; 2], 0.0);
+    }
+}
+
+/// FEEDBACK: what the sound hears of itself, one turn of the key's pitch (an octave up) later, so that it sings along.
+struct Ring {
+    turns: [Vec<f32>; 2],
+    at: usize,
+    /// The turn's length in frames, as it is followed, and its goal.
+    long: f32,
+    goal: f32,
+    /// The way back loses its highs and what stands still.
+    poles: [f32; 2],
+    memory: [[f32; 2]; 2],
+    /// How loud the sound itself is: it sings as loud as it is played, and not alone.
+    loud: [f32; 2],
+    follows: (f32, f32),
+}
+
+impl Ring {
+    fn new(rate: f32) -> Self {
+        // Far below the keys: closer, it would pull the overtones out of tune.
+        let poles = [pole(5300.0, rate), pole(8.0, rate)];
+        let long = (rate / 40.0) as usize;
+        let mut new = Self {
+            turns: [vec![0.0; long], vec![0.0; long]],
+            at: 0,
+            long: 0.0,
+            goal: 0.0,
+            poles,
+            memory: [[0.0; 2]; 2],
+            loud: [0.0; 2],
+            follows: (lag(0.004, rate), lag(0.15, rate)),
+        };
+        new.tune(220.0, rate);
+        new.long = new.goal;
+        new
+    }
+
+    fn tune(&mut self, key: f32, rate: f32) {
+        let most = self.turns[0].len() as f32 - 3.0;
+        let w = std::f32::consts::TAU * (2.0 * key).min(0.2 * rate) / rate;
+        // What the two smoothers turn the phase by is part of the way round.
+        let turn = |a: f32| (-(1.0 - a) * w.sin()).atan2(1.0 - (1.0 - a) * w.cos());
+        let [a, b] = self.poles;
+        let (re, im) = (1.0 - (1.0 - b) * w.cos(), (1.0 - b) * w.sin());
+        // 1 - b / (re + i im)
+        let size = re * re + im * im;
+        let high = (b * im / size).atan2(1.0 - b * re / size);
+        self.goal = ((std::f32::consts::TAU + turn(a) + high) / w).clamp(4.0, most);
+    }
+
+    fn clear(&mut self) {
+        self.turns.iter_mut().for_each(|t| t.fill(0.0));
+        (self.memory, self.loud, self.long) = ([[0.0; 2]; 2], [0.0; 2], self.goal);
+    }
+
+    #[inline]
+    fn run(&mut self, x: [f32; 2], amount: f32) -> [f32; 2] {
+        self.long += 0.002 * (self.goal - self.long);
+        let n = self.turns[0].len();
+        self.at = (self.at + 1) % n;
+        let whole = self.long as usize;
+        let rest = self.long - whole as f32;
+        let back = 0.7 + 0.4 * amount;
+        let [low, high] = self.poles;
+        let [quick, slow] = &mut self.loud;
+        let loud = follow(quick, slow, self.follows, x[0].abs().max(x[1].abs()));
+        let sings = 0.7 * amount.sqrt() * (3.0 * loud).min(1.0);
+        std::array::from_fn(|k| {
+            let turn = &mut self.turns[k];
+            let was = |d: usize| turn[(self.at + n - d) % n];
+            let y = was(whole) + rest * (was(whole + 1) - was(whole));
+            let [lows, still] = &mut self.memory[k];
+            *lows = flush(*lows + low * (y - *lows));
+            *still = flush(*still + high * (*lows - *still));
+            let v = 1.3 * (1.5 * x[k] + back * (*lows - *still));
+            turn[self.at] = soft(v.abs()).copysign(v) / 1.3;
+            sings * y
+        })
+    }
+}
+
+/// PUNCH: tells an attack from what comes after it.
+#[derive(Clone, Copy, Default)]
+struct Hits([f32; 5]);
+
+impl Hits {
+    /// How much of an attack this frame is, 0 … 1, of a sound `x` loud.
+    #[inline]
+    fn run(&mut self, lags: &[f32; 5], x: f32) -> f32 {
+        let [a, b, c, d, out] = &mut self.0;
+        let quick = follow(a, b, (lags[0], lags[1]), x);
+        let slow = follow(c, d, (lags[2], lags[3]), x);
+        let hit = ((quick / (slow + 1e-4) - 1.6) / 2.5).clamp(0.0, 1.0);
+        *out = flush(*out + lags[4] * (hit - *out));
+        *out
     }
 }
 
@@ -542,6 +776,17 @@ pub struct DistortionState {
     up_way: Way<4>,
     upper_way: Way<2>,
     down_way: Way<2>,
+    /// What FEEDBACK adds, and its way up.
+    ring: Ring,
+    ring_way: Way<2>,
+    hits: Hits,
+    lags: [f32; 5],
+    /// The keys that sound, and the one it is tuned to.
+    keys: u128,
+    key: Option<u8>,
+    steady: bool,
+    /// Both sides are the same so far: then one is worked out.
+    same: bool,
     setup: Setup,
     /// The splits' numbers: LOW, HIGH and between A and B.
     edges: [f32; 3],
@@ -575,8 +820,17 @@ fn edges(p: &[f32; PARAMS], sample_rate: f32) -> [f32; 3] {
 
 impl DistortionState {
     pub fn new(params: &[f32], sample_rate: f32) -> Self {
+        Self::made(params, sample_rate, false)
+    }
+
+    /// With curves that stand still, for a voice whose sounds were made with them.
+    pub(crate) fn steady(params: &[f32], sample_rate: f32) -> Self {
+        Self::made(params, sample_rate, true)
+    }
+
+    fn made(params: &[f32], sample_rate: f32, steady: bool) -> Self {
         let params = taken(params);
-        Self {
+        let mut new = Self {
             sample_rate,
             params,
             now: params,
@@ -584,7 +838,15 @@ impl DistortionState {
             up_way: Way::new(),
             upper_way: Way::new(),
             down_way: Way::new(),
-            setup: Setup::new(&params, OVER as f32 * sample_rate),
+            ring: Ring::new(sample_rate),
+            ring_way: Way::new(),
+            hits: Hits::default(),
+            lags: [0.0006, 0.012, 0.02, 0.09, 0.001].map(|secs| lag(secs, sample_rate)),
+            keys: 0,
+            key: None,
+            steady,
+            same: true,
+            setup: Setup::default(),
             edges: edges(&params, sample_rate),
             tick: 0,
             up: 1.0,
@@ -592,6 +854,25 @@ impl DistortionState {
             mix: (1.0, 1.0),
             wet: 1.0,
             silent: 0,
+        };
+        new.numbers();
+        new
+    }
+
+    /// The keys that sound on the track: RATE and FEEDBACK follow the newest one, the highest of a chord, and stay with
+    /// the last.
+    pub(crate) fn set_notes(&mut self, keys: u128) {
+        let new = keys & !self.keys;
+        let gone = self.key.is_some_and(|k| keys >> k & 1 == 0);
+        self.keys = keys;
+        let from = match (new != 0, gone) {
+            (true, _) => new,
+            (_, true) => keys,
+            _ => return,
+        };
+        if from != 0 {
+            self.key = Some(127 - from.leading_zeros() as u8);
+            self.numbers();
         }
     }
 
@@ -619,10 +900,22 @@ impl DistortionState {
         self.up_way.clear();
         self.upper_way.clear();
         self.down_way.clear();
+        self.ring_way.clear();
+        self.ring.clear();
+        self.hits = Hits::default();
     }
 
     fn numbers(&mut self) {
-        self.setup = Setup::new(&self.now, OVER as f32 * self.sample_rate);
+        let key = self
+            .key
+            .map(|k| 440.0 * 2.0_f32.powf((f32::from(k) - 69.0) / 12.0));
+        let room = Room {
+            rate: OVER as f32 * self.sample_rate,
+            key,
+            steady: self.steady,
+        };
+        self.setup = Setup::new(&self.now, room);
+        self.ring.tune(key.unwrap_or(220.0), self.sample_rate);
         self.edges = edges(&self.now, self.sample_rate);
         self.level = gain(2.0 * LEVEL_DB * self.now[LEVEL] - LEVEL_DB);
     }
@@ -646,7 +939,9 @@ impl DistortionState {
             moved = true;
         }
         let share = 1.0 - (-(TICK as f32) / (FOLLOW * self.sample_rate)).exp();
-        for i in [DRIVE, DRIVE_B, SHAPE, SKEW, BLEND, MIX, LEVEL, LOW, HIGH] {
+        for i in [
+            DRIVE, DRIVE_B, SHAPE, SKEW, BLEND, MIX, LEVEL, LOW, HIGH, PUNCH, FEEDBACK,
+        ] {
             let left = self.params[i] - self.now[i];
             if left != 0.0 {
                 moved = true;
@@ -668,6 +963,9 @@ impl DistortionState {
         if l.abs().max(r.abs()) > 1e-7 {
             self.silent = 0;
         } else if self.silent as f32 >= REST * self.sample_rate {
+            if self.now[FEEDBACK] > 0.0 && self.ring.loud[1] > 0.0 {
+                self.ring.clear();
+            }
             return (0.0, 0.0);
         } else {
             self.silent += 1;
@@ -675,6 +973,7 @@ impl DistortionState {
         if self.tick == 0 {
             self.work_out();
             self.tick = TICK;
+            self.same = self.sides[0] == self.sides[1];
         }
         self.tick -= 1;
         self.wet += (self.mix.0 - self.wet) * 0.002;
@@ -694,6 +993,28 @@ impl DistortionState {
                 (clean + mid, mid)
             };
         }
+        // Where both sides hear the same, one stands for both.
+        self.same &= l == r;
+        let mono = self.same && s.route != MID_SIDE;
+        let (punch, feedback) = (self.now[PUNCH], self.now[FEEDBACK]);
+        let clean = match punch > 0.0 {
+            true => {
+                let loud = |k: usize| (part[k] + above[k]).abs();
+                punch * self.hits.run(&self.lags, loud(0).max(loud(1)))
+            }
+            false => 0.0,
+        };
+        let sung = match feedback > 0.0 {
+            true => {
+                let ring = self
+                    .ring
+                    .run([part[0] + above[0], part[1] + above[1]], feedback);
+                part[0] += ring[0];
+                part[1] += ring[1];
+                Some(self.ring_way.up(ring))
+            }
+            false => None,
+        };
         let fast = self.up_way.up([whole[0], whole[1], part[0], part[1]]);
         let upper = match s.route {
             LOW_HIGH => self.upper_way.up(above),
@@ -711,10 +1032,16 @@ impl DistortionState {
         for (i, out) in out.iter_mut().enumerate() {
             let [dry_l, dry_r, l, r] = fast[i];
             let mut x = [l, r];
+            let came = [l + upper[i][0], r + upper[i][1]];
+            let sides = if mono { 1 } else { 2 };
             // What bending adds, for each side.
-            let more = match s.route {
+            let mut more = match s.route {
                 PARALLEL => {
-                    for (x, m) in x.iter_mut().zip([&mut one.kinds, &mut two.kinds]) {
+                    for (x, m) in x
+                        .iter_mut()
+                        .zip([&mut one.kinds, &mut two.kinds])
+                        .take(sides)
+                    {
                         // Only what is heard is worked out.
                         let mut y = 0.0;
                         if s.blend < 1.0 {
@@ -728,7 +1055,11 @@ impl DistortionState {
                     x
                 }
                 SERIES => {
-                    for (x, m) in x.iter_mut().zip([&mut one.kinds, &mut two.kinds]) {
+                    for (x, m) in x
+                        .iter_mut()
+                        .zip([&mut one.kinds, &mut two.kinds])
+                        .take(sides)
+                    {
                         let mut at = 0;
                         let y = s.row(*x, |bend, x| {
                             at += 1;
@@ -739,8 +1070,9 @@ impl DistortionState {
                     x
                 }
                 LOW_HIGH => {
-                    for ((x, h), m) in
-                        (x.iter_mut().zip(upper[i])).zip([&mut one.kinds, &mut two.kinds])
+                    for ((x, h), m) in (x.iter_mut().zip(upper[i]))
+                        .zip([&mut one.kinds, &mut two.kinds])
+                        .take(sides)
                     {
                         *x = even_a * s.a.run(&mut m[0], s.drive[0] * *x) - *x
                             + even_b * s.b.run(&mut m[1], s.drive[1] * h)
@@ -755,6 +1087,18 @@ impl DistortionState {
                     [mid + side, mid - side]
                 }
             };
+            if mono {
+                more[1] = more[0];
+            }
+            if clean > 0.0 {
+                for (more, came) in more.iter_mut().zip(came) {
+                    *more += clean * (0.1 * came - *more);
+                }
+            }
+            if let Some(sung) = &sung {
+                more[0] += sung[i][0];
+                more[1] += sung[i][1];
+            }
             for (k, dry) in [dry_l, dry_r].into_iter().enumerate() {
                 let still = if k == 0 {
                     &mut one.still
@@ -765,6 +1109,9 @@ impl DistortionState {
                 let made = level * (dry + mix * (more[k] - *still));
                 out[k] = dry + wet * (made - dry);
             }
+        }
+        if mono {
+            self.sides[1] = self.sides[0];
         }
         self.down_way.down(&out).into()
     }

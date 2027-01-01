@@ -46,6 +46,8 @@ const PARAM_SPECS: [P; d::PARAMS] = {
         d::DEFAULTS[d::DRIVE_B],
         Display::linear(0.0, d::DRIVE_DB as f64, 1, " dB"),
     );
+    p[d::PUNCH] = percent("Punch", d::PUNCH);
+    p[d::FEEDBACK] = percent("Feedback", d::FEEDBACK);
     p[d::ON_A] = P::toggle("A On", d::DEFAULTS[d::ON_A]);
     p[d::ON_B] = P::toggle("B On", d::DEFAULTS[d::ON_B]);
     p

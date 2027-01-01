@@ -905,6 +905,8 @@ impl AudioEffect {
             state.set_notes(sounding, hits);
         } else if let Processor::FilterOne(state) = &mut self.processor {
             state.set_notes(sounding, hits);
+        } else if let Processor::DistortionOne(state) = &mut self.processor {
+            state.set_notes(sounding);
         } else if let Processor::TranceGate(state) = &mut self.processor {
             state.set_notes(sounding);
         }
