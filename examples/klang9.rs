@@ -5,6 +5,7 @@ use honeydew_audio::distortion as d1;
 use honeydew_audio::halfband::HalfBand;
 use honeydew_audio::instrument::Instrument;
 use honeydew_audio::sting::{self as s, Sting};
+use honeydew_audio::sting_line as sl;
 use honeydew_audio::wavetable::FrameTable;
 use honeydew_audio::{ProcessContext, fm_tables};
 use std::f32::consts::{PI, TAU};
@@ -1098,6 +1099,77 @@ fn built(steps: &[Step], play: Play, sound: &honeydew_audio::sting_voice::Sound)
     let took = start.elapsed().as_secs_f32();
     println!("{:.2} % of a core", 100.0 * took * FS / n as f32);
     l.iter().zip(&r).flat_map(|(a, b)| [*a, *b]).collect()
+}
+
+/// What the app's Sting would play: sixteen steps through FLIP and a groove, in minor over D, with the built voice.
+fn played(
+    patterns: &[sl::Pattern],
+    bars: usize,
+    bpm: f32,
+    sound: &honeydew_audio::sting_voice::Sound,
+    groove: &dyn Fn(i64) -> sl::Feel,
+) -> Vec<f32> {
+    const MINOR: [u8; 7] = [0, 2, 3, 5, 7, 8, 10];
+    let mut voice = honeydew_audio::sting_voice::Voice::new(FS);
+    voice.set(sound, &Default::default());
+    let play = Play {
+        bpm,
+        times: bars,
+        oct: 1,
+        gate: 0.5,
+    };
+    let (n, step) = (play.frames(16), play.step());
+    let (mut l, mut r) = (vec![0.0; n], vec![0.0; n]);
+    // What happens when: a strike, a hit of a roll, or the end of a note.
+    let mut events: Vec<(usize, Option<(f32, f32, f32, bool)>, bool)> = vec![];
+    let mut held = false;
+    for k in 0..(16 * bars) as i64 {
+        let s = patterns[k as usize / 16 % patterns.len()][k as usize % 16];
+        let f = groove(k);
+        let from = k as f64 + f64::from(f.late);
+        let at = |x: f64| ((x * step).max(0.0) as usize).min(n);
+        if !s.on {
+            if held {
+                events.push((at(from), None, false));
+            }
+            held = false;
+            continue;
+        }
+        let key =
+            50.0 + 12.0 * f32::from(s.degree / 7) + f32::from(MINOR[usize::from(s.degree % 7)]);
+        let accent = (s.strength() + f.accent).min(1.0);
+        events.push((at(from), Some((key, accent, f.hard, held)), false));
+        held = s.slide || s.tie;
+        if !held {
+            let long = (0.5 * f64::from(f.long)).clamp(0.08, 0.95) / f64::from(s.hits);
+            for h in 0..s.hits {
+                let x = from + f64::from(h) / f64::from(s.hits);
+                if h > 0 {
+                    events.push((at(x), Some((key, accent, 0.85 * f.hard, false)), true));
+                }
+                events.push((at(x + long), None, false));
+            }
+        }
+    }
+    events.sort_by_key(|e| e.0);
+    let mut now = 0;
+    for (at, what, again) in events {
+        voice.process(&mut l[now..at], &mut r[now..at], step as f32);
+        now = at;
+        match what {
+            Some((_, _, hard, _)) if again => voice.again(hard),
+            Some((key, accent, hard, slid)) => voice.note(key, accent, hard, slid),
+            None => voice.close(),
+        }
+    }
+    voice.process(&mut l[now..], &mut r[now..], step as f32);
+    let mut x: Vec<f32> = l.iter().zip(&r).flat_map(|(a, b)| [*a, *b]).collect();
+    let rms = (x.iter().map(|v| v * v).sum::<f32>() / x.len() as f32)
+        .sqrt()
+        .max(1e-6);
+    x.iter_mut().for_each(|v| *v *= 0.13 / rms);
+    beat(&mut x, play);
+    x
 }
 
 /// A plain kick on every beat and a hat between, to hear a line in its place.

@@ -84,6 +84,46 @@ fn pieces(jobs: &mut Jobs) {
             jobs.push((format!("v_{name}_v"), Box::new(move || built(&line(ACID), high, &n))));
         }
     }
+    // The sixth round: the grooves and the engines as they were built.
+    {
+        use honeydew_audio::sting_voice as v;
+        const ALL: [bool; 5] = [true; 5];
+        let dice = |engine: usize| sl::Dice { engine, wild: 0.25, density: 0.68, range: 0.35, accent: 0.4, slide: 0.25, octave: 7 };
+        let empty = [sl::Step::REST; 16];
+        let calm = v::Sound { accent: 0.5, decay: 0.35, ..Default::default() };
+        // A full line without rolls, so that only the groove moves.
+        let mut tune = sl::throw(&empty, [true, true, true, false, false], 11, sl::Dice { density: 0.8, accent: 0.25, ..dice(0) });
+        tune[0].accent = 2;
+        sl::clean(&mut tune);
+        for (g, name) in sl::GROOVES.iter().enumerate() {
+            let name = name.to_lowercase().replace(' ', "");
+            jobs.push((format!("n_groove_{name}"), Box::new(move || played(&[tune], 4, 126.0, &calm, &|n| sl::feel(g, 0.0, 1.0, n)))));
+        }
+        jobs.push(("n_groove_morph".into(), Box::new(move || played(&[tune], 8, 126.0, &calm, &|n| sl::feel(0, (n / 16) as f32 / 7.0, 1.0, n)))));
+        let straight = |_: i64| sl::Feel::PLAIN;
+        jobs.push(("n_groove_long".into(), Box::new(move || played(&[tune], 8, 126.0, &calm, &straight))));
+        for (e, name) in sl::ENGINES.iter().enumerate() {
+            let name = name.to_lowercase();
+            // Four throws in a row, two bars each.
+            let four: [sl::Pattern; 8] = std::array::from_fn(|k| sl::throw(&empty, ALL, 40 + k as u64 / 2, dice(e)));
+            let sound = match e {
+                1 => v::Sound { cutoff: 0.48, reso: 0.45, decay: 0.25, drive: 1, ..calm },
+                2 => v::Sound { wave: 5, shape: 0.15, cutoff: 0.7, reso: 0.5, thick: 0.4, ..calm },
+                3 => v::Sound { wave: 4, shape: 0.2, cutoff: 0.66, reso: 0.4, decay: 0.3, ..calm },
+                _ => calm,
+            };
+            jobs.push((format!("n_engine_{name}"), Box::new(move || played(&four, 8, 132.0, &sound, &straight))));
+        }
+        // One line, and what comes near it.
+        let first = sl::throw(&empty, ALL, 41, dice(0));
+        let near: [sl::Pattern; 8] = std::array::from_fn(|k| match k {
+            0 | 1 => first,
+            7 => sl::fill(&first, 3),
+            _ => sl::vary(&first, ALL, k as u64 / 2, dice(0)),
+        });
+        jobs.push(("n_same".into(), Box::new(move || played(&[first], 8, 132.0, &calm, &straight))));
+        jobs.push(("n_vary".into(), Box::new(move || played(&near, 8, 132.0, &calm, &straight))));
+    }
     // Measures: one held note of every bank and table, and a plain line.
     for name in honeydew_audio::transistor_bass::BANKS {
         for w in [0.0, 0.5, 1.0] {

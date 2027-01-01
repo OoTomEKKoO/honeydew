@@ -38,6 +38,16 @@ Kurz halten: nur, was jetzt gilt. Ist ein Auftrag erledigt und vom Besitzer best
 - **Filter:** Low Pass **Acid** aus Filter One gewinnt gegen Runde 1 und wird Voreinstellung; dazu Ladder (Runde 1), Clean, Scream und **Vowel**. Band Pass und Phaser nicht gewählt, **High Pass und Comb nicht gut: weglassen**.
 - Altes Sting wird ganz ersetzt. Schritte beim Bau: 1. Stimme und Filter, 2. Sequencer (Reihen, Engines, CHANGE, VARY, CHAIN), 3. FLIP, 4. FX, 5. Karte, 6. Tests und Presets.
 
+**Antworten (Besitzer, 1.1.):** Sichern mit `[skip ci]` erlaubt (Push ohne APK, bis er eine APK will). EQ je Spur fest am Ende nach dem Rack, vor dem Fader: **ja**, der ganze EQ kommt mit in diesen Stand. **Multieffekt „Stärke je Step malen“ hat ihn „so gar nicht geflasht“**: er denkt selbst nach, nicht weiter vorschlagen, bis er sich meldet. Presets für alle Plugins **später** (Ablauf: Hörseite, Behalten/Weg), auch die für Wavetable Osc. Er schrieb „Snake Umbau“; verstanden als Sting, im Chat so gesagt.
+
+**STING, STAND DES BAUS (1.1.):**
+- **1 fertig:** `crates/audio/src/sting_voice.rs` (Stimme, 15 Wellen, Filter Acid/Ladder/Clean/Scream/Vowel, 6 Drives, alles gleich laut) und `sting_effects.rs` (8 Effekte, 3 Plätze). Gegen den Entwurf gemessen: 0,15 dB (Jobs `v_*` in `klang9`).
+- **2 fertig:** `sting_line.rs` (Step als ein Wert, DICE mit 4 Engines, VARIATION, FILL, FLIP, 7 Playmodi, 8 Grooves mit MORPH).
+- **Hörseite 5** (Grooves, Engines, Variation): https://claude.ai/artifact/PxH6NVAf1d98DiYrH8sLbS (slug `b9e0e012-8d1f-426c-9194-9c3a32686779`, Sammlung `answers`, `cards10.json`, Jobs `n_*`).
+- **3 offen, als Nächstes:** `Sting` in `sting.rs` auf Stimme und Line umstellen, neue Parameterliste; alte Songs an der alten Parameterzahl erkennen (wie `filter::upgrade` in `src/flm/read.rs`) und Steps, Skala, Länge, Rate übernehmen. Danach 4 Karte, 5 Presets und Tests, 6 alte Dateien (`sting_fx.rs`, alte Karte) löschen. **Noch spielt die App das alte Sting.**
+- **Selbst entschieden:** ENV bewegt bei Tabellen auch SHAPE (kein eigener Knob); Mouth, Snarl, Feedback Saw heißen die drei alten Wellen; Ladder wird bei voller Resonanz klarer („Klar“).
+- **Danach:** CPU des sichtbaren Wavetable Osc, EQ One und Mixer, Distortion One.
+
 **Lokal erledigt:** Spur klonen nimmt die Ziele der Modulatoren auf die neue Spur mit (`Song::clone_channel`, Test `a_cloned_tracks_modulators_move_its_own_knobs`). Danach: Last des sichtbaren Wavetable Osc.
 
 **MULTIEFFEKT, Besprechung (1.1.), noch nicht entschieden.** Handbuch von Infiltrator jetzt ganz gelesen (Datei nur in dieser Cloud-Sitzung). Kern dort: 10 Plätze in Reihe; je Platz ein Hauptknob, den eine eigene gezeichnete Kurve bewegt; ein Raster mit 32 Steps und einer Reihe je Effekt schaltet die Plätze an und aus; Reihen würfeln (auch „immer nur einer je Step“); Kurve neu starten bei lautem Ton oder Note; Hauptknob rastet auf eine Skala; je Platz Glide, Stereo, Gain, Mix; am Ende Drive, Kompressor, Clean Bass; Macros.

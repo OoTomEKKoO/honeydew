@@ -1,0 +1,122 @@
+[
+ {
+  "id": "s6_g1",
+  "g": "Groove",
+  "t": "Grooves, erster Teil",
+  "x": "Dieselben Noten, derselbe Klang. Neu: Ein Groove ändert nicht nur, wann ein Step kommt, sondern auch wie lang er ist, wie stark und welche Steps betont sind. Sind die vier jetzt klar verschieden?",
+  "v": [
+   {
+    "n": "Gerade",
+    "f": "n_groove_straight",
+    "k": "Neu"
+   },
+   {
+    "n": "Swing",
+    "f": "n_groove_swing",
+    "k": "Neu"
+   },
+   {
+    "n": "Shuffle",
+    "f": "n_groove_shuffle",
+    "k": "Neu"
+   },
+   {
+    "n": "Laid Back",
+    "f": "n_groove_laidback",
+    "k": "Neu"
+   }
+  ]
+ },
+ {
+  "id": "s6_g2",
+  "g": "Groove",
+  "t": "Grooves, zweiter Teil",
+  "x": "Wieder dieselbe Line.",
+  "v": [
+   {
+    "n": "Push",
+    "f": "n_groove_push",
+    "k": "Neu"
+   },
+   {
+    "n": "Garage",
+    "f": "n_groove_garage",
+    "k": "Neu"
+   },
+   {
+    "n": "Broken",
+    "f": "n_groove_broken",
+    "k": "Neu"
+   },
+   {
+    "n": "Drunk",
+    "f": "n_groove_drunk",
+    "k": "Neu"
+   }
+  ]
+ },
+ {
+  "id": "s6_morph",
+  "g": "Groove",
+  "t": "MORPH durch alle acht",
+  "x": "Jeder Takt steht ein Stück weiter, von Gerade bis Drunk.",
+  "v": [
+   {
+    "n": "Gerade",
+    "f": "n_groove_long",
+    "k": "Neu"
+   },
+   {
+    "n": "Morph",
+    "f": "n_groove_morph",
+    "k": "Neu"
+   }
+  ]
+ },
+ {
+  "id": "s6_eng",
+  "g": "Würfel",
+  "t": "Die vier Engines",
+  "x": "Jede spielt vier Würfe hintereinander, alle zwei Takte einen neuen. Wähle die Engine, die die besten Lines würfelt, und schreib gern dazu, welche nicht taugt.",
+  "v": [
+   {
+    "n": "Acid",
+    "f": "n_engine_acid",
+    "k": "Neu"
+   },
+   {
+    "n": "Bass",
+    "f": "n_engine_bass",
+    "k": "Neu"
+   },
+   {
+    "n": "Lead",
+    "f": "n_engine_lead",
+    "k": "Neu"
+   },
+   {
+    "n": "Arp",
+    "f": "n_engine_arp",
+    "k": "Neu"
+   }
+  ]
+ },
+ {
+  "id": "s6_vary",
+  "g": "Würfel",
+  "t": "VARIATION und FILL",
+  "x": "Links dieselbe Line achtmal. Rechts zweimal die Line, dann Abwandlungen, im letzten Takt ein Fill. Bleibt sie verwandt und wird trotzdem lebendig?",
+  "v": [
+   {
+    "n": "Immer gleich",
+    "f": "n_same",
+    "k": "Neu"
+   },
+   {
+    "n": "Mit Variationen",
+    "f": "n_vary",
+    "k": "Neu"
+   }
+  ]
+ }
+]
