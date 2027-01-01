@@ -894,6 +894,134 @@ impl Pen<'_> {
             }
         }
     }
+
+    /// The last round: the second one's pages with the sound of the first, nothing new on top.
+    fn seq_last(&self, ui: &mut Ui, y: f32, h: f32, lane: usize) {
+        let p = ui.painter().clone();
+        let steps = self.at(0.15, y, W - 0.3, h - 3.1);
+        if lane == 2 {
+            self.accents(&p, steps);
+        } else {
+            self.steps(&p, steps, false, Some(5));
+        }
+        let names = ["RHYTHM", "NOTE", "ACCENT", "SLIDE", "ROLL"];
+        let keys = self.at(0.15, y + h - 2.98, W - 2.35, 1.45);
+        self.rail(ui, keys, &names, lane, Some(&[1.2, 0.9, 1.1, 0.9, 0.85]));
+        self.die(&p, self.at(W - 2.05, y + h - 2.98, 1.9, 1.45));
+        let mut x = 0.15;
+        for (name, value, w) in [
+            ("SCALE", "Minor", 3.8),
+            ("KEY", "D", 1.9),
+            ("OCT", "0", 1.9),
+            ("RATE", "1/16", 3.1),
+            ("STEPS", "16", 2.6),
+            ("SWING", "20", 2.9),
+        ] {
+            self.field(&p, self.at(x, y + h - 1.4, w, 1.3), name, value);
+            x += w + 0.1;
+        }
+    }
+
+    fn dice_last(&self, ui: &mut Ui, y: f32) {
+        let p = ui.painter().clone();
+        self.steps(&p, self.at(0.15, y, W - 0.3, 2.15), true, None);
+        let list = 2.9;
+        self.list(
+            &p,
+            self.at(0.25, y + 2.97, list - 0.2, 1.85),
+            "ENGINE",
+            "Acid",
+        );
+        let w = (W - 0.3 - list) / 6.0;
+        let knobs = [
+            ("WILD", 0.25),
+            ("DENSITY", 0.7),
+            ("RANGE", 0.4),
+            ("ACCENT", 0.45),
+            ("SLIDE", 0.25),
+            ("VARY", 0.1),
+        ];
+        self.row(&p, 0.15 + list, y + 2.25, w, &knobs);
+        let y = y + 5.25;
+        let r = self.at(0.15, y, 2.4, 1.45);
+        gear::label(
+            &p,
+            self.cx,
+            r,
+            Align2::CENTER_CENTER,
+            "CHANGE",
+            9,
+            gear::engraved(self.cx, 0.8),
+        );
+        let keys: Vec<_> = [
+            ("RHYTHM", true),
+            ("NOTE", false),
+            ("ACCENT", false),
+            ("SLIDE", false),
+            ("ROLL", false),
+        ]
+        .iter()
+        .map(|&(n, on)| gear::Key::new(n, on.then_some(self.color)))
+        .collect();
+        gear::rail(
+            ui,
+            self.cx,
+            Id::new("change"),
+            self.at(2.6, y, W - 2.75, 1.45),
+            &keys,
+        );
+        self.rail(
+            ui,
+            self.at(0.15, y + 1.55, W - 0.3, 1.45),
+            &["DICE", "VARIATION", "FILL", "BACK"],
+            9,
+            None,
+        );
+        self.chain(&p, y + 3.1);
+    }
+
+    fn sound_last(&self, ui: &mut Ui, y: f32) {
+        let p = ui.painter().clone();
+        self.pad(&p, self.at(0.15, y, W - 0.3, 3.8));
+        let knobs = [
+            ("CUTOFF", 0.52),
+            ("RESO", 0.8),
+            ("ENV", 0.6),
+            ("ATTACK", 0.0),
+            ("DECAY", 0.4),
+            ("ACCENT", 0.5),
+            ("BITE", 0.3),
+        ];
+        self.row(&p, 0.15, y + 3.95, (W - 0.3) / 7.0, &knobs);
+        let (y, list) = (y + 3.95 + KNOBS + 0.02, 2.9);
+        let w = (W - 0.3 - 2.0 * list) / 5.0;
+        self.list(
+            &p,
+            self.at(0.25, y + 0.72, list - 0.2, 1.85),
+            "WAVE",
+            "Acid",
+        );
+        self.row(
+            &p,
+            0.15 + list,
+            y,
+            w,
+            &[
+                ("SHAPE", 0.0),
+                ("SUB", 0.2),
+                ("THICK", 0.15),
+                ("GLIDE", 0.5),
+            ],
+        );
+        let x = 0.15 + list + 4.0 * w;
+        self.list(
+            &p,
+            self.at(x + 0.1, y + 0.72, list - 0.2, 1.85),
+            "DRIVE",
+            "Tube",
+        );
+        self.row(&p, x + list, y, w, &[("DRIVE", 0.35)]);
+    }
 }
 
 fn card(name: &str, h: f32, theme: u32, draw: &dyn Fn(&Pen, &mut Ui)) {
@@ -1044,6 +1172,24 @@ fn the_new_sting_is_drawn() {
             &[("FX 1", "Phaser", &one), ("FX 2", "Echo", &two)],
         );
     });
+    // The last round.
+    for (name, tab, lane) in [
+        ("seq", 0, 1),
+        ("accent", 0, 2),
+        ("dice", 1, 0),
+        ("sound", 2, 0),
+        ("fx", 3, 0),
+    ] {
+        card(&format!("sting_last_{name}"), BLOCK, THEME_ID, &|p, ui| {
+            p.tabs(ui, TOP, tab);
+            match tab {
+                0 => p.seq_last(ui, page, rest, lane),
+                1 => p.dice_last(ui, page),
+                2 => p.sound_last(ui, page),
+                _ => p.fx(ui, page),
+            }
+        });
+    }
     // The other way: two blocks, the steps always there and the pages under them.
     let high = 2.0 * BLOCK + crate::panels::BLOCK_GAP;
     card("sting_new_double", high, THEME_ID, &|p, ui| {

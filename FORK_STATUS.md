@@ -30,6 +30,13 @@ Kurz halten: nur, was jetzt gilt. Ist ein Auftrag erledigt und vom Besitzer best
 
 **Sting 2 (Iftah, Max for Live 2.0 bis 2.2 und Plugin), aus Suchergebnissen, die Seiten selbst sind hier gesperrt:** vier Erzeuger Algo (Acid), Arp (spielt aus den gehaltenen Noten), Bass (findet den Grundton und baut einen Bass dazu), Counterpoint (zwei Linien, Akkorde, Bass auf vier Kanälen); Types (von zufällig bis klassisch Acid) und Density; Selective Randomness: Noten, Akzente, Gate, Oktaven einzeln vor dem Würfeln schützen; Begrenzung des Oktavbereichs; Tie; 8 Speicher, zu einer Kette verbunden (Plugin 16); Steps und Offset; Anzeige in Reitern je Spur.
 
+**STING, GÜLTIGER STAND (Besitzer, 1.1.): Klang aus Hörseite 1, einfache und tiefe Bedienung, perfekte Details statt neuer Ideen.**
+- „Die erste Runde war noch am besten, der Rest war nichts mehr.“ **Verworfen: zweiter Klang je Akzent, LOOP, Saiten und Metall.** Nicht wieder vorschlagen. Wichtig sind ihm Abwechslung in den Sequenzen und ein Workflow mit „Flow“.
+- **Antworten Hörseite 3:** überall „Normaler Akzent“ und „Ohne“. Von den alten Wellen nur **Vowel, Growl, FB Saw** neu gemacht gut; Sync, Bytebeat, Spectra, Metal, Pluck nicht; Notiz bei Reso: klingt neu alles nach Saw. Comb Saw ohne Antwort.
+- **Klang für den Build:** Stimme „Rund“ aus `examples/klang9.rs` (Werte der ersten Runde), Sweep „Klar“, ACCENT-Mitte 50, Rolls **Gleichmäßig** (`Roll::Even`), Wellen ACID, die neuen aus Runde 1 ohne Lean, dazu Vowel, Growl, FB Saw der alten; Drives Tube, Clip, Fold, Bits, Transistor, Tear; Effekte aus Runde 1 (Phaser, Comb, Formant, Ring, Shift, Ensemble, Widener, Accent Echo).
+- **Bild für den Build:** `sting_last_*` aus `prototypes/sting/draft.rs`: SEQ (Reihen mit eigenem Würfel, SWING), DICE (ENGINE Acid/Bass/Lead/Arp, WILD bis VARY, CHANGE, DICE/VARIATION/FILL/BACK, CHAIN), SOUND (Filterkurve, 12 Knobs, WAVE, DRIVE), FX (drei Plätze mit je vier Knobs).
+- **Wartet auf:** sein Ja zu den Bildern, die Entscheidung zu alten Sting-Songs und „so bauen“. In denselben Build die zwei gemeldeten Fehler (geklonte Modulatoren, CPU des sichtbaren Wavetable Osc).
+
 **Rückmeldung zu Entwurf 2 (Besitzer, 31.12.), noch nichts bauen:**
 - **Hörseite 2 (Saiten, Metall, Rolls) überzeugt nicht:** Effekte wirken nicht nützlich und färben nicht vielseitig. Hörseite 1 war „echt ziemlich gut“, die Verbesserungen am Grundklang sind wichtig und bleiben.
 - **Die alten 41 Wellen:** viele Grundideen gut, nur redundant (mehrere FM-Fassungen). Sie sollen „gepimpt“ werden, nicht einfach wegfallen.
