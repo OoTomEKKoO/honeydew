@@ -216,13 +216,59 @@ impl Rung {
     }
 }
 
+/// How the ladder's input gives way.
+#[derive(Clone, Copy, Default)]
+struct Warm {
+    room: f32,
+    lean: f32,
+    /// What leaning makes of silence.
+    rest: f32,
+}
+
+impl Warm {
+    fn new(warm: f32) -> Self {
+        let mut new = Self {
+            room: 4.0 - 3.0 * warm,
+            lean: 0.12 * warm,
+            rest: 0.0,
+        };
+        new.rest = new.bent(new.lean);
+        new
+    }
+
+    fn bent(self, v: f32) -> f32 {
+        self.room * (v / self.room).tanh()
+    }
+}
+
+/// What a number was last worked out to be, for one that seldom moves.
+#[derive(Clone, Copy)]
+struct Memo {
+    from: f32,
+    is: f32,
+}
+
+impl Memo {
+    const NONE: Self = Self {
+        from: f32::NAN,
+        is: 0.0,
+    };
+
+    fn of(&mut self, from: f32, work: impl Fn(f32) -> f32) -> f32 {
+        if from != self.from {
+            *self = Self {
+                from,
+                is: work(from),
+            };
+        }
+        self.is
+    }
+}
+
 impl Ladder {
-    fn run(&mut self, input: f32, rung: Rung, warm: f32, low: f32) -> f32 {
+    fn run(&mut self, input: f32, rung: Rung, warm: Warm, low: f32) -> f32 {
         let u = input - self.hp.high(rung.back * self.y[3], low);
-        let room = 4.0 - 3.0 * warm;
-        let bent = |v: f32| room * (v / room).tanh();
-        let lean = 0.12 * warm;
-        let y0 = bent(u + lean) - bent(lean);
+        let y0 = warm.bent(u + warm.lean) - warm.rest;
         let b = rung.b;
         let [y1, y2, y3, y4] = &mut self.y;
         *y1 += 2.0 * b * (y0 - *y1 + *y2);
@@ -376,6 +422,9 @@ pub struct Voice {
     settings: [Setting; 3],
     /// Frames since anything was heard.
     idle: u32,
+    /// The pitch in Hz, and CUTOFF in Hz ([`cutoff_hz`]).
+    hz: Memo,
+    cutoff: Memo,
 }
 
 impl Voice {
@@ -419,6 +468,8 @@ impl Voice {
             places: std::array::from_fn(|_| Place::new(fs)),
             settings: [Setting::default(); 3],
             idle: u32::MAX,
+            hz: Memo::NONE,
+            cutoff: Memo::NONE,
         };
         voice.work();
         voice
@@ -519,18 +570,27 @@ impl Voice {
         if self.idle > 0 {
             return [0.0, cutoff_hz(self.now[0])];
         }
-        [self.slow, self.cutoff_at(self.slow).0]
+        [
+            self.slow,
+            self.cutoff_at(self.slow, cutoff_hz(self.now[0])).0,
+        ]
     }
 
-    /// The cutoff and the resonance with the envelope at `form`.
-    fn cutoff_at(&self, form: f32) -> (f32, f32) {
-        let [cutoff, reso, _, env, _, _, accent] = self.now;
+    /// The pitch in Hz.
+    fn hz(&mut self) -> f32 {
+        self.hz
+            .of(self.pitch, |pitch| 440.0 * ((pitch - 81.0) / 12.0).exp2())
+    }
+
+    /// The cutoff and the resonance with the envelope at `form`; at rest it is at `closed` Hz.
+    fn cutoff_at(&self, form: f32, closed: f32) -> (f32, f32) {
+        let [_, reso, _, env, _, _, accent] = self.now;
         let fill = self.meg * self.accent * accent;
         let octaves = 5.5 * env * form
             + 0.8 * fill
             + self.charge * (1.0 + 0.9 * reso)
             + (self.pitch - 50.0) / 36.0;
-        let fc = (cutoff_hz(cutoff) * octaves.exp2()).clamp(20.0, 19_000.0);
+        let fc = (closed * octaves.exp2()).clamp(20.0, 19_000.0);
         (fc, (reso + 0.08 * self.accent_now).min(1.0) * 0.97)
     }
 
@@ -567,7 +627,7 @@ impl Voice {
             }
             y = y.map(|v| v * LEVEL);
             self.flash *= w.flash;
-            let hz = 440.0 * ((self.pitch - 81.0) / 12.0).exp2();
+            let hz = self.hz();
             for (place, set) in self.places.iter_mut().zip(&self.settings) {
                 y = place.run(set, y, hz, self.flash, self.open && self.hit, step);
             }
@@ -587,7 +647,7 @@ impl Voice {
         let sound = self.sound;
         let glide = if self.sliding { w.glide } else { w.quick };
         self.pitch += (self.target - self.pitch) * glide;
-        let hz = 440.0 * ((self.pitch - 81.0) / 12.0).exp2();
+        let hz = self.hz();
         // An accent makes the envelope shorter, by its strength.
         self.meg *= w.decay[0] + (w.decay[1] - w.decay[0]) * self.accent;
         self.veg *= w.slow;
@@ -603,7 +663,8 @@ impl Voice {
             -self.charge * w.charge[1]
         };
         self.accent_now += (much - self.accent_now) * w.accent;
-        let (fc, r) = self.cutoff_at(form);
+        let closed = self.cutoff.of(self.now[0], cutoff_hz);
+        let (fc, r) = self.cutoff_at(form, closed);
         // ENV opens a table as well as the filter, or it would stand still while the note falls.
         let place = match wave {
             Some(_) => (shape + env * form).clamp(0.0, 1.0),
@@ -646,6 +707,11 @@ impl Voice {
         // Near its own ringing the ladder is clearer when it is driven less.
         let warm = 0.6 - 0.25 * ((reso - 0.8) * 5.0).clamp(0.0, 1.0);
         let push = 1.0 + 0.5 * self.accent_now * warm;
+        let warm = if ladder {
+            Warm::new(warm)
+        } else {
+            Warm::default()
+        };
         let stereo = thick > 1e-3;
         let (up, low) = if stereo {
             let cents = 0.004 + 0.016 * thick;

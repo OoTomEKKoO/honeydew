@@ -4,6 +4,7 @@ use std::f32::consts::PI;
 /// subnormal floats, which never reach 0 and cost the audio thread up to 100× per operation.
 const SILENCE: f32 = 1e-30;
 
+#[inline]
 pub(crate) fn flush(x: f32) -> f32 {
     if x.abs() < SILENCE { 0.0 } else { x }
 }

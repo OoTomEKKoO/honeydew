@@ -224,20 +224,19 @@ fn cost() {
         let mut p = params(kind);
         p[BLEND] = 0.5;
         let mut state = DistortionState::new(&p, SR);
-        let from = std::time::Instant::now();
-        let n = 48_000;
-        let sum: f32 = (0..n)
-            .map(|t| {
-                state
-                    .process_frame(wave(220.0, 0.4, t), wave(330.0, 0.4, t))
-                    .0
-            })
-            .sum();
-        let took = from.elapsed().as_secs_f32();
-        println!(
-            "{name:<12} {:.2} % of a core ({sum})",
-            100.0 * took * SR / n as f32
-        );
+        let sound: Vec<_> = (0..4800)
+            .map(|t| (wave(220.0, 0.4, t), wave(330.0, 0.4, t)))
+            .collect();
+        let mut best = f32::MAX;
+        let mut sum = 0.0;
+        for _ in 0..60 {
+            let from = std::time::Instant::now();
+            for &(l, r) in &sound {
+                sum += state.process_frame(l, r).0;
+            }
+            best = best.min(from.elapsed().as_secs_f32());
+        }
+        println!("{name:<12} {:.2} % of a core ({sum})", 1000.0 * best);
     }
 }
 
@@ -381,4 +380,32 @@ fn a_steady_one_stands_still() {
         y(DistortionState::steady(&p, SR)),
         y(DistortionState::new(&p, SR))
     );
+}
+
+/// All frames at once give, to the last bit, what they give one after the other.
+#[test]
+fn a_kind_is_the_same_at_once_and_frame_by_frame() {
+    for kind in 0..=OFF {
+        for steady in [false, true] {
+            let room = Room {
+                rate: OVER as f32 * SR,
+                key: Some(110.0),
+                steady,
+            };
+            let bend = Bend::new(kind, 0.6, 0.2, room);
+            let (mut one, mut all) = ([FRESH; 2], [FRESH; 2]);
+            for block in 0..200 {
+                let x: [[f32; 2]; OVER] = std::array::from_fn(|i| {
+                    let t = (block * OVER + i) as f32;
+                    [(0.011 * t).sin(), (0.017 * t).sin()]
+                });
+                let mut y = x;
+                let [m, n] = &mut all;
+                bend.through([m, n], 3.0, &mut y);
+                let alone = x.map(|x| [0, 1].map(|k| bend.run(&mut one[k], 3.0 * x[k])));
+                assert_eq!(y, alone, "kind {kind}");
+            }
+            assert_eq!(one, all);
+        }
+    }
 }

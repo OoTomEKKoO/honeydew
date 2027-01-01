@@ -229,6 +229,10 @@ pub struct OttState {
     attack: [f32; 3],
     release: [f32; 3],
     tick: usize,
+    /// What follows from the rate: how far a knob is followed in a tick, and what is left of a lift's way.
+    ways: [f32; 2],
+    /// What follows from the knobs as they are followed: how loud each band's own gain makes it.
+    loud: [f32; 3],
     /// The low and the mid band; the high one and the sound itself; and back.
     ups: [Way<4>; 2],
     back: Way<2>,
@@ -263,6 +267,8 @@ impl OttState {
             attack: [0.0; 3],
             release: [0.0; 3],
             tick: 0,
+            ways: [0.0; 2],
+            loud: [1.0; 3],
             ups: [Way::new(), Way::new()],
             back: Way::new(),
             still: [0.0; 2],
@@ -294,6 +300,10 @@ impl OttState {
             }),
             band_db: [LOW, MID, HIGH].map(|i| gain_db(v(i))),
         };
+        self.ways = [
+            1.0 - (-(TICK as f32) / (0.004 * sample_rate)).exp(),
+            (-(TICK as f32) * 1000.0 / (LIFT_MS * sample_rate)).exp(),
+        ];
         let scale = time_scale(v(TIME));
         let coef = |ms: f32| (-1000.0 / (ms * scale * sample_rate)).exp();
         self.attack = ATTACK_MS.map(coef);
@@ -329,7 +339,7 @@ impl OttState {
 
     fn work_out(&mut self) {
         // A jump of a knob is no click.
-        let way = 1.0 - (-(TICK as f32) / (0.004 * self.sample_rate)).exp();
+        let [way, rises] = self.ways;
         let to = |a: &mut f32, b: f32| *a += (b - *a) * way;
         let (now, goal) = (&mut self.now, &self.goal);
         to(&mut now.depth, goal.depth);
@@ -342,8 +352,8 @@ impl OttState {
             to(&mut now.lines[b].0, goal.lines[b].0);
             to(&mut now.lines[b].1, goal.lines[b].1);
         }
-        let rises = (-(TICK as f32) * 1000.0 / (LIFT_MS * self.sample_rate)).exp();
         let now = self.now;
+        self.loud = now.band_db.map(db_to_gain);
         for (b, band) in self.bands.iter_mut().enumerate() {
             let level = power_db(band.power);
             let (top, bottom) = now.lines[b];
@@ -403,30 +413,39 @@ impl OttState {
         let fat = self.now.fat * share;
         let drive = DRIVES.map(|d| 1.0 + d * fat);
         // LOW, MID and HIGH say how loud what was made is.
-        let loud = self.now.band_db.map(db_to_gain);
+        let loud = self.loud;
         let after: [f32; 3] = std::array::from_fn(|b| loud[b] / drive[b]);
         let rest = tanh(LEAN);
         let [wet, gain] = self.mixes;
         let slow = std::f32::consts::TAU * 5.0 / (OVER as f32 * self.sample_rate);
-        let out = std::array::from_fn(|i| {
-            let ([a, b, c, d], [e, f, dry_l, dry_r]) = (one[i], two[i]);
-            let mut sides = [[a, c, e], [b, d, f]];
-            let mut out = [dry_l, dry_r];
-            for ((side, out), still) in sides.iter_mut().zip(&mut out).zip(&mut self.still) {
-                let mut y = 0.0;
-                for (b, x) in side.iter().enumerate() {
-                    // Only as much of the edge as there is of FAT.
-                    let bent = (tanh(drive[b] * x + LEAN) - rest) * after[b];
-                    let plain = x * loud[b];
-                    y += plain + (bent - plain) * (4.0 * fat).min(1.0);
-                }
-                // Never far over the top, and round where it gets there.
-                y += share * (tanh(0.9 * y) / 0.9 - y);
-                *still = flush(*still + (y - *still) * slow);
-                *out = gain * (*out + wet * (y - *still * share - *out));
+        // Only as much of the edge as there is of FAT.
+        let edge = (4.0 * fat).min(1.0);
+        // Band by band, both sides and all frames at once: that way the processor takes several in one step.
+        let mut sum = [[0.0; 2]; OVER];
+        for b in 0..3 {
+            let band: [[f32; 2]; OVER] = std::array::from_fn(|i| match b {
+                0 => [one[i][0], one[i][1]],
+                1 => [one[i][2], one[i][3]],
+                _ => [two[i][0], two[i][1]],
+            });
+            for (y, x) in sum.as_flattened_mut().iter_mut().zip(band.as_flattened()) {
+                let bent = (tanh(drive[b] * x + LEAN) - rest) * after[b];
+                let plain = x * loud[b];
+                *y += plain + (bent - plain) * edge;
             }
-            out
-        });
+        }
+        // Never far over the top, and round where it gets there.
+        for y in sum.as_flattened_mut() {
+            *y += share * (tanh(0.9 * *y) / 0.9 - *y);
+        }
+        let mut out = [[0.0; 2]; OVER];
+        for (i, out) in out.iter_mut().enumerate() {
+            for k in 0..2 {
+                let (y, dry, still) = (sum[i][k], two[i][2 + k], &mut self.still[k]);
+                *still = flush(*still + (y - *still) * slow);
+                out[k] = gain * (dry + wet * (y - *still * share - dry));
+            }
+        }
         self.back.down(out).into()
     }
 }

@@ -130,11 +130,9 @@ fn soft(x: f32) -> f32 {
 /// Straight up to `at`, then over a knee to 1 (`x` ≥ 0): the higher `at`, the harder.
 #[inline]
 fn knee(x: f32, at: f32) -> f32 {
-    if x <= at {
-        x
-    } else {
-        at + (1.0 - at) * soft((x - at) / (1.0 - at))
-    }
+    // Worked out either way: a choice between two numbers can be made for several frames in one step, a branch not.
+    let over = at + (1.0 - at) * soft((x - at) / (1.0 - at));
+    if x <= at { x } else { over }
 }
 
 /// A triangle wave of height 1, rising from 0, once round for `turns` of 1.
@@ -270,28 +268,35 @@ impl Bend {
     #[inline]
     fn plate(&self, x: f32) -> f32 {
         let at = 0.5 * self.shape;
-        match x < 0.0 {
-            true => -knee(-2.4 * x, at) / 1.4,
-            false => knee(1.5 * x, at),
-        }
+        let (below, above) = (-knee(-2.4 * x, at) / 1.4, knee(1.5 * x, at));
+        if x < 0.0 { below } else { above }
     }
 
     /// The kind's curve. Every one is a straight line through silence but for those whose sound lies there, and none
     /// passes 1.
     #[inline]
     fn curve(&self, x: f32) -> f32 {
+        self.curve_of(self.kind, x)
+    }
+
+    /// The curve of `kind`. Always inlined: where `kind` is known as the program is made ([`Self::through`]), nothing is
+    /// left of the choice, and the processor takes several frames in one step.
+    #[inline(always)]
+    fn curve_of(&self, kind: usize, x: f32) -> f32 {
         let h = self.shape;
         let a = x.abs();
-        match self.kind {
+        match kind {
             // One side gives way before the other.
-            TUBE if x < 0.0 => -0.62 * knee(a / 0.62, 0.35 * h),
-            TUBE => knee(a, 0.7 * h),
-            TAPE => knee(a, 0.5 * h).copysign(x),
-            DIODE if x < 0.0 => {
-                let room = 0.35 * (1.0 - h) + 0.02;
-                -room * soft(a / room)
+            TUBE => {
+                let (below, above) = (-0.62 * knee(a / 0.62, 0.35 * h), knee(a, 0.7 * h));
+                if x < 0.0 { below } else { above }
             }
-            DIODE => knee(a, 0.8 * h),
+            TAPE => knee(a, 0.5 * h).copysign(x),
+            DIODE => {
+                let room = 0.35 * (1.0 - h) + 0.02;
+                let (below, above) = (-room * soft(a / room), knee(a, 0.8 * h));
+                if x < 0.0 { below } else { above }
+            }
             // It wakes up only over a threshold.
             TRANSISTOR => {
                 let sleep = 0.04 + 0.4 * h;
@@ -343,6 +348,125 @@ impl Bend {
         match self.kind == TUBE && !self.steady {
             true => self.plate(self.grid(x + self.lean) - self.rest),
             false => self.curve(x + self.lean) - self.rest,
+        }
+    }
+
+    /// [`Self::run`] for the frames of `x` one after the other, driven by `drive`, for `L` sides beside each other: the same
+    /// numbers, but the kind is chosen once for all of them and the processor takes several in one step.
+    #[inline]
+    fn through<const L: usize>(
+        &self,
+        memory: [&mut Memory; L],
+        drive: f32,
+        x: &mut [[f32; L]; OVER],
+    ) {
+        let [up, down, c, d, e] = self.poles;
+        // One thing remembered, of all sides; and kept again.
+        macro_rules! take {
+            ($($name:ident $i:literal)*) => { $(let mut $name: [f32; L] = std::array::from_fn(|k| memory[k][$i]);)* };
+        }
+        macro_rules! keep {
+            ($($name:ident $i:literal)*) => { for k in 0..L { $(memory[k][$i] = $name[k];)* } };
+        }
+        macro_rules! curve {
+            ($kind:ident) => {
+                for x in x.as_flattened_mut() {
+                    *x = self.curve_of($kind, drive * *x + self.lean) - self.rest;
+                }
+            };
+        }
+        match self.kind {
+            // What remembers goes from frame to frame, and the curves between its steps for all of them.
+            TUBE if !self.steady => {
+                take!(out 0 quick 2 slow 3 still 4);
+                let mut loud = [[0.0; L]; OVER];
+                for (x, loud) in x.iter().zip(&mut loud) {
+                    for k in 0..L {
+                        loud[k] = follow(
+                            &mut quick[k],
+                            &mut slow[k],
+                            (up, down),
+                            (drive * x[k]).abs(),
+                        );
+                    }
+                }
+                for (x, loud) in x.as_flattened_mut().iter_mut().zip(loud.as_flattened()) {
+                    let y = drive * *x / (1.0 + 0.52 * loud / (1.0 + 0.25 * loud));
+                    *x = self.grid(y + self.lean) - self.rest;
+                }
+                for x in x.iter_mut() {
+                    for k in 0..L {
+                        still[k] = flush(still[k] + c * (x[k] - still[k]));
+                        x[k] -= still[k];
+                    }
+                }
+                for x in x.as_flattened_mut() {
+                    *x = self.plate(*x);
+                }
+                for x in x {
+                    for k in 0..L {
+                        out[k] = flush(out[k] + d * (x[k] - out[k]));
+                    }
+                    *x = out;
+                }
+                keep!(out 0 quick 2 slow 3 still 4);
+            }
+            TAPE if !self.steady => {
+                take!(out 0 quick 1 slow 2 wide 3 deep 4 under 5);
+                let (mut lows, mut loud) = ([[0.0; L]; OVER], [[0.0; L]; OVER]);
+                for ((x, low), loud) in x.iter_mut().zip(&mut lows).zip(&mut loud) {
+                    for k in 0..L {
+                        let y = drive * x[k];
+                        wide[k] = flush(wide[k] + c * (y - wide[k]));
+                        deep[k] = flush(deep[k] + d * (y - deep[k]));
+                        under[k] = flush(under[k] + e * (y - under[k]));
+                        x[k] = y - under[k];
+                        low[k] = under[k] + 1.07 * (wide[k] - deep[k]);
+                        loud[k] = follow(&mut quick[k], &mut slow[k], (up, down), x[k].abs());
+                    }
+                }
+                let beside = lows.as_flattened().iter().zip(loud.as_flattened());
+                for (x, (low, loud)) in x.as_flattened_mut().iter_mut().zip(beside) {
+                    let y = low + *x / (1.0 + 2.5 * loud);
+                    *x = self.curve_of(TAPE, y + self.lean) - self.rest;
+                }
+                for x in x {
+                    for k in 0..L {
+                        out[k] = flush(out[k] + self.own * (x[k] - out[k]));
+                    }
+                    *x = out;
+                }
+                keep!(out 0 quick 1 slow 2 wide 3 deep 4 under 5);
+            }
+            TAPE => {
+                take!(out 0);
+                curve!(TAPE);
+                for x in x {
+                    for k in 0..L {
+                        out[k] = flush(out[k] + self.own * (x[k] - out[k]));
+                    }
+                    *x = out;
+                }
+                keep!(out 0);
+            }
+            RATE => {
+                for x in x {
+                    for k in 0..L {
+                        x[k] = self.run(memory[k], drive * x[k]);
+                    }
+                }
+            }
+            TUBE => curve!(TUBE),
+            DIODE => curve!(DIODE),
+            TRANSISTOR => curve!(TRANSISTOR),
+            CLIP => curve!(CLIP),
+            FUZZ => curve!(FUZZ),
+            FOLD => curve!(FOLD),
+            OCTAVE => curve!(OCTAVE),
+            BITS => curve!(BITS),
+            TEAR => curve!(TEAR),
+            OFF => curve!(OFF),
+            _ => curve!(SINE),
         }
     }
 
@@ -465,6 +589,73 @@ impl Setup {
     }
 }
 
+impl Setup {
+    /// What bending adds to the part `x` of `L` sides in every way but Mid - Side; `upper` is the part's upper half
+    /// ([`LOW_HIGH`]).
+    #[inline]
+    fn bent<const L: usize>(
+        &self,
+        kinds: [&mut [Memory; 2]; L],
+        mut x: [[f32; L]; OVER],
+        upper: [[f32; L]; OVER],
+    ) -> [[f32; L]; OVER] {
+        let (a, b) = shares(self.blend);
+        let [even_a, even_b, even_row] = self.even;
+        let [drive_a, drive_b] = self.drive;
+        let mut kinds = kinds;
+        let mut go = |second: bool, x: &mut [[f32; L]; OVER]| {
+            let memory = kinds.each_mut().map(|m| &mut m[usize::from(second)]);
+            match second {
+                false => self.a.through(memory, drive_a, x),
+                true => self.b.through(memory, drive_b, x),
+            }
+        };
+        match self.route {
+            PARALLEL => {
+                let mut y = [[0.0; L]; OVER];
+                // Only what is heard is worked out.
+                if self.blend < 1.0 {
+                    let mut bent = x;
+                    go(false, &mut bent);
+                    add(&mut y, (1.0 - self.blend) * even_a, &bent);
+                }
+                if self.blend > 0.0 {
+                    let mut bent = x;
+                    go(true, &mut bent);
+                    add(&mut y, self.blend * even_b, &bent);
+                }
+                add(&mut y, -1.0, &x);
+                y
+            }
+            SERIES => {
+                let mut one = x;
+                go(false, &mut one);
+                for (y, x) in one.as_flattened_mut().iter_mut().zip(x.as_flattened()) {
+                    *y = x + a * (*y - x);
+                }
+                let mut two = one;
+                go(true, &mut two);
+                let both = one.as_flattened().iter().zip(two.as_flattened());
+                for (x, (one, two)) in x.as_flattened_mut().iter_mut().zip(both) {
+                    *x = even_row * (one + b * (two - one)) - *x;
+                }
+                x
+            }
+            _ => {
+                let (mut low, mut high) = (x, upper);
+                go(false, &mut low);
+                go(true, &mut high);
+                let high = high.as_flattened().iter().zip(upper.as_flattened());
+                let bent = low.as_flattened().iter().zip(high);
+                for (x, (low, (high, dry))) in x.as_flattened_mut().iter_mut().zip(bent) {
+                    *x = even_a * low - *x + even_b * high - dry;
+                }
+                x
+            }
+        }
+    }
+}
+
 /// How much louder a usual wave has to be after `bend` to be as loud as before; what stands still does not count.
 fn even(bend: impl FnMut(f32) -> f32) -> f32 {
     let mut bend = bend;
@@ -518,26 +709,36 @@ pub fn turn(kind: usize, shape: f32, skew: f32, drive: f32, n: usize) -> Vec<[f3
         .collect()
 }
 
-/// A filter of two poles that gives low, high and what lies between at once.
+/// A filter of two poles that gives low, high and what lies between at once, of both sides.
 #[derive(Clone, Copy, Default, PartialEq)]
-struct Cell([f32; 2]);
+struct Cell([[f32; 2]; 2]);
 
 impl Cell {
     #[inline]
-    fn run(&mut self, g: f32, x: f32) -> (f32, f32, f32) {
+    fn run(&mut self, g: f32, x: [f32; 2]) -> [[f32; 2]; 3] {
         const K: f32 = std::f32::consts::SQRT_2;
-        let high = (x - (K + g) * self.0[0] - self.0[1]) / (1.0 + g * (g + K));
-        let mid = g * high + self.0[0];
-        let low = g * mid + self.0[1];
-        self.0 = [flush(2.0 * mid - self.0[0]), flush(2.0 * low - self.0[1])];
-        (low, mid, high)
+        let [first, second] = &mut self.0;
+        let (mut low, mut mid, mut high) = ([0.0; 2], [0.0; 2], [0.0; 2]);
+        for k in 0..2 {
+            high[k] = (x[k] - (K + g) * first[k] - second[k]) / (1.0 + g * (g + K));
+            mid[k] = g * high[k] + first[k];
+            low[k] = g * mid[k] + second[k];
+            first[k] = flush(2.0 * mid[k] - first[k]);
+            second[k] = flush(2.0 * low[k] - second[k]);
+        }
+        [low, mid, high]
     }
 
     /// The turn of phase a [`Split`] makes, and nothing else.
     #[inline]
-    fn turn(&mut self, g: f32, x: f32) -> f32 {
-        let (_, mid, _) = self.run(g, x);
-        x - 2.0 * std::f32::consts::SQRT_2 * mid
+    fn turn(&mut self, g: f32, x: [f32; 2]) -> [f32; 2] {
+        let [_, mid, _] = self.run(g, x);
+        std::array::from_fn(|k| x[k] - 2.0 * std::f32::consts::SQRT_2 * mid[k])
+    }
+
+    /// Whether both sides remember the same.
+    fn same(&self) -> bool {
+        self.0.iter().all(|x| x[0] == x[1])
     }
 }
 
@@ -547,9 +748,9 @@ struct Split([Cell; 3]);
 
 impl Split {
     #[inline]
-    fn run(&mut self, g: f32, x: f32) -> (f32, f32) {
-        let (low, _, high) = self.0[0].run(g, x);
-        (self.0[1].run(g, low).0, self.0[2].run(g, high).2)
+    fn run(&mut self, g: f32, x: [f32; 2]) -> [[f32; 2]; 2] {
+        let [low, _, high] = self.0[0].run(g, x);
+        [self.0[1].run(g, low)[0], self.0[2].run(g, high)[2]]
     }
 }
 
@@ -570,18 +771,24 @@ impl<const N: usize, const L: usize> Halves<N, L> {
     }
 
     #[inline]
-    fn rows(&mut self, mut x: [[f32; L]; 2]) -> [[f32; L]; 2] {
-        for (i, (c, m)) in self.coefs.iter().zip(&mut self.memory).enumerate() {
-            let x = &mut x[i % 2];
-            for k in 0..L {
-                // The breath keeps what fades from numbers that are slow to work with.
-                let y = (x[k] - m[1][k]) * c + m[0][k] + 1e-20;
-                m[0][k] = x[k];
-                m[1][k] = y;
-                x[k] = y;
+    fn rows(&mut self, [mut a, mut b]: [[f32; L]; 2]) -> [[f32; L]; 2] {
+        // The breath keeps what fades from numbers that are slow to work with.
+        let step = |c: f32, m: &mut [[f32; L]; 2], x: [f32; L]| -> [f32; L] {
+            let [was, out] = *m;
+            let y = std::array::from_fn(|k| (x[k] - out[k]) * c + was[k] + 1e-20);
+            *m = [x, y];
+            y
+        };
+        // The stages take turns: one for the one half, one for the other.
+        let mut i = 0;
+        while i < N {
+            a = step(self.coefs[i], &mut self.memory[i], a);
+            if i + 1 < N {
+                b = step(self.coefs[i + 1], &mut self.memory[i + 1], b);
             }
+            i += 2;
         }
-        x
+        [a, b]
     }
 
     #[inline]
@@ -636,8 +843,6 @@ impl<const L: usize> Way<L> {
 /// One side's memory.
 #[derive(Clone, Copy, PartialEq)]
 struct Side {
-    splits: [Split; 3],
-    turns: [Cell; 2],
     kinds: [Memory; 2],
     /// What takes out a height that stands still.
     still: f32,
@@ -646,15 +851,12 @@ struct Side {
 impl Side {
     fn new() -> Self {
         Self {
-            splits: Default::default(),
-            turns: Default::default(),
             kinds: [FRESH; 2],
             still: 0.0,
         }
     }
 
     fn clear(&mut self) {
-        (self.splits, self.turns) = (Default::default(), Default::default());
         (self.kinds, self.still) = ([FRESH; 2], 0.0);
     }
 }
@@ -738,6 +940,14 @@ impl Ring {
     }
 }
 
+/// `x` times `share` on top of `y`.
+#[inline]
+fn add<const L: usize>(y: &mut [[f32; L]; OVER], share: f32, x: &[[f32; L]; OVER]) {
+    for (y, x) in y.as_flattened_mut().iter_mut().zip(x.as_flattened()) {
+        *y += share * x;
+    }
+}
+
 /// Frames between two workings-out of the numbers.
 const TICK: usize = 16;
 /// How fast knobs are followed (s), so that a jump is no click.
@@ -753,6 +963,8 @@ pub struct DistortionState {
     /// The knobs as they are followed.
     now: [f32; PARAMS],
     sides: [Side; 2],
+    splits: [Split; 3],
+    turns: [Cell; 2],
     /// Up: the whole sound of both sides, and the part of it that is bent; the upper half of that part ([`LOW_HIGH`]). Down.
     up_way: Way<4>,
     upper_way: Way<2>,
@@ -814,6 +1026,8 @@ impl DistortionState {
             params,
             now: params,
             sides: [Side::new(), Side::new()],
+            splits: Default::default(),
+            turns: Default::default(),
             up_way: Way::new(),
             upper_way: Way::new(),
             down_way: Way::new(),
@@ -874,6 +1088,7 @@ impl DistortionState {
         for side in &mut self.sides {
             side.clear();
         }
+        (self.splits, self.turns) = (Default::default(), Default::default());
         self.up_way.clear();
         self.upper_way.clear();
         self.down_way.clear();
@@ -949,35 +1164,32 @@ impl DistortionState {
         if self.tick == 0 {
             self.work_out();
             self.tick = TICK;
-            self.same = self.sides[0] == self.sides[1];
+            let mut cells = (self.splits.iter().flat_map(|s| &s.0)).chain(&self.turns);
+            self.same = self.sides[0] == self.sides[1] && cells.all(Cell::same);
         }
         self.tick -= 1;
         self.wet += (self.mix.0 - self.wet) * 0.002;
         let s = self.setup;
         let [low, high, between] = self.edges;
 
-        let (mut whole, mut part, mut above) = ([0.0; 2], [0.0; 2], [0.0; 2]);
-        for (k, (side, x)) in self.sides.iter_mut().zip([l, r]).enumerate() {
-            let (under, rest) = side.splits[0].run(low, x);
-            let (mid, over) = side.splits[1].run(high, rest);
-            let clean = side.turns[0].turn(high, under) + over;
-            (whole[k], part[k]) = if s.route == LOW_HIGH {
-                let (lower, upper) = side.splits[2].run(between, mid);
-                above[k] = upper;
-                (side.turns[1].turn(between, clean) + lower + upper, lower)
-            } else {
-                (clean + mid, mid)
-            };
-        }
+        let sum = |a: [f32; 2], b: [f32; 2]| [a[0] + b[0], a[1] + b[1]];
+        let [under, rest] = self.splits[0].run(low, [l, r]);
+        let [mid, over] = self.splits[1].run(high, rest);
+        let clean = sum(self.turns[0].turn(high, under), over);
+        let (whole, mut part, above) = if s.route == LOW_HIGH {
+            let [lower, upper] = self.splits[2].run(between, mid);
+            let whole = sum(self.turns[1].turn(between, clean), lower);
+            (sum(whole, upper), lower, upper)
+        } else {
+            (sum(clean, mid), mid, [0.0; 2])
+        };
         // Where both sides hear the same, one stands for both.
         self.same &= l == r;
         let mono = self.same && s.route != MID_SIDE;
         let feedback = self.now[FEEDBACK];
         let sung = match feedback > 0.0 {
             true => {
-                let ring = self
-                    .ring
-                    .run([part[0] + above[0], part[1] + above[1]], feedback);
+                let ring = self.ring.run(sum(part, above), feedback);
                 part[0] += ring[0];
                 part[1] += ring[1];
                 Some(self.ring_way.up(ring))
@@ -992,87 +1204,47 @@ impl DistortionState {
 
         let [one, two] = &mut self.sides;
         let (a, b) = shares(s.blend);
-        let [even_a, even_b, even_row] = s.even;
+        let [even_a, even_b, _] = s.even;
         // At 5 Hz: a wave that stands higher than it hangs is brought back to the middle.
         let slow = std::f32::consts::TAU * 5.0 / (OVER as f32 * self.sample_rate);
         let (mix, wet) = (self.now[MIX], self.wet);
         let level = self.level * self.up * self.mix.1;
+        // What bending adds to each side's part. Kind by kind, all frames at once.
+        let part = fast.map(|x| [x[2], x[3]]);
+        let mut more = if s.route == MID_SIDE {
+            let mid = part.map(|[l, r]| [0.5 * (l + r)]);
+            let side = part.map(|[l, r]| [0.5 * (l - r)]);
+            let (mut bent_mid, mut bent_side) = (mid, side);
+            (s.a).through([&mut one.kinds[0]], s.drive[0], &mut bent_mid);
+            (s.b).through([&mut two.kinds[1]], s.drive[1], &mut bent_side);
+            std::array::from_fn(|i| {
+                let mid = a * (even_a * bent_mid[i][0] - mid[i][0]);
+                let side = b * (even_b * bent_side[i][0] - side[i][0]);
+                [mid + side, mid - side]
+            })
+        } else if mono {
+            let (part, upper) = (part.map(|x| [x[0]]), upper.map(|x| [x[0]]));
+            s.bent([&mut one.kinds], part, upper).map(|[x]| [x, x])
+        } else {
+            s.bent([&mut one.kinds, &mut two.kinds], part, upper)
+        };
+        if let Some(sung) = &sung {
+            for (more, sung) in more.iter_mut().zip(sung) {
+                more[0] += sung[0];
+                more[1] += sung[1];
+            }
+        }
         let mut out = [[0.0; 2]; OVER];
+        let mut still = [one.still, two.still];
         for (i, out) in out.iter_mut().enumerate() {
-            let [dry_l, dry_r, l, r] = fast[i];
-            let mut x = [l, r];
-            let sides = if mono { 1 } else { 2 };
-            // What bending adds, for each side.
-            let mut more = match s.route {
-                PARALLEL => {
-                    for (x, m) in x
-                        .iter_mut()
-                        .zip([&mut one.kinds, &mut two.kinds])
-                        .take(sides)
-                    {
-                        // Only what is heard is worked out.
-                        let mut y = 0.0;
-                        if s.blend < 1.0 {
-                            y += (1.0 - s.blend) * even_a * s.a.run(&mut m[0], s.drive[0] * *x);
-                        }
-                        if s.blend > 0.0 {
-                            y += s.blend * even_b * s.b.run(&mut m[1], s.drive[1] * *x);
-                        }
-                        *x = y - *x;
-                    }
-                    x
-                }
-                SERIES => {
-                    for (x, m) in x
-                        .iter_mut()
-                        .zip([&mut one.kinds, &mut two.kinds])
-                        .take(sides)
-                    {
-                        let mut at = 0;
-                        let y = s.row(*x, |bend, x| {
-                            at += 1;
-                            bend.run(&mut m[at - 1], x)
-                        });
-                        *x = even_row * y - *x;
-                    }
-                    x
-                }
-                LOW_HIGH => {
-                    for ((x, h), m) in (x.iter_mut().zip(upper[i]))
-                        .zip([&mut one.kinds, &mut two.kinds])
-                        .take(sides)
-                    {
-                        *x = even_a * s.a.run(&mut m[0], s.drive[0] * *x) - *x
-                            + even_b * s.b.run(&mut m[1], s.drive[1] * h)
-                            - h;
-                    }
-                    x
-                }
-                _ => {
-                    let (mid, side) = (0.5 * (x[0] + x[1]), 0.5 * (x[0] - x[1]));
-                    let mid = a * (even_a * s.a.run(&mut one.kinds[0], s.drive[0] * mid) - mid);
-                    let side = b * (even_b * s.b.run(&mut two.kinds[1], s.drive[1] * side) - side);
-                    [mid + side, mid - side]
-                }
-            };
-            if mono {
-                more[1] = more[0];
-            }
-            if let Some(sung) = &sung {
-                more[0] += sung[i][0];
-                more[1] += sung[i][1];
-            }
-            for (k, dry) in [dry_l, dry_r].into_iter().enumerate() {
-                let still = if k == 0 {
-                    &mut one.still
-                } else {
-                    &mut two.still
-                };
-                *still = flush(*still + slow * (more[k] - *still));
-                let made = level * (dry + mix * (more[k] - *still));
+            for k in 0..2 {
+                let (dry, more) = (fast[i][k], more[i][k]);
+                still[k] = flush(still[k] + slow * (more - still[k]));
+                let made = level * (dry + mix * (more - still[k]));
                 out[k] = dry + wet * (made - dry);
             }
         }
+        [one.still, two.still] = still;
         if mono {
             self.sides[1] = self.sides[0];
         }
