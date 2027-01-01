@@ -307,29 +307,32 @@ fn rate_follows_the_key() {
     assert!(tuned < -35.0 && free > -15.0, "{free} {tuned}");
 }
 
-/// PUNCH lets a stroke through that the bending flattens, and leaves a tone that stands alone.
+/// PUNCH lets every stroke through that the bending flattens, also into the tail of the one before, and leaves a tone.
 #[test]
 fn punch_keeps_the_attack() {
-    let stroke = |punch: f32| {
+    let strokes = |punch: f32| -> Vec<f32> {
         let mut state = with(CLIP, &[(DRIVE, 0.4), (PUNCH, punch)]);
-        let y: Vec<f32> = (0..48_000)
+        let y: Vec<f32> = (0..50_000)
             .map(|t| {
-                let at = t % 24_000;
-                let x = 0.9 * (-(at as f32) / 2400.0).exp() * (0.03 * at as f32).sin();
+                // Sixteenths, loud and less loud in turn, each still sounding as the next one comes.
+                let at = (t % 5_000) as f32;
+                let high = if t / 5_000 % 2 == 0 { 0.8 } else { 0.5 };
+                let x = high * (-at / 2_000.0).exp() * (0.03 * at).sin();
                 state.process_frame(x, x).0
             })
             .collect();
         let peak = |y: &[f32]| y.iter().fold(0.0_f32, |m, y| m.max(y.abs()));
-        20.0 * (peak(&y[24_000..24_600]) / peak(&y[29_000..31_000])).log10()
+        (2..10)
+            .map(|k| 20.0 * peak(&y[5_000 * k..5_000 * k + 800]).log10())
+            .collect()
     };
-    assert!(
-        stroke(1.0) > stroke(0.0) + 4.0,
-        "{} {}",
-        stroke(0.0),
-        stroke(1.0)
-    );
-    let tone = |punch: f32| loudness(&play(&mut with(CLIP, &[(PUNCH, punch)]), 110.0, 0.4, 9_600));
-    assert!((tone(1.0) - tone(0.0)).abs() < 0.1);
+    for (k, (with, without)) in strokes(1.0).iter().zip(strokes(0.0)).enumerate() {
+        assert!(with - without > 4.0, "{k}: {without} {with}");
+    }
+    for hz in [45.0, 110.0, 440.0] {
+        let tone = |punch: f32| loudness(&play(&mut with(CLIP, &[(PUNCH, punch)]), hz, 0.4, 9_600));
+        assert!((tone(1.0) - tone(0.0)).abs() < 0.1, "{hz}");
+    }
 }
 
 /// FEEDBACK sings an octave over the key and in tune.

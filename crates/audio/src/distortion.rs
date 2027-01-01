@@ -740,22 +740,34 @@ impl Ring {
     }
 }
 
-/// PUNCH: tells an attack from what comes after it.
+/// PUNCH: tells an attack from what comes after it, by how far the height of the wave is ahead of what it was just now. So a
+/// stroke into the tail of the one before counts as well, and a tone that stands does not.
 #[derive(Clone, Copy, Default)]
-struct Hits([f32; 5]);
+struct Hits {
+    peak: f32,
+    body: f32,
+    out: f32,
+}
 
 impl Hits {
+    /// The smoothers: the peak's fall, the body's, and the way to the next value.
+    fn lags(rate: f32) -> [f32; 3] {
+        [0.06, 0.04, 0.0003].map(|secs| lag(secs, rate))
+    }
+
     /// How much of an attack this frame is, 0 … 1, of a sound `x` loud.
     #[inline]
-    fn run(&mut self, lags: &[f32; 5], x: f32) -> f32 {
-        let [a, b, c, d, out] = &mut self.0;
-        let quick = follow(a, b, (lags[0], lags[1]), x);
-        let slow = follow(c, d, (lags[2], lags[3]), x);
-        let hit = ((quick / (slow + 1e-4) - 1.6) / 2.5).clamp(0.0, 1.0);
-        *out = flush(*out + lags[4] * (hit - *out));
-        *out
+    fn run(&mut self, [fall, body, way]: [f32; 3], x: f32) -> f32 {
+        self.peak = flush(x.max(self.peak - fall * self.peak));
+        self.body = flush(self.body + body * (self.peak - self.body));
+        let hit = ((self.peak / (self.body + 1e-4) - 1.2) / 0.6).clamp(0.0, 1.0);
+        self.out = flush(self.out + way * (hit - self.out));
+        self.out
     }
 }
+
+/// How much louder than it came an attack goes past.
+const STROKE: f32 = 1.5;
 
 /// Frames between two workings-out of the numbers.
 const TICK: usize = 16;
@@ -780,7 +792,7 @@ pub struct DistortionState {
     ring: Ring,
     ring_way: Way<2>,
     hits: Hits,
-    lags: [f32; 5],
+    lags: [f32; 3],
     /// The keys that sound, and the one it is tuned to.
     keys: u128,
     key: Option<u8>,
@@ -841,7 +853,7 @@ impl DistortionState {
             ring: Ring::new(sample_rate),
             ring_way: Way::new(),
             hits: Hits::default(),
-            lags: [0.0006, 0.012, 0.02, 0.09, 0.001].map(|secs| lag(secs, sample_rate)),
+            lags: Hits::lags(sample_rate),
             keys: 0,
             key: None,
             steady,
@@ -1000,7 +1012,7 @@ impl DistortionState {
         let clean = match punch > 0.0 {
             true => {
                 let loud = |k: usize| (part[k] + above[k]).abs();
-                punch * self.hits.run(&self.lags, loud(0).max(loud(1)))
+                punch * self.hits.run(self.lags, loud(0).max(loud(1)))
             }
             false => 0.0,
         };
@@ -1092,7 +1104,7 @@ impl DistortionState {
             }
             if clean > 0.0 {
                 for (more, came) in more.iter_mut().zip(came) {
-                    *more += clean * (0.1 * came - *more);
+                    *more += clean * ((STROKE - 1.0) * came - *more);
                 }
             }
             if let Some(sung) = &sung {

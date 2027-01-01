@@ -1,0 +1,4 @@
+[
+ {"id": "y_clip", "g": "Distortion One", "t": "PUNCH auf Clip", "x": "Dieselben Drums wie vorhin. PUNCH erkennt jetzt jeden kräftigen Schlag und lässt ihn stärker durch.", "v": [{"n": "Aus", "f": "pu_0", "k": "App"}, {"n": "50 %", "f": "pu_50", "k": "App"}, {"n": "100 %", "f": "pu_100", "k": "App"}]},
+ {"id": "y_fuzz", "g": "Distortion One", "t": "PUNCH auf Fuzz", "x": "Hier macht Fuzz die Drums sehr platt. Hörst du die Schläge wieder heraus?", "v": [{"n": "Aus", "f": "pf_0", "k": "App"}, {"n": "100 %", "f": "pf_100", "k": "App"}]}
+]
