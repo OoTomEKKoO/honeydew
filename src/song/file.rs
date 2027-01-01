@@ -644,6 +644,8 @@ pub struct SlotFileState {
     pub curves: [f32; 3],
     /// An audio clip's warp markers and slices (Honeydew's own, an `HDWp` in the slot); `None` for a clip that has none.
     pub edit: Option<Box<ClipEdit>>,
+    /// The takes of its `FLIP` page (Honeydew's own, an `HDFl` in the slot).
+    pub flips: Option<Box<super::flips::Flips>>,
     /// `STRC` / `STR1` as read, with the (mode, ratio, semitones) they gave; written back while that is unchanged.
     pub raw_strc: Raw<Vec<u8>>,
     pub raw_str1: Raw<Vec<u8>>,
@@ -678,6 +680,7 @@ impl Default for SlotFileState {
             pitch_semitones: 0.0,
             lane_color: None,
             curves: [honeydew_audio::drums::CURVE; 3],
+            flips: None,
             edit: None,
             raw_strc: Raw::default(),
             raw_str1: Raw::default(),

@@ -1,7 +1,9 @@
 //! `FLIP`, the block's page that makes something new of a loop (owner, 28.12.: "it is fundamental"). `FLIP` rolls a take of
-//! the slices ([`clip_ops::flip`]) as far as its six knobs let it; the last four takes stay in the wells beside it, to be
-//! compared as the song plays. A take is always made of the slices as they were, hand's work and all: a tap on the take
-//! that plays brings those back, and `KEEP` goes on from the take. A slice held is locked and stays as it is.
+//! the slices ([`clip_ops::flip`]) as far as its six knobs let it; four takes stay in the wells beside it, to be compared as
+//! the song plays, and with the clip in its song ([`crate::song::flips`]). A take is always made of the slices as they
+//! were, hand's work and all: a tap on the take that plays brings those back. `KEEP` holds the one that plays, so that no
+//! new one takes its well. A take is pulled out of its well to wherever a sound can go, as a sample of its own (owner,
+//! 2.1.). A slice held is locked and stays as it is.
 
 use std::sync::Arc;
 
@@ -10,137 +12,147 @@ use honeydew_audio::clip_edit::{ClipEdit, Slice};
 use honeydew_audio::sample::SampleData;
 
 use super::{At, AudioEditor};
-use crate::song::clip_ops;
+use crate::icons::{IconId, draw_icon};
+use crate::song::{clip_ops, flips};
 use crate::ui::UiCtx;
 use crate::ui::block::{self, Key, Knob};
-use crate::ui::focus;
 use crate::ui::sample_row::{Ctl, RowAction, SliceRow};
 use crate::ui::widgets::gear;
+use crate::ui::{file_drag, focus};
 use eframe::egui::Color32;
 
-/// How many takes there are to compare.
-pub(crate) const TAKES: usize = 4;
+pub(crate) use crate::song::flips::TAKES;
 /// The knobs, in [`clip_ops::Flip`]'s order.
-const NAMES: [&str; 6] = ["ORDER", "REVERSE", "REPEAT", "PITCH", "GATE", "DROP"];
+const NAMES: [&str; 6] = ["ORDER", "REVERSE", "ROLL", "PITCH", "TAPE", "GATE"];
 /// Bars in a take's picture, and the sound's peaks they are made of.
 const BARS: usize = 36;
 const PEAKS: usize = 256;
 
-#[derive(Clone, Debug)]
-struct Take {
-    seed: u64,
-    slices: Vec<Slice>,
-    picture: [f32; BARS],
-}
-
-/// The takes of one clip.
+/// The takes of the clip that is shown.
 #[derive(Clone, Debug, Default)]
 pub struct Flips {
-    pub(crate) amounts: clip_ops::Flip,
+    kept: flips::Flips,
+    /// As the song has them: other ones there (an undo, a file just opened) are taken over.
+    stored: Option<Box<flips::Flips>>,
+    /// Something changed that no sound came of: the song is still to get it.
+    dirty: bool,
     owner: Option<At>,
-    /// The slices the takes are made of, and whether the song held them: else the clip was whole.
-    base: Vec<Slice>,
-    cut: bool,
-    takes: [Option<Take>; TAKES],
-    /// The one that plays, and the well the next one goes to.
+    /// The one that plays.
     now: Option<usize>,
-    next: usize,
-    /// Where the locked slices start in the source.
-    locks: Vec<f64>,
+    pictures: [Option<[f32; BARS]>; TAKES],
     peaks: (usize, Vec<f32>),
 }
 
 impl Flips {
-    /// Goes on with clip `at`, whose slices are `plan`'s (`cut`: the song holds them). Slices that are no take's, by hand or
-    /// by an undo, are what the next takes are made of.
-    pub(super) fn follow(&mut self, at: At, plan: &ClipEdit, cut: bool, sample: &Arc<SampleData>) {
+    /// Goes on with clip `at`, whose slices are `plan`'s (`cut`: the song holds them) and whose takes `stored`. Slices that
+    /// are no take's, by hand or by an undo, are what the next takes are made of.
+    pub(super) fn follow(
+        &mut self,
+        at: At,
+        plan: &ClipEdit,
+        cut: bool,
+        sample: &Arc<SampleData>,
+        stored: Option<&flips::Flips>,
+    ) {
         let id = Arc::as_ptr(sample) as usize;
-        if self.owner != Some(at) || self.peaks.0 != id {
-            *self = Self {
-                amounts: self.amounts,
-                owner: Some(at),
-                peaks: (id, peaks(sample)),
-                ..Self::default()
-            };
+        let other = self.owner != Some(at) || self.peaks.0 != id;
+        if other || self.stored.as_deref() != stored {
+            let amounts = self.kept.amounts;
+            self.kept = stored.cloned().unwrap_or(flips::Flips {
+                amounts,
+                ..flips::Flips::default()
+            });
+            self.stored = stored.cloned().map(Box::new);
+            (self.owner, self.now, self.dirty) = (Some(at), None, false);
+            if other {
+                self.peaks = (id, peaks(sample));
+            }
+            self.pictures = std::array::from_fn(|k| {
+                let take = self.kept.takes[k].as_ref()?;
+                let edit = ClipEdit {
+                    slices: take.slices.clone(),
+                    ..plan.clone()
+                };
+                Some(picture(&edit, &self.peaks.1))
+            });
         }
-        let holds = |t: &Option<Take>| t.as_ref().is_some_and(|t| t.slices == plan.slices);
-        if self.now.is_some_and(|k| holds(&self.takes[k])) {
+        let holds = |t: &Option<flips::Take>| t.as_ref().is_some_and(|t| t.slices == plan.slices);
+        if self.now.is_some_and(|k| holds(&self.kept.takes[k])) {
             return;
         }
-        self.now = self.takes.iter().position(holds);
-        if self.now.is_none() && self.base != plan.slices {
-            (self.base, self.cut) = (plan.slices.clone(), cut);
-            (self.takes, self.next) = (Default::default(), 0);
+        self.now = self.kept.takes.iter().position(holds);
+        if self.now.is_none() && self.kept.base != plan.slices {
+            (self.kept.base, self.kept.cut) = (plan.slices.clone(), cut);
         }
-    }
-
-    fn locked(&self, s: &Slice) -> bool {
-        self.locks.contains(&s.start)
     }
 
     pub(super) fn is_locked(&self, s: &Slice) -> bool {
-        self.locked(s)
+        self.kept.locked(s)
     }
 
-    /// Locks `s`, or lets it go.
     pub(super) fn lock(&mut self, s: &Slice) {
-        match self.locks.iter().position(|&l| l == s.start) {
-            Some(i) => drop(self.locks.swap_remove(i)),
-            None => self.locks.push(s.start),
+        self.kept.lock(s);
+        self.dirty = true;
+    }
+
+    /// The takes as the song is to have them, where it has not.
+    pub(crate) fn store(&mut self) -> Option<Box<flips::Flips>> {
+        self.dirty = false;
+        if self.stored.as_deref() == Some(&self.kept) {
+            return None;
         }
+        self.stored = Some(Box::new(self.kept.clone()));
+        self.stored.clone()
     }
 
-    /// A new take of `edit`'s slices.
-    pub(crate) fn roll(&mut self, edit: &mut ClipEdit, seed: u64) {
-        let k = self.next;
-        self.make(edit, k, seed);
-        (self.now, self.next) = (Some(k), (k + 1) % TAKES);
-    }
-
-    /// The take that plays, made again as the knobs stand now. Whether there is one.
-    pub(crate) fn again(&mut self, edit: &mut ClipEdit) -> bool {
-        let Some((k, seed)) = (self.now).and_then(|k| Some((k, self.takes[k].as_ref()?.seed)))
-        else {
+    /// A new take of `edit`'s slices. Whether there was a well for it.
+    pub(crate) fn roll(&mut self, edit: &mut ClipEdit, seed: u64) -> bool {
+        let Some(k) = self.kept.roll(edit, seed) else {
             return false;
         };
-        self.make(edit, k, seed);
+        self.pictures[k] = Some(picture(edit, &self.peaks.1));
+        self.now = Some(k);
         true
     }
 
-    fn make(&mut self, edit: &mut ClipEdit, k: usize, seed: u64) {
-        edit.slices.clone_from(&self.base);
-        let slices = clip_ops::flip(edit, &self.amounts, |s| self.locked(s), seed);
-        edit.slices.clone_from(&slices);
-        self.takes[k] = Some(Take {
-            seed,
-            slices,
-            picture: picture(edit, &self.peaks.1),
-        });
+    /// The take that plays, made again as the knobs stand now. Whether there is one, and it is not held.
+    pub(crate) fn again(&mut self, edit: &mut ClipEdit) -> bool {
+        let take = self.now.and_then(|k| self.kept.takes[k].as_ref());
+        let (Some(k), Some(false)) = (self.now, take.map(|t| t.held)) else {
+            return false;
+        };
+        self.kept.again(edit, k);
+        self.pictures[k] = Some(picture(edit, &self.peaks.1));
+        true
     }
 
     /// Plays take `k`, or what it was made of where it plays already. Whether there is such a take.
     pub(crate) fn pick(&mut self, edit: &mut ClipEdit, k: usize) -> bool {
-        let Some(take) = self.takes.get(k).and_then(Option::as_ref) else {
+        let Some(slices) = self.slices(k) else {
             return false;
         };
         if self.now == Some(k) {
             self.now = None;
-            edit.slices = match self.cut {
-                true => self.base.clone(),
+            edit.slices = match self.kept.cut {
+                true => self.kept.base.clone(),
                 false => Vec::new(),
             };
         } else {
+            edit.slices.clone_from(slices);
             self.now = Some(k);
-            edit.slices.clone_from(&take.slices);
         }
         true
     }
 
-    /// `KEEP`: the next takes are made of the one that plays.
+    /// The slices of take `k`.
+    pub(crate) fn slices(&self, k: usize) -> Option<&Vec<Slice>> {
+        Some(&self.kept.takes.get(k)?.as_ref()?.slices)
+    }
+
+    /// `KEEP`: the one that plays is held, or let go.
     pub(crate) fn keep(&mut self) {
-        if let Some(take) = self.now.take().and_then(|k| self.takes[k].take()) {
-            (self.base, self.cut) = (take.slices, true);
-            (self.takes, self.next) = (Default::default(), 0);
+        if let Some(take) = self.now.and_then(|k| self.kept.takes[k].as_mut()) {
+            take.held ^= true;
         }
     }
 }
@@ -161,27 +173,16 @@ fn peaks(sample: &SampleData) -> Vec<f32> {
 
 /// What `edit` sounds like, as the heights of [`BARS`] bars.
 fn picture(edit: &ClipEdit, peaks: &[f32]) -> [f32; BARS] {
-    let places = edit.places();
+    let spans = edit.spans();
     std::array::from_fn(|k| {
         let d = (k as f64 + 0.5) / BARS as f64;
-        let Some(i) = places.iter().position(|p| (p.0..p.1).contains(&d)) else {
+        let Some(s) = spans.iter().find(|s| (s.out.0..s.out.1).contains(&d)) else {
             return 0.0;
         };
-        let (s, (a, b)) = (&edit.slices[i], places[i]);
-        if s.mute {
-            return 0.0;
-        }
-        let times = f64::from(s.repeat.max(1));
-        let t = (d - a) / (b - a) * times;
-        // Only its start repeats, and only so much of it rings.
-        let t = t.fract() / times;
-        if t * times > f64::from(s.decay) {
-            return 0.0;
-        }
-        let t = if s.reverse { 1.0 - t } else { t };
-        let at = (s.start + t * (s.end - s.start)) * peaks.len() as f64;
+        let t = (d - s.out.0) / (s.out.1 - s.out.0);
+        let at = (s.src.0 + t * (s.src.1 - s.src.0)) * peaks.len() as f64;
         let peak = peaks.get(at as usize).copied().unwrap_or(0.0);
-        (peak * s.gain).min(1.0)
+        (peak * s.level_at(t as f32)).min(1.0)
     })
 }
 
@@ -204,7 +205,7 @@ impl AudioEditor {
         let cells: Vec<Knob> = (NAMES.iter().enumerate())
             .map(|(k, name)| Knob {
                 name,
-                value: flips.amounts.0[k],
+                value: flips.kept.amounts.0[k],
                 default: standard[k],
                 text: &says,
                 steps: None,
@@ -213,31 +214,47 @@ impl AudioEditor {
             })
             .collect();
         let turned = block::knobs(ui, cx, (id.with("knobs"), turn), &cells, ink, false);
-        let mut asked = None;
+        // What changed without a sound goes into the song too.
+        let mut asked = self.tools.flips.dirty.then_some(Ctl::FlipStore);
         if let Some((k, v)) = turned.to {
-            self.tools.flips.amounts.0[k] = v;
+            self.tools.flips.kept.amounts.0[k] = v;
         }
         if turned.done {
             asked = Some(Ctl::FlipAgain);
         }
         let flips = &self.tools.flips;
         let seats = block::cells(foot, &[1.5, 1.0, 1.0, 1.0, 1.0, 1.2], block::KEYS_H, m);
-        let mut key = |ui: &mut Ui, name: &'static str, rect: Rect, off: bool, ctl: Ctl| {
+        let held = |k: usize| flips.kept.takes[k].as_ref().is_some_and(|t| t.held);
+        let mut key = |ui: &mut Ui, name: &'static str, rect: Rect, (off, on), ctl: Ctl| {
             let key = Key {
                 disabled: off,
+                on,
                 ..Key::new(name)
             };
             if block::keys(ui, cx, (id.with(name), rect), &[key], ink).is_some() {
                 asked = Some(ctl);
             }
         };
-        key(ui, "FLIP", seats[0], row.count < 2, Ctl::Flip);
-        key(ui, "KEEP", seats[TAKES + 1], flips.now.is_none(), Ctl::Keep);
-        for (k, take) in flips.takes.iter().enumerate() {
+        key(
+            ui,
+            "FLIP",
+            seats[0],
+            (row.count < 2 || flips.kept.free().is_none(), false),
+            Ctl::Flip,
+        );
+        let keeps = flips.now.is_some_and(held);
+        key(
+            ui,
+            "KEEP",
+            seats[TAKES + 1],
+            (flips.now.is_none(), keeps),
+            Ctl::Keep,
+        );
+        for (k, shown) in flips.pictures.iter().enumerate() {
             let well = seats[k + 1].shrink2(vec2(m.u(0.05), 0.0));
             let painter = ui.painter();
             gear::glass(painter, cx, well, m.u(0.2));
-            let Some(take) = take else {
+            let Some(shown) = shown else {
                 let dash = Rect::from_center_size(well.center(), vec2(m.u(0.4), m.u(0.05)));
                 painter.rect_filled(dash, 0.0, gear::ink(cx, 0.2));
                 continue;
@@ -246,7 +263,7 @@ impl AudioEditor {
             let room = well.shrink2(vec2(m.u(0.2), m.u(0.28)));
             let step = room.width() / BARS as f32;
             let tone = if on { ink } else { ink.gamma_multiply(0.42) };
-            for (b, level) in take.picture.iter().enumerate() {
+            for (b, level) in shown.iter().enumerate() {
                 let x = room.left() + (b as f32 + 0.5) * step;
                 let h = (room.height() * level.powf(0.7)).max(m.u(0.04));
                 let bar = Rect::from_center_size(pos2(x, room.center().y), vec2(0.58 * step, h));
@@ -255,10 +272,18 @@ impl AudioEditor {
             if on {
                 gear::rim(painter, cx, well.shrink(m.u(0.03)), m.u(0.18), m.u(0.06));
             }
-            let touch = focus::interact(ui, well, id.with(("take", k)), Sense::click());
+            if held(k) {
+                let at = pos2(well.right() - m.u(0.34), well.top() + m.u(0.36));
+                let size = m.u(0.36);
+                let seat = Rect::from_center_size(at, vec2(size, size));
+                draw_icon(painter, seat, IconId::Locked, gear::ink(cx, 0.9), 1.0, m);
+            }
+            let touch = focus::interact(ui, well, id.with(("take", k)), Sense::click_and_drag());
             crate::haptics::pressed(ui.ctx(), &touch, crate::haptics::Kind::Detent);
             if touch.clicked() {
                 asked = Some(Ctl::Take(k as u8));
+            } else if touch.drag_started() {
+                file_drag::pull(ui.ctx(), file_drag::Pull::Take(k));
             }
         }
         if let Some(ctl) = asked {
@@ -268,7 +293,7 @@ impl AudioEditor {
 
     /// What the block says beside the tabs on this page.
     pub(super) fn flip_says(&self, count: usize) -> String {
-        match self.tools.flips.locks.len() {
+        match self.tools.flips.kept.locks.len() {
             0 if count < 2 => "1 slice".to_owned(),
             0 => "hold to lock".to_owned(),
             n => format!("{n} locked"),

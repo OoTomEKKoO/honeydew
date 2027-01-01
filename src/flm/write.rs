@@ -16,6 +16,7 @@ use super::chunk::{
     MAGIC_SM01, MAGIC_TMPL,
 };
 use super::read::{check_cstm, decode_events, writable};
+use crate::song::flips::Flips;
 use crate::song::{
     AutomationTarget, CHANNEL_ID_LIMIT, Channel, ChannelKind, Clip, DrumKit, Event, Lane, LaneKind,
     ModuleInstance, PPQ, RawChunk, SamplerSlot, SendState, Song, TEMPO_TARGET, output_bus,
@@ -887,8 +888,8 @@ pub(super) fn encode_events(events: &[Event], kind: LaneKind, param: i32) -> Opt
 /// An `HDWp`: u8 version 1, u8 mode, f32 tighten, f32 swing; then the hits, the markers and the slices, each a u32 count
 /// and its records: f64 | f64 src, f64 dst, u8 by hand | f64 start, f64 end, f32 gain, f32 semitones, f32 decay, u8
 /// repeats, u8 flags (1 reversed, 2 muted). Where a slice has fades of its own, f32 in and f32 out (ms) of every slice
-/// follow, and where the part that repeats was slid in one, an f32 of every slice after those; an older reader stops
-/// before them.
+/// follow, and where the part that repeats was slid in one, an f32 of every slice after those, and a u8 of every
+/// slice for what it is made into ([`honeydew_audio::clip_edit::Shape`]) where one is; an older reader stops before them.
 fn write_clip_edit(writer: &mut ChunkWriter, edit: &ClipEdit) -> Result<(), FlmError> {
     writer.u8(1)?;
     writer.u8(edit.mode.byte())?;
@@ -915,7 +916,8 @@ fn write_clip_edit(writer: &mut ChunkWriter, edit: &ClipEdit) -> Result<(), FlmE
         writer.u8(u8::from(s.reverse) | u8::from(s.mute) << 1)?;
     }
     let plain = honeydew_audio::clip_edit::SLICE_FADE;
-    let slid = edit.slices.iter().any(|s| s.part != 0.0);
+    let shaped = edit.slices.iter().any(|s| s.shape != Default::default());
+    let slid = shaped || edit.slices.iter().any(|s| s.part != 0.0);
     if slid || edit.slices.iter().any(|s| s.fade != [plain; 2]) {
         for s in &edit.slices {
             writer.f32(s.fade[0])?;
@@ -926,6 +928,45 @@ fn write_clip_edit(writer: &mut ChunkWriter, edit: &ClipEdit) -> Result<(), FlmE
         for s in &edit.slices {
             writer.f32(s.part)?;
         }
+    }
+    if shaped {
+        for s in &edit.slices {
+            writer.u8(s.shape.byte())?;
+        }
+    }
+    Ok(())
+}
+
+/// An `HDFl`, the takes of a clip's `FLIP` page: u8 version 1, six f32 knobs, u8 whether the clip was cut, u8 next well, a
+/// u32 count of locked slices and the f64 start of each. Then records of u8 well (255: the slices the takes are made of),
+/// u8 held, u64 seed, a u32 length and an `HDWp` of that length with the slices.
+fn write_flips(writer: &mut ChunkWriter, flips: &Flips) -> Result<(), FlmError> {
+    writer.u8(1)?;
+    for v in flips.amounts.0 {
+        writer.f32(v)?;
+    }
+    writer.u8(flips.cut.into())?;
+    writer.u8(flips.next as u8)?;
+    writer.u32(flips.locks.len() as u32)?;
+    for &lock in &flips.locks {
+        writer.f64(lock)?;
+    }
+    let base = (!flips.base.is_empty()).then_some((255, false, 0, &flips.base));
+    let takes = (flips.takes.iter().enumerate())
+        .filter_map(|(k, t)| t.as_ref().map(|t| (k as u8, t.held, t.seed, &t.slices)));
+    for (well, held, seed, slices) in base.into_iter().chain(takes) {
+        writer.u8(well)?;
+        writer.u8(held.into())?;
+        writer.raw(&seed.to_le_bytes())?;
+        let edit = ClipEdit {
+            slices: slices.clone(),
+            ..ClipEdit::default()
+        };
+        let mut own = ChunkWriter::default();
+        write_clip_edit(&mut own, &edit)?;
+        let bytes = own.into_bytes();
+        writer.u32(bytes.len() as u32)?;
+        writer.raw(&bytes)?;
     }
     Ok(())
 }
@@ -991,6 +1032,9 @@ fn write_slot(
     // Honeydew's warp markers and slices of an audio clip: an `HDWp`, which a reader that does not know it skips.
     if let Some(edit) = file.edit.as_deref() {
         writer.chunk(*b"HDWp", |writer| write_clip_edit(writer, edit))?;
+    }
+    if let Some(flips) = file.flips.as_deref() {
+        writer.chunk(*b"HDFl", |writer| write_flips(writer, flips))?;
     }
     // A drum lane's own colour: an `HDCl` of red, green and blue, only for a lane that was given one.
     if let Some(color) = file.lane_color {

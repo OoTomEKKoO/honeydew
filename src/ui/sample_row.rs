@@ -100,6 +100,8 @@ pub enum Ctl {
     FlipAgain,
     Take(u8),
     Keep,
+    /// The song gets the page's locks.
+    FlipStore,
     SliceGain,
     SlicePitch,
     SliceRepeat,
@@ -383,7 +385,11 @@ pub fn set_slice(s: &mut Slice, ctl: Ctl, v: f32) -> bool {
             };
         }
         Ctl::SlicePitch => s.pitch = unshare([-24.0, 24.0], v).round(),
-        Ctl::SliceRepeat => s.repeat = REPEATS[crate::params::menu_index(v, REPEATS.len())],
+        Ctl::SliceRepeat => {
+            // By hand it is that again, whatever a take made of it.
+            s.shape = Default::default();
+            s.repeat = REPEATS[crate::params::menu_index(v, REPEATS.len())];
+        }
         Ctl::SliceDecay => s.decay = v.max(0.05),
         Ctl::SliceFade => s.fade = [fade_ms(v); 2],
         Ctl::SlicePart => s.part = v.clamp(0.0, 1.0),

@@ -8,6 +8,7 @@ pub mod clip_ops;
 mod drum_kit;
 pub mod fades;
 mod file;
+pub mod flips;
 pub mod freeze;
 mod lane;
 pub mod mods;

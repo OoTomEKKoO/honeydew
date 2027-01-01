@@ -25,6 +25,7 @@ use super::chunk::{
 };
 use crate::params;
 use crate::song::Section;
+use crate::song::flips::{Flips, TAKES, Take};
 use crate::song::mods::{
     MAX_NODES, MAX_SOURCES, MAX_STEPS, MAX_TARGETS, ModKind, ModSource, ModTarget,
 };
@@ -756,10 +757,17 @@ impl Reader {
                     Some(curves) => slot.file.curves = curves,
                     None => self.unknown(&child, &mut slot.file.unknown_chunks)?,
                 },
-                b"HDWp" => match clip_edit(&child) {
+                b"HDWp" => match clip_edit(child.reader()) {
                     Some(edit) => {
                         self.charge(child.payload.len(), &child.path)?;
                         slot.file.edit = Some(Box::new(edit));
+                    }
+                    None => self.unknown(&child, &mut slot.file.unknown_chunks)?,
+                },
+                b"HDFl" => match flips(&child) {
+                    Some(flips) => {
+                        self.charge(child.payload.len(), &child.path)?;
+                        slot.file.flips = Some(Box::new(flips));
                     }
                     None => self.unknown(&child, &mut slot.file.unknown_chunks)?,
                 },
@@ -1430,8 +1438,7 @@ fn curves(chunk: &Chunk<'_>) -> Option<[f32; 3]> {
 
 /// An `HDWp` (`flm::write`), mended ([`ClipEdit::mend`]); `None` for one that is cut short, counts more than a plan holds
 /// or has another version.
-fn clip_edit(chunk: &Chunk<'_>) -> Option<ClipEdit> {
-    let mut r = chunk.reader();
+fn clip_edit(mut r: Cursor<'_>) -> Option<ClipEdit> {
     if r.u8().ok()? != 1 {
         return None;
     }
@@ -1474,8 +1481,46 @@ fn clip_edit(chunk: &Chunk<'_>) -> Option<ClipEdit> {
         };
         s.part = part;
     }
+    for s in &mut edit.slices {
+        let Ok(shape) = r.u8() else {
+            break;
+        };
+        s.shape = honeydew_audio::clip_edit::Shape::from_byte(shape);
+    }
     edit.mend();
     Some(edit)
+}
+
+/// An `HDFl` (`flm::write`). A take that holds nothing sensible is left out; `None` for a version not known.
+fn flips(chunk: &Chunk<'_>) -> Option<Flips> {
+    let mut r = chunk.reader();
+    if r.u8().ok()? != 1 {
+        return None;
+    }
+    let mut flips = Flips::default();
+    for v in &mut flips.amounts.0 {
+        *v = r.f32().ok().filter(|v| (0.0..=1.0).contains(v))?;
+    }
+    flips.cut = r.u8().ok()? != 0;
+    flips.next = usize::from(r.u8().ok()?) % TAKES;
+    let count = r.u32().ok().filter(|&n| n as usize <= MAX_ITEMS)?;
+    for _ in 0..count {
+        flips.locks.push(r.f64().ok().filter(|v| v.is_finite())?);
+    }
+    while let Ok(well) = r.u8() {
+        let held = r.u8().ok()? != 0;
+        let seed = u64::from(r.u32().ok()?) | u64::from(r.u32().ok()?) << 32;
+        let len = r.u32().ok()? as usize;
+        let slices = clip_edit(Cursor::new(r.take(len).ok()?, ""))?.slices;
+        if slices.is_empty() {
+            continue;
+        }
+        match flips.takes.get_mut(usize::from(well)) {
+            Some(take) => *take = Some(Take { seed, slices, held }),
+            None => flips.base = slices,
+        }
+    }
+    Some(flips)
 }
 
 /// An `HDLp` (`flm::write`): a flags byte (bit 0: the loop was set by hand) and a count byte. Records after them (pad

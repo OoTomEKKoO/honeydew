@@ -13,6 +13,7 @@ use honeydew_audio::wav_writer::float32_wav;
 use super::HoneydewApp;
 use crate::params::{DRUM_SLOT_PARAMS, menu_index};
 use crate::sample_cache::{self, SampleCache, SampleKey};
+use crate::song::flips::Flips;
 use crate::song::{ChannelKind, Clip, DrumGrid, DrumKit, Event, PPQ, SamplerSlot, Song, clip_ops};
 use crate::ui::audio_editor::tools::{Tool, Tools, stretched};
 use crate::ui::audio_editor::{
@@ -309,6 +310,7 @@ impl HoneydewApp {
         let mut edit = tools.plan(&w.slot, tool, end);
         let stored = (w.slot.file.edit.as_ref()).is_some_and(|e| !e.slices.is_empty());
         let picked = tools.picked;
+        let mut flips = None;
         match ctl {
             Ctl::Mode => {
                 let all = WarpMode::ALL;
@@ -354,16 +356,23 @@ impl HoneydewApp {
             }
             Ctl::Flip | Ctl::FlipAgain | Ctl::Take(_) => {
                 match ctl {
-                    Ctl::Flip => tools.flips.roll(&mut edit, seed),
+                    Ctl::Flip if tools.flips.roll(&mut edit, seed) => {}
                     Ctl::Take(k) if tools.flips.pick(&mut edit, k.into()) => {}
                     Ctl::FlipAgain if tools.flips.again(&mut edit) => {}
+                    // The knobs are the clip's, whether a take follows them or not.
+                    Ctl::FlipAgain => return self.store_flips(key, tick),
                     _ => return,
                 }
+                flips = tools.flips.store();
                 tools.picked = None;
                 let seconds = end * 60.0 / self.song.tempo_bpm;
                 tools.audition = (seconds <= DICE_PLAY_S).then_some((0.0, 1.0));
             }
-            Ctl::Keep => return tools.flips.keep(),
+            Ctl::Keep => {
+                tools.flips.keep();
+                return self.store_flips(key, tick);
+            }
+            Ctl::FlipStore => return self.store_flips(key, tick),
             Ctl::Reset => {
                 edit.slices.clear();
                 tools.picked = None;
@@ -397,9 +406,26 @@ impl HoneydewApp {
             // As it was before anything was done.
             edit = ClipEdit::default();
         }
+        let kept = flips.is_some_and(|f| self.give_flips(key, f));
         if self.give_plan(key, edit) {
             self.song_edited(SongEdit::Resync, tick);
+        } else if kept {
+            self.song_edited(SongEdit::Param, tick);
         }
+    }
+
+    /// Keeps what the `FLIP` page has changed with the clip.
+    fn store_flips(&mut self, key: ClipKey, tick: u64) {
+        if let Some(flips) = self.slots.audio_editor.editor.tools.flips.store()
+            && self.give_flips(key, flips)
+        {
+            self.song_edited(SongEdit::Param, tick);
+        }
+    }
+
+    fn give_flips(&mut self, key: ClipKey, flips: Box<Flips>) -> bool {
+        let slot = clip_mut(&mut self.song, key).and_then(|c| c.file.sample.as_deref_mut());
+        slot.map(|s| s.file.flips = Some(flips)).is_some()
     }
 
     /// Gives clip `key` the plan `edit`; whether it changed.
@@ -565,6 +591,31 @@ impl HoneydewApp {
                 let name = format!("{} slice", slot.name);
                 let bytes = float32_wav(cut.sample_rate, &sides);
                 let title = self.song.title.clone();
+                let file = self.files.keep_bounce(&title, &name, bytes);
+                if file.is_some() {
+                    self.files.take_flash();
+                }
+                (file, name)
+            }
+            // A take of `FLIP`, whole: a sample of its own, with all that was done to its slices in it.
+            Some(Pull::Take(k)) => {
+                let Some((w, slices)) = key.and_then(|key| {
+                    let flips = &self.slots.audio_editor.editor.tools.flips;
+                    Some((self.working(key)?, flips.slices(k)?.clone()))
+                }) else {
+                    return;
+                };
+                let mut slot = w.slot.clone();
+                let plan = slot.file.edit.as_deref().cloned().unwrap_or_default();
+                slot.file.edit = Some(Box::new(ClipEdit { slices, ..plan }));
+                let render = sample_cache::rendered(&slot, &w.source);
+                let cut = part(&render, slot.file.reverse, (0.0, 1.0));
+                let sides: Vec<Vec<f32>> = (std::iter::once(&cut.left).chain(&cut.right))
+                    .map(|c| c.to_vec())
+                    .collect();
+                let name = format!("{} flip", slot.name);
+                let title = self.song.title.clone();
+                let bytes = float32_wav(cut.sample_rate, &sides);
                 let file = self.files.keep_bounce(&title, &name, bytes);
                 if file.is_some() {
                     self.files.take_flash();

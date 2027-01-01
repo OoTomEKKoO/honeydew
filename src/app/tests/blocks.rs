@@ -677,7 +677,8 @@ fn the_other_looks_of_keys_are_pictures() {
 }
 
 /// `FLIP`: every tap a new take of the loop, the takes stay to compare, the one that plays tapped brings back what was
-/// there, `KEEP` goes on from it, and a held slice stays as it is.
+/// there, `KEEP` holds one against new takes, and a held slice stays as it is. All of it is in the song: after a save and a
+/// reload the takes are there, and one is pulled out as a sound.
 #[test]
 fn flip_makes_takes_of_a_loop() {
     let mut rig = audio(5, "app_audio_flip_first");
@@ -731,9 +732,40 @@ fn flip_makes_takes_of_a_loop() {
     rig.click_id(key("KEEP"));
     frames(&mut rig, 6);
     assert_eq!(slices(&rig), last);
+    for _ in 0..4 {
+        rig.click_id(key("FLIP"));
+        frames(&mut rig, 6);
+    }
+    let takes = |rig: &Rig| slot(rig).file.flips.clone().expect("takes");
+    assert_eq!(
+        takes(&rig).takes[3].as_ref().map(|t| &t.slices),
+        Some(&last)
+    );
+    assert_eq!(takes(&rig).locks.len(), 1);
+    picture(&mut rig, "app_audio_flip_kept");
+    let bytes = crate::flm::write(&rig.app.song).expect("a song");
+    let read = crate::flm::read(&bytes).expect("the same");
+    let again = (read.channels.iter().flat_map(|c| &c.lanes))
+        .flat_map(|l| &l.clips)
+        .find_map(|c| c.file.sample.as_ref()?.file.flips.clone());
+    assert_eq!(again, Some(takes(&rig)));
+    // The editor as after a start of the app: the takes come from the song.
+    rig.app.slots.audio_editor.editor.tools.flips = Default::default();
+    frames(&mut rig, 3);
+    rig.click_id(take(3));
+    frames(&mut rig, 6);
+    assert_eq!(slices(&rig), last);
+    // An undo takes the pick back and leaves the takes.
+    let ctx = rig.ctx.clone();
+    let well = ctx.read_response(take(3)).expect("a well").rect.center();
+    rig.frame(vec![egui::Event::PointerMoved(well), press(well, true)]);
+    for k in 1..8 {
+        let p = well - egui::vec2(0.0, 30.0 * k as f32);
+        rig.frame(vec![egui::Event::PointerMoved(p)]);
+    }
     assert!(
-        rig.ctx.read_response(take(0)).is_none(),
-        "the wells are free"
+        crate::ui::file_drag::dragging(&ctx),
+        "it is under the finger"
     );
 }
 

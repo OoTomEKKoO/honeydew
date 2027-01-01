@@ -978,7 +978,8 @@ impl AudioEditor {
                 self.tools.flipping = self.lane == FLIP;
                 if tool == Tool::Slice {
                     let cut = (slot.file.edit.as_ref()).is_some_and(|e| !e.slices.is_empty());
-                    self.tools.flips.follow(at, &edit, cut, &source.data);
+                    let stored = slot.file.flips.as_deref();
+                    (self.tools.flips).follow(at, &edit, cut, &source.data, stored);
                 }
                 let scale = Scale::new(axis, wave).with(row_h, tempo);
                 let place = (scale.with_cuts(cuts_h), &f);

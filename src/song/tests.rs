@@ -2801,6 +2801,44 @@ fn stored_edit(song: &Song) -> Option<&honeydew_audio::clip_edit::ClipEdit> {
     slot.file.edit.as_deref()
 }
 
+/// The takes of `FLIP` come back with what is made of their slices, which are held and which slices are locked.
+#[test]
+fn the_takes_of_a_flip_survive_a_save_and_a_reload() {
+    use crate::song::flips::{Flips, Take};
+    use honeydew_audio::clip_edit::{Shape, Slice};
+    let (mut song, _) = sliced_song();
+    let mut flips = Flips {
+        base: vec![Slice::new(0.0, 0.5), Slice::new(0.5, 1.0)],
+        cut: true,
+        next: 3,
+        locks: vec![0.5],
+        ..Flips::default()
+    };
+    flips.amounts.0[4] = 0.75;
+    for (k, shape) in [(0, Shape::Stop), (2, Shape::Ladder)] {
+        let mut slices = flips.base.clone();
+        slices[1].shape = shape;
+        flips.takes[k] = Some(Take {
+            seed: u64::MAX - k as u64,
+            slices,
+            held: k == 2,
+        });
+    }
+    let slot = |song: &mut Song| {
+        let sample = song.channels[1].lanes[0].clips[0].file.sample.take();
+        sample.unwrap().file.flips
+    };
+    let sample = song.channels[1].lanes[0].clips[0].file.sample.as_mut();
+    let sample = sample.unwrap();
+    sample.file.flips = Some(Box::new(flips.clone()));
+    sample.file.edit.as_mut().unwrap().slices[0].shape = Shape::SpinUp;
+    let bytes = crate::flm::write(&song).unwrap();
+    let mut read = crate::flm::read(&bytes).unwrap();
+    let shape = stored_edit(&read).unwrap().slices[0].shape;
+    assert_eq!(shape, Shape::SpinUp);
+    assert_eq!(slot(&mut read).as_deref(), Some(&flips));
+}
+
 /// A clip's markers and slices (`HDWp`) come back as they were; a clip without any writes nothing new, so songs from
 /// before them, and FL Studio Mobile's, are the same bytes.
 #[test]
@@ -2825,7 +2863,7 @@ fn warp_markers_and_slices_survive_a_save_and_a_reload() {
     let slot = song.channels[1].lanes[0].clips[0].file.sample.as_mut();
     slot.unwrap().file.edit = None;
     let plain = crate::flm::write(&song).unwrap();
-    assert!(!plain.windows(4).any(|w| w == b"HDWp"));
+    assert!(!plain.windows(4).any(|w| w == b"HDWp" || w == b"HDFl"));
     assert_eq!(stored_edit(&crate::flm::read(&plain).unwrap()), None);
 }
 

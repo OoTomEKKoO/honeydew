@@ -1323,7 +1323,9 @@ fn notes(s: &Slice) -> String {
     if s.mute {
         return "MUTE".to_owned();
     }
-    if s.repeat > 1 {
+    if s.shape != Default::default() {
+        notes.push(s.shape.name().to_owned());
+    } else if s.repeat > 1 {
         notes.push(format!("x{}", s.repeat));
     }
     if s.pitch != 0.0 {

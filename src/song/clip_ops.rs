@@ -2,7 +2,7 @@
 //! moving a cut, reordering and dicing slices; setting, moving and freeing warp markers, and pulling the hits to the
 //! grid (`TIGHTEN`, `SWING`). Pure data: positions are shares of the clip, as in the plan itself.
 
-use honeydew_audio::clip_edit::{ClipEdit, MAX_BEND, MAX_ITEMS, MIN_GAP, Pin, Slice};
+use honeydew_audio::clip_edit::{ClipEdit, MAX_BEND, MAX_ITEMS, MIN_GAP, Pin, Shape, Slice};
 
 /// The grid the hits are pulled to, in shares of the clip: a line every `step`, every other one `SWING`'s.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -137,19 +137,21 @@ pub fn dice(edit: &mut ClipEdit, seed: u64) {
     edit.slices = slices;
 }
 
-/// How likely a slice is moved, played backwards, repeated, tuned, cut short and left out in a [`flip`], 0 … 1 each.
+/// How likely a slice is moved, turned, rolled, tuned, run down or up as a tape, and cut short or left out in a [`flip`],
+/// 0 … 1 each. Each knob throws which of its kinds comes (owner, 2.1.: few knobs, one for all rolls).
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Flip(pub [f32; 6]);
 
 impl Default for Flip {
     fn default() -> Self {
-        Self([0.7, 0.15, 0.2, 0.0, 0.1, 0.05])
+        Self([0.7, 0.2, 0.2, 0.0, 0.1, 0.1])
     }
 }
 
 /// A take of `edit`'s slices: the first one stays (the downbeat), and so do the `locked` ones; the others swap only with
 /// ones about as long, so that the beat stays, and have things done to them as `by` says. Every slice draws the same
-/// numbers whatever `by` says: turning one of its knobs up only adds to the take.
+/// numbers whatever `by` says: turning one of its knobs up only adds to the take. One thing at a time is made of a slice
+/// ([`Shape`]), and no two rolls that go somewhere come one after the other: that would be too much.
 pub fn flip(edit: &ClipEdit, by: &Flip, locked: impl Fn(&Slice) -> bool, seed: u64) -> Vec<Slice> {
     let mut state = seed ^ 0x9e37_79b9_7f4a_7c15;
     let mut unit = || {
@@ -162,7 +164,7 @@ pub fn flip(edit: &ClipEdit, by: &Flip, locked: impl Fn(&Slice) -> bool, seed: u
     };
     let mut slices = edit.slices.clone();
     let free: Vec<usize> = (1..slices.len()).filter(|&i| !locked(&slices[i])).collect();
-    let [order, reverse, repeat, pitch, gate, drop] = by.0;
+    let [order, reverse, roll, pitch, tape, gate] = by.0;
     let long = |s: &Slice| edit.warped(s.end) - edit.warped(s.start);
     let pick = |r: f32, n: usize| ((r * n as f32) as usize).min(n.saturating_sub(1));
     for &i in &free {
@@ -172,21 +174,62 @@ pub fn flip(edit: &ClipEdit, by: &Flip, locked: impl Fn(&Slice) -> bool, seed: u
             slices.swap(i, mate);
         }
     }
+    let mut rolled = None;
     for &i in &free {
-        let r: [f32; 8] = std::array::from_fn(|_| unit());
+        let r: [f32; 10] = std::array::from_fn(|_| unit());
+        // A TRIPLET has its place.
+        if slices[i - 1].shape == Shape::Triplet {
+            continue;
+        }
+        // It takes the next one's too: only one that is free and about as long.
+        let room = slices.get(i + 1).is_some_and(|next| {
+            let (a, b) = (long(&slices[i]), long(next));
+            free.contains(&(i + 1)) && next.shape == Shape::Plain && a.min(b) > 0.9 * a.max(b)
+        });
         let s = &mut slices[i];
-        s.reverse ^= r[0] < reverse;
-        if r[1] < repeat && s.repeat == 1 {
-            s.repeat = [2, 2, 3, 4, 4, 8][pick(r[2], 6)];
+        // What is there by hand stays.
+        let plain = s.shape == Shape::Plain && s.repeat == 1;
+        if plain && r[0] < roll {
+            let far = rolled.is_none_or(|k| i > k + 2);
+            match pick(r[1], 10) {
+                5..=7 if far => s.shape = Shape::Roll,
+                8 if far => s.shape = Shape::Ladder,
+                9 if far && room => s.shape = Shape::Triplet,
+                k => s.repeat = [2, 2, 3, 4, 4, 2, 4, 8, 3, 3][k],
+            }
+            if s.shape != Shape::Plain {
+                rolled = Some(i);
+            }
+        } else if plain && r[2] < tape {
+            s.shape = match r[3] < 0.6 {
+                true => Shape::Stop,
+                false => Shape::SpinUp,
+            };
+        } else if r[4] < reverse {
+            match plain && r[5] < 0.4 {
+                true => s.shape = Shape::Suck,
+                false => s.reverse ^= true,
+            }
+        } else if plain && r[6] < 0.12 * order {
+            s.shape = Shape::Micro;
         }
-        if r[3] < pitch {
-            let by = [-12.0, -7.0, -5.0, 5.0, 7.0, 12.0][pick(r[4], 6)];
-            s.pitch = (s.pitch + by).clamp(-24.0, 24.0);
+        if r[7] < pitch {
+            match s.shape == Shape::Plain && s.repeat == 1 && r[8] < 0.3 {
+                true => s.shape = Shape::Dive,
+                false => {
+                    let by = [-12.0, -7.0, -5.0, 5.0, 7.0, 12.0][pick(r[8], 6)];
+                    s.pitch = (s.pitch + by).clamp(-24.0, 24.0);
+                }
+            }
         }
-        if r[5] < gate {
-            s.decay = s.decay.min([0.25, 0.4, 0.6][pick(r[6], 3)]);
+        // Cut short, or for a third of them left out: never what something was made of.
+        if r[9] < gate && s.shape == Shape::Plain {
+            let share = r[9] / gate;
+            match share < 1.0 / 3.0 {
+                true => s.mute = true,
+                false => s.decay = s.decay.min([0.25, 0.4, 0.6][pick(1.5 * share - 0.5, 3)]),
+            }
         }
-        s.mute |= r[7] < drop;
     }
     slices
 }
@@ -482,6 +525,11 @@ mod tests {
             let take = flip(&edit, &all, |s| s.start == 0.375, seed);
             assert_eq!((take[0], take[3]), (edit.slices[0], edit.slices[3]));
             assert_ne!(take, edit.slices);
+            let mut rolls = (take.iter().enumerate())
+                .filter(|(_, s)| matches!(s.shape, Shape::Roll | Shape::Ladder | Shape::Triplet))
+                .map(|(i, _)| i);
+            let first = rolls.next();
+            assert!(rolls.all(|i| i > first.unwrap() + 2), "one roll at a time");
             assert_eq!(take, flip(&edit, &all, |s| s.start == 0.375, seed));
             let mut starts: Vec<f64> = take.iter().map(|s| s.start).collect();
             starts.sort_by(f64::total_cmp);

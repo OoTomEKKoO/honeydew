@@ -19,6 +19,10 @@ use std::sync::Arc;
 
 use crate::sample::SampleData;
 
+mod figure;
+pub use figure::Shape;
+use figure::Voice;
+
 /// How the sample is stretched between the markers.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum WarpMode {
@@ -86,6 +90,8 @@ pub struct Slice {
     pub fade: [f32; 2],
     pub reverse: bool,
     pub mute: bool,
+    /// What it is made into, beyond all that ([`figure`]).
+    pub shape: Shape,
 }
 
 /// The fades a slice has as it is cut, and the longest one, in milliseconds.
@@ -105,6 +111,7 @@ impl Slice {
             fade: [SLICE_FADE; 2],
             reverse: false,
             mute: false,
+            shape: Shape::Plain,
         }
     }
 
@@ -270,7 +277,15 @@ impl ClipEdit {
     pub fn spans(&self) -> Vec<Span> {
         let mut spans = Vec::new();
         let slices = self.whole_or_slices();
-        for (index, (s, place)) in slices.iter().zip(self.places()).enumerate() {
+        let places = self.places();
+        let figures = figure::figures(&slices, &places);
+        for (index, (s, &place)) in slices.iter().zip(&places).enumerate() {
+            if let Some(figure) = &figures[index] {
+                for v in &figure.voices {
+                    v.draw(self, s, index, &mut spans);
+                }
+                continue;
+            }
             for run in self.runs(s, place) {
                 // The markers inside, as times of the run.
                 let mut cuts: Vec<f64> = vec![0.0, run.len];
@@ -335,6 +350,7 @@ impl ClipEdit {
                 s.end.to_bits(),
                 u64::from(s.gain.to_bits()) << 32 | u64::from(s.pitch.to_bits()),
                 u64::from(s.decay.to_bits()) << 32
+                    | u64::from(s.shape.byte()) << 16
                     | u64::from(s.repeat) << 2
                     | u64::from(s.reverse) << 1
                     | u64::from(s.mute),
@@ -450,6 +466,8 @@ pub struct Render {
     stereo: bool,
     frames: usize,
     pieces: Vec<Piece>,
+    /// What the shaped slices play, on top.
+    voices: Vec<Sounding>,
     head: Head,
     /// Frames from `done` on, still summing.
     sum: [Vec<f32>; 2],
@@ -466,6 +484,7 @@ impl Render {
             stereo: sample.right.is_some(),
             frames,
             pieces: pieces(sample, edit, frames, semitones),
+            voices: sounding(sample, edit, frames, semitones),
             head: Head {
                 piece: 0,
                 t: 0,
@@ -486,6 +505,11 @@ impl Render {
             true => self.settled().saturating_sub(self.done),
             false => self.frames - self.done,
         };
+        for v in &self.voices {
+            for c in 0..if self.stereo { 2 } else { 1 } {
+                v.add(&self.source[c], self.done, n, &mut self.sum[c]);
+            }
+        }
         self.done += n;
         let [left, right] = &mut self.sum;
         let take = |sum: &mut Vec<f32>| {
@@ -654,7 +678,9 @@ fn pieces(sample: &SampleData, edit: &ClipEdit, frames: usize, semitones: f64) -
     let whole = frames as f64;
     let mut pieces: Vec<Piece> = Vec::new();
     let slices = edit.whole_or_slices();
-    for (s, place) in slices.iter().zip(edit.places()) {
+    let places = edit.places();
+    let figures = figure::figures(&slices, &places);
+    for ((s, &place), figure) in slices.iter().zip(&places).zip(&figures) {
         let pitch = ((semitones + f64::from(s.pitch)) / 12.0).exp2();
         for run in edit.runs(s, place) {
             // The run's times where a new piece starts, and the markers inside.
@@ -715,7 +741,11 @@ fn pieces(sample: &SampleData, edit: &ClipEdit, frames: usize, semitones: f64) -
                         WarpMode::Beats => HOP_BEATS,
                         _ => HOP_TONES,
                     },
-                    gain: if s.mute { 0.0 } else { s.gain },
+                    gain: if s.mute || figure.is_some() {
+                        0.0
+                    } else {
+                        s.gain
+                    },
                     decay: s.decay,
                     fade: s.fade.map(|ms| match ms > SLICE_FADE {
                         true => f64::from(ms) / 1000.0 * f64::from(sample.sample_rate),
@@ -727,6 +757,112 @@ fn pieces(sample: &SampleData, edit: &ClipEdit, frames: usize, semitones: f64) -
         }
     }
     pieces
+}
+
+/// A voice of a shaped slice as it is rendered: a tape read at the sample's own pitch, whatever the clip is stretched to.
+struct Sounding {
+    voice: Voice,
+    /// Where it starts in the whole and how long it is, in frames.
+    at: f64,
+    len: f64,
+    /// Source frames a frame, before its curve.
+    rate: f64,
+    /// Its source, in frames: nothing outside is read.
+    source: (f64, f64),
+    gain: f32,
+    decay: f32,
+    fade: [f64; 2],
+    /// The slice's place, in frames, over which it rings and fades.
+    place: (f64, f64),
+}
+
+impl Sounding {
+    /// Adds its part of the `n` frames from `done` on to `sum`.
+    fn add(&self, source: &[f32], done: usize, n: usize, sum: &mut Vec<f32>) {
+        let from = (self.at.ceil().max(0.0) as usize).max(done);
+        let to = ((self.at + self.len).ceil().max(0.0) as usize).min(done + n);
+        if from >= to {
+            return;
+        }
+        if sum.len() < to - done {
+            sum.resize(to - done, 0.0);
+        }
+        let (lo, hi) = self.source;
+        let join = (JOIN as f64).min(0.5 * self.len);
+        for (k, out) in sum[from - done..to - done].iter_mut().enumerate() {
+            let t = (from + k) as f64 - self.at;
+            let way = self.voice.curve.travel(t / self.len) * self.len * self.rate;
+            let whole = self.len * self.rate;
+            let x = match self.voice.way {
+                figure::Way::On => lo + way,
+                figure::Way::Back => hi - 1.0 - way,
+                figure::Way::Into => lo + whole - 1.0 - way,
+            };
+            if x < lo || x > hi - 1.0 {
+                continue;
+            }
+            // The source's end may come before the voice's: no click there either.
+            let edge = match self.voice.way {
+                figure::Way::On => hi - 1.0 - x,
+                _ => x - lo,
+            };
+            // A start that is an attack keeps it but for the first instant.
+            let mut level = (t / 24.0).min(1.0) * ((self.len - t) / join).min(1.0);
+            level *= (edge / join).min(1.0);
+            let rung = (from + k) as f64 - self.place.0;
+            level *= f64::from(self.voice.gain(t / self.len) * self.gain)
+                * f64::from(ring((rung / self.place.1) as f32, self.decay));
+            if self.fade != [0.0; 2] {
+                level *= f64::from(faded(rung, self.place.1, self.fade));
+            }
+            *out += sample_at(source, x) * level as f32;
+        }
+    }
+}
+
+/// The voices of the shaped slices of `edit`.
+fn sounding(sample: &SampleData, edit: &ClipEdit, frames: usize, semitones: f64) -> Vec<Sounding> {
+    let (source, whole) = (sample.frames() as f64, frames as f64);
+    let slices = edit.whole_or_slices();
+    let places = edit.places();
+    let mut all = Vec::new();
+    for (s, figure) in slices.iter().zip(figure::figures(&slices, &places)) {
+        let Some(figure) = figure.filter(|_| !s.mute) else {
+            continue;
+        };
+        let pitch = ((semitones + f64::from(s.pitch)) / 12.0).exp2();
+        let ms = f64::from(sample.sample_rate) / 1000.0;
+        for voice in figure.voices {
+            let own = &slices[voice.slice];
+            let place = places[voice.slice];
+            let stretch = (own.end - own.start) * source / ((place.1 - place.0) * whole).max(1.0);
+            let rate = match edit.mode {
+                WarpMode::Repitch => pitch * stretch.clamp(1.0 / 64.0, 64.0),
+                _ => pitch,
+            };
+            all.push(Sounding {
+                at: voice.at * whole,
+                len: (voice.len * whole).max(1.0),
+                rate: rate * voice.rate,
+                source: (own.start * source, own.end * source),
+                gain: s.gain,
+                decay: s.decay,
+                fade: (s.fade).map(|f| {
+                    if f > SLICE_FADE {
+                        f64::from(f) * ms
+                    } else {
+                        0.0
+                    }
+                }),
+                place: (
+                    figure.place.0 * whole,
+                    (figure.place.1 - figure.place.0) * whole,
+                ),
+                voice,
+            });
+        }
+    }
+    all
 }
 
 #[cfg(test)]

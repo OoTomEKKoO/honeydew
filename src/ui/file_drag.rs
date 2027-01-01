@@ -98,6 +98,8 @@ pub enum Pull {
     Slice((f64, f64)),
     /// The sample of a pad of the drum editor's kit.
     Pad(usize),
+    /// Take `k` of the audio editor's `FLIP` page.
+    Take(usize),
 }
 
 /// Asks the app for the drag of `what`.

@@ -169,6 +169,7 @@ pub fn target(slot: &SamplerSlot, user: &Path) -> PathBuf {
 fn plain(slot: &SamplerSlot) -> SamplerSlot {
     let mut slot = slot.clone();
     slot.file.edit = None;
+    slot.file.flips = None;
     (slot.file.stretch_ratio, slot.file.pitch_semitones) = (1.0, 0.0);
     slot
 }

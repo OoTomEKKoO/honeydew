@@ -1702,6 +1702,7 @@ fn give_file(slot: &mut SamplerSlot, path: &Path, shorthand: ContentPath) -> Opt
     slot.file.path = Some(shorthand);
     // Markers and slices are of the old file.
     slot.file.edit = None;
+    slot.file.flips = None;
     slot.file.preset_path = path.to_string_lossy().replace('\\', "/");
     Some(())
 }
