@@ -67,6 +67,23 @@ fn main() {
 type Jobs = Vec<(String, Box<dyn Fn() -> Vec<f32> + Send + Sync>)>;
 
 fn pieces(jobs: &mut Jobs) {
+    // The voice that was built from the draft, beside the draft: `v_*_d` and `v_*_v` must be the same.
+    {
+        use honeydew_audio::{filter as o1, sting_voice as v};
+        let high = Play { oct: 1, times: 4, ..PLAY };
+        let acid = Some((o1::LOW_PASS, o1::ACID, o1::shape_rest(o1::LOW_PASS), 0.5));
+        let base = Sound { cutoff: 0.58, env: 0.65, accent: 0.5, ..Sound::default() };
+        let mine = v::Sound::default();
+        for (name, d, n) in [
+            ("ladder", base.clone(), v::Sound { filter: v::LADDER, ..mine }),
+            ("acid", Sound { filter: acid, ..base.clone() }, mine),
+            ("thick", Sound { thick: 0.7, sub: 0.5, ..base.clone() }, v::Sound { filter: v::LADDER, thick: 0.7, sub: 0.5, ..mine }),
+            ("tube", Sound { drive: Some((d1::TUBE, 0.35, 0.4)), ..base.clone() }, v::Sound { filter: v::LADDER, drive: 1, ..mine }),
+        ] {
+            jobs.push((format!("v_{name}_d"), Box::new(move || draft(&line(ACID), high, &d, None))));
+            jobs.push((format!("v_{name}_v"), Box::new(move || built(&line(ACID), high, &n))));
+        }
+    }
     // Measures: one held note of every bank and table, and a plain line.
     for name in honeydew_audio::transistor_bass::BANKS {
         for w in [0.0, 0.5, 1.0] {

@@ -1066,6 +1066,40 @@ fn draft(steps: &[Step], play: Play, sound: &Sound, moves: Option<Turn>) -> Vec<
     out
 }
 
+/// The voice of the app, played as the draft is.
+fn built(steps: &[Step], play: Play, sound: &honeydew_audio::sting_voice::Sound) -> Vec<f32> {
+    let mut voice = honeydew_audio::sting_voice::Voice::new(FS);
+    voice.set(sound, &Default::default());
+    let (n, step) = (play.frames(steps.len()), play.step());
+    let (mut l, mut r) = (vec![0.0; n], vec![0.0; n]);
+    let start = std::time::Instant::now();
+    let mut held = false;
+    for k in 0..steps.len() * play.times {
+        let now = steps[k % steps.len()];
+        let at = |x: f64| ((x * step).ceil() as usize).min(n);
+        let mut mid = at(k as f64);
+        if let Some(note) = now.note {
+            let key = 38.0 + 12.0 * play.oct as f32 + f32::from(note);
+            voice.note(key, now.accent, 1.0, held);
+            held = now.slide || now.tie;
+            if !held {
+                mid = at(k as f64 + 0.02 + 0.96 * f64::from(play.gate));
+                let from = at(k as f64);
+                voice.process(&mut l[from..mid], &mut r[from..mid], step as f32);
+                voice.close();
+            }
+        } else {
+            voice.close();
+            held = false;
+        }
+        let end = at(k as f64 + 1.0);
+        voice.process(&mut l[mid..end], &mut r[mid..end], step as f32);
+    }
+    let took = start.elapsed().as_secs_f32();
+    println!("{:.2} % of a core", 100.0 * took * FS / n as f32);
+    l.iter().zip(&r).flat_map(|(a, b)| [*a, *b]).collect()
+}
+
 /// A plain kick on every beat and a hat between, to hear a line in its place.
 fn beat(x: &mut [f32], play: Play) {
     let four = play.step() * 4.0;
