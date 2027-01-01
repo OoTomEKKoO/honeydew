@@ -115,23 +115,12 @@ fn in_the_editors_the_mixer_and_the_rack_keys_opens_the_keys_and_keeps_the_view(
 }
 
 #[test]
-fn an_empty_songs_big_plus_is_midway_below_the_master_and_goes_with_the_first_track() {
+fn the_first_track_comes_from_the_head_plate_as_every_other() {
+    // No button of its own over the empty song.
     let mut rig = Rig::new();
-    let big = egui::Id::new("add_first_track");
     rig.frame(vec![]);
     rig.frame(vec![]);
-    let rect = rig.ctx.read_response(big).unwrap().rect;
-    let master = egui::Id::new(("track_header", 0_usize));
-    let master = rig.ctx.read_response(master).unwrap().rect.bottom();
-    let bar = egui::Id::new(("transport", "play"));
-    let bar = rig.ctx.read_response(bar).unwrap().rect.top();
-    let expected = pos2(585.0, (master + bar) / 2.0);
-    assert!((rect.center() - expected).length() < 0.3 * U, "{rect:?}");
-    assert_eq!(rig.discs_at(rect.center()).len(), 1);
-    // With a track the `+ TRACK` key of the head plate is the way.
-    let mut rig = Rig::with_drums_and_synth();
-    rig.frame(vec![]);
-    assert!(rig.ctx.read_response(big).is_none());
+    assert!(rig.painted("+ TRACK"));
     let key = egui::Id::new("add_channel_button");
     let key = rig.ctx.read_response(key).unwrap().rect;
     assert!(key.height() > U && key.right() < 6.0 * U && key.bottom() < HEAD);

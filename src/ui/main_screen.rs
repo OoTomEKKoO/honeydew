@@ -18,7 +18,7 @@ use crate::song::{ChannelKind, LaneKind, PPQ, Song, TimeSig};
 use crate::theme::{RECORD_COLOR, channel_color};
 use crate::ui::add_channel_menu::{self, AddChannelPick};
 use crate::ui::automation::value::time_items;
-use crate::ui::buttons::{filled_circle_button, floating_button, gradient};
+use crate::ui::buttons::{floating_button, gradient};
 use crate::ui::clips::{Clips, LiveTake, TimeAxis, grid_ticks, song_end_beats};
 use crate::ui::ctrl_menu::Touch;
 use crate::ui::drum_grid::edit::{MARK_GAP, grid_lines};
@@ -73,13 +73,8 @@ pub(crate) const CORNER_W: f32 = 2.1;
 /// The gap that the chrome a drag moves (the rack tab, the graph tab, the close ribbon) keeps from the fixed controls
 /// along its way, in U (#114).
 pub(crate) const CLEAR_U: f32 = 0.25;
-/// The add-channel `+`: the disc diameter, and the length of each bar of the plus inside it, tip to tip.
-const ADD_D: f32 = 2.0;
-const PLUS_LEN: f32 = 1.12;
-/// The gap between the last row and the `+`.
-const ADD_GAP: f32 = 0.75;
-/// Room for the `+` below the last row: the gap, the circle, and the gap again below it.
-const ADD_ROOM: f32 = 2.0 * ADD_GAP + ADD_D;
+/// Free room below the last row, U.
+const ADD_ROOM: f32 = 3.5;
 /// One slot of the wide transport bar, b.
 const SLOT_W: f32 = 1.75;
 /// The narrow transport bar's height in U, and what its open drawer adds.
@@ -1284,23 +1279,6 @@ impl MainScreen {
             self.add_channel_open |= add.clicked();
         }
         self.clips.row.over_heads(ui, &cx);
-        // An empty song (the master alone) also has a big `+` in the middle of the playlist.
-        if tracks.len() <= 1 {
-            let rows_bottom = top_of(content.rows as f32);
-            let center = first_track_center(app.regions.screen, track_area, rows_bottom);
-            let id = Id::new("add_first_track");
-            let outer_clip = ui.clip_rect();
-            ui.set_clip_rect(outer_clip.intersect(track_area));
-            let big = filled_circle_button(ui, id, center, m.u(ADD_D), text);
-            for bar in plus_bars(center, m) {
-                ui.painter().rect_filled(bar, 0.0, c.menu_fill.to_color32());
-            }
-            ui.set_clip_rect(outer_clip);
-            if big.clicked() {
-                crate::haptics::fine(ui.ctx());
-                self.add_channel_open = true;
-            }
-        }
         let screen = ui.max_rect();
         actions.add = self.add_channel_popup(ui.ctx(), &cx);
         actions.track = self.track_menu(
@@ -3965,20 +3943,6 @@ fn join_ring(ui: &egui::Ui, c: Pos2, r: f32, f: f32) {
     }
 }
 
-/// The bars of the add-channel plus centred on `center`: horizontal, then vertical. A plain plus with no ring,
-/// [`PLUS_LEN`] long and `t` thick, on whole pixels; the length takes the stroke's parity so the arms are equal.
-fn plus_bars(center: Pos2, m: &Metrics) -> [Rect; 2] {
-    let ppp = m.ppp();
-    let t = m.t() * ppp;
-    let arm = ((m.u(PLUS_LEN) * ppp - t) / 2.0).round();
-    // The square where the bars cross, in device pixels.
-    let cross = Rect::from_min_size(
-        (center * ppp - Vec2::splat(t / 2.0)).round(),
-        Vec2::splat(t),
-    );
-    [cross.expand2(vec2(arm, 0.0)), cross.expand2(vec2(0.0, arm))].map(|r| r / ppp)
-}
-
 /// The show-keyboard `↖`'s 1.5 U disc on `screen`: its right edge 0.6 U from the screen's, its bottom 0.2 U above it.
 /// The rack tab's pill in `regions` at `place` (`Settings::rack_tab_place`; [`rack_tab`](crate::ui::rack::rack_tab)):
 /// no lower than the transport bar, or than the `↖` in the corner under it while the panel is hidden (the bar off
@@ -4072,12 +4036,6 @@ fn paint_track_rows(
         let line = Rect::from_x_y_ranges(x..=x + (w - 1.0).max(1.0) * px, grid.y_range());
         painter.rect_filled(line, 0.0, widgets::gear::grid(cx, bg, strength));
     }
-}
-
-/// Centre of the empty song's big `+`: on the centre of the whole `screen`, not of the playlist, so the open rack never
-/// moves it, midway between the master's row (its bottom `rows_bottom`) and the bottom of `track_area`.
-fn first_track_center(screen: Rect, track_area: Rect, rows_bottom: f32) -> Pos2 {
-    pos2(screen.center().x, (rows_bottom + track_area.bottom()) / 2.0)
 }
 
 /// So many bars of the grid make a light or a dark group.
@@ -4402,54 +4360,8 @@ mod tests {
     }
 
     #[test]
-    fn the_empty_songs_add_button_is_midway_below_the_master_on_the_screen_centre() {
-        let m = Metrics::from_pixels_per_point(1.0, 100); // U = 32
-        // A playlist narrower than the screen (as with the rack open): the screen's centre counts.
-        let screen = Rect::from_x_y_ranges(0.0..=1170.0, 0.0..=540.0);
-        let area = Regions::new(screen, &m).area.with_max_x(585.0);
-        let at = first_track_center(screen, area, 112.0);
-        assert_eq!(at, pos2(585.0, (112.0 + area.bottom()) / 2.0));
-    }
-
-    #[test]
-    fn the_empty_song_plus_is_two_hairline_bars_spanning_about_half_the_disc() {
-        // UI scale 100 % and 110 % at ppp 1, 2 and 1.5: U is 32, 64, 35, 70, 48 and 53 px, t 2, 4, 3, 5, 3 and 4 px.
-        for (ppp, scale) in [
-            (1.0, 100),
-            (2.0, 100),
-            (1.0, 110),
-            (2.0, 110),
-            (1.5, 100),
-            (1.5, 110),
-        ] {
-            let m = Metrics::from_pixels_per_point(ppp, scale);
-            let what = format!("ppp {ppp}, U {}", m.u_px());
-            let center = pos2(500.3, 230.5);
-            // The two bars the screen paints over the disc (this checks the helper, not the painted shapes).
-            let [h, v] = plus_bars(center, &m);
-            // Whole device pixels divided by a fractional ppp are not exact in f32: compare those to 0.001 px.
-            let eps = if ppp.fract() == 0.0 { 0.0 } else { 1e-3 };
-            let near = |a: f32, b: f32| (a - b).abs() * ppp <= eps;
-            assert!(
-                near(h.height(), m.t()) && near(v.width(), m.t()),
-                "{what}: {h:?} {v:?}"
-            );
-            assert!(near(h.width(), v.height()), "{what}: {h:?} {v:?}");
-            let px = 1.0 / ppp;
-            assert!((h.width() - m.u(1.12)).abs() <= px, "{what}: {h:?}");
-            // A symmetric cross on whole pixels, within half a pixel of the disc centre.
-            assert!((h.center() - v.center()).length() * ppp <= eps, "{what}");
-            assert!((h.center() - center).abs().max_elem() <= px / 2.0, "{what}");
-            for edge in [h.min, h.max, v.min, v.max] {
-                let d = edge * ppp;
-                assert!((d - d.round()).abs().max_elem() <= eps, "{what}: {edge:?}");
-            }
-        }
-    }
-
-    #[test]
-    fn the_rows_scroll_over_every_row_and_the_room_for_the_plus() {
-        // 9 rows of 64 plus 112 for the `+` (0.75 U, 2 U, 0.75 U) = 688 in a 301-tall area: 387 to scroll.
+    fn the_rows_scroll_over_every_row_and_the_room_below() {
+        // 9 rows of 64 plus 112 of free room (3.5 U) = 688 in a 301-tall area: 387 to scroll.
         let m = Metrics::from_pixels_per_point(1.0, 100);
         assert_eq!(content_height(9, m.u(ROW_H), &m), 688.0);
         let zoom = 1.0 / 64.0;
@@ -5009,8 +4921,9 @@ mod tests {
         for _ in 0..3 {
             run_frame_at(&ctx, &mut screen, &mut song, &mut time, scale, vec![]);
         }
-        let (m, area) = run_frame_at(&ctx, &mut screen, &mut song, &mut time, scale, vec![]);
-        let plus = first_track_center(area, area, row_top(area, 0.0, 1, m.u(ROW_H)));
+        run_frame_at(&ctx, &mut screen, &mut song, &mut time, scale, vec![]);
+        let plus = ctx.read_response(Id::new("add_channel_button")).unwrap();
+        let plus = plus.rect.center();
         click(&ctx, &mut screen, &mut song, &mut time, scale, plus);
         assert!(screen.add_channel_open, "the + did not open the popup");
         // The click that opened it does not close it.
@@ -5029,39 +4942,6 @@ mod tests {
         // With the popup gone, the same click does reach the key.
         click(&ctx, &mut screen, &mut song, &mut time, scale, snap);
         assert_eq!(screen.snap.on, !on);
-    }
-
-    #[test]
-    fn a_click_in_the_corner_of_the_plus_square_does_not_open_the_popup() {
-        let ctx = egui::Context::default();
-        let (mut screen, mut time) = (MainScreen::default(), 0.0);
-        let mut song = song_with_channels(0);
-        for _ in 0..3 {
-            run_frame(&ctx, &mut screen, &mut song, &mut time, vec![]);
-        }
-        let (m, area) = run_frame(&ctx, &mut screen, &mut song, &mut time, vec![]);
-        let plus = first_track_center(area, area, row_top(area, 0.0, 1, m.u(ROW_H)));
-        let r = m.u(ADD_D) / 2.0;
-        // Inside the bounding square, outside the disc.
-        click(
-            &ctx,
-            &mut screen,
-            &mut song,
-            &mut time,
-            100,
-            plus + vec2(0.9 * r, 0.9 * r),
-        );
-        assert!(!screen.add_channel_open);
-        // Near the rim on the axis is still the disc.
-        click(
-            &ctx,
-            &mut screen,
-            &mut song,
-            &mut time,
-            100,
-            plus + vec2(0.9 * r, 0.0),
-        );
-        assert!(screen.add_channel_open);
     }
 
     /// Master, Drums (1) and MiniSynth (2), with a one-bar clip of two notes on the MiniSynth at bar 2. At UI
