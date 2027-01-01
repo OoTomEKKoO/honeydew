@@ -1,0 +1,83 @@
+<!DOCTYPE html>
+<html lang="de"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Haptik zum Fühlen</title>
+<meta name="claude:search" content="Testseite für das Vibrieren einer Musik-App auf dem Handy: Knob, Taste, Schalter, Liste, Note ziehen, Play und mehr, je Bereich drei Muster zum Anfassen. Man wählt das beste, schreibt eine Notiz und stellt die Stärke ein. Dunkelgrau und orange. Auch: Haptic Feedback Test, Vibrationsmuster.">
+<style>
+:root{color-scheme:dark;--bg:#191b20;--bar:#22252c;--key:#363a44;--ink:#f3f1ee;--dim:#b4b7c0;--hot:#ff7a3c}
+*{box-sizing:border-box;min-width:0}[hidden]{display:none!important}
+body{margin:0;background:var(--bg);color:var(--ink);font:500 16px/1.5 "Noto Sans",Roboto,system-ui,sans-serif;overflow-x:clip}
+button{font:inherit;font-weight:600;color:var(--ink);background:var(--key);border:0;border-radius:10px;min-height:48px;padding:8px 12px;cursor:pointer;touch-action:manipulation}
+button[aria-pressed=true]{background:var(--hot);color:#191b20}
+:focus-visible{outline:3px solid #fff;outline-offset:2px}
+main{max-width:640px;margin:auto;padding:20px 16px 60px}h1{font-size:32px;line-height:1.1;margin:0 0 10px}h2{font-size:22px;margin:0 0 4px}p{margin:0 0 12px;color:var(--dim)}
+#top{background:var(--bar);border-radius:14px;padding:16px;margin:16px 0}#top button{width:100%;background:var(--hot);color:#191b20;min-height:56px}#msg{margin:10px 0 0;color:var(--ink)}
+label{display:block;font-weight:600;margin:14px 0 6px}input{width:100%;height:44px;accent-color:var(--hot)}
+textarea{width:100%;min-height:52px;background:var(--bg);color:var(--ink);border:2px solid var(--key);border-radius:10px;padding:10px;font:inherit}
+section{background:var(--bar);border-radius:14px;padding:16px;margin:0 0 16px}
+.row{display:flex;gap:8px;flex-wrap:wrap}.row button{flex:1 1 28%}
+.pad{height:150px;margin:12px 0;background:#0d0e11;border-radius:12px;display:grid;place-items:center;user-select:none;-webkit-user-select:none;touch-action:none;position:relative;overflow:hidden}
+.knob{width:104px;height:104px;border-radius:50%;background:#434855;border:4px solid #0d0e11;box-shadow:0 0 0 3px var(--hot);position:relative}.knob i{position:absolute;left:48%;top:8px;width:5px;height:28px;background:#fff;border-radius:3px}
+.keys{display:grid;grid-template-columns:repeat(4,1fr);gap:5px;width:100%;height:100%;padding:8px}.keys b{background:#dfe1e6;border-radius:0 0 8px 8px}.keys b.on{background:var(--hot)}
+.list{display:block;overflow-y:auto;touch-action:pan-y}.list div{height:40px;padding:7px 16px;border-bottom:1px solid #2b2e36}
+.note{position:absolute;left:30%;top:50px;width:40%;height:44px;background:var(--hot);border-radius:6px;color:#191b20;font-weight:600;display:grid;place-items:center}
+.big{width:70%;height:84px;background:var(--key);border-radius:12px;display:grid;place-items:center;font-weight:600;font-size:18px;text-align:center}.big.on{background:var(--hot);color:#191b20}
+#saved{position:sticky;bottom:0;background:var(--bg);padding:8px 0;color:var(--dim);font-size:14px;min-height:36px}
+</style></head><body><main>
+<h1>Haptik zum Fühlen</h1>
+<p>In jedem Bereich gibt es drei Muster. Wähle eins oben, probiere es im schwarzen Feld aus, und sag darunter, welches dir am besten gefällt.</p>
+<div id="top"><button id="test">Hier tippen: Spürst du das?</button><p id="msg" role="status">Wenn nichts zu spüren ist, öffne diese Seite in Chrome. Auch die Vibration im Handy muss an sein, und der Stromsparmodus aus.</p>
+<label for="power">Länge, und damit gefühlte Stärke: <span id="pv">100 %</span></label><input id="power" type="range" min="50" max="250" step="10" value="100"></div>
+<div id="all"></div>
+<section><h2>Sonst noch</h2><label for="free">Was fehlt, was stört dich in der App am meisten?</label><textarea id="free"></textarea></section>
+<p>Eine Webseite kann den Motor nur an- und ausschalten. In der App sind die Klicks feiner und lassen sich auch in der Kraft regeln. Hier geht es um Länge, Rhythmus und Charakter. Schreib danach „Fertig“ in den Chat.</p>
+<div id="saved" role="status"></div></main>
+<script>
+{
+const WAYS=['Trocken','Klick','Satt'];
+// One pattern per way: on, off, on … in ms.
+const A=[
+['knob','Knob drehen','Ziehe hoch und runter. In der Mitte und an den Enden rastet er.',{t:[[6],[11],[18]],d:[[14],[22],[34]]},'knob'],
+['key','Taste und Pad','Mehrere Tasten schnell hintereinander, auch im Wechsel.',{k:[[9],[16],[26]]},'keys'],
+['button','Knopf und Menü','Ein normaler Knopf, zum Beispiel ein Menü öffnen.',{k:[[12],[20],[32]]},'tap'],
+['switch','Schalter an und aus','An und aus sollen sich verschieden anfühlen.',{on:[[8,35,14],[22],[14,30,30]],off:[[8],[12],[30,30,12]]},'switch'],
+['list','Liste scrollen','Jede Zeile ein Tick, auch beim Auslaufen.',{t:[[5],[9],[15]]},'list'],
+['drag','Note oder Clip ziehen','Anfassen, Zeile für Zeile verschieben, loslassen.',{g:[[14],[24],[36]],t:[[6],[10],[16]],r:[[8],[14],[22]]},'note'],
+['play','Play und Stop','Der wichtigste Knopf, er darf kräftiger sein.',{on:[[18],[30],[16,24,38]],off:[[12],[20],[38]]},'play'],
+['snap','Fenster rastet ein','Ein Tippen steht für: Der Editor springt an seinen Platz.',{k:[[16],[14,18,22],[42]]},'tap'],
+['long','Lange drücken','Halte das Feld, bis es auslöst.',{k:[[18],[28],[10,30,40]]},'long'],
+['no','Geht nicht','Gesperrt oder nicht möglich.',{k:[[10,50,10],[20,60,20],[36,70,36]]},'tap']];
+const $=i=>document.getElementById(i),el=(t,c,s)=>{const e=document.createElement(t);if(c)e.className=c;if(s)e.textContent=s;return e};
+let st={},db=null;const KEY='haptik-v1',way={},timer={};
+try{st=JSON.parse(localStorage.getItem(KEY))||{}}catch{}
+const power=()=>$('power').value/100,status=s=>$('saved').textContent=s;
+const buzz=p=>{try{return!!navigator.vibrate&&navigator.vibrate(p.map((v,i)=>i%2?v:Math.max(1,Math.round(v*power()))))}catch{return false}};
+const save=(id,patch)=>{st[id]={...st[id],...patch,at:Date.now()};try{localStorage.setItem(KEY,JSON.stringify(st))}catch{}clearTimeout(timer[id]);timer[id]=setTimeout(()=>send(id),500)};
+async function send(id){if(!db){status('Auf diesem Gerät gespeichert.');return}status('Speichert …');try{await db.doc('answers/'+id).set({...st[id]});status('Gespeichert')}catch{status('Nicht gespeichert. Ändere etwas, dann versuche ich es noch einmal.')}}
+$('test').onclick=()=>{$('msg').textContent=buzz([60,60,60])?'Der Browser nimmt das Vibrieren an. Wenn du trotzdem nichts spürst, öffne diese Seite in Chrome.':'Hier ist Vibrieren gesperrt. Öffne diese Seite bitte in Chrome.'};
+const grab=(p,down,move,up)=>{let id=null;p.onpointerdown=e=>{if(id!==null)return;id=e.pointerId;p.setPointerCapture(id);down(e)};p.onpointermove=e=>{if(e.pointerId===id)move(e)};p.onpointerup=p.onpointercancel=e=>{if(e.pointerId===id){id=null;up(e)}}};
+const none=()=>{};
+const make={
+knob(p,f){const k=el('div','knob');k.append(el('i'));p.append(k);let v=10,y=0,v0=0;const show=()=>k.style.transform=`rotate(${(v-10)*13.5}deg)`;grab(p,e=>{y=e.clientY;v0=v},e=>{const n=Math.max(0,Math.min(20,v0+Math.round((y-e.clientY)/11)));if(n!==v){v=n;f(n%10?'t':'d');show()}},none)},
+keys(p,f){const k=el('div','keys');for(let i=0;i<4;i++){const b=el('b');b.onpointerdown=()=>{b.className='on';f('k')};b.onpointerup=b.onpointercancel=b.onpointerleave=()=>b.className='';k.append(b)}p.append(k)},
+tap(p,f){const b=el('div','big','Tippen');p.append(b);grab(p,()=>{b.classList.add('on');f('k')},none,()=>b.classList.remove('on'))},
+switch(p,f){const b=el('div','big','Aus');p.append(b);let on=false;grab(p,()=>{on=!on;b.textContent=on?'An':'Aus';b.classList.toggle('on',on);f(on?'on':'off')},none,none)},
+play(p,f){const b=el('div','big','Play');p.append(b);let on=false;grab(p,()=>{on=!on;b.textContent=on?'Stop':'Play';b.classList.toggle('on',on);f(on?'on':'off')},none,none)},
+long(p,f){const b=el('div','big','Halten');p.append(b);let t;grab(p,()=>{t=setTimeout(()=>{b.classList.add('on');b.textContent='Ausgelöst';f('k')},450)},none,()=>{clearTimeout(t);b.classList.remove('on');b.textContent='Halten'})},
+list(p,f){p.classList.add('list');for(let i=1;i<=60;i++)p.append(el('div','','Sound '+i));let at=0;p.onscroll=()=>{const n=Math.round(p.scrollTop/40);if(n!==at){at=n;f('t')}}},
+note(p,f){const n=el('div','note','Note');p.append(n);let y=0,r=2,r0=2;grab(p,e=>{y=e.clientY;r0=r;f('g')},e=>{const k=Math.max(0,Math.min(4,r0+Math.round((e.clientY-y)/24)));if(k!==r){r=k;n.style.top=2+r*24+'px';f('t')}},()=>f('r'))}};
+const draw=[];
+for(const[id,title,text,pats,kind]of A){
+ const s=el('section'),pad=el('div','pad'),ways=el('div','row'),pick=el('div','row');way[id]=1;
+ const paint=()=>{[...ways.children].forEach((b,k)=>b.setAttribute('aria-pressed',k===way[id]));[...pick.children].forEach(b=>b.setAttribute('aria-pressed',(st[id]||{}).pick===b.textContent))};
+ WAYS.forEach((w,k)=>{const b=el('button','',w);b.onclick=()=>{way[id]=k;buzz(Object.values(pats)[0][k]);paint()};ways.append(b)});
+ [...WAYS,'Keins davon'].forEach(w=>{const b=el('button','',w);b.onclick=()=>{save(id,{pick:(st[id]||{}).pick===w?'':w,power:+$('power').value});paint()};pick.append(b)});
+ make[kind](pad,n=>buzz(pats[n][way[id]]));
+ const q=el('p','','Am besten ist:');q.style.margin='4px 0 8px';const l=el('label','','Notiz (wenn du magst)'),n=el('textarea');l.htmlFor=n.id='n-'+id;n.oninput=()=>save(id,{note:n.value});
+ s.append(el('h2','',title),el('p','',text),ways,pad,q,pick,l,n);$('all').append(s);draw.push(()=>{paint();if(document.activeElement!==n)n.value=(st[id]||{}).note||''});
+}
+$('power').oninput=()=>{$('pv').textContent=$('power').value+' %';save('_power',{pick:+$('power').value})};$('power').onchange=()=>buzz([14]);
+$('free').oninput=()=>save('_free',{note:$('free').value});
+const show=()=>{draw.forEach(f=>f());if(st._power){$('power').value=st._power.pick;$('pv').textContent=st._power.pick+' %'}if(document.activeElement!==$('free'))$('free').value=(st._free||{}).note||''};show();
+(async()=>{let g=null;try{g=window.claude?.use?await window.claude.use('db'):null}catch{}if(!g)return;const seen={};try{const s=await g.collection('answers').limit(100).get();s.docs.forEach(x=>{const v=x.data();seen[x.id]=v.at;if(!st[x.id]||v.at>st[x.id].at)st[x.id]={...v}})}catch{}db=g;show();for(const id in st)if(!(seen[id]>=st[id].at))await send(id)})();
+}
+</script></body></html>
