@@ -93,7 +93,7 @@ fn instruments_take_the_card_heights_of_their_table() {
         (39, "3x Osc", BLOCK),
         (52, "SoundFont Player", BLOCK),
         (1011, "Wavetable Osc", BLOCK),
-        (1017, "Sting", DOUBLE_BLOCK),
+        (1017, "Sting", BLOCK),
         // Two blocks and a half: a phone held upright.
         (1018, "Sampler", crate::panels::fx_sampler_height()),
     ];

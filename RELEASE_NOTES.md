@@ -1,5 +1,6 @@
 ## Honeydew 0.5.5 with fork changes (not in the upstream release)
 
+- **Sting** is new from the ground up, one module high: an acid synth that writes its own lines. SEQ: sixteen steps with note, accent in three strengths, slide and rolls, each row with a die of its own. DICE: four engines, and you say which rows may change; VARIATION, FILL, BACK and a chain of patterns. FLIP turns the same line over (play modes, rhythm, melody and accents against each other, mirrored, spread, thinned) and leaves what is written alone; eight grooves to morph through. SOUND: fifteen waves, five filters to take hold of, six drives. FX: three places for eight effects that know the note and the accent.
 - **FM** has wavetables of its own, made for bending: Basic Shapes, Lean, Fold, Kick, Stack, Zap, Deep, Twist, Metal, Growl, Vowels and Phase Scramble. RING is gone. The picture shows the wave with its BITE and FEEDBACK, and POSITION holds a little and clicks where a real wave stands, in the Wavetable Osc too.
 - The **dice** of the Wavetable Osc throws tables that are a little smoother at the top.
 - **OTT** sounds fuller: heavier on the lows, softer on what is already loud, with FAT, a warm drive at the end. Its window shows each band with what is pressed down and what is lifted, and lights up what the held knob moves.
@@ -22,7 +23,7 @@
 - **Sampler, SPECTRAL**: a sound that stands stays alive and as loud as it was (LIFE). FORM has the page SPACE: RELEASE, DELAY, LOW / HIGH and FEEDBACK by the height of the sound.
 - **Sampler, CYCLES** plays in true stereo. The filter's envelope has HOLD and SUSTAIN.
 - **Fixed:** the faders in a module's menu jumped while it opened.
-- *Older songs*: FM, unison, MONO, Filter One, CYCLES in stereo and COLOR of GRAINS (now FILTER) sound different from before.
+- *Older songs*: Sting keeps its patterns, key, scale and pace, its sound is the new one. FM, unison, MONO, Filter One, CYCLES in stereo and COLOR of GRAINS (now FILTER) sound different from before.
 - **Room One**, a new module for space, in place of the reverbs and delays: echo and room in one. The first echo always comes through, in time, and never runs away. Two effects at once in the loop, out of twelve, each with knobs of its own, on every echo, each second, more with each, or thrown by dice. Nine rooms from ROOM to SHIMMER, after the echo, beside it or in its loop; DUCK, RETURN, cuts and MIX; ten presets. Its window shows what one hit leaves behind, with grips for TIME and the room's length. Songs with the old modules play as before.
 - **Freeze track** in a track's menu: it plays as its sound and costs next to no processor, until you change it or unfreeze it. Volume, panning, mute and sends stay free.
 - Lists with pictures show them on the plates from below too, with a few words to each.

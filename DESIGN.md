@@ -56,7 +56,7 @@ Kopfplatte → PARTS → LOOP → Lineal → Raster → Panel (Editor, Rack, Mix
   auch wenn es hinten liegt, ohne es nach vorn zu holen. **Berührungen gehen nie durch ein Panel hindurch.**
 - **Eine Öffnungshöhe:** alles öffnet genau ein Modul hoch (`split::ONE_U`), nur der Drum-Editor so hoch wie seine Spuren. Zwei Module und ganz sind
   leichte Einrastpunkte beim Höherziehen. Beim Kleinerziehen wird nur Raster oder Liste kürzer.
-- **Drei Modulhöhen** (`panels/mod.rs`): `HALF_BLOCK`, `BLOCK`, `DOUBLE_BLOCK` (nur Sting, alter Slicer, Snake groß). Neue Module und alle Modulatorfenster:
+- **Drei Modulhöhen** (`panels/mod.rs`): `HALF_BLOCK`, `BLOCK`, `DOUBLE_BLOCK` (nur alter Slicer, Snake groß). Neue Module und alle Modulatorfenster:
   **ein Block**.
 - **Schließen:** jedes Fenster sinkt als ein Stück hinter die Transportleiste (`leaving.rs`). Im Querformat ebenso von unten nach unten.
 - **Bewegungen** sind flüssig und ohne Nachspringen; Pads und Tasten gleiten starr wie Hardware.

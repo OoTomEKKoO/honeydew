@@ -1,341 +1,127 @@
-//! Sting's params (type 1017): the Transistor Bass's fourteen, the voice extras, the generator's controls and the
-//! pattern slots. The order is the audio crate's (`honeydew_audio::sting`): the engine sets param `i` on its param `i`.
+//! Sting's params (type 1017), in the order of the audio crate (`honeydew_audio::sting`).
 
-use honeydew_audio::sting as s;
+use honeydew_audio::{sting as s, sting_effects as fx, sting_line as line, sting_voice as voice};
 
 use super::{Display, Fmt, ModuleSpec, ParamSpec as P};
 
-const PERCENT: Display = Display::linear(0.0, 100.0, 0, "");
-const BIPOLAR: Display = Display::linear(-100.0, 100.0, 0, "");
+const fn percent(name: &'static str, which: usize) -> P {
+    let p = P::cont(name, s::DEFAULTS[which], Display::linear(0.0, 100.0, 0, ""));
+    // A reset of exactly the middle would make it a knob with two sides ([`P::bipolar`]), and none of these is.
+    if p.reset == 0.5 {
+        p.with_reset(0.499_99)
+    } else {
+        p
+    }
+}
+
+const fn choice(name: &'static str, which: usize, of: &'static [&'static str]) -> P {
+    P::menu(name, s::DEFAULTS[which], of)
+}
+
+/// A whole number from `min` on, one of `count`.
+const fn number(name: &'static str, which: usize, min: i32, count: u32) -> P {
+    let fmt = Fmt::new(0, "");
+    P::cont(name, s::DEFAULTS[which], Display::Steps { min, count, fmt })
+}
+
+const PLACES: [[&str; s::PLACE_PARAMS]; s::PLACES] = [
+    [
+        "FX 1",
+        "FX 1 Knob 1",
+        "FX 1 Knob 2",
+        "FX 1 Accent",
+        "FX 1 Mix",
+    ],
+    [
+        "FX 2",
+        "FX 2 Knob 1",
+        "FX 2 Knob 2",
+        "FX 2 Accent",
+        "FX 2 Mix",
+    ],
+    [
+        "FX 3",
+        "FX 3 Knob 1",
+        "FX 3 Knob 2",
+        "FX 3 Accent",
+        "FX 3 Mix",
+    ],
+];
+const CHANGES: [&str; 5] = [
+    "Change Rhythm",
+    "Change Note",
+    "Change Accent",
+    "Change Slide",
+    "Change Roll",
+];
 
 static PARAM_SPECS: [P; s::PARAMS] = {
     let mut p = [P::plain("", 0.0); s::PARAMS];
+    // The chain's entries, the steps and the mark have no knob.
+    let mut k = 0;
+    while k < s::PARAMS {
+        p[k] = P::plain("", s::DEFAULTS[k]);
+        k += 1;
+    }
     p[0] = P::ENABLE;
-    p[1] = P::plain("Waveform", s::DEFAULTS[1]);
-    p[2] = P::plain("Cutoff", s::DEFAULTS[2]);
-    p[3] = P::plain("Reso", s::DEFAULTS[3]);
-    p[4] = P::plain("Env Mod", s::DEFAULTS[4]);
-    p[5] = P::plain("Decay", s::DEFAULTS[5]);
-    p[6] = P::plain("Accent", s::DEFAULTS[6]);
-    p[7] = P::toggle("", 0.0);
-    p[8] = P::plain("", s::DEFAULTS[8]);
-    p[9] = P::plain("", s::DEFAULTS[9]);
-    p[10] = P::plain("", s::DEFAULTS[10]);
-    p[11] = P::plain("", s::DEFAULTS[11]);
-    p[12] = P::plain("", s::DEFAULTS[12]);
-    p[13] = P::plain("", s::DEFAULTS[13]);
-    p[s::SUB] = P::cont("Sub", 0.0, PERCENT);
-    p[s::DETUNE] = P::cont("Detune", 0.0, PERCENT);
-    p[s::SLOPE] = P::menu(
-        "Filter",
-        0.0,
-        // The six of the first version keep the places an old song's value rounds to on ten items (0, 2, 4, 5, 7, 9).
-        &[
-            "LP 24",
-            "LP 18",
-            "LP 12",
-            "LP 12 Peak",
-            "LP 6",
-            "Band",
-            "Band 12",
-            "High",
-            "High 12",
-            "Notch",
-        ],
-    );
-    p[s::SLIDE_TIME] = P::cont("Slide Time", 0.5, PERCENT);
-    p[s::WOBBLE] = P::cont("Wobble", 0.0, PERCENT);
-    p[s::KEY_TRACK] = P::cont("Key Track", 0.5, PERCENT);
-    p[s::SCALE] = P::menu("Scale", s::DEFAULTS[s::SCALE], &s::SCALES);
-    p[s::ROOT] = P::menu("Root", s::DEFAULTS[s::ROOT], &s::ROOTS);
-    p[s::LENGTH] = P::cont(
-        "Length",
-        1.0,
-        Display::Steps {
-            min: 1,
-            count: 16,
-            fmt: Fmt::new(0, ""),
-        },
-    );
-    p[s::DIRECTION] = P::menu("Direction", 0.0, &s::DIRECTIONS);
-    p[s::RATE] = P::menu("Rate", 0.0, &s::RATE_NAMES);
-    p[s::LOOP] = P::menu("Loop", 0.0, &s::LOOPS);
-    p[s::DENSITY] = P::cont("Density", s::DEFAULTS[s::DENSITY], PERCENT);
-    p[s::TYPES] = P::cont("Types", 0.0, PERCENT);
-    p[s::JUMPS] = P::cont("Jumps", s::DEFAULTS[s::JUMPS], PERCENT);
-    p[s::ACCENTS] = P::cont("Accents", s::DEFAULTS[s::ACCENTS], PERCENT);
-    p[s::SLIDES] = P::cont("Slides", s::DEFAULTS[s::SLIDES], PERCENT);
-    p[s::SWING] = P::cont("Swing", 0.0, PERCENT);
-    p[s::SLOT] = P::menu("Pattern", 0.0, &["A", "B", "C", "D"]);
-    p[s::FILL] = P::toggle("", 0.0);
-    p[s::LOCK] = P::toggle("Lock", 0.0);
-    let mut i = s::PATTERN0;
-    while i < s::SEED {
-        p[i] = P::plain("", s::DEFAULTS[i]);
-        i += 1;
-    }
-    p[s::SEED] = P::cont(
-        "Seed",
-        0.0,
-        Display::Steps {
-            min: 1,
-            count: s::SEEDS as u32,
-            fmt: Fmt::new(0, ""),
-        },
-    );
-    // The fill's number: 1 … 16, one variation each; a press of FILL rolls a new one.
-    p[s::FILL_NUM] = P::cont(
-        "Fill",
-        0.0,
-        Display::Steps {
-            min: 1,
-            count: s::FILLS as u32,
-            fmt: Fmt::new(0, ""),
-        },
-    );
-    p[s::LIVE] = P::toggle("Live", 0.0);
-    // The order the four FX stages run in, as one of the 24 permutations (the panel shows one layout per item).
-    p[s::FX_ORDER] = P::menu(
-        "FX Order",
-        0.0,
-        &[
-            "GRIT > RES > SHIFT > SPACE",
-            "GRIT > RES > SPACE > SHIFT",
-            "GRIT > SHIFT > RES > SPACE",
-            "GRIT > SHIFT > SPACE > RES",
-            "GRIT > SPACE > RES > SHIFT",
-            "GRIT > SPACE > SHIFT > RES",
-            "RES > GRIT > SHIFT > SPACE",
-            "RES > GRIT > SPACE > SHIFT",
-            "RES > SHIFT > GRIT > SPACE",
-            "RES > SHIFT > SPACE > GRIT",
-            "RES > SPACE > GRIT > SHIFT",
-            "RES > SPACE > SHIFT > GRIT",
-            "SHIFT > GRIT > RES > SPACE",
-            "SHIFT > GRIT > SPACE > RES",
-            "SHIFT > RES > GRIT > SPACE",
-            "SHIFT > RES > SPACE > GRIT",
-            "SHIFT > SPACE > GRIT > RES",
-            "SHIFT > SPACE > RES > GRIT",
-            "SPACE > GRIT > RES > SHIFT",
-            "SPACE > GRIT > SHIFT > RES",
-            "SPACE > RES > GRIT > SHIFT",
-            "SPACE > RES > SHIFT > GRIT",
-            "SPACE > SHIFT > GRIT > RES",
-            "SPACE > SHIFT > RES > GRIT",
-        ],
-    );
-    p[s::CHAIN_VIEW] = P::menu("Chain View", 0.0, &["Off", "On"]);
-    p[s::PATTERN_VIEW] = P::menu("Pattern View", 0.0, &["A", "B", "C", "D", "Chain"]);
-    p[s::CHAIN_ON] = P::menu("Chain", 0.0, &["Off", "On"]);
-    let mut c = 0;
-    while c < 4 {
-        p[s::CHAIN0 + c] = P::plain("", 0.0);
-        c += 1;
-    }
-    p[s::TRANSPOSE] = P::cont(
-        "Transpose",
-        0.5,
-        Display::Steps {
-            min: -12,
-            count: 25,
-            fmt: Fmt::new(0, " st"),
-        },
-    );
-    p[s::OCTAVE] = P::cont(
-        "Octave",
-        0.5,
-        Display::Steps {
-            min: -2,
-            count: 5,
-            fmt: Fmt::new(0, ""),
-        },
-    );
-    p[s::RATCHET] = P::cont("Ratchet", 0.0, PERCENT);
-    p[s::NOISE] = P::cont("Noise", 0.0, PERCENT);
-    p[s::UNISON] = P::cont("Unison", 0.0, PERCENT);
-    p[s::ENV_ATTACK] = P::cont("Env Attack", 0.0, PERCENT);
-    p[s::ENV_CURVE] = P::cont("Env Curve", 0.0, PERCENT);
-    p[s::ENV_SHAPE] = P::menu(
-        "Env Shape",
-        0.0,
-        &["Exp", "Lin", "Reverse", "Pump", "Bounce"],
-    );
-    p[s::SMACK] = P::cont("Smack", 0.0, PERCENT);
-    p[s::ENV_WAVE] = P::cont("Env to Wave", 0.5, PERCENT);
-    p[s::ENV_PITCH] = P::cont("Env to Pitch", 0.5, PERCENT);
-    p[s::EXPAND_VIEW] = P::menu("Expand", 0.0, &["Off", "On"]);
-    p[s::BODY] = P::cont("Body", 0.0, PERCENT);
-    p[s::LFO_POLAR] = P::menu("LFO Polarity", 0.0, &["Unipolar", "Bipolar"]);
-    p[s::GATE] = P::cont(
-        "Gate",
-        s::DEFAULTS[s::GATE],
-        Display::linear(2.0, 98.0, 0, "%"),
-    );
-    let mut t = 0;
-    while t < 4 {
-        p[s::TIE0 + t] = P::plain("", 0.0);
-        t += 1;
-    }
-    p[s::LFO_SHAPE] = P::menu(
-        "LFO Shape",
-        0.0,
-        &["Sine", "Tri", "Saw", "Square", "S&H", "Note"],
-    );
-    p[s::LFO_SYNC] = P::menu(
-        "LFO Sync",
-        0.0,
-        &[
-            "Free", "1/16", "1/8", "1/4", "1/2", "1 Bar", "2 Bars", "4 Bars",
-        ],
-    );
-    p[s::LFO_SEL] = P::menu(
-        "LFO Target",
-        0.0,
-        &[
-            "Cutoff", "Reso", "Env Mod", "Decay", "PW", "Sub", "Detune", "Unison", "Noise",
-            "Drive", "Res Freq", "Wave",
-        ],
-    );
-    let mut a = 0;
-    while a < s::LFO_TARGETS.len() {
-        p[s::lfo_amt(a)] = P::cont("LFO Depth", 0.5, BIPOLAR);
-        a += 1;
-    }
-    p[s::FX_ON] = P::toggle("FX", 1.0);
-    p[s::DIST_MODE] = P::menu(
-        "Dist Mode",
-        0.0,
-        &["Off", "Tube", "303", "Clip", "Fold", "Crush"],
-    );
-    p[s::DIST_MIX] = P::cont("Dist Mix", 1.0, PERCENT);
-    p[s::RES_MODE] = P::menu(
-        "Res Mode",
-        0.0,
-        &[
-            "Off", "Phaser 2", "Phaser 4", "Phaser 6", "Phaser 8", "Comb +", "Comb 2x", "Comb -",
-            "Bell", "Formant",
-        ],
-    );
-    p[s::RES_FREQ] = P::cont("Res Freq", s::DEFAULTS[s::RES_FREQ], PERCENT);
-    p[s::RES_FB] = P::cont("Res FB", s::DEFAULTS[s::RES_FB], PERCENT);
-    p[s::RES_MIX] = P::cont("Res Mix", s::DEFAULTS[s::RES_MIX], PERCENT);
-    p[s::SHIFT_MODE] = P::menu("Shift Mode", 0.0, &["Off", "Ring", "Shift", "FM", "Square"]);
-    p[s::BANK] = P::menu(
-        "Osc Bank",
-        0.0,
-        &[
-            "Acid",
-            "Sine>Saw",
-            "Fold",
-            "FM 1:1",
-            "FM 1:2",
-            "FM 1:3",
-            "FM 1:5",
-            "Sync",
-            "Reso",
-            "Tri>Pulse",
-            "Organ",
-            "Ring",
-            "Digital",
-            "Saw Stack",
-            "5th Stack",
-            "Tanh",
-            "Rect",
-            "Half",
-            "Squash",
-            "FB Saw",
-            "FM 2:3",
-            "FM 3:2",
-            "FM 1:7",
-            "FM Chain",
-            "Vowel",
-            "Pluck",
-            "Random",
-            "Stairs",
-            "Spike",
-            "Spectra",
-        ],
-    );
-    p[s::ACC_FX] = P::cont("Grit Accent", 0.0, PERCENT);
-    p[s::ACC_FX + 1] = P::cont("Resonator Accent", 0.0, PERCENT);
-    p[s::ACC_FX + 2] = P::cont("Shift Accent", 0.0, PERCENT);
-    p[s::ACC_FX + 3] = P::cont("Space Accent", 0.0, PERCENT);
-    p[s::SHIFT_AMT] = P::cont("Shift Amount", s::DEFAULTS[s::SHIFT_AMT], PERCENT);
-    p[s::SHIFT_MIX] = P::cont("Shift Mix", s::DEFAULTS[s::SHIFT_MIX], PERCENT);
-    p[s::MOD_MODE] = P::menu("Mod Mode", 0.0, &["Off", "Chorus", "Flanger", "Widener"]);
-    p[s::MOD_RATE] = P::cont("Mod Rate", s::DEFAULTS[s::MOD_RATE], PERCENT);
-    p[s::MOD_DEPTH] = P::cont("Mod Depth", s::DEFAULTS[s::MOD_DEPTH], PERCENT);
-    p[s::MOD_MIX] = P::cont("Mod Mix", s::DEFAULTS[s::MOD_MIX], PERCENT);
-    // The drive's low-pass (open at 100 %), and the four places of the FX page.
-    p[s::DRIVE_LP] = P::cont("Drive LP", 0.0, PERCENT);
-    let mut k = 0;
-    while k < 4 {
-        p[s::FX_SLOT0 + k] = P::menu(
-            "FX Place",
-            s::DEFAULTS[s::FX_SLOT0 + k],
-            &["Drive", "Resonator", "Shift", "Space"],
-        );
+    p[s::WAVE] = choice("Wave", s::WAVE, &voice::WAVES);
+    p[s::SHAPE] = percent("Shape", s::SHAPE);
+    p[s::SUB] = percent("Sub", s::SUB);
+    p[s::THICK] = percent("Thick", s::THICK);
+    p[s::GLIDE] = percent("Glide", s::GLIDE);
+    p[s::FILTER] = choice("Filter", s::FILTER, &voice::FILTERS);
+    p[s::CUTOFF] = percent("Cutoff", s::CUTOFF);
+    p[s::RESO] = percent("Reso", s::RESO);
+    p[s::ENV] = percent("Env", s::ENV);
+    p[s::ATTACK] = percent("Attack", s::ATTACK);
+    p[s::DECAY] = percent("Decay", s::DECAY);
+    p[s::ACCENT] = percent("Accent", s::ACCENT);
+    p[s::BITE] = percent("Bite", s::BITE);
+    p[s::DRIVE_KIND] = choice("Drive Type", s::DRIVE_KIND, &voice::DRIVES);
+    p[s::DRIVE] = percent("Drive", s::DRIVE);
+    k = 0;
+    while k < s::PLACES {
+        let at = s::FX0 + k * s::PLACE_PARAMS;
+        p[at] = choice(PLACES[k][0], at, &fx::KINDS);
+        let mut n = 1;
+        while n < s::PLACE_PARAMS {
+            p[at + n] = percent(PLACES[k][n], at + n);
+            n += 1;
+        }
         k += 1;
     }
-    // The FX page's own LFO.
-    p[s::LFO2_SHAPE] = P::menu(
-        "FX LFO Shape",
-        0.0,
-        &["Sine", "Tri", "Saw", "Square", "S&H", "Note"],
-    );
-    p[s::LFO2_SYNC] = P::menu(
-        "FX LFO Sync",
-        0.0,
-        &[
-            "Free", "1/16", "1/8", "1/4", "1/2", "1 Bar", "2 Bars", "4 Bars",
-        ],
-    );
-    p[s::LFO2_RATE] = P::cont("FX LFO Rate", s::DEFAULTS[s::LFO2_RATE], PERCENT);
-    p[s::LFO2_POLAR] = P::menu("FX LFO Polarity", 0.0, &["Unipolar", "Bipolar"]);
-    p[s::LFO2_SEL] = P::menu(
-        "FX LFO Target",
-        0.0,
-        &[
-            "Drive",
-            "Drive HP",
-            "Drive LP",
-            "Drive Mix",
-            "Res Freq",
-            "Res FB",
-            "Res Mix",
-            "Shift Amount",
-            "Shift Mix",
-            "Space Rate",
-            "Space Depth",
-            "Space Mix",
-            "Drive Vol",
-            "Drive Accent",
-            "Res Accent",
-            "Shift Accent",
-            "Space Accent",
-        ],
-    );
-    let mut a = 0;
-    while a < s::FX_TARGETS.len() {
-        p[s::lfo2_amt(a)] = P::cont("FX LFO Depth", 0.5, BIPOLAR);
-        a += 1;
-    }
-    let mut v = 0;
-    while v < 4 {
-        p[s::FX_VIEW0 + v] = P::menu(
-            "FX View",
-            (v * 2) as f32 / 7.0,
-            &["D", "D2", "R", "R2", "S", "S2", "M", "M2"],
-        );
-        v += 1;
-    }
-    // The second set of the FX knobs (a category in two places) is a copy of the first.
-    let mut k = 0;
-    while k < s::FX_SET_A.len() {
-        p[s::FX_B0 + k] = p[s::FX_SET_A[k]];
+    p[s::SCALE] = choice("Scale", s::SCALE, &s::SCALES);
+    p[s::ROOT] = choice("Key", s::ROOT, &s::ROOTS);
+    p[s::OCTAVE] = number("Octave", s::OCTAVE, -2, 5);
+    p[s::RATE] = choice("Rate", s::RATE, &s::RATE_NAMES);
+    p[s::GATE] = percent("Gate", s::GATE);
+    p[s::SLOT] = choice("Pattern", s::SLOT, &["A", "B", "C", "D"]);
+    p[s::ENGINE] = choice("Engine", s::ENGINE, &line::ENGINES);
+    p[s::WILD] = percent("Wild", s::WILD);
+    p[s::DENSITY] = percent("Density", s::DENSITY);
+    p[s::RANGE] = percent("Range", s::RANGE);
+    p[s::ACCENTS] = percent("Accents", s::ACCENTS);
+    p[s::SLIDES] = percent("Slides", s::SLIDES);
+    p[s::VARY] = percent("Vary", s::VARY);
+    k = 0;
+    while k < CHANGES.len() {
+        p[s::CHANGE0 + k] = P::toggle(CHANGES[k], 1.0);
         k += 1;
     }
+    p[s::CHAIN_ON] = P::toggle("Chain", 0.0);
+    p[s::GROOVE] = choice("Groove", s::GROOVE, &line::GROOVES);
+    p[s::MORPH] = percent("Morph", s::MORPH);
+    p[s::DEPTH] = percent("Depth", s::DEPTH);
+    p[s::PLAY] = choice("Play", s::PLAY, &line::PLAYS);
+    p[s::LENGTH] = number("Steps", s::LENGTH, 1, 16);
+    p[s::REPEAT] = number("Repeat", s::REPEAT, 0, 5);
+    p[s::TURN_RHYTHM] = number("Turn Rhythm", s::TURN_RHYTHM, 0, 16);
+    p[s::TURN_NOTE] = number("Turn Note", s::TURN_NOTE, 0, 16);
+    p[s::TURN_ACCENT] = number("Turn Accent", s::TURN_ACCENT, 0, 16);
+    p[s::MIRROR] = percent("Mirror", s::MIRROR);
+    p[s::SPREAD] = percent("Spread", s::SPREAD);
+    p[s::THIN] = percent("Thin", s::THIN);
+    p[s::FILL] = P::toggle("Fill", 0.0);
     p
 };
 

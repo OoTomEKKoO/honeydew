@@ -2000,7 +2000,7 @@ fn the_note_field_and_the_playhead_are_a_picture() {
     picture(&mut r, "b6_notenfeld");
 }
 
-/// Sting in the rack at the height of one module: its upper block is whole.
+/// Sting in the rack, upright: the whole card is in view.
 #[test]
 fn a_sting_at_the_height_of_a_module_is_a_picture() {
     let mut r = rig();

@@ -89,7 +89,11 @@ pub fn read_preset(bytes: &[u8], into: Option<u16>) -> Result<ModuleInstance, Fl
         payload: &payload,
         path: PATH.into(),
     };
-    Ok(reader.module(&chunk)?.1)
+    let mut module = reader.module(&chunk)?.1;
+    if module.type_id == honeydew_audio::sting::STING {
+        honeydew_audio::sting::settle(&mut module.params);
+    }
+    Ok(module)
 }
 
 /// Whether the module preset `bytes` reads into a module of type `type_id` ([`read_preset`]): its `HEAD` names that
@@ -215,6 +219,9 @@ pub fn read_rack(
         module.instance_id = last;
         // Its sidechain named a channel of the song the rack was saved from.
         module.sidechain = None;
+        if module.type_id == honeydew_audio::sting::STING {
+            honeydew_audio::sting::settle(&mut module.params);
+        }
     }
     *last_instance_id = last;
     Ok(modules)
@@ -534,6 +541,7 @@ impl Reader {
                 clip.fit_loop(bar);
             }
         }
+        settle_stings(&mut song.channels);
         // The track groups hold their invariants (Tag 15): a hand-made or damaged `HDGr` never breaks the playlist.
         song.normalize_groups();
         Ok(song)
@@ -868,6 +876,13 @@ impl Reader {
                         module.params = values;
                     } else {
                         let saved = values.len();
+                        // What the first Sting kept is spread over more params than there are now.
+                        if type_id == honeydew_audio::sting::STING
+                            && honeydew_audio::sting::is_first(&values)
+                        {
+                            honeydew_audio::sting::upgrade(&mut module.params, &values);
+                            continue;
+                        }
                         for (param, value) in module.params.iter_mut().zip(values) {
                             *param = value;
                         }
@@ -1721,6 +1736,47 @@ pub(super) fn writable(path: &ContentPath) -> bool {
     match path {
         ContentPath::Shorthand { root, .. } => matches!(root, ContentRoot::App | ContentRoot::User),
         ContentPath::Plain(path) => std::path::Path::new(path).is_absolute(),
+    }
+}
+
+/// What moves a knob of a first Sting goes on moving the one that took its place ([`honeydew_audio::sting::successor`]).
+/// Where there is none, a modulation ends; an automation stays in the song with its clips, on a param that does not exist.
+fn settle_stings(channels: &mut [Channel]) {
+    use honeydew_audio::sting;
+    let mut taken = HashSet::new();
+    for channel in channels.iter_mut() {
+        for module in &mut channel.rack.modules {
+            if module.type_id == sting::STING && sting::settle(&mut module.params) {
+                taken.insert((channel.id, module.instance_id));
+            }
+        }
+    }
+    if taken.is_empty() {
+        return;
+    }
+    let moved = |id: i32, target: &mut AutomationTarget| -> bool {
+        if !taken.contains(&(id, target.instance_id)) {
+            return true;
+        }
+        let old = usize::try_from(target.param).ok();
+        let Some(new) = old.and_then(sting::successor) else {
+            // The strip of the module itself (its level, its pan) is below zero and stays.
+            if target.param >= 0 {
+                target.param += 1000;
+            }
+            return target.param < 0;
+        };
+        target.param = new as i32;
+        true
+    };
+    for channel in channels {
+        for target in channel.lanes.iter_mut().filter_map(|l| l.target.as_mut()) {
+            moved(channel.id, target);
+        }
+        (channel.file.modulations).retain_mut(|m| moved(m.channel, &mut m.target));
+        for source in &mut channel.file.mods {
+            (source.targets).retain_mut(|t| moved(t.channel, &mut t.target));
+        }
     }
 }
 

@@ -435,10 +435,8 @@ impl Flip {
     }
 }
 
-/// The step that sounds at step `n` of the song: `pattern` as `flip` turns it. The same `n` always gives the same one, so
-/// that a seek, the picture and an export hear one line.
-pub fn flipped(pattern: &Pattern, flip: &Flip, n: i64) -> Step {
-    let len = flip.length.clamp(1, STEPS);
+/// Where in the pattern PLAY and REPEAT are at step `n` of the song.
+fn place(flip: &Flip, n: i64) -> usize {
     let mut n = n;
     if flip.repeat > 0 {
         // The last steps before every half bar come from the ones before them.
@@ -448,7 +446,19 @@ pub fn flipped(pattern: &Pattern, flip: &Flip, n: i64) -> Step {
             n -= size;
         }
     }
-    let at = walk(flip.play, n, len);
+    walk(flip.play, n, flip.length)
+}
+
+/// The written step whose rhythm sounds at step `n` of the song: the one that lights up.
+pub fn written(flip: &Flip, n: i64) -> usize {
+    (place(flip, n) + flip.rhythm) % flip.length.clamp(1, STEPS)
+}
+
+/// The step that sounds at step `n` of the song: `pattern` as `flip` turns it. The same `n` always gives the same one, so
+/// that a seek, the picture and an export hear one line.
+pub fn flipped(pattern: &Pattern, flip: &Flip, n: i64) -> Step {
+    let len = flip.length.clamp(1, STEPS);
+    let at = place(flip, n);
     let turned = |by: usize| pattern[(at + by) % len];
     let rhythm = turned(flip.rhythm);
     let mut step = Step {

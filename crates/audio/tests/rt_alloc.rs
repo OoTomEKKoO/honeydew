@@ -688,6 +688,17 @@ fn the_sampler_never_allocates_on_the_audio_thread() {
     });
 }
 
+/// Sting with every param moved while it plays: the lists of waves, filters, drives and effects among them.
+#[test]
+fn sting_never_allocates_on_the_audio_thread() {
+    use honeydew_audio::instrument::Instrument;
+    use honeydew_audio::sting as s;
+    let mut sting = s::Sting::new(SAMPLE_RATE);
+    sting.set_parameter(s::CHAIN_ON, 1.0);
+    let calls = moved_all_over(&mut sting, s::PARAMS, s::PARAMS * 6, &[]);
+    assert_eq!(calls, 0);
+}
+
 /// The Wavetable Osc in every warp, the new ones too.
 #[test]
 fn the_wavetable_osc_never_allocates_in_any_warp() {

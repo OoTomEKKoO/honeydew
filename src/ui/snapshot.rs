@@ -4390,76 +4390,56 @@ fn the_real_trance_delay_card_is_written_as_pictures() {
     );
 }
 
-/// The real Sting card: the roll over SOUND and FX with each picture chosen, the chain, a jump over three octaves, long
-/// notes, MAP.
+/// The Sting card: every page, each row of SEQ that looks different, a pattern over three octaves, and FLIP turned over.
 #[test]
-fn the_real_sting_card_is_written_as_pictures() {
-    use honeydew_audio::sting as st;
+fn the_sting_card_is_written_as_pictures() {
+    use honeydew_audio::{sting as st, sting_line as line};
     let mut module = ModuleInstance::new(st::STING, 4);
-    let height = crate::panels::fx_sting_height();
-    let shot = |name: &str, module: &mut ModuleInstance, tab: usize, picture: usize, map: bool| {
-        let settings = if map { vec![(61, 1.0)] } else { Vec::new() };
-        PREVIEW_STATE.with(|p| *p.borrow_mut() = (tab, settings));
-        PREVIEW_FLAGS.with(|p| {
-            *p.borrow_mut() = vec![
-                ("sting sound picture", picture),
-                ("sting fx picture", picture),
-            ];
-        });
-        render_card(name, module, "STING", height, None, None);
+    let shot = |name: &str, module: &mut ModuleInstance, tab: usize, row: usize| {
+        PREVIEW_STATE.with(|p| *p.borrow_mut() = (tab, Vec::new()));
+        PREVIEW_FLAGS.with(|p| *p.borrow_mut() = vec![("sting row", row)]);
+        render_card(name, module, "STING", crate::panels::BLOCK, None, None);
         PREVIEW_STATE.with(|p| *p.borrow_mut() = (0, Vec::new()));
         PREVIEW_FLAGS.with(|p| p.borrow_mut().clear());
     };
-    shot("real_sting_new", &mut module, 0, 0, false);
-    // A pattern over three octaves with a note of four steps, slides, ties and accents.
-    let step = |degree: u8, accent: bool, slide: bool| st::Step {
-        rest: false,
-        degree,
-        accent,
-        slide,
-    };
-    let mut wide = [st::Step::REST; st::STEPS];
-    for (k, held) in wide.iter_mut().enumerate().take(4) {
-        *held = step(0, k == 0, k == 3);
+    shot("sting_seq", &mut module, 0, line::NOTE);
+    for (k, v) in [1, 1, 2, 1, 3, 5].into_iter().enumerate() {
+        module.params[st::CHAIN0 + k] = st::value(v, 6);
     }
-    wide[4] = step(14, true, false);
-    wide[6] = step(20, false, true);
-    wide[7] = step(7, false, false);
-    wide[8] = step(7, false, false);
-    wide[10] = step(3, true, false);
-    wide[11] = step(4, false, false);
-    wide[13] = step(0, false, true);
-    wide[14] = step(10, true, false);
-    for (i, s) in wide.iter().enumerate() {
-        module.params[st::PATTERN0 + i] = st::encode(*s);
-    }
-    module.params[st::TIE0] = st::tie_value(0b0000_0100_1000_0111);
-    module.params[st::lfo_amt(0)] = 0.8;
-    module.params[st::lfo_amt(11)] = 0.3;
-    module.params[st::DIST_MODE] = 0.4;
-    module.params[st::RES_MODE] = 0.6;
-    module.params[st::MOD_MODE] = 1.0 / 3.0;
-    module.params[st::FX_ON] = 1.0;
-    for (k, name) in ["osc", "env", "filter", "lfo"].iter().enumerate() {
-        shot(
-            &format!("real_sting_sound_{name}"),
-            &mut module,
-            0,
-            k,
-            false,
-        );
-    }
-    shot("real_sting_map", &mut module, 0, 3, true);
-    for k in [0, 1, 4] {
-        shot(&format!("real_sting_fx_{k}"), &mut module, 1, k, false);
-    }
-    // The chain in place of the roll: A B A C FILL, then empty.
     module.params[st::CHAIN_ON] = 1.0;
-    module.params[st::CHAIN_VIEW] = 1.0;
-    for (i, e) in [1u8, 2, 1, 3, 5, 4, 4].iter().enumerate() {
-        st::set_chain_entry(&mut module.params, i, *e);
+    module.params[st::CHANGE0 + 3] = 0.0;
+    shot("sting_dice", &mut module, 1, line::NOTE);
+    module.params[st::GROOVE] = st::value(5, 8);
+    module.params[st::PLAY] = st::value(3, 7);
+    module.params[st::MIRROR] = 1.0;
+    shot("sting_flip", &mut module, 2, line::NOTE);
+    module.params[st::WAVE] = st::value(14, 15);
+    module.params[st::DRIVE_KIND] = st::value(2, 7);
+    shot("sting_sound", &mut module, 3, line::NOTE);
+    for (k, kind) in [1, 2, 8].into_iter().enumerate() {
+        module.params[st::FX0 + k * st::PLACE_PARAMS] = st::value(kind, 9);
     }
-    shot("real_sting_chain", &mut module, 0, 0, false);
+    shot("sting_fx", &mut module, 4, line::NOTE);
+    // Three octaves, a note of four steps, slides and rolls, and twelve steps.
+    let held = line::Step {
+        tie: true,
+        ..line::Step::note(0, 3)
+    };
+    let mut wide = [line::Step::REST; line::STEPS];
+    wide[..4].copy_from_slice(&[held, held, held, line::Step::note(0, 0)]);
+    wide[4] = line::Step::note(14, 2).slid();
+    wide[5] = line::Step::note(20, 0);
+    wide[7] = line::Step {
+        hits: 3,
+        ..line::Step::note(7, 1)
+    };
+    wide[10] = line::Step::note(3, 3);
+    for (k, s) in wide.into_iter().enumerate() {
+        module.params[st::PATTERN0 + k] = line::encode(s);
+    }
+    module.params[st::LENGTH] = st::value(11, 16);
+    shot("sting_wide", &mut module, 0, line::ROLL);
+    shot("sting_accent", &mut module, 0, line::ACCENT);
 }
 
 /// The Snake's snake crawls along `cells`, some frames on each.
@@ -6388,11 +6368,11 @@ fn every_module_card_is_written_as_a_picture() {
 fn the_rack_is_written_as_pictures() {
     use crate::song::{Channel, ChannelKind};
     use crate::ui::rack::RackPanel;
-    // Name, modules, folded ones, height in U, scroll in U, page and picture of the Sting.
+    // Name, modules, folded ones, height in U, scroll in U.
     type Case = (&'static str, &'static [u16], &'static [usize], f32, f32);
     let cases: [Case; 5] = [
         ("rack_full", &[1017, 1013, 16, 12], &[], 28.0, 0.0),
-        ("rack_effects", &[1017, 1013, 16, 12, 8, 6], &[], 28.0, 27.4),
+        ("rack_effects", &[1017, 1013, 16, 12, 8, 6], &[], 28.0, 13.8),
         (
             "rack_folded",
             &[1017, 1013, 16, 12, 8],
@@ -6463,29 +6443,6 @@ fn the_rack_is_written_as_pictures() {
         }
         println!("preview written: {}", canvas.save(name).display());
     }
-}
-
-/// The Sting's lower block on its pages: what stands under the pictures.
-#[test]
-fn the_sting_pages_are_written_as_pictures() {
-    let pages = [("sting_env", 0, 1), ("sting_fx", 1, 0)];
-    for (name, tab, picture) in pages {
-        PREVIEW_STATE.with(|p| p.borrow_mut().0 = tab);
-        PREVIEW_FLAGS.with(|p| {
-            *p.borrow_mut() = vec![("sting sound picture", picture), ("sting fx picture", 0)];
-        });
-        let mut module = ModuleInstance::new(honeydew_audio::sting::STING, 3);
-        render_card(
-            name,
-            &mut module,
-            "Sting",
-            crate::panels::fx_sting_height(),
-            None,
-            None,
-        );
-    }
-    PREVIEW_STATE.with(|p| p.borrow_mut().0 = 0);
-    PREVIEW_FLAGS.with(|p| p.borrow_mut().clear());
 }
 
 /// The browser's player while its sample sounds: the bars glow where the sound is, with no line.

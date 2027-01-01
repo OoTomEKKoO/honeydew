@@ -113,6 +113,53 @@ fn an_older_half_time_loads_as_it_played() {
     assert_eq!(back[0].params, want);
 }
 
+/// A song of the first Sting, which had 224 params: its line, its knobs and what moves them find their places in the new
+/// one, once; saved again it is one of the new.
+#[test]
+fn a_song_of_the_first_sting_keeps_its_line_and_its_automation() {
+    use honeydew::song::AutomationTarget;
+    use honeydew_audio::{sting, sting_line as line};
+    let mut song = Song::default();
+    song.add_channel(ChannelKind::Instrument);
+    let channel = &mut song.channels[1];
+    let id = channel.rack.add(sting::STING);
+    let mut old = vec![0.5; 224];
+    old[36..100].fill(0.0);
+    // A root with an accent, and the fourth note of the scale.
+    (old[36], old[40]) = (3.0 / 128.0, (1.0 + 4.0 * 3.0) / 128.0);
+    (old[3], old[110], old[111], old[112], old[113]) = (0.3, 0.0, 0.0, 0.0, 0.0);
+    channel.rack.get_mut(id).unwrap().params = old;
+    // Its cutoff was param 2; its wobble, 18, is gone.
+    for param in [2, 18] {
+        let target = AutomationTarget {
+            instance_id: id,
+            param,
+        };
+        channel.add_automation_lane(target);
+    }
+    let mut targets = Vec::new();
+    for _ in 0..2 {
+        song = honeydew::flm::read(&honeydew::flm::write(&song).unwrap()).unwrap();
+        let channel = &song.channels[1];
+        let params = &channel.rack.modules[0].params;
+        assert_eq!(params.len(), sting::PARAMS);
+        assert!((params[sting::RESO] - 0.3).abs() < 1e-6);
+        let p = sting::read_pattern(params, 0);
+        assert_eq!(
+            (p[0], p[4]),
+            (line::Step::note(0, 3), line::Step::note(3, 0))
+        );
+        assert_eq!(p.iter().filter(|s| s.on).count(), 2);
+        targets.push(
+            (channel.lanes.iter().filter_map(|l| l.target))
+                .map(|t| t.param)
+                .collect::<Vec<_>>(),
+        );
+    }
+    assert_eq!(targets[0], [sting::CUTOFF as i32, 1018]);
+    assert_eq!(targets[0], targets[1]);
+}
+
 #[test]
 fn an_flp_carries_them_as_fruity_reeverb_2_and_fruity_limiter_with_their_settings() {
     // A fresh instance's saved states are Lemon Studio's (Lemon Limiter's 169-byte layout, version 7).

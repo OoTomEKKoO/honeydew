@@ -296,6 +296,13 @@ pub fn cutoff_hz(v: f32) -> f32 {
     30.0 * 200.0_f32.powf(v.max(0.0).powf(1.5))
 }
 
+/// Where CUTOFF stands for `hz`: [`cutoff_hz`] the other way round.
+pub fn cutoff_of(hz: f32) -> f32 {
+    ((hz / 30.0).max(1.0).ln() / 200.0_f32.ln())
+        .powf(1.0 / 1.5)
+        .min(1.0)
+}
+
 /// By how many octaves the envelope opens the filter at its top, without an accent.
 pub fn env_octaves(env: f32) -> f32 {
     5.5 * env
@@ -702,6 +709,17 @@ impl Voice {
         }
         y
     }
+}
+
+/// Filter `kind` with its cutoff at `hz`, for a picture: how loud a pitch comes out of it. App thread.
+pub fn filter_picture(kind: usize, reso: f32, hz: f32) -> filter::Setup {
+    let mut p = house(kind);
+    p[filter::CUTOFF] = ((hz / 20.0).ln() / 1000f32.ln()).clamp(0.0, 1.0);
+    p[filter::RESO] = 0.75 * reso;
+    if kind == LADDER {
+        p[filter::CHARACTER] = filter::LADDER as f32 / (filter::CHARACTERS.len() - 1) as f32;
+    }
+    filter::Setup::new(&p, 0.0, 48_000.0)
 }
 
 /// Filter One's knobs for filter `kind` of [`FILTERS`].

@@ -62,7 +62,6 @@ pub mod spectrum;
 mod spreader;
 pub mod sting;
 pub mod sting_effects;
-pub mod sting_fx;
 pub mod sting_line;
 pub mod sting_voice;
 pub mod stream;

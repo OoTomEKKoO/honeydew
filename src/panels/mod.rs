@@ -105,16 +105,6 @@ pub(crate) use fx::sampler::{
 };
 pub(crate) use fx::wavetable_osc::{drive as table_drive, wave as table_wave};
 
-/// Where a Sting's second block starts, in U under the card's top.
-pub fn fx_sting_lower_top() -> f32 {
-    fx::sting::LOWER_TOP
-}
-
-/// The card height of a Sting, in U ([`crate::ui::rack`]).
-pub fn fx_sting_height() -> f32 {
-    fx::sting::HEIGHT
-}
-
 pub fn fx_trance_gate_height() -> f32 {
     fx::trance_gate::HEIGHT
 }

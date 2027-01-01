@@ -119,130 +119,39 @@ fn own(type_id: u16, name: &str) -> Option<&'static str> {
         (trance_gate::TRANCE_GATE, "Depth") => "Wie tief die Lücken sind: 100 % ist ganz still.",
         (trance_gate::TRANCE_GATE, "Density") => "Wie viele Steps ein Zufallsmuster einschaltet.",
         (trance_gate::TRANCE_GATE, "Swing") => "Hält jeden zweiten Step zurück: shuffle-Gefühl.",
-        (sting::STING, "Density") => {
-            "Wie viele Steps beim nächsten GENERATE Töne bekommen, der Rest sind Pausen."
+        (sting::STING, "Shape") => "Formt die Welle um, von einem Ende zum anderen.",
+        (sting::STING, "Sub") => "Ein tiefer Ton eine Oktave darunter, am Filter vorbei.",
+        (sting::STING, "Thick") => "Legt verstimmte Kopien dazu: breiter und dicker.",
+        (sting::STING, "Glide") => "Wie lange ein SLIDE zum nächsten Ton braucht.",
+        (sting::STING, "Env") => "Wie weit jeder Ton den Filter aufreißt.",
+        (sting::STING, "Attack") => "Wie weich der Filter aufgeht. 0 ist sofort da.",
+        (sting::STING, "Decay") => "Wie schnell der Filter wieder zugeht.",
+        (sting::STING, "Accent") => "Wie viel lauter und heller die betonten Töne werden.",
+        (sting::STING, "Drive") => "Wie stark verzerrt wird.",
+        (sting::STING, "Gate") => "Wie lange jeder Ton gehalten wird, als Anteil seines Steps.",
+        (sting::STING, "Wild") => {
+            "Wie weit sich DICE von dem entfernt, was die ENGINE sonst macht."
         }
-        (sting::STING, "Types") => {
-            "Wie stark jeder Takt vom geschriebenen Pattern abweicht: Töne rutschen um ein bis drei Stufen der Tonleiter, Accents kippen. 0 = genau wie geschrieben, 100 = fast jeder Ton verändert. Jeder Takt ist anders, aber beim erneuten Abspielen derselbe."
+        (sting::STING, "Density") => "Wie viele Steps DICE mit Tönen füllt, der Rest sind Pausen.",
+        (sting::STING, "Range") => "Wie weit die Töne von DICE auseinander liegen.",
+        (sting::STING, "Accents") => "Wie viele Töne DICE betont.",
+        (sting::STING, "Slides") => "Wie viele Töne DICE in den nächsten gleiten lässt.",
+        (sting::STING, "Vary") => {
+            "Beim Abspielen klingt jeder Takt ein wenig anders. 0 ist genau wie geschrieben."
         }
-        (sting::STING, "Jumps") => {
-            "Wie oft das Muster eine Oktave hoch springt (der typische 303-Bounce)."
+        (sting::STING, "Morph") => "Wandert vom gewählten GROOVE durch alle anderen.",
+        (sting::STING, "Depth") => "Wie stark der GROOVE wirkt. 0 ist ganz gerade.",
+        (sting::STING, "Steps") => "Wie viele Steps das Pattern hat.",
+        (sting::STING, "Repeat") => "So viele Steps werden vor jeder Takthälfte wiederholt.",
+        (sting::STING, "Turn Rhythm") => {
+            "Dreht den Rhythmus um so viele Steps, die Melodie bleibt."
         }
-        (sting::STING, "Accents") => {
-            "Wie viele Töne laut und hell akzentuiert werden: mehr Punch und Filter-Öffnung."
-        }
-        (sting::STING, "Slides") => "Wie viele Töne weich in den nächsten gleiten (Legato-Slide).",
-        (sting::STING, "Fill") => {
-            "Welcher Fill gespielt wird, solange du FILL gedrückt hältst (1 bis 16). Jede Nummer baut sich aus Teilen deines Patterns zusammen: gleiche Nummer, gleicher Fill. Jeder Druck würfelt eine neue Nummer; automatisierbar."
-        }
-        (sting::STING, "Shift Mode") => {
-            "Ring: das Signal mal einer Sinusschwingung (metallisch). Shift: alle Töne um gleich viele Hz verschoben (unharmonisch). FM: der Ton biegt seine eigene Verzögerung, also moduliert er sich selbst. Square: wie Ring, aber mit Rechteck als Träger (härter, intensiver)."
-        }
-        (sting::STING, "Shift Amount") => {
-            "Ring: Frequenz der Schwingung (20 Hz bis 4 kHz). Shift: Verschiebung in Hz, Mitte = keine. FM: Stärke der Verbiegung. Square: Frequenz des Rechtecks (20 Hz bis 4 kHz)."
-        }
-        (sting::STING, "Osc Bank") => {
-            "Die Wellenform-Familie. ACID ist Puls bis Säge wie beim 303; die anderen 29 nutzen den WAVE-Regler jeweils anders: Sinus zur Säge, Wellenfalten, viele FM-Varianten (Index), Hard-Sync, Resonanz-Säge, Orgel, Ring, Stufen, Säge-Stapel, Quinten, Tanh-Sättigung, gleichgerichteter Sinus, Phase Distortion, Feedback-FM, Vokal-Formanten, Zupf-Ton, Zufalls-Wellen, Nadeln und Zufalls-Spektren."
-        }
-        (sting::STING, "Grit Accent") => {
-            "Wie stark dieser Effekt vom Accent abhängt. 0: der Effekt läuft immer wie eingestellt. Höher: auf Schritten ohne Accent wird er leiser, auf Accents wird er voll nass und zusätzlich mehr aufgedreht (Drive). 100: nur auf Accents."
-        }
-        (sting::STING, "Resonator Accent") => {
-            "Wie stark dieser Effekt vom Accent abhängt. 0: der Effekt läuft immer wie eingestellt. Höher: auf Schritten ohne Accent wird er leiser, auf Accents wird er voll nass und zusätzlich stärker rückgekoppelt und höher gestimmt. 100: nur auf Accents."
-        }
-        (sting::STING, "Shift Accent") => {
-            "Wie stark dieser Effekt vom Accent abhängt. 0: der Effekt läuft immer wie eingestellt. Höher: auf Schritten ohne Accent wird er leiser, auf Accents wird er voll nass und zusätzlich weiter verschoben (höhere Frequenz). 100: nur auf Accents."
-        }
-        (sting::STING, "Space Accent") => {
-            "Wie stark dieser Effekt vom Accent abhängt. 0: der Effekt läuft immer wie eingestellt. Höher: auf Schritten ohne Accent wird er leiser, auf Accents wird er voll nass und zusätzlich tiefer moduliert (mehr Tiefe). 100: nur auf Accents."
-        }
-        (sting::STING, "Chain") => {
-            "AN: statt des einen Patterns spielt die Kette (bis zu 16 Felder aus A, B, C, D und FILL) ein Pattern nach dem anderen, jedes einmal. Mit EXPAND siehst du die Kette; das erste leere Feld beendet sie. FILL spielt das Pattern davor als Fill."
-        }
-        (sting::STING, "Swing") => "Hält jeden zweiten Step zurück: shuffle-Gefühl.",
-        (sting::STING, "Sub") => {
-            "Mischt eine Oktave tiefer ein Rechteck dazu: mehr Körper im Bass."
-        }
-        (sting::STING, "Detune") => {
-            "Eine zweite Säge leicht verstimmt dazu: fetter, breiter Klang."
-        }
-        (sting::STING, "Filter") => {
-            "LP 24 ist das klassische 303-Filter. LP 12 und LP 6 klingen offener und sanfter. Band lässt nur ein Frequenzband durch (nasal), High nimmt die Bässe weg, Notch schneidet eine Lücke hinein (phasig)."
-        }
-        (sting::STING, "Slide Time") => {
-            "Wie schnell Slides gleiten: links schnell, rechts langsam."
-        }
-        (sting::STING, "Wobble") => {
-            "Ein zum Tempo laufender Filter-LFO: der Klang wabert im Achtel-Takt."
-        }
-        (sting::STING, "Key Track") => "Wie stark sich der Filter mit der Tonhöhe mitbewegt.",
-        (sting::STING, "Scale") => "Die Tonleiter, aus der das Muster seine Töne nimmt.",
-        (sting::STING, "Root") => "Der Grundton des Musters.",
-        (sting::STING, "Length") => {
-            "Wie viele Steps das Muster lang ist (1 bis 16), kürzer ergibt Polyrhythmen."
-        }
-        (sting::STING, "Direction") => "In welche Richtung das Muster läuft.",
-        (sting::STING, "Rate") => {
-            "Wie schnell die Steps laufen: 1/16 ist normal, 1/8 halb so schnell."
-        }
-        (sting::STING, "Loop") => {
-            "Reset: das Muster beginnt in jedem Takt neu. Free: es läuft frei weiter."
-        }
-        (sting::STING, "Seed") => {
-            "Die Nummer des Würfelwurfs: dieselbe Nummer mit denselben Reglern ergibt immer dasselbe Muster. Drehen würfelt ein neues Muster."
-        }
-        (sting::STING, "Live") => {
-            "An: Density, Jumps, Accent, Slide und Length schreiben das Muster beim Drehen aus dem Seed neu. Aus: das Muster bleibt."
-        }
-        (sting::STING, "Transpose") => "Schiebt das ganze Muster um Halbtöne nach oben oder unten.",
-        (sting::STING, "Octave") => "Schiebt das ganze Muster um ganze Oktaven.",
-        (sting::STING, "Ratchet") => {
-            "Wie oft ein Step zweimal kurz hintereinander anschlägt (Roll-Effekt)."
-        }
-        (sting::STING, "Noise") => "Mischt Rauschen vor den Filter: rauchig, Hi-Hat-artig.",
-        (sting::STING, "Unison") => {
-            "Zwei weitere leicht verstimmte Sägen dazu: breiter, Trance-Lead-Klang."
-        }
-        (sting::STING, "Env Attack") => {
-            "Wie langsam sich der Filter pro Ton öffnet: 0 ist der harte 303-Zap, mehr ergibt ein weiches Wow."
-        }
-        (sting::STING, "Env Curve") => {
-            "Biegt den Filter-Verlauf: höher fällt er steiler ab (kürzer, knackiger)."
-        }
-        (sting::STING, "Gate") => {
-            "Wie lang jeder Ton im Step klingt (2 bis 98 Prozent, Mitte = 50). Gebundene Töne (TIE) und Slides ignorieren das."
-        }
-        (sting::STING, "LFO Shape") => {
-            "Die Form des LFO: Sinus, Dreieck, Säge, Rechteck, Zufallsstufen im Takt (S&H, nur synchron) oder NOTE: bei jedem neu angeschlagenen Ton ein neuer Zufallswert (Slides und gebundene Töne behalten ihn)."
-        }
-        (sting::STING, "LFO Sync") => {
-            "FREE läuft mit der Rate frei in Hz. Die Brüche (1/16 bis 4 Takte) laufen im Tempo des Songs."
-        }
-        (sting::STING, "LFO Depth") => {
-            "Wie stark der LFO den gewählten Regler bewegt. Minus dreht ihn um. Mit MAP wählst du den Regler."
-        }
-        (sting::STING, "LFO Target") => "Der Regler, dessen Tiefe der DEPTH-Knopf gerade zeigt.",
-        (sting::STING, "FX") => "Schaltet alle drei Effekte dieser Seite auf einmal aus (Bypass).",
-        (sting::STING, "Dist Mode") => {
-            "Die Verzerrung: Tube (weich), 303 (Diode des Originals), Clip (hart), Fold (faltet die Welle), Crush (Bits und Samplerate)."
-        }
-        (sting::STING, "Dist Mix") => "Wie viel verzerrtes Signal zum trockenen kommt.",
-        (sting::STING, "Res Mode") => {
-            "Der Resonator: Phaser (4 oder 8 Stufen), Comb plus (metallisch), Comb minus (hohl) oder Formant (Vokale)."
-        }
-        (sting::STING, "Res Freq") => {
-            "Die Frequenz des Resonators. Beim Formant wählt sie den Vokal (A, E, I, O, U)."
-        }
-        (sting::STING, "Res FB") => {
-            "Die Resonanz (Rückkopplung) des Resonators: mehr ist schärfer."
-        }
-        (sting::STING, "Res Mix") => "Wie viel Resonator zum trockenen Signal kommt.",
-        (sting::STING, "Mod Mode") => {
-            "Raum und Bewegung: Chorus (breit, weich), Flanger (jagender Kammfilter) oder Widener (macht ein Mono-Signal breit)."
-        }
-        (sting::STING, "Mod Rate") => "Wie schnell Chorus und Flanger schwingen.",
-        (sting::STING, "Mod Depth") => "Wie tief die Bewegung ist, beim Widener wie breit.",
-        (sting::STING, "Mod Mix") => "Wie viel Effekt zum trockenen Signal kommt.",
+        (sting::STING, "Turn Note") => "Dreht die Melodie um so viele Töne, der Rhythmus bleibt.",
+        (sting::STING, "Turn Accent") => "Dreht die Betonungen um so viele Steps.",
+        (sting::STING, "Mirror") => "Stellt die Melodie auf den Kopf: hoch wird tief.",
+        (sting::STING, "Spread") => "Wirft Töne in höhere Oktaven.",
+        (sting::STING, "Thin") => "Lässt schwache Töne weg, die betonten bleiben am längsten.",
+        (sting::STING, "Bite") => "Macht den Anschlag des Filters kürzer und schärfer.",
         (dual_filter::DUAL_FILTER, "Link") => "Koppelt beide Filter, damit sie zusammen laufen.",
         _ => return None,
     };

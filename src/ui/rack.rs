@@ -200,9 +200,7 @@ pub fn ui_height(type_id: u16) -> Option<f32> {
         | honeydew_audio::room_one::ROOM_ONE
         | ott::OTT
         | trance_gate::TRANCE_GATE => BLOCK,
-        snake::SNAKE => crate::panels::BLOCK,
-        // A sequencer over a whole block of controls.
-        sting::STING => DOUBLE_BLOCK,
+        snake::SNAKE | sting::STING => BLOCK,
         // A sound, how it is played, and what is done to it: a whole phone.
         SAMPLER => crate::panels::fx_sampler_height(),
         wavetable_osc::WAVETABLE_OSC => BLOCK,
@@ -450,9 +448,9 @@ pub fn rack_rect_over(area: Rect, open: f32, portrait: bool, half: f32, m: &Metr
 }
 
 /// How much of the area's height the half open rack of a portrait window takes: the header and one whole block of a card
-/// ([`crate::panels::fx_sting_lower_top`]), as long as the song keeps a good third.
+/// ([`BLOCK`]), as long as the song keeps a good third.
 pub fn half_place(area: Rect, m: &Metrics) -> f32 {
-    let block = m.u(HEADER_FULL + crate::panels::fx_sting_lower_top() + 0.6);
+    let block = m.u(HEADER_FULL + BLOCK + 0.5 * CARD_GAP + 0.6);
     (block / area.height().max(1.0)).clamp(0.4, 0.62)
 }
 
@@ -1981,12 +1979,11 @@ mod snap_tests {
     /// A card taller than the rack rests at each view of it down to its foot, also as the only one; a rack without room for
     /// a card has no such places.
     #[test]
-    fn a_tall_card_without_blocks_rests_at_its_foot_too() {
+    fn a_tall_card_rests_at_its_foot_too() {
         use eframe::egui::{Rect, pos2};
         let rack = Rect::from_min_max(pos2(0.0, 0.0), pos2(200.0, 300.0));
         let points = |rack: Rect, heights: &[f32]| {
-            let second = vec![None; heights.len()];
-            super::RackPanel::snap_points(rack, 10.0, 1.0, false, heights, &second, None, 1e4)
+            super::RackPanel::snap_points(rack, 10.0, 1.0, false, heights, None, 1e4)
         };
         let first = super::flow_sends(rack, 0.0, 10.0, false, &[70.0], None).cards[0].top();
         let view = 300.0 - first;
@@ -2001,29 +1998,6 @@ mod snap_tests {
         assert_eq!(points(rack, &[8.0]), [0.0]);
         let shut = rack.with_max_y(first - 5.0);
         assert_eq!(points(shut, &[70.0]).len(), 1);
-    }
-
-    /// A card with two blocks that is taller than the rack rests at both; one that fits only at its top.
-    #[test]
-    fn a_tall_card_rests_at_its_second_block_too() {
-        use eframe::egui::{Rect, pos2};
-        let points = |height: f32| {
-            let rack = Rect::from_min_max(pos2(0.0, 0.0), pos2(200.0, height));
-            let second = [Some(14.0), None];
-            super::RackPanel::snap_points(
-                rack,
-                10.0,
-                1.0,
-                false,
-                &[27.0, 8.0],
-                &second,
-                None,
-                1000.0,
-            )
-        };
-        assert_eq!(points(180.0)[..2], [0.0, 140.0]);
-        assert_eq!(points(180.0).len(), 3);
-        assert_eq!(points(400.0).len(), 2);
     }
 
     #[test]
@@ -2417,8 +2391,7 @@ impl RackPanel {
     }
 
     /// The snap points of the snapping scroll ([`Self::scroll_snap`]): the offsets (points) that put each card flush
-    /// under the header, clamped to the end of the rack (`max`), and the second block of each card that has one (`second`,
-    /// in U under the card's top) where the whole card does not fit. A taller card without one rests at each view of it down
+    /// under the header, clamped to the end of the rack (`max`). A card taller than the rack rests at each view of it down
     /// to its foot, so that all its controls can be reached.
     #[allow(clippy::too_many_arguments)]
     fn snap_points(
@@ -2427,7 +2400,6 @@ impl RackPanel {
         ppp: f32,
         input: bool,
         heights: &[f32],
-        second: &[Option<f32>],
         sends: Option<SendRows>,
         max: f32,
     ) -> Vec<f32> {
@@ -2436,14 +2408,12 @@ impl RackPanel {
             return Vec::new();
         };
         let mut points: Vec<f32> = Vec::with_capacity(cards.len());
-        for (i, c) in cards.iter().enumerate() {
+        for c in &cards {
             let fits = c.height() <= rack.bottom() - first;
-            let block = second.get(i).copied().flatten().filter(|_| !fits);
-            let tops = [Some(c.top()), block.map(|b| c.top() + b * u)];
             let offset = |top: f32| ((top - first) / ppp).clamp(0.0, max.max(0.0));
-            points.extend(tops.into_iter().flatten().map(offset));
+            points.push(offset(c.top()));
             let view = rack.bottom() - first;
-            if !fits && block.is_none() && view > u {
+            if !fits && view > u {
                 let foot = c.bottom() - view;
                 let views = (1..).map(|k| c.top() + k as f32 * view);
                 points.extend(views.take_while(|&top| top < foot).map(offset));
@@ -2756,23 +2726,8 @@ impl RackPanel {
             if snapping {
                 let from = start;
                 self.snap_free = moved;
-                let second: Vec<Option<f32>> = (channel.rack.modules.iter())
-                    .map(|m| match m.type_id {
-                        _ if m.minimized => None,
-                        honeydew_audio::sting::STING => Some(crate::panels::fx_sting_lower_top()),
-                        _ => None,
-                    })
-                    .collect();
-                let points = Self::snap_points(
-                    rack,
-                    u,
-                    ppp,
-                    input,
-                    &heights,
-                    &second,
-                    sends,
-                    axes[Y].max() as f32,
-                );
+                let points =
+                    Self::snap_points(rack, u, ppp, input, &heights, sends, axes[Y].max() as f32);
                 if self.snap_index.is_none() {
                     // First frame: the card nearest to the offset.
                     self.snap_index = (0..points.len()).min_by(|&a, &b| {

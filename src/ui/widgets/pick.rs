@@ -98,7 +98,36 @@ pub(crate) fn pick_pictured(
             left..=rect.right() - m.u(1.05),
             rect.top() + m.u(0.2)..=rect.bottom() - m.u(0.2),
         );
-        super::picture::paint(ui.painter(), cx, hole, p.now, ink);
+        // A field hardly wider than its name has pictures only in its list.
+        if hole.width() > m.u(1.0) {
+            super::picture::paint(ui.painter(), cx, hole, p.now, ink);
+        }
     }
     picked
+}
+
+/// Only what a tap on `rect` does: the list of `items` with `current` marked, and the one that is picked. Its face is the
+/// caller's; the second says whether a finger is on it.
+pub(crate) fn choose(
+    ui: &mut Ui,
+    cx: &UiCtx,
+    (id, rect): (Id, Rect),
+    cap: &str,
+    items: &[&str],
+    current: usize,
+    ink: Color32,
+) -> (Option<usize>, bool) {
+    let c = Control::new(id, rect, cap, ink, 0.0);
+    let response = focus::interact(ui, rect, id, Sense::click());
+    if response.clicked() {
+        open_popup(ui, id, rect.center());
+        crate::haptics::fine(ui.ctx());
+    }
+    let picked = item_popup(ui, cx, &c, items, current).filter(|&k| k != current);
+    if picked.is_some() {
+        crate::haptics::fine(ui.ctx());
+    }
+    let value = items.get(picked.unwrap_or(current)).copied();
+    response.widget_info(|| combo_info(&c, value.unwrap_or_default()));
+    (picked, response.is_pointer_button_down_on())
 }
