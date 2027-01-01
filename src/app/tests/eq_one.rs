@@ -48,10 +48,11 @@ fn a_tap_on_its_window_opens_a_tracks_own_equalizer() {
     let rack = &r.app.song.channels[2].rack;
     assert_eq!((rack.shown().len(), rack.modules.len()), (shown, shown + 1));
     let card = texts(&r);
-    assert!(card.iter().any(|t| t == "MID 1"), "{card:?}");
+    assert!(card.iter().any(|t| t == "SAME LEVEL"), "{card:?}");
     assert!(!card.iter().any(|t| t == "Add Module"));
     // Its points move it, and nothing else of the rack.
-    let point = text_at(&r, "4");
+    // In the window over the scale, where the fourth stands.
+    let point = text_at(&r, "2K") - vec2(0.0, 2.0 * U);
     r.press(point);
     for k in 1..=10 {
         r.drag_to(point + vec2(0.0, 4.0 * k as f32));
@@ -67,7 +68,7 @@ fn a_tap_on_its_window_opens_a_tracks_own_equalizer() {
     settle(&mut r);
     r.app.navigate(Nav::Open(Overlay::Rack(2)));
     settle(&mut r);
-    assert!(!texts(&r).iter().any(|t| t == "MID 1"));
+    assert!(!texts(&r).iter().any(|t| t == "SAME LEVEL"));
     let rack = &r.app.song.channels[2].rack;
     assert_eq!(rack.modules.len(), shown + 1);
     assert!(

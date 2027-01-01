@@ -819,6 +819,8 @@ pub struct PanelState {
     pub tints: Vec<(std::ops::RangeInclusive<u32>, Color32)>,
     /// Module-state flags for [`Show::Flag`] by [`flag`] key, set by the card wiring; absent is 0.
     pub flags: HashMap<&'static str, usize>,
+    /// EQ One's A and B (screen only).
+    pub sides: Option<fx::eq_one::Sides>,
     /// The file name of the module's loaded sample (the 3x Osc custom waveform, `CSTM` `PATH`), set by the card
     /// wiring; empty while none is loaded.
     pub sample_name: String,

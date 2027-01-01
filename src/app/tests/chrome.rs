@@ -1,8 +1,6 @@
 //! The playlist screen's chrome: the head plate and the transport bar, the keys under it, the editors' rim and close key,
 //! and the add-channel `+`.
 
-use eframe::egui::{Color32, Shape, epaint::CircleShape};
-
 use super::*;
 
 /// The transport bar's height: the panel's while no keys are open under it (`main_screen::deck::BAR_U`, in whole pixels).
@@ -20,18 +18,6 @@ fn keys_at(k: f32) -> egui::Rect {
 }
 
 impl Rig {
-    /// The last frame's filled circles centred on `center`, with their index in the shapes.
-    fn discs_at(&self, center: Pos2) -> Vec<(usize, CircleShape)> {
-        (self.out.shapes.iter().enumerate())
-            .filter_map(|(i, s)| match &s.shape {
-                Shape::Circle(c) if c.center == center && c.fill != Color32::TRANSPARENT => {
-                    Some((i, *c))
-                }
-                _ => None,
-            })
-            .collect()
-    }
-
     /// Lets an opened clip editor's split settle (`ui::split`): f halves toward 0 each frame and snaps on the ninth.
     pub(super) fn slide_split(&mut self) {
         for _ in 0..9 {

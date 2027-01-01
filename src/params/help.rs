@@ -51,7 +51,7 @@ fn own(type_id: u16, name: &str) -> Option<&'static str> {
         (EQ_ONE, n) if n.ends_with("Freq") => "Die Tonhöhe, an der dieses Band arbeitet.",
         (EQ_ONE, n) if n.ends_with("Gain") => "Hebt diesen Bereich an oder senkt ihn ab.",
         (EQ_ONE, n) if n.ends_with("Width") => {
-            "Wie breit das Band greift. Bei LOW CUT und HIGH CUT: die Betonung am Rand."
+            "Wie breit das Band greift. Bei Band 1 und 6: die Betonung am Rand."
         }
         (EQ_ONE, n) if n.ends_with("Dynamic") => {
             "Das Band arbeitet nur so viel, wie der Bereich gerade laut ist. Ganz links immer gleich."

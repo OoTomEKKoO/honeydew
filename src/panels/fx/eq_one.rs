@@ -3,11 +3,12 @@
 //!
 //! In the window the track's colour is what comes out; quiet over it stands what was taken away, bright what was added. The
 //! line is worked out from the very numbers the sound goes through ([`e::Curve`]). A finger takes the nearest point and
-//! moves it from wherever it came down, so that it never covers it.
+//! moves it from wherever it came down, so that it never covers it. Two fingers bring the window closer; then one beside the
+//! rings moves it, and a double tap there shows all again.
 
 use std::sync::{Arc, Mutex};
 
-use eframe::egui::{Align2, Color32, Context, Id, Rect, Sense, Stroke, Ui, pos2, vec2};
+use eframe::egui::{Align2, Color32, Context, Id, Pos2, Rect, Sense, Stroke, Ui, pos2, vec2};
 use honeydew_audio::eq_one::find::{Clash, Finder, Spot, clash, overlap};
 use honeydew_audio::eq_one::{self as e, view};
 use honeydew_audio::filter::view as ear;
@@ -20,7 +21,7 @@ use crate::params::hertz;
 use crate::song::ModuleInstance;
 use crate::ui::widgets::gear::{self, Key};
 use crate::ui::widgets::{pick, picture};
-use crate::ui::{Touch, UiCtx, touches};
+use crate::ui::{Finger, Touch, UiCtx, touches};
 
 const GAP: f32 = 0.1;
 /// The band in hand, and with it its row of knobs (screen only).
@@ -32,7 +33,6 @@ const CLASH: usize = 2;
 /// The band a card begins with.
 const FIRST: usize = 2;
 
-const NAMES: [&str; e::BANDS] = ["LOW CUT", "LOW", "MID 1", "MID 2", "HIGH", "HIGH CUT"];
 const SHAPES: [&str; 4] = ["BELL", "LOW SHELF", "HIGH SHELF", "NOTCH"];
 const SLOPES: [&str; 3] = ["12 DB", "24 DB", "48 DB"];
 
@@ -100,8 +100,96 @@ struct Memory {
     own: Vec<f32>,
     other: Vec<f32>,
     clash: Option<Clash>,
-    /// The band a finger holds.
-    held: Option<usize>,
+    /// The band a finger holds, and its params as they were before.
+    held: Option<(usize, [f32; e::PER_BAND])>,
+    /// Two fingers closer and further, or one beside the points, move the window.
+    view: View,
+    pans: bool,
+    spots_on: Vec<(u64, Pos2)>,
+    spread: Option<(f32, f32)>,
+}
+
+/// What of the ten octaves the window shows: from where, and how much of them (0 … 1).
+#[derive(Clone, Copy, Debug, PartialEq)]
+struct View {
+    from: f32,
+    span: f32,
+}
+
+impl Default for View {
+    fn default() -> Self {
+        Self {
+            from: 0.0,
+            span: 1.0,
+        }
+    }
+}
+
+impl View {
+    /// The narrowest: an octave and a quarter.
+    const LEAST: f32 = 0.125;
+
+    fn held(self) -> Self {
+        let span = self.span.clamp(Self::LEAST, 1.0);
+        Self {
+            from: self.from.clamp(0.0, 1.0 - span),
+            span,
+        }
+    }
+
+    /// Where the place `t` of all ten octaves stands in the window (0 … 1 in it).
+    fn of(self, t: f32) -> f32 {
+        (t - self.from) / self.span
+    }
+
+    fn at(self, x: f32) -> f32 {
+        self.from + x * self.span
+    }
+
+    fn near(self) -> bool {
+        self.span < 0.999
+    }
+
+    /// So that `t` is in the window, not at its very edge.
+    fn shows(self, t: f32) -> Self {
+        let edge = 0.12 * self.span;
+        let from = (self.from).min(t - edge).max(t + edge - self.span);
+        Self { from, ..self }.held()
+    }
+}
+
+/// How it was and how it is (A and B): the one that sounds, and the params of both. A stands still from when the card
+/// was opened: the first thing one turns is B's, so that A is always the way back.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Sides {
+    now: usize,
+    of: [Vec<f32>; 2],
+}
+
+impl Sides {
+    /// Takes in what `params` are now.
+    fn hear(kept: &mut Option<Self>, params: &[f32]) -> usize {
+        let sides = kept.get_or_insert_with(|| Self {
+            now: 0,
+            of: [params.to_vec(), params.to_vec()],
+        });
+        if sides.of[sides.now] != params {
+            if sides.of[0] == sides.of[1] {
+                sides.now = 1;
+            }
+            sides.of[sides.now] = params.to_vec();
+        }
+        sides.now
+    }
+
+    /// Lets side `to` sound, and says which params that moved.
+    fn turn(&mut self, to: usize, params: &mut [f32]) -> Vec<usize> {
+        self.now = to;
+        let moved = (0..params.len()).filter(|&i| params[i] != self.of[to][i]);
+        let moved: Vec<usize> = moved.collect();
+        params.copy_from_slice(&self.of[to]);
+        moved
+    }
 }
 
 fn memory(ui: &Ui, instance_id: i32) -> Arc<Mutex<Memory>> {
@@ -153,20 +241,43 @@ fn bands(
     ink: Color32,
 ) -> Vec<usize> {
     let hand = in_hand(st);
-    let keys: Vec<Key> = (NAMES.iter().enumerate())
-        .map(|(k, n)| Key::new(n, (k == hand).then_some(ink)))
-        .collect();
+    let keys = [0, 1, 2, 3, 4, 5].map(|k| Key::new("", (k == hand).then_some(ink)));
     let tapped = gear::rail(ui, cx, id, r, &keys).tapped;
-    let w = r.width() / e::BANDS as f32;
-    for b in (0..e::BANDS).filter(|b| on(&module.params, *b)) {
-        let at = pos2(r.left() + w * (b as f32 + 0.5), r.top() + cx.m.u(0.27));
-        ui.painter().circle_filled(at, cx.m.u(0.07), ink);
+    let (w, m) = (r.width() / e::BANDS as f32, cx.m);
+    for b in 0..e::BANDS {
+        let p = &module.params;
+        let middle = pos2(r.left() + w * (b as f32 + 0.5), r.center().y);
+        let c = match (b == hand, on(p, b)) {
+            (true, _) => picture::bright(ink),
+            (_, true) => gear::ink(cx, 0.85),
+            _ => gear::ink(cx, 0.4),
+        };
+        // Its number, as on its ring, and its form.
+        let at = Rect::from_center_size(middle - vec2(m.u(0.42), 0.0), vec2(m.u(0.7), m.u(0.9)));
+        let number = (b + 1).to_string();
+        gear::label(ui.painter(), cx, at, Align2::CENTER_CENTER, &number, 10, c);
+        let at = Rect::from_center_size(middle + vec2(m.u(0.32), 0.0), vec2(m.u(0.8), m.u(0.36)));
+        let form = form(p, b).map(|[x, y]| at.min + vec2(x, 1.0 - y) * at.size());
+        (ui.painter()).add(gear::wire(
+            form.collect(),
+            1.1 * m.t(),
+            c.gamma_multiply(0.85),
+        ));
+        if on(p, b) {
+            let at = pos2(middle.x, r.top() + m.u(0.27));
+            ui.painter().circle_filled(at, m.u(0.07), ink);
+        }
     }
     let Some(b) = tapped else {
         return Vec::new();
     };
     crate::haptics::fine(ui.ctx());
     st.flags.insert(BAND, b);
+    {
+        let memory = memory(ui, module.instance_id);
+        let mut memory = memory.lock().unwrap_or_else(|m| m.into_inner());
+        memory.view = memory.view.shows(module.params[e::band(b, e::FREQ)]);
+    }
     // The one in hand is switched on and off; one that is off comes on as it is taken.
     let switch = e::band(b, e::ON);
     if b != hand && on(&module.params, b) {
@@ -174,6 +285,29 @@ fn bands(
     }
     module.params[switch] = if on(&module.params, b) { 0.0 } else { 1.0 };
     vec![switch]
+}
+
+/// Band `b`'s form in small: points in a room of 1 by 1.
+fn form(p: &[f32], b: usize) -> impl Iterator<Item = [f32; 2]> {
+    let (shape, up) = (
+        e::shape_of(b, p[e::band(b, e::SHAPE)]),
+        p[e::band(b, e::GAIN)] >= 0.5,
+    );
+    let rise = |t: f32| t * t * (3.0 - 2.0 * t);
+    let step = move |x: f32, at: f32| rise(((x - at) / 0.45 + 0.5).clamp(0.0, 1.0));
+    (0..=24).map(move |k| {
+        let x = k as f32 / 24.0;
+        let y = match (b, shape) {
+            (e::LOW_CUT, _) => step(x, 0.25),
+            (e::HIGH_CUT, _) => 1.0 - step(x, 0.75),
+            (_, e::LOW_SHELF) => 1.0 - step(x, 0.5),
+            (_, e::HIGH_SHELF) => step(x, 0.5),
+            (_, e::NOTCH) => 1.0 - (-((x - 0.5) / 0.09).powi(2)).exp(),
+            _ => (-((x - 0.5) / 0.2).powi(2)).exp(),
+        };
+        let turned = !e::is_cut(b) && shape != e::NOTCH && !up;
+        [x, if turned { 1.0 - y } else { y }]
+    })
 }
 
 fn foot(
@@ -186,11 +320,13 @@ fn foot(
     ink: Color32,
 ) -> Vec<usize> {
     let gap = cx.m.u(GAP);
-    let room = r.width() - 2.0 * gap;
-    let (a, c) = (0.27 * room, 0.24 * room);
-    let field = r.with_max_x(r.left() + a);
-    let act = r.with_min_x(r.right() - c);
-    let middle = Rect::from_x_y_ranges(field.right() + gap..=act.left() - gap, r.y_range());
+    let room = r.width() - 3.0 * gap;
+    let mut left = r.left();
+    let [field, middle, act, sides] = [0.235, 0.405, 0.215, 0.145].map(|share| {
+        let part = Rect::from_x_y_ranges(left..=left + share * room, r.y_range());
+        left = part.right() + gap;
+        part
+    });
     let hand = in_hand(st);
     let mode = st.flags.get(MODE).copied().unwrap_or(0);
     let mut changed = Vec::new();
@@ -292,6 +428,16 @@ fn foot(
         ui.painter()
             .rect_filled(act.shrink(cx.m.u(0.07)), cx.m.u(0.2), veil);
     }
+
+    // How it was, and how it is.
+    let now = Sides::hear(&mut st.sides, &module.params);
+    let keys = [0, 1].map(|k| Key::new(["A", "B"][k], lit(k == now)));
+    if let Some(k) = gear::rail(ui, cx, id.with("sides"), sides, &keys).tapped
+        && let Some(sides) = st.sides.as_mut().filter(|s| s.now != k)
+    {
+        crate::haptics::fine(ui.ctx());
+        changed.extend(sides.turn(k, &mut module.params));
+    }
     changed
 }
 
@@ -323,7 +469,6 @@ fn window(
     let m = cx.m;
     let (hole, groove) = shown::rooms(cx, r);
     let f = shown::field(cx, hole);
-    let across = |hz: f32| f.left() + shown::place(hz) * f.width();
     let high = |db: f32| f.center().y - (db / REACH).clamp(-1.0, 1.0) * 0.48 * f.height();
     let rate = match crate::panels::sample_rate(ui) {
         r if r > 0.0 => r,
@@ -332,47 +477,78 @@ fn window(
     let memory = memory(ui, module.instance_id);
     let mut memory = memory.lock().unwrap_or_else(|m| m.into_inner());
 
-    // The finger.
+    // The fingers.
     let mut changed = Vec::new();
     ui.interact(r, id, Sense::click_and_drag());
+    if zoom(ui, &mut memory, id, f)
+        && let Some((b, was)) = memory.held.take()
+    {
+        // Two fingers hold the window, and what the first one moved on its way goes back.
+        let of = e::band(b, 0)..e::band(b, 0) + e::PER_BAND;
+        module.params[of.clone()].copy_from_slice(&was);
+        changed.extend(of);
+    }
+    let pinched = memory.spread.is_some();
     let line = e::Curve::new(&module.params, rate, None, 0, &[1.0; e::BANDS]);
-    let point = |p: &[f32], b: usize| {
+    let place = |view: View, hz: f32| f.left() + view.of(shown::place(hz)) * f.width();
+    // Where a band's ring stands; none that lies beside the window.
+    let point = |view: View, p: &[f32], b: usize| {
         let hz = e::hz(p[e::band(b, e::FREQ)]);
-        pos2(
-            across(hz).clamp(f.left() + m.u(0.34), f.right() - m.u(0.34)),
-            high(line.db(hz)).clamp(f.top() + m.u(0.3), f.bottom() - m.u(0.3)),
-        )
+        let x = place(view, hz);
+        let there = !view.near() || (f.left()..=f.right()).contains(&x);
+        there.then(|| {
+            pos2(
+                x.clamp(f.left() + m.u(0.3), f.right() - m.u(0.3)),
+                high(line.db(hz)).clamp(f.top() + m.u(0.26), f.bottom() - m.u(0.26)),
+            )
+        })
     };
     for touch in touches(ui, id) {
         match touch {
+            _ if pinched => {}
             Touch::Press(at) => {
-                let p = &module.params;
-                let near = (0..e::BANDS).filter(|b| on(p, *b)).min_by(|a, b| {
-                    let far = |b: usize| point(p, b).distance(at);
-                    far(*a).total_cmp(&far(*b))
-                });
-                if let Some(b) = near {
-                    memory.held = Some(b);
+                let (p, view) = (&module.params, memory.view);
+                let near = (0..e::BANDS)
+                    .filter(|b| on(p, *b))
+                    .filter_map(|b| Some((b, point(view, p, b)?.distance(at))))
+                    .min_by(|a, b| a.1.total_cmp(&b.1))
+                    // Close up, a finger beside the rings moves the window.
+                    .filter(|(_, far)| !view.near() || *far < m.u(1.1));
+                memory.pans = near.is_none();
+                if let Some((b, _)) = near {
+                    let of = e::band(b, 0);
+                    memory.held = Some((b, std::array::from_fn(|k| p[of + k])));
                     st.flags.insert(BAND, b);
                     crate::haptics::play(ui.ctx(), crate::haptics::Kind::DragStart);
                 }
             }
             Touch::Drag(_, by) => {
-                let Some(b) = memory.held else { continue };
+                let span = memory.view.span;
+                let Some((b, _)) = memory.held else {
+                    if memory.pans && memory.view.near() {
+                        memory.view.from -= by.x / f.width() * span;
+                        memory.view = memory.view.held();
+                    }
+                    continue;
+                };
                 let (freq, gain, width) = (
                     e::band(b, e::FREQ),
                     e::band(b, e::GAIN),
                     e::band(b, e::WIDTH),
                 );
                 let p = &mut module.params;
-                p[freq] = (p[freq] + by.x / f.width()).clamp(0.0, 1.0);
+                p[freq] = (p[freq] + span * by.x / f.width()).clamp(0.0, 1.0);
                 // Up and down a cut gets its hump, which is all it has besides.
                 let other = if e::is_cut(b) { width } else { gain };
                 p[other] = (p[other] - by.y / (0.96 * f.height())).clamp(0.0, 1.0);
                 changed.extend([freq, other]);
             }
             Touch::Release { double, .. } => {
-                if let (true, Some(b)) = (double, memory.held) {
+                if double && memory.held.is_none() && memory.view.near() {
+                    memory.view = View::default();
+                    crate::haptics::fine(ui.ctx());
+                }
+                if let (true, Some((b, _))) = (double, memory.held) {
                     // Nothing of it any more, where it stands.
                     let (p, v) = match e::is_cut(b) {
                         true => (e::ON, 0.0),
@@ -389,6 +565,10 @@ fn window(
     if ui.input(crate::ui::focus_lost) || !ui.input(|i| i.pointer.any_down() || i.any_touches()) {
         memory.held = None;
     }
+    let view = memory.view;
+    #[cfg(test)]
+    ui.data_mut(|d| d.insert_temp(Id::new("eq one view"), view));
+    let across = |hz: f32| place(view, hz);
     let hand = in_hand(st);
     let mode = st.flags.get(MODE).copied().unwrap_or(0);
 
@@ -405,7 +585,7 @@ fn window(
 
     shown::display(ui, cx, r);
     let p = ui.painter().clone();
-    grid(&p, cx, f, across, high);
+    grid(&p, cx, f, view, across, high);
     let glass = gear::shade(cx, -0.6);
     let slate = gear::mix(picture::slate(cx), Color32::from_rgb(150, 172, 196), 0.2);
     let red = gear::hue(crate::theme::Tint::Red);
@@ -418,8 +598,8 @@ fn window(
     };
     for k in 0..BARS {
         let (lo, hi) = (
-            pitch(k as f32 / BARS as f32),
-            pitch((k + 1) as f32 / BARS as f32),
+            pitch(view.at(k as f32 / BARS as f32)),
+            pitch(view.at((k + 1) as f32 / BARS as f32)),
         );
         let x = f.left() + step * k as f32;
         let mut bar = |a: f32, b: f32, c: Color32| {
@@ -442,7 +622,7 @@ fn window(
         let Some(other) = &other else { continue };
         let there = height(shown::loudness(other, lo, hi)[0]);
         bar(goes, there, gear::mix(glass, slate, 0.6));
-        let i = ((k as f32 + 0.5) / BARS as f32 * ear::BANDS as f32) as usize;
+        let i = (view.at((k as f32 + 0.5) / BARS as f32) * ear::BANDS as f32) as usize;
         if both.get(i).is_some_and(|v| *v > 0.25) {
             bar(0.0, there.min(goes), gear::mix(red, Color32::WHITE, 0.12));
             let mark = groove.top() + m.u(0.02)..=groove.top() + m.u(0.12);
@@ -457,7 +637,7 @@ fn window(
         let line = e::Curve::new(&now, rate, None, channel, moved);
         let points = (0..=POINTS).filter_map(|k| {
             let t = k as f32 / POINTS as f32;
-            let db = line.db(pitch(t));
+            let db = line.db(pitch(view.at(t)));
             (db > -1.1 * REACH).then(|| pos2(f.left() + t * f.width(), high(db)))
         });
         p.add(gear::wire(points.collect(), wide * m.t(), c));
@@ -480,13 +660,14 @@ fn window(
 
     // The scale, and the cap of the band in hand in it.
     let here = across(e::hz(module.params[e::band(hand, e::FREQ)]));
-    for (hz, word) in shown::MARKS {
-        if (across(hz) - here).abs() > m.u(0.9) || !on(&module.params, hand) {
+    let stands = on(&module.params, hand) && f.x_range().expand(1.0).contains(here);
+    for (hz, word) in marks(view) {
+        if (across(hz) - here).abs() > m.u(0.9) || !stands {
             let c = Color32::from_white_alpha(if hz == 1000.0 { 235 } else { 160 });
             shown::mark(ui, cx, across(hz), groove, word, c);
         }
     }
-    if on(&module.params, hand) {
+    if stands {
         let size = vec2(m.u(0.34), groove.height() - m.u(0.1));
         let cap = Rect::from_center_size(pos2(here, groove.center().y), size);
         gear::cap(&p, cx, cap);
@@ -495,8 +676,9 @@ fn window(
     }
     let order = (0..e::BANDS).filter(|b| *b != hand).chain([hand]);
     for b in order.filter(|b| on(&module.params, *b)) {
-        let at = point(&module.params, b);
-        dot(&p, cx, at, b, (b == hand).then_some(groove.top()), ink);
+        if let Some(at) = point(view, &module.params, b) {
+            ring(&p, cx, f, at, b, (b == hand).then_some(groove.top()), ink);
+        }
     }
 
     if mode == FIND {
@@ -515,7 +697,8 @@ fn window(
                 Color32::from_white_alpha(200),
             );
         }
-        for (k, spot) in memory.spots.iter().enumerate() {
+        let shown = |s: &&Spot| f.x_range().contains(across(s.hz));
+        for (k, spot) in memory.spots.iter().filter(shown).enumerate() {
             let x = across(spot.hz);
             let bright = if k == 0 { 150 } else { 70 };
             let w = 0.5 * m.t();
@@ -540,12 +723,12 @@ fn window(
         let x = memory.clash.map_or(f.center().x, |c| across(c.middle().0));
         tag(&p, cx, f, x, &text, Color32::WHITE);
     }
-    if let (Some(b), 0) = (memory.held, mode) {
+    if let (Some((b, _)), 0) = (memory.held, mode) {
         let of = |k: usize| module.params[e::band(b, k)];
         let hz = hertz(e::hz(of(e::FREQ))).to_uppercase();
         let text = match e::is_cut(b) {
-            true => hz,
-            false => format!("{hz}   {:+.1} DB", e::gain_db(of(e::GAIN))),
+            true => format!("{}   {hz}", b + 1),
+            false => format!("{}   {hz}   {:+.1} DB", b + 1, e::gain_db(of(e::GAIN))),
         };
         tag(&p, cx, f, here, &text, Color32::WHITE);
     }
@@ -593,11 +776,12 @@ fn grid(
     p: &eframe::egui::Painter,
     cx: &UiCtx,
     f: Rect,
+    view: View,
     across: impl Fn(f32) -> f32,
     high: impl Fn(f32) -> f32,
 ) {
     let thin = 0.6 * cx.m.t();
-    for (hz, _) in shown::MARKS {
+    for (hz, _) in marks(view) {
         let tens = [100.0, 1000.0, 10_000.0].contains(&hz);
         let c = gear::ink(cx, if tens { 0.13 } else { 0.06 });
         let r = Rect::from_center_size(pos2(across(hz), f.center().y), vec2(thin, f.height()));
@@ -610,47 +794,113 @@ fn grid(
     }
 }
 
-/// The point of band `b`; the one in `hand` is filled and stands on the scale.
-fn dot(
+/// The ring of band `b`, with its number over it, or under it where there is no room: the line goes through it and is seen
+/// (owner, 1.1.). The one in `hand` is wider and stands on the scale.
+fn ring(
     p: &eframe::egui::Painter,
     cx: &UiCtx,
-    at: eframe::egui::Pos2,
+    f: Rect,
+    at: Pos2,
     b: usize,
     hand: Option<f32>,
     ink: Color32,
 ) {
     let m = cx.m;
-    let glass = gear::shade(cx, -0.6);
-    let round = m.u(if hand.is_some() { 0.42 } else { 0.32 });
-    if let Some(foot) = hand {
-        let w = 0.4 * m.t();
-        p.rect_filled(
-            Rect::from_x_y_ranges(at.x - w..=at.x + w, at.y..=foot),
-            0.0,
-            ink,
-        );
-        p.circle_filled(at, round + m.t(), glass);
-        p.circle_filled(at, round, ink);
-    } else {
-        p.circle_filled(at, round, glass);
-        let rim = Stroke::new(1.2 * m.t(), gear::mix(ink, Color32::WHITE, 0.2));
-        p.circle_stroke(at, round, rim);
-    }
-    let c = if hand.is_some() {
-        glass
-    } else {
-        gear::ink(cx, 0.9)
+    let round = m.u(if hand.is_some() { 0.26 } else { 0.2 });
+    let c = match hand {
+        Some(_) => picture::bright(ink),
+        None => gear::mix(ink, Color32::WHITE, 0.25),
     };
-    let room = Rect::from_center_size(at, vec2(m.u(1.0), m.u(0.8)));
+    if let Some(foot) = hand {
+        let w = 0.35 * m.t();
+        let pole = Rect::from_x_y_ranges(at.x - w..=at.x + w, at.y + round..=foot);
+        p.rect_filled(pole, 0.0, ink);
+    }
+    // A dark edge inside and outside: it is seen on the bars as well.
+    let wide = m.t() * if hand.is_some() { 1.6 } else { 1.2 };
+    p.circle_stroke(
+        at,
+        round,
+        Stroke::new(wide + 1.6 * m.t(), Color32::from_black_alpha(170)),
+    );
+    p.circle_stroke(at, round, Stroke::new(wide, c));
+    let up = at.y - round - m.u(0.34);
+    let y = if up > f.top() + m.u(0.16) {
+        up
+    } else {
+        at.y + round + m.u(0.34)
+    };
+    let room = Rect::from_center_size(pos2(at.x, y), vec2(m.u(0.42), m.u(0.44)));
+    p.rect_filled(room, m.u(0.1), Color32::from_black_alpha(150));
+    let c = if hand.is_some() { Color32::WHITE } else { c };
     gear::label(
         p,
         cx,
-        room,
+        room.expand(m.u(0.1)),
         Align2::CENTER_CENTER,
         &(b + 1).to_string(),
-        7,
+        8,
         c,
     );
+}
+
+/// The pitches the scale names: more of them from close up.
+fn marks(view: View) -> impl Iterator<Item = (f32, &'static str)> {
+    const MORE: [(f32, &str); 11] = [
+        (30.0, "30"),
+        (70.0, "70"),
+        (150.0, "150"),
+        (300.0, "300"),
+        (700.0, "700"),
+        (1500.0, "1.5K"),
+        (3000.0, "3K"),
+        (4000.0, "4K"),
+        (7000.0, "7K"),
+        (14_000.0, "14K"),
+        (400.0, "400"),
+    ];
+    let more = MORE.into_iter().filter(move |_| view.span < 0.55);
+    let inside = move |hz: f32| (0.02..0.98).contains(&view.of(shown::place(hz)));
+    (shown::MARKS.into_iter().chain(more)).filter(move |(hz, _)| !view.near() || inside(*hz))
+}
+
+/// Two fingers on the window bring it closer and further and move it; whether they just began to.
+fn zoom(ui: &Ui, memory: &mut Memory, id: Id, f: Rect) -> bool {
+    for step in crate::ui::fingers_on(ui, |w| w == id) {
+        match step {
+            Finger::Down(n, p) => memory.spots_on.push((n, p)),
+            Finger::Move(n, p) => (memory.spots_on.iter_mut())
+                .filter(|s| s.0 == n)
+                .for_each(|s| s.1 = p),
+            Finger::Up(n, _) => memory.spots_on.retain(|s| s.0 != n),
+        }
+    }
+    if ui.input(crate::ui::focus_lost) || !ui.input(|i| i.pointer.any_down() || i.any_touches()) {
+        memory.spots_on.clear();
+    }
+    let [(_, a), (_, b), ..] = memory.spots_on[..] else {
+        // The finger that stays moves nothing until it lifts.
+        if memory.spots_on.is_empty() {
+            memory.spread = None;
+        }
+        return false;
+    };
+    let share = |x: f32| (x - f.left()) / f.width();
+    let now = (
+        (a.x - b.x).abs().max(0.08 * f.width()),
+        share(0.5 * (a.x + b.x)),
+    );
+    let began = memory.spread.is_none();
+    let (wide, middle) = memory.spread.replace(now).unwrap_or(now);
+    // What was between the fingers stays there.
+    let under = memory.view.at(middle);
+    let span = (memory.view.span * wide / now.0).clamp(View::LEAST, 1.0);
+    memory.view = View {
+        from: under - now.1 * span,
+        span,
+    }
+    .held();
+    began
 }
 
 /// A word on a dark ground at the window's top, over `x` as far as there is room.
