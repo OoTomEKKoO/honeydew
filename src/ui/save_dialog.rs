@@ -30,6 +30,8 @@
 //! A preset's dialog (`Save preset`, `Save Rack preset`, `Save Drumset`) and a one-format dialog (`Save as MIDI`) have
 //! no format row: the description names the type, and the title sits at the band's left, level with the close X.
 
+mod sheets;
+
 use eframe::egui::{
     self, Align, Align2, Area, Context, Id, Key, Order, Rect, Sense, TextEdit, Ui, pos2, vec2,
 };
@@ -290,6 +292,9 @@ impl SaveDialog {
     /// Shows the dialog over everything; call every frame while it is open. On the format page the name field keeps
     /// the keyboard focus.
     pub fn show(&mut self, ctx: &Context, cx: &UiCtx) -> Option<DialogAction> {
+        if cx.theme.options.roomy_menus {
+            return self.sheet(ctx, cx);
+        }
         let (c, m) = (&cx.theme.colors, cx.m);
         let screen = ctx.content_rect();
         let mut l = layout(screen, m);

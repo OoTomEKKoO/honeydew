@@ -2603,3 +2603,38 @@ fn an_instruments_presets_go_back_without_ok() {
     let now = rig.app.song.channels[3].rack.get(effect).unwrap();
     assert_ne!(now.common.0[1], 0.3);
 }
+
+/// The Save dialog's sheets: a project, rendered audio with its second sheet, a track as MIDI and a preset.
+#[test]
+fn the_save_sheets_are_written_as_pictures() {
+    use crate::ui::save_dialog::{ExportFormat, Page, SaveDialog};
+    let save = |name: &str, dialog: &dyn Fn() -> SaveDialog| {
+        shot(name, |r| {
+            r.app.theme.options.roomy_menus = true;
+            r.app.slots.export.dialog = Some(dialog());
+            r.app.navigate(Nav::Open(Overlay::SaveDialog {
+                name: "Basement Dub".into(),
+            }));
+        });
+    };
+    let song = || SaveDialog {
+        song_secs: 125.0,
+        ..SaveDialog::new("Basement Dub")
+    };
+    save("save_project", &song);
+    save("save_wav", &|| SaveDialog {
+        format: ExportFormat::Wav,
+        ..song()
+    });
+    save("save_render", &|| {
+        let mut d = SaveDialog {
+            format: ExportFormat::Wav,
+            page: Page::Render,
+            selection_secs: Some(8.0),
+            ..song()
+        };
+        (d.render.high_quality, d.render.split) = (true, true);
+        d
+    });
+    save("save_midi", &|| SaveDialog::save_as_midi("Bass"));
+}
