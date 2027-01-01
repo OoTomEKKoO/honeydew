@@ -620,11 +620,22 @@ pub(super) fn mseg(
         n => (x * n as f32).round() / n as f32,
     };
     let holds = loops(s);
+    // When and where the finger came down, and how far it went from there.
+    let tap_id = id.with("tap");
     match hand {
         Some(p) => {
             let q = to(p);
             s.pointed();
             let near = |x: f32, v: f32| at(field, x, v).distance(p);
+            let now = ui.input(|i| i.time);
+            let began = grab.is_none();
+            ui.data_mut(|d| {
+                let tap = d.get_temp_mut_or(tap_id, (now, p, 0.0f32));
+                if began {
+                    *tap = (now, p, 0.0);
+                }
+                tap.2 = tap.2.max(tap.1.distance(p));
+            });
             let held = grab.get_or_insert_with(|| {
                 let reach = m.u(0.75);
                 let nodes = s.nodes.iter().enumerate();
@@ -708,6 +719,22 @@ pub(super) fn mseg(
             // A point that was just set is not the first tap of two.
             let fresh = id.with("fresh");
             let now = ui.input(|i| i.time);
+            // The point tapped last, and when. A finger is never quite still, so that two taps are counted here and not by
+            // egui, which took many for pulls (owner, 1.1.: single points are hard to delete).
+            let last_tap = id.with("last tap");
+            let twice = match done {
+                Some(Grab::Node(k)) => ui.data_mut(|d| {
+                    let quick = (d.get_temp::<(f64, Pos2, f32)>(tap_id))
+                        .is_some_and(|(t, _, far)| now - t < 0.35 && far < m.u(0.5));
+                    let before = d.get_temp::<(usize, f64)>(last_tap);
+                    d.remove::<(usize, f64)>(last_tap);
+                    if quick {
+                        d.insert_temp(last_tap, (k, now));
+                    }
+                    (quick && before.is_some_and(|(b, t)| b == k && now - t < 0.6)).then_some(k)
+                }),
+                _ => None,
+            };
             if let Some(Grab::Free(q)) = done {
                 if s.nodes.len() < MAX_NODES {
                     let x = rounded(q[0]).clamp(1e-3, 1.0 - 1e-3);
@@ -718,11 +745,10 @@ pub(super) fn mseg(
                         crate::haptics::play(ui.ctx(), crate::haptics::Kind::On);
                     }
                 }
-            } else if r.double_clicked()
+            } else if let Some(k) = twice
                 && ui
                     .data(|d| d.get_temp::<f64>(fresh))
                     .is_none_or(|t| now - t > 0.6)
-                && let Some(k) = r.interact_pointer_pos().and_then(on)
                 && k > 0
                 && k < s.nodes.len() - 1
             {
@@ -825,6 +851,63 @@ fn drawn(s: &mut ModSource, from: [f32; 2], to: [f32; 2]) {
     }
 }
 
+/// As few points as give the line of `s`, its ways bent where that saves one: what is drawn has one every thirty-second of
+/// the way, which no finger can take hold of (owner, 1.1.).
+pub(super) fn fewer(s: &mut ModSource) {
+    const OFF: f32 = 0.035;
+    let all = std::mem::take(&mut s.nodes);
+    let (Some(&first), true) = (all.first(), all.len() > 2) else {
+        s.nodes = all;
+        return;
+    };
+    // How far the way from `a` to `b` bent by `bend` is from what lies between, and where the most.
+    let off = |a: usize, b: usize, bend: f32| {
+        let way = [[all[a][0], all[a][1], bend], all[b]];
+        let mut most = (a, 0.0);
+        for k in a..b {
+            // At the point, and halfway to the next one: its own way may be bent.
+            let (x, half) = (all[k][0], 0.5 * (all[k][0] + all[k + 1][0]));
+            let here = match k > a {
+                true => (mods::nodes(&way, x) - all[k][1]).abs(),
+                false => 0.0,
+            };
+            let there = (mods::nodes(&way, half) - mods::nodes(&all, half)).abs();
+            if here.max(there) > most.1 {
+                most = (k.max(a + 1), here.max(there));
+            }
+        }
+        most
+    };
+    let mut out = vec![first];
+    let mut ways = vec![(0, all.len() - 1)];
+    while let Some((a, b)) = ways.pop() {
+        // A way that is bent already stays as it is, and so does a straight one.
+        let bends = (0..=16).map(|k| 0.1 + 0.05 * k as f32);
+        let best = match b - a {
+            1 => (all[a][2], (a, 0.0)),
+            _ => bends
+                .map(|bend| (bend, off(a, b, bend)))
+                .min_by(|x, y| x.1.1.total_cmp(&y.1.1))
+                .unwrap_or((0.5, (a, 0.0))),
+        };
+        let straight = off(a, b, 0.5);
+        if b - a > 1 && straight.1 > OFF && best.1.1 > OFF {
+            let k = straight.0;
+            ways.extend([(k, b), (a, k)]);
+            continue;
+        }
+        if let Some(n) = out.last_mut() {
+            n[2] = if b - a > 1 && straight.1 <= OFF {
+                0.5
+            } else {
+                best.0
+            };
+        }
+        out.push(all[b]);
+    }
+    s.nodes = out;
+}
+
 /// A move a motion takes, as it is made: over the whole row of the bar.
 pub(super) fn recording(
     painter: &Painter,
@@ -868,6 +951,30 @@ pub(super) fn recording(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// What is drawn comes down to a few points that are far enough apart to be taken hold of, and sounds the same.
+    #[test]
+    fn a_drawing_has_few_points() {
+        let drawing = |f: &dyn Fn(f32) -> f32| {
+            let mut s = ModSource::new(ModKind::Curve, &[]);
+            for k in 0..32 {
+                let p = |k: i32| [k as f32 / 32.0, f(k as f32 / 32.0)];
+                drawn(&mut s, p(k), p(k + 1));
+            }
+            let was = s.clone();
+            fewer(&mut s);
+            let off = (0..=200).map(|k| k as f32 / 200.0);
+            let off = off.map(|x| (s.at(x) - was.at(x)).abs()).fold(0.0, f32::max);
+            assert!(off < 0.06, "{off}");
+            assert!(s.nodes.is_sorted_by(|a, b| a[0] < b[0]), "{:?}", s.nodes);
+            s.nodes.len()
+        };
+        assert_eq!(drawing(&|x| x), 2);
+        let fall = drawing(&|x| (-4.0 * x).exp());
+        assert!(fall <= 4, "{fall}");
+        let hill = |x: f32| 0.5 + 0.4 * (std::f32::consts::TAU * x).sin();
+        assert!(drawing(&hill) <= 9, "{}", drawing(&hill));
+    }
 
     #[test]
     fn a_hand_draws_an_mseg_and_keeps_its_ends() {

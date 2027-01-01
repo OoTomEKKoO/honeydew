@@ -1339,7 +1339,11 @@ impl ModBar {
                     true => {
                         (ui.ctx()).request_repaint_after(std::time::Duration::from_secs_f64(left))
                     }
-                    false => (self.draws, self.drew) = (false, None),
+                    false => {
+                        (self.draws, self.drew) = (false, None);
+                        mod_window::fewer(s);
+                        did = Did::Shaped;
+                    }
                 }
             }
         }
@@ -1450,7 +1454,11 @@ impl ModBar {
             }
             List::Curve if picked == DRAW => {
                 self.draws ^= true;
-                return Did::Nothing;
+                if self.draws {
+                    return Did::Nothing;
+                }
+                mod_window::fewer(s);
+                return Did::Shaped;
             }
             List::Curve => {
                 self.draws = false;
@@ -1914,7 +1922,7 @@ pub(crate) const BASIC_SHAPES: usize = 5;
 const OWN_TABLE: usize = 1000;
 const FROM_FILE: usize = 1001;
 /// How long DRAW stays on after the last stroke (s).
-const DRAWN_FOR: f64 = 5.0;
+const DRAWN_FOR: f64 = 1.5;
 /// What [`List::Curve`] gives beside a ready curve's number.
 const DRAW: usize = 1000;
 const CHANGES: usize = 1001;
