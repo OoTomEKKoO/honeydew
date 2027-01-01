@@ -29,11 +29,9 @@ pub const ROUTE: usize = 11;
 pub const DRIVE_B: usize = 12;
 pub const ON_A: usize = 13;
 pub const ON_B: usize = 14;
-/// How much of every attack goes past the bending.
-pub const PUNCH: usize = 15;
 /// How much it hears of itself, tuned to the key that plays.
-pub const FEEDBACK: usize = 16;
-pub const PARAMS: usize = 17;
+pub const FEEDBACK: usize = 15;
+pub const PARAMS: usize = 16;
 
 pub const TUBE: usize = 0;
 pub const TAPE: usize = 1;
@@ -740,35 +738,6 @@ impl Ring {
     }
 }
 
-/// PUNCH: tells an attack from what comes after it, by how far the height of the wave is ahead of what it was just now. So a
-/// stroke into the tail of the one before counts as well, and a tone that stands does not.
-#[derive(Clone, Copy, Default)]
-struct Hits {
-    peak: f32,
-    body: f32,
-    out: f32,
-}
-
-impl Hits {
-    /// The smoothers: the peak's fall, the body's, and the way to the next value.
-    fn lags(rate: f32) -> [f32; 3] {
-        [0.06, 0.04, 0.0003].map(|secs| lag(secs, rate))
-    }
-
-    /// How much of an attack this frame is, 0 … 1, of a sound `x` loud.
-    #[inline]
-    fn run(&mut self, [fall, body, way]: [f32; 3], x: f32) -> f32 {
-        self.peak = flush(x.max(self.peak - fall * self.peak));
-        self.body = flush(self.body + body * (self.peak - self.body));
-        let hit = ((self.peak / (self.body + 1e-4) - 1.2) / 0.6).clamp(0.0, 1.0);
-        self.out = flush(self.out + way * (hit - self.out));
-        self.out
-    }
-}
-
-/// How much louder than it came an attack goes past.
-const STROKE: f32 = 1.5;
-
 /// Frames between two workings-out of the numbers.
 const TICK: usize = 16;
 /// How fast knobs are followed (s), so that a jump is no click.
@@ -791,8 +760,6 @@ pub struct DistortionState {
     /// What FEEDBACK adds, and its way up.
     ring: Ring,
     ring_way: Way<2>,
-    hits: Hits,
-    lags: [f32; 3],
     /// The keys that sound, and the one it is tuned to.
     keys: u128,
     key: Option<u8>,
@@ -852,8 +819,6 @@ impl DistortionState {
             down_way: Way::new(),
             ring: Ring::new(sample_rate),
             ring_way: Way::new(),
-            hits: Hits::default(),
-            lags: Hits::lags(sample_rate),
             keys: 0,
             key: None,
             steady,
@@ -914,7 +879,6 @@ impl DistortionState {
         self.down_way.clear();
         self.ring_way.clear();
         self.ring.clear();
-        self.hits = Hits::default();
     }
 
     fn numbers(&mut self) {
@@ -952,7 +916,7 @@ impl DistortionState {
         }
         let share = 1.0 - (-(TICK as f32) / (FOLLOW * self.sample_rate)).exp();
         for i in [
-            DRIVE, DRIVE_B, SHAPE, SKEW, BLEND, MIX, LEVEL, LOW, HIGH, PUNCH, FEEDBACK,
+            DRIVE, DRIVE_B, SHAPE, SKEW, BLEND, MIX, LEVEL, LOW, HIGH, FEEDBACK,
         ] {
             let left = self.params[i] - self.now[i];
             if left != 0.0 {
@@ -1008,14 +972,7 @@ impl DistortionState {
         // Where both sides hear the same, one stands for both.
         self.same &= l == r;
         let mono = self.same && s.route != MID_SIDE;
-        let (punch, feedback) = (self.now[PUNCH], self.now[FEEDBACK]);
-        let clean = match punch > 0.0 {
-            true => {
-                let loud = |k: usize| (part[k] + above[k]).abs();
-                punch * self.hits.run(self.lags, loud(0).max(loud(1)))
-            }
-            false => 0.0,
-        };
+        let feedback = self.now[FEEDBACK];
         let sung = match feedback > 0.0 {
             true => {
                 let ring = self
@@ -1044,7 +1001,6 @@ impl DistortionState {
         for (i, out) in out.iter_mut().enumerate() {
             let [dry_l, dry_r, l, r] = fast[i];
             let mut x = [l, r];
-            let came = [l + upper[i][0], r + upper[i][1]];
             let sides = if mono { 1 } else { 2 };
             // What bending adds, for each side.
             let mut more = match s.route {
@@ -1101,11 +1057,6 @@ impl DistortionState {
             };
             if mono {
                 more[1] = more[0];
-            }
-            if clean > 0.0 {
-                for (more, came) in more.iter_mut().zip(came) {
-                    *more += clean * ((STROKE - 1.0) * came - *more);
-                }
             }
             if let Some(sung) = &sung {
                 more[0] += sung[i][0];

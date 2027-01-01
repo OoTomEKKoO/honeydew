@@ -1,4 +1,4 @@
-//! DISTORTION ONE's panel (type 1020), one block high and one page: the window, the two kinds, nine knobs, and how the two
+//! DISTORTION ONE's panel (type 1020), one block high and one page: the window, the two kinds, eight knobs, and how the two
 //! stand to each other.
 //!
 //! The window is a field of bars: the sound in the track's colour, bright on top of it what bending added, quiet what lies
@@ -50,7 +50,6 @@ pub(in crate::panels) fn panel() -> Panel {
         ("DRIVE B", d::DRIVE_B),
         ("SHAPE", d::SHAPE),
         ("SKEW", d::SKEW),
-        ("PUNCH", d::PUNCH),
         ("FEEDBACK", d::FEEDBACK),
         ("A - B", d::BLEND),
         ("MIX", d::MIX),
