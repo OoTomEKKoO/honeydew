@@ -3229,6 +3229,16 @@ impl HoneydewApp {
                                 self.slots.rack.go(module);
                                 navs.push(rack(c));
                             }
+                            Some(Asked::Eq(c)) => {
+                                *app.selected = c;
+                                let new = (app.song.channels.get_mut(c))
+                                    .is_some_and(|c| c.rack.open_eq().1);
+                                if new {
+                                    app.song_edited(true);
+                                }
+                                self.slots.rack.go_eq();
+                                navs.push(rack(c));
+                            }
                             Some(Asked::Add(channel)) => {
                                 *app.selected = channel;
                                 let at = crate::ui::modules_browser::InsertAt::End;
@@ -4137,6 +4147,7 @@ mod tests {
     #[cfg(not(target_arch = "wasm32"))]
     mod pictures;
     // The surface resized between frames (a phone's rotation; PR #87).
+    mod eq_one;
     mod room_one;
     mod rotation;
     // SONGS' audio files: preview and `Send to playlist` (#106).

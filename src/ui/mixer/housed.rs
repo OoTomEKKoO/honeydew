@@ -16,6 +16,8 @@ pub enum Asked {
     Close,
     /// This track's rack, at the module with this instance id.
     Rack(usize, i32),
+    /// This track's own equalizer.
+    Eq(usize),
     /// One more module in this track's rack.
     Add(usize),
 }
@@ -28,11 +30,13 @@ const STRIP: f32 = 2.75;
 /// A strip from its top: the tape, the pan with its value; and from its foot: M and S, the level in figures.
 const TAPE: f32 = 0.82;
 const PAN: f32 = 2.55;
+/// The window of its equalizer.
+const EQ: f32 = 1.75;
 const KEYS: f32 = 1.45;
 const VALUE: f32 = 0.8;
 const GAP: f32 = 0.18;
 /// The longest the controls of a strip get, with the longest fader; the racks come under them, a groove between.
-const CONTROLS: f32 = 21.6;
+const CONTROLS: f32 = 23.5;
 const RACK_GAP: f32 = 0.45;
 /// How far apart the modules' devices stand, and the room around them in their trough.
 const DEVICE: f32 = 2.1;
@@ -40,11 +44,14 @@ const SEAT: f32 = 0.1;
 /// The tests' name for a strip's trough of modules.
 #[cfg(test)]
 pub(crate) const TROUGH: NodeId = 99;
+#[cfg(test)]
+pub(crate) const EQ_WINDOW: NodeId = 98;
 
 /// The rects of a strip's parts.
 #[derive(Clone, Copy, Debug)]
 struct Parts {
     tape: Rect,
+    eq: Rect,
     pan: Rect,
     fader: Rect,
     value: Rect,
@@ -74,7 +81,12 @@ fn parts(r: Rect, racks: f32, m: &Metrics) -> Parts {
         part
     };
     let tape = top(m.u(TAPE));
-    let pan = match r.height() > m.u(TAPE + PAN + VALUE + KEYS + 5.0) {
+    let least = TAPE + PAN + VALUE + KEYS + 5.0;
+    let eq = match r.height() > m.u(least + EQ + GAP) {
+        true => top(m.u(EQ)),
+        false => Rect::NOTHING,
+    };
+    let pan = match r.height() > m.u(least) {
         true => top(m.u(PAN)),
         false => Rect::NOTHING,
     };
@@ -87,6 +99,7 @@ fn parts(r: Rect, racks: f32, m: &Metrics) -> Parts {
     let value = foot(m.u(VALUE));
     Parts {
         tape,
+        eq,
         pan,
         fader: rest,
         value,
@@ -212,7 +225,7 @@ pub fn show_housed(
         let parts = parts(strip, racks, m);
         if let Some(at) = tap
             && strip.contains(at)
-            && ![parts.pan, parts.fader_touch(m), parts.keys]
+            && ![parts.eq, parts.pan, parts.fader_touch(m), parts.keys]
                 .iter()
                 .any(|r| r.contains(at))
         {
@@ -370,6 +383,27 @@ fn draw_strip(
     let room = tape.shrink2(vec2(m.u(0.08), 0.0));
     gear::label(&painter, cx, room, mid, &channel.name, 8, written);
 
+    if parts.eq.is_positive() {
+        let eq = channel.rack.own_eq();
+        let heard = eq.and_then(|eq| {
+            let of =
+                |mm: &&ModuleMeter| mm.key.channel == i && mm.key.instance_id == eq.instance_id;
+            meters?.iter().find(of)
+        });
+        crate::panels::small_eq(
+            ui,
+            cx,
+            parts.eq,
+            eq,
+            heard.map(|mm| &mm.analysis[..]),
+            color,
+        );
+        let tap = focus::interact(ui, parts.eq, base.with((i, "eq")), Sense::click());
+        crate::haptics::pressed(ui.ctx(), &tap, crate::haptics::Kind::Key);
+        if tap.clicked() {
+            state.asked = Some(Asked::Eq(i));
+        }
+    }
     let control = |leaf: NodeId, r: Rect, default: f32| Control {
         menu: ParamMenu::bound(links::has(&links, 0, leaf as i32)),
         fine_tune: fine_tune::channel_param(leaf as i32),
@@ -382,6 +416,7 @@ fn draw_strip(
         ((i, KNOB), parts.pan),
         ((i, MUTE), parts.keys.with_max_x(parts.keys.center().x)),
         ((i, TROUGH), parts.modules),
+        ((i, EQ_WINDOW), parts.eq),
     ]);
     let mut changed = Vec::new();
     if parts.pan.is_positive() {
@@ -483,7 +518,7 @@ fn draw_strip(
 
     if parts.modules.is_positive() {
         let at = (base, i);
-        if let Some(ask) = devices(ui, cx, &channel.rack.modules, at, parts.modules) {
+        if let Some(ask) = devices(ui, cx, channel.rack.shown(), at, parts.modules) {
             state.asked = Some(ask);
         }
     }
@@ -657,17 +692,17 @@ mod tests {
         let m = metrics();
         let racks = racks_h(m.u(38.0), &m);
         let mut last = 0.0;
-        for h in [8.0, 13.7, 23.0, 27.0, 38.0] {
+        for h in [8.0, 13.7, 25.0, 27.0, 38.0] {
             let r = Rect::from_min_size(pos2(10.0, 20.0), vec2(m.u(2.8), m.u(h)));
             let p = parts(r, racks, &m);
-            assert_eq!(p.modules.is_positive(), h > 22.5, "{h}");
-            let all = [p.tape, p.pan, p.fader, p.value, p.keys, p.modules];
+            assert_eq!(p.modules.is_positive(), h > 24.5, "{h}");
+            let all = [p.tape, p.eq, p.pan, p.fader, p.value, p.keys, p.modules];
             let all: Vec<Rect> = all.into_iter().filter(|r| r.is_positive()).collect();
             for pair in all.windows(2) {
                 assert!(pair[0].bottom() <= pair[1].top() + 0.01, "{h}: {pair:?}");
             }
             assert!(
-                all[..5.min(all.len() - 1)]
+                all[..6.min(all.len() - 1)]
                     .iter()
                     .all(|a| r.contains_rect(*a)),
                 "{h}"

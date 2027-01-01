@@ -219,6 +219,7 @@ pub fn read_rack(
         module.instance_id = last;
         // Its sidechain named a channel of the song the rack was saved from.
         module.sidechain = None;
+        module.fixed = false;
         if module.type_id == honeydew_audio::sting::STING {
             honeydew_audio::sting::settle(&mut module.params);
         }
@@ -625,6 +626,7 @@ impl Reader {
                 module.instance_id = rack.last_instance_id;
             }
         }
+        rack.settle_eq();
         Ok(RackRead {
             kind,
             channel,
@@ -935,6 +937,7 @@ impl Reader {
                 }
                 // Honeydew's own sidechain (`flm::write`).
                 b"HDSc" => module.sidechain = child.reader().i32().ok(),
+                b"HDEq" => module.fixed = true,
                 b"PSTA" if plugin::is_plugin(type_id) => {
                     self.charge(child.payload.len(), &child.path)?;
                     let plugin = module.file.plugin.get_or_insert_default();

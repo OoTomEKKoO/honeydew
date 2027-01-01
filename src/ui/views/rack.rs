@@ -77,6 +77,12 @@ impl State {
     /// Brings the module with instance id `module` into sight in the rack that is open next.
     pub(crate) fn go(&mut self, module: i32) {
         self.panel.nav_go = Some(module);
+        self.panel.alone = false;
+    }
+
+    /// Shows the track's own equalizer alone in the rack that is open next, over the mixer.
+    pub(crate) fn go_eq(&mut self) {
+        self.panel.alone = true;
     }
 }
 
@@ -99,6 +105,10 @@ impl State {
             }
             if !self.held {
                 self.open = slide(self.open, place, width_px, step);
+            }
+            // Opened again, it is the rack again.
+            if place == 0.0 && self.open == 0.0 {
+                self.panel.alone = false;
             }
         }
         self.open

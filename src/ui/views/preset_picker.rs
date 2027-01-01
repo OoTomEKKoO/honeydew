@@ -955,7 +955,7 @@ fn pick_module_instrument(
 /// deleted and a new module of the type is appended at the bottom, the others kept. Its instance id, and whether the
 /// rack changed.
 fn place_instrument(rack: &mut Rack, type_id: u16) -> (i32, bool) {
-    match rack.modules.first() {
+    match rack.shown().first() {
         Some(top) if top.type_id == type_id => (top.instance_id, false),
         top => {
             if let Some(id) = top.map(|m| m.instance_id) {

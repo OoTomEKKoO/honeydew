@@ -359,6 +359,7 @@ const SECTIONS: [(Option<&str>, &[Entry]); 12] = [
     (
         Some("EQ & FILTER"),
         &[
+            M(honeydew_audio::eq_one::EQ_ONE),
             M(40),
             M(honeydew_audio::dynamic_eq::DYNAMIC_EQ),
             M(3),
@@ -537,7 +538,7 @@ pub fn add_module(rack: &mut Rack, type_id: u16, at: InsertAt) -> i32 {
         if note(type_id) {
             rack.modules.iter().take_while(|m| note(m.type_id)).count()
         } else {
-            rack.modules.len()
+            rack.shown().len()
         }
     });
     rack.insert(index, type_id)
@@ -551,7 +552,7 @@ pub fn add_plugin(
     uid: &str,
     at: InsertAt,
 ) -> Result<i32, String> {
-    let end = rack.modules.len();
+    let end = rack.shown().len();
     let (index, replaced) = match at {
         InsertAt::End => (end, None),
         InsertAt::Above(id) => (rack.index_of(id).unwrap_or(end), None),
@@ -573,6 +574,8 @@ pub fn paste_module(rack: &mut Rack, module: &ModuleInstance, at: InsertAt) -> i
     let pasted = rack.get_mut(instance_id).expect("just added");
     *pasted = ModuleInstance {
         instance_id,
+        // A copy of a track's own equalizer is a module like any other.
+        fixed: false,
         ..module.clone()
     };
     instance_id

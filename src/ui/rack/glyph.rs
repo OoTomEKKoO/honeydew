@@ -141,6 +141,7 @@ pub(crate) fn sign(type_id: u16, uid: Option<&str>) -> Sign {
         1017 => Sign::Sting,
         1020 => Sign::Drive,
         1021 => Sign::Reverb,
+        1022 => Sign::Eq,
         _ => Sign::Plugin,
     }
 }

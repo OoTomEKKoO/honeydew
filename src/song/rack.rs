@@ -52,6 +52,9 @@ pub struct ModuleInstance {
     /// own input. Only a module that [takes a key](Self::takes_key) uses it ([`Self::key_source`]). The `.flm`
     /// keeps it in an `HDSc` chunk FL Studio Mobile skips (`flm::write`).
     pub sidechain: Option<i32>,
+    /// Honeydew's own: it is the equalizer every track has room for at the end of its chain ([`Rack::own_eq`]). It is the last
+    /// module of the rack, which does not show it: the mixer does. The `.flm` keeps it in an `HDEq` chunk.
+    pub fixed: bool,
 }
 
 impl ModuleInstance {
@@ -93,12 +96,13 @@ impl ModuleInstance {
             minimized: false,
             file: ModuleFileState::default(),
             sidechain: None,
+            fixed: false,
         }
     }
 
     /// Loads `preset`, a module of this type read from a preset file ([`crate::flm::read_preset`]): its params, common
     /// params, `CSTM` and the rest of its file chunks. The module keeps its instance id and its place in the rack
-    /// (`ADD1`: minimized, the key range), and its sidechain. [`Self::name_preset`] then names the file.
+    /// (`ADD1`: minimized, the key range, whether it is the track's own), and its sidechain. [`Self::name_preset`] then names the file.
     pub fn load_preset(&mut self, preset: ModuleInstance) {
         let file = ModuleFileState {
             key_low: self.file.key_low,
@@ -111,6 +115,7 @@ impl ModuleInstance {
             minimized: self.minimized,
             file,
             sidechain: self.sidechain,
+            fixed: self.fixed,
             ..preset
         };
     }
@@ -247,11 +252,51 @@ impl Rack {
         self.insert(self.modules.len(), type_id)
     }
 
+    /// The track's own equalizer, which stands after all the others, before the fader; none until it was opened.
+    pub fn own_eq(&self) -> Option<&ModuleInstance> {
+        self.modules.last().filter(|m| m.fixed)
+    }
+
+    /// The modules the rack shows: all but the track's own equalizer.
+    pub fn shown(&self) -> &[ModuleInstance] {
+        &self.modules[..self.open_end()]
+    }
+
+    /// Puts the track's own equalizer at its place, should a file have it elsewhere, and makes any more of them plain
+    /// modules.
+    pub(crate) fn settle_eq(&mut self) {
+        let first = self.modules.iter().position(|m| m.fixed);
+        for (i, module) in self.modules.iter_mut().enumerate() {
+            module.fixed = Some(i) == first;
+        }
+        if let Some(i) = first {
+            let eq = self.modules.remove(i);
+            self.modules.push(eq);
+        }
+    }
+
+    /// Where the modules end that come and go.
+    fn open_end(&self) -> usize {
+        self.modules.len() - usize::from(self.own_eq().is_some())
+    }
+
+    /// The instance id of the track's own equalizer, which is put there, flat, if there was none; and whether it was.
+    pub fn open_eq(&mut self) -> (i32, bool) {
+        if let Some(eq) = self.own_eq() {
+            return (eq.instance_id, false);
+        }
+        let id = self.add(honeydew_audio::eq_one::EQ_ONE);
+        if let Some(eq) = self.modules.last_mut() {
+            eq.fixed = true;
+        }
+        (id, true)
+    }
+
     /// Inserts a new module at chain position `index` (clamped to the end); returns its instance id.
     pub fn insert(&mut self, index: usize, type_id: u16) -> i32 {
         self.last_instance_id += 1;
         let id = self.last_instance_id;
-        let index = index.min(self.modules.len());
+        let index = index.min(self.open_end());
         self.modules.insert(index, ModuleInstance::new(type_id, id));
         id
     }
@@ -264,7 +309,7 @@ impl Rack {
     /// Swaps the module with its predecessor; false when it is first or absent.
     pub fn move_up(&mut self, instance_id: i32) -> bool {
         match self.index_of(instance_id) {
-            Some(i) if i > 0 => {
+            Some(i) if i > 0 && i < self.open_end() => {
                 self.modules.swap(i - 1, i);
                 true
             }
@@ -275,7 +320,7 @@ impl Rack {
     /// Swaps the module with its successor; false when it is last or absent.
     pub fn move_down(&mut self, instance_id: i32) -> bool {
         match self.index_of(instance_id) {
-            Some(i) if i + 1 < self.modules.len() => {
+            Some(i) if i + 1 < self.open_end() => {
                 self.modules.swap(i, i + 1);
                 true
             }

@@ -88,3 +88,8 @@ Der Song und die ersten acht Spuren, die klingen, werden 2 Minuten behalten (je 
 
 **Was.** Der Audio-Ausgang wird angehalten, wenn nichts spielt: voreingestellt nur, wenn die App im Hintergrund ist (`settings.audio_sleep`, `app.rs` `rest_audio`). Berührung, Taste oder ein Ton weckt ihn.
 **Folgen.** Ein Nachhall endet beim Verlassen der App. Fehlt nach dem Aufwachen der Anfang eines Tons: „Audio sleep“ auf „Never“ stellen und vergleichen.
+
+## Der EQ einer Spur steht ganz am Ende
+
+**Was.** Jede Spur hat ihren EQ fest hinter allen Modulen und vor dem Fader, auch der Master (`Rack::own_eq`). Im Rack ist er nicht zu sehen, nur im Mixer. Der erste Tipp legt ihn an.
+**Folgen.** Auf dem Master sitzt er hinter einem Limiter: Hebt man damit an, kann es wieder über 0 dB gehen. Das Anlegen ist ein Schritt in UNDO. Bei CLASH bleibt die Spur unter AGAINST gespeichert wie ein Sidechain.

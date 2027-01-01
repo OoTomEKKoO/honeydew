@@ -79,6 +79,8 @@ enum Kind {
     Filter(Box<crate::filter::view::Ear>),
     /// OTT: per band the level in and the level out, dB, then what comes in and goes out over the pitches.
     Ott(Box<crate::filter::view::Ear>),
+    /// What comes in and goes out of an EQ One, and the other track it may be keyed by.
+    Eq(Box<[crate::filter::view::Ear; 2]>),
     /// Trance Gate: the pattern position now in steps, and how many steps the pattern has.
     TranceGate,
 }
@@ -116,6 +118,10 @@ impl Probe {
                 Kind::Filter(Box::new(crate::filter::view::Ear::new(sample_rate))),
                 crate::filter::view::LEN,
             ),
+            crate::eq_one::EQ_ONE => {
+                let ear = || crate::filter::view::Ear::new(sample_rate).also_afar();
+                (Kind::Eq(Box::new([ear(), ear()])), crate::eq_one::view::LEN)
+            }
             crate::ott::OTT => (
                 Kind::Ott(Box::new(crate::filter::view::Ear::new(sample_rate))),
                 6 + crate::filter::view::LEN,
@@ -167,6 +173,7 @@ impl Probe {
             Kind::Pitcher | Kind::Pitcher2 => self.slab[1] = -1.0,
             Kind::Analyzer(analyzer) => analyzer.reset(&mut self.slab),
             Kind::Filter(ear) | Kind::Ott(ear) => ear.reset(),
+            Kind::Eq(ears) => ears.iter_mut().for_each(|ear| ear.reset()),
             Kind::None
             | Kind::Tremolo
             | Kind::Waveshaper
@@ -222,6 +229,11 @@ impl Probe {
             (Kind::Analyzer(analyzer), _) => analyzer.frame(slab, input),
             (Kind::Filter(ear), _) => ear.frame(slab, input, output),
             (Kind::Ott(ear), _) => ear.frame(&mut slab[6..], input, output),
+            (Kind::Eq(ears), _) => ears[0].frame(
+                &mut slab[crate::eq_one::view::OWN..crate::eq_one::view::OTHER],
+                input,
+                output,
+            ),
             (Kind::Tuner(detector), _) => {
                 if let Some(hz) = detector.frame(0.5 * (input.0 + input.1)) {
                     slab[0] = (slab[0] + 1.0) % UPDATES;
@@ -229,6 +241,25 @@ impl Probe {
                 }
             }
             _ => {}
+        }
+    }
+
+    /// A frame of the other track that reached a keyed effect.
+    pub(crate) fn keyed(&mut self, key: (f32, f32)) {
+        if let Kind::Eq(ears) = &mut self.kind {
+            ears[1].frame(
+                &mut self.slab[crate::eq_one::view::OTHER..],
+                key,
+                (0.0, 0.0),
+            );
+        }
+    }
+
+    /// Whether somebody looks at the effect's window.
+    pub(crate) fn watched(&self) -> bool {
+        match &self.kind {
+            Kind::Eq(ears) => ears[0].awake(),
+            _ => false,
         }
     }
 
@@ -259,6 +290,9 @@ impl Probe {
                 for k in 0..crate::mseg::PAGES {
                     (slab[2 * k], slab[2 * k + 1]) = state.shown(k);
                 }
+            }
+            (Kind::Eq(_), Processor::EqOne(state)) => {
+                slab[..crate::eq_one::BANDS].copy_from_slice(&state.moved());
             }
             (Kind::Ott(_), Processor::Ott(state)) => {
                 for (pair, levels) in slab.chunks_mut(2).zip(state.levels()) {

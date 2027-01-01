@@ -299,6 +299,9 @@ fn write_module(writer: &mut ChunkWriter, module: &ModuleInstance) -> Result<(),
     if let Some(source) = module.sidechain {
         writer.chunk(*b"HDSc", |writer| writer.i32(source))?;
     }
+    if module.fixed {
+        writer.chunk(*b"HDEq", |writer| writer.u8(1))?;
+    }
     Ok(())
 }
 

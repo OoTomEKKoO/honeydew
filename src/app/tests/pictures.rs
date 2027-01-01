@@ -1150,6 +1150,7 @@ fn the_mixer_and_the_tempo_are_written_as_pictures() {
 /// tempo's scale.
 #[test]
 fn a_finger_works_the_mixer_and_the_tempos_scale() {
+    use crate::ui::mixer::housed;
     let mut r = rig();
     song(&mut r);
     for _ in 0..8 {
@@ -1183,7 +1184,10 @@ fn a_finger_works_the_mixer_and_the_tempos_scale() {
     r.frame(vec![]);
     assert!(r.app.song.channels[2].params.0[2] > 0.5);
     // A tap on the name makes the track the current one, and a sideways pull there slides the row.
-    let place = find(&r, 1, 1).expect("the pan").center() - vec2(0.0, 2.0 * u);
+    let place = find(&r, 1, housed::EQ_WINDOW)
+        .expect("its equalizer")
+        .center_top()
+        - vec2(0.0, 0.6 * u);
     r.click(place);
     settle(&mut r);
     assert_eq!(r.app.selected_channel, 1);

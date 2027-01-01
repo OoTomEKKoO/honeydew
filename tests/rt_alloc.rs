@@ -2527,3 +2527,68 @@ fn the_built_in_lemon_effects_render_keyed_and_with_the_transport_without_alloca
         "the counted render: {energy}"
     );
 }
+
+/// Every track's own equalizer, one that listens to another track, with a window on it, while its bands turn.
+#[test]
+fn the_equalizer_at_the_end_of_a_track_does_not_allocate() {
+    use honeydew_audio::eq_one as e;
+    let mut song = song();
+    song.add_channel(ChannelKind::Synth(SynthKind::MiniSynth));
+    let key = song.channels[2].id;
+    let (id, _) = song.channels[1].rack.open_eq();
+    let module = song.channels[1].rack.get_mut(id).unwrap();
+    module.sidechain = Some(key);
+    for b in 0..e::BANDS {
+        module.params[e::band(b, e::ON)] = 1.0;
+        module.params[e::band(b, e::GAIN)] = 0.3;
+        module.params[e::band(b, e::DYNAMIC)] = 0.6;
+    }
+    module.params[e::band(1, e::KEYED)] = 1.0;
+    module.params[e::SAME_LEVEL] = 1.0;
+    let mut engine = SongAudioEngine::new(&song, RATE).unwrap();
+    let mut output = vec![0.0_f32; 4096 * 2];
+    engine.note_on(2, 40, 0.8);
+    engine.play();
+    honeydew_audio::filter::view::look();
+    for frames in BLOCKS {
+        engine.render(&mut output[..frames * 2], 2);
+    }
+    engine.seek(0);
+    let events = events_during(|| {
+        for i in 0..150 {
+            honeydew_audio::filter::view::look();
+            let frames = BLOCKS[i % BLOCKS.len()];
+            engine.render(&mut output[..frames * 2], 2);
+            match i % 30 {
+                5 => engine.note_on(1, 48 + (i % 12) as u8, 0.8),
+                15 => engine.seek(((i * 37) % 1024) as u64),
+                20 => engine.stop(),
+                25 => engine.play(),
+                _ => {}
+            }
+        }
+    });
+    assert_eq!(events, 0, "allocator calls on the audio thread");
+    assert!(output.iter().all(|s| s.is_finite()));
+}
+
+/// A track's own equalizer that is opened and flat leaves the song bit for bit as it is.
+#[test]
+fn a_flat_equalizer_changes_nothing() {
+    let play = |song: &Song| {
+        let mut engine = SongAudioEngine::new(song, RATE).unwrap();
+        engine.play();
+        let mut output = vec![0.0_f32; 48_000];
+        for block in output.chunks_mut(1024) {
+            engine.render(block, 2);
+        }
+        output
+    };
+    let mut song = song();
+    let plain = play(&song);
+    assert!(plain.iter().any(|s| s.abs() > 0.01));
+    for channel in &mut song.channels {
+        channel.rack.open_eq();
+    }
+    assert!(play(&song) == plain);
+}

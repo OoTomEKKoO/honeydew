@@ -40,6 +40,7 @@ const SPEC: &[(&str, &[&str])] = &[
     (
         "EQ & FILTER",
         &[
+            "EQ One",
             "Comb Filter",
             "Dynamic EQ",
             "Equalizer",
@@ -190,6 +191,7 @@ fn every_current_effect_is_listed_once_and_legacy_ids_never() {
             &params::FILTER_ONE,
             &params::DISTORTION_ONE,
             &params::ROOM_ONE,
+            &params::EQ_ONE,
         ])
         // Distortion One and Room One took the place of these; songs that have them play on.
         .filter(|m| !m.legacy && ![6, 41, 16, 18, 32, 35].contains(&m.id))
@@ -317,6 +319,7 @@ fn search_keeps_matching_entries_and_hides_empty_sections() {
         names(&rows("eq")),
         [
             "EQ & FILTER",
+            "EQ One",
             "Dynamic EQ",
             "Equalizer",
             "Graphic EQ",
@@ -1054,6 +1057,7 @@ fn top_level_lists_the_actions_then_the_instruments_then_the_effects_each_by_typ
             "Filter One",
             "Distortion One",
             "Room One",
+            "EQ One",
             "Lemon Balance",
             "Lemon Chorus",
             "Lemon Fast Distortion",

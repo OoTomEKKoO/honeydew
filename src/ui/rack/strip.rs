@@ -154,20 +154,21 @@ fn places(
     (rects, at, max)
 }
 
-/// The housing's trough for `n` names in `room`: as wide as they need.
-pub(super) fn seat(m: &Metrics, room: Rect, n: usize) -> Rect {
+/// The housing's trough for `n` names in `room`, and the `plus` after them: as wide as they need.
+pub(super) fn seat(m: &Metrics, room: Rect, n: usize, plus: bool) -> Rect {
+    let more = f32::from(u8::from(plus));
     if stands(room) {
-        let high = STAND * room.width() * (n as f32 + 1.0) + m.u(0.12);
+        let high = STAND * room.width() * (n as f32 + more) + m.u(0.12);
         return room.with_max_y(room.bottom().min(room.top() + high));
     }
-    let wide = m.u(MAX_TAB * n as f32 + PLUS + 0.16);
+    let wide = m.u(MAX_TAB * n as f32 + more * PLUS + 0.16);
     room.with_max_x(room.right().min(room.left() + wide))
 }
 
 /// Draws [`seat`]'s trough: the area the names lie in.
-pub(super) fn trough(ui: &Ui, cx: &UiCtx, room: Rect, n: usize) -> Rect {
+pub(super) fn trough(ui: &Ui, cx: &UiCtx, room: Rect, n: usize, plus: bool) -> Rect {
     let m = cx.m;
-    let seat = seat(m, room, n);
+    let seat = seat(m, room, n, plus);
     gear::glass(ui.painter(), cx, seat, m.u(0.24));
     match stands(room) {
         true => seat.shrink2(vec2(0.0, m.u(0.06))),
@@ -183,7 +184,7 @@ pub(super) fn show(
     tabs: &[Tab],
     active: usize,
     slid: &Slid,
-    (light, plain): (Color32, bool),
+    (light, plain, plus): (Color32, bool, bool),
 ) -> Option<Tap> {
     let m = cx.m;
     let (rects, ..) = places(area, m, tabs.len(), active, slid.offset_for(active));
@@ -236,7 +237,7 @@ pub(super) fn show(
             color,
         );
     }
-    if let Some(rect) = rects.last() {
+    if let Some(rect) = rects.last().filter(|_| plus) {
         let seen = rect.intersect(area);
         if seen.is_positive() {
             let response = ui.interact(seen, id(i32::MIN), Sense::click());

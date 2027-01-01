@@ -144,6 +144,7 @@ pub fn effect_info(id: u16) -> Option<EffectInfo> {
         filter::FILTER => ("Filter", filter::PARAMS),
         distortion::DISTORTION => ("Distortion One", distortion::PARAMS),
         room_one::ROOM_ONE => ("Room One", room_one::PARAMS),
+        eq_one::EQ_ONE => ("EQ One", eq_one::PARAMS),
         denoise::DENOISE => ("Denoise", denoise::PARAMS),
         half_time::HALF_TIME => ("Half Time", half_time::PARAMS),
         ott::OTT => ("OTT", ott::PARAMS),
@@ -167,6 +168,7 @@ pub fn takes_key(id: u16) -> bool {
             | 36
             | lemon::LIMITER
             | dynamic_eq::DYNAMIC_EQ
+            | eq_one::EQ_ONE
             | modulator::MODULATOR
             | mseg::MSEG
             | mseg::RANDOM
@@ -605,6 +607,10 @@ impl AudioEffect {
                     Processor::DistortionOne(Box::new(state)),
                 )
             }
+            eq_one::EQ_ONE => {
+                let state = eq_one::EqOneState::new(&eq_one::DEFAULTS, sample_rate);
+                (eq_one::DEFAULTS.to_vec(), Processor::EqOne(Box::new(state)))
+            }
             room_one::ROOM_ONE => {
                 let state = room_one::RoomOneState::new(&room_one::DEFAULTS, sample_rate);
                 (
@@ -798,6 +804,13 @@ impl AudioEffect {
                 Ok(())
             }
             _ => Err(EffectError::UnsupportedNoteInput(self.id)),
+        }
+    }
+
+    /// Lets an EQ One's band be heard alone ([`eq_one::EqOneState::listen`]); nothing for any other effect.
+    pub fn set_eq_listen(&mut self, band: Option<usize>) {
+        if let Processor::EqOne(state) = &mut self.processor {
+            state.listen(band);
         }
     }
 
@@ -996,6 +1009,9 @@ impl AudioEffect {
         } else if let Processor::TapeStop(state) = &mut self.processor {
             state.prepare_block(context.tempo_bpm);
         }
+        if let Processor::EqOne(state) = &mut self.processor {
+            state.watched(self.probe.watched());
+        }
         let mut peak = MeterSnapshot::default();
         for (frame, (l, r)) in left.iter_mut().zip(right.iter_mut()).enumerate() {
             let input = (*l, *r);
@@ -1009,6 +1025,9 @@ impl AudioEffect {
             peak.input_peak = peak.input_peak.max(input.0.abs()).max(input.1.abs());
             self.probe
                 .frame(input, (*l, *r), &self.processor, context.playing);
+            if let Some((key_l, key_r)) = key {
+                self.probe.keyed((key_l[frame], key_r[frame]));
+            }
         }
         self.probe.block(&self.processor);
         // A bypassed processor reduces nothing, whatever it last measured.
@@ -1117,6 +1136,7 @@ enum Processor {
     FilterOne(Box<filter::FilterState>),
     DistortionOne(Box<distortion::DistortionState>),
     RoomOne(Box<room_one::RoomOneState>),
+    EqOne(Box<eq_one::EqOneState>),
     Denoise(Box<denoise::DenoiseState>),
     HalfTime(Box<half_time::HalfTimeState>),
     Ott(Box<ott::OttState>),
@@ -1170,6 +1190,7 @@ impl Processor {
             Self::FilterOne(state) => state.refresh(params, sample_rate),
             Self::DistortionOne(state) => state.refresh(params, sample_rate),
             Self::RoomOne(state) => state.refresh(params, sample_rate),
+            Self::EqOne(state) => state.refresh(params, sample_rate),
             Self::Denoise(state) => state.refresh(params, sample_rate),
             Self::HalfTime(state) => state.refresh(params, sample_rate),
             Self::Ott(state) => state.refresh(params, sample_rate),
@@ -1260,6 +1281,7 @@ impl Processor {
             Self::FilterOne(state) => state.process_frame(l, r),
             Self::DistortionOne(state) => state.process_frame(l, r),
             Self::RoomOne(state) => state.process_frame(l, r),
+            Self::EqOne(state) => state.process_frame(l, r, None),
             Self::Denoise(state) => state.process_frame(l, r),
             Self::HalfTime(state) => state.process_frame(l, r),
             Self::Ott(state) => state.process_frame(l, r),
@@ -1281,6 +1303,7 @@ impl Processor {
             Self::Multiband(state) => state.keyed(l, r, Some(key)),
             Self::LemonLimiter(state) => state.keyed(l, r, Some(key)),
             Self::DynamicEq(state) => state.process_frame(l, r, key),
+            Self::EqOne(state) => state.process_frame(l, r, Some(key)),
             Self::Modulator(state) => state.process_frame(l, r, key),
             Self::Mseg(state) => state.process_frame(l, r, key),
             _ => self.process_frame(l, r),
@@ -1329,6 +1352,7 @@ impl Processor {
             Self::FilterOne(state) => state.reset(),
             Self::DistortionOne(state) => state.reset(),
             Self::RoomOne(state) => state.reset(),
+            Self::EqOne(state) => state.reset(),
             Self::Denoise(state) => state.reset(),
             Self::HalfTime(state) => state.reset(),
             Self::Ott(state) => state.reset(),

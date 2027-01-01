@@ -379,6 +379,78 @@ fn play_saws(module: &ModuleInstance) {
     PREVIEW_FEED.with(|p| *p.borrow_mut() = feed.split_off(27));
 }
 
+/// EQ ONE's card: at rest, at work, looking for what rings, and held against a kick.
+#[test]
+fn the_eq_one_card_is_written_as_a_picture() {
+    use honeydew_audio::eq_one as e;
+    let rate = 48_000.0;
+    for (name, mode, frames) in [
+        ("rest", 0, 3),
+        ("sound", 0, 3),
+        ("find", 1, 95),
+        ("clash", 2, 6),
+    ] {
+        let mut module = ModuleInstance::new(e::EQ_ONE, 1);
+        let p = &mut module.params;
+        if name != "rest" {
+            for (b, hz, db, wide) in [
+                (1, 120.0, 4.0, 0.5),
+                (3, 2600.0, 3.5, 0.75),
+                (4, 9000.0, 5.0, 0.5),
+            ] {
+                p[e::band(b, e::FREQ)] = e::freq_value(hz);
+                p[e::band(b, e::GAIN)] = e::gain_value(db);
+                p[e::band(b, e::WIDTH)] = wide;
+            }
+            p[e::band(e::LOW_CUT, e::ON)] = 1.0;
+        }
+        if name == "sound" {
+            p[e::band(2, e::FREQ)] = e::freq_value(430.0);
+            p[e::band(2, e::GAIN)] = e::gain_value(-9.0);
+            p[e::band(2, e::DYNAMIC)] = 0.5;
+        }
+        module.sidechain = (name == "clash").then_some(7);
+        let mut effect = honeydew_audio::AudioEffect::new(e::EQ_ONE, rate).unwrap();
+        for (i, v) in module.params.iter().enumerate() {
+            effect.set_parameter(i, *v).unwrap();
+        }
+        let context = honeydew_audio::ProcessContext {
+            sample_rate: rate,
+            tempo_bpm: 120.0,
+            start_beat: 0.0,
+            playing: true,
+        };
+        let (mut feed, mut seed) = (Vec::new(), 1u32);
+        let mut t = 0.0f32;
+        for _ in 0..30 + frames {
+            honeydew_audio::filter::view::look();
+            let (mut left, mut key) = (Vec::new(), Vec::new());
+            for _ in 0..800 {
+                t += 1.0 / rate;
+                seed = seed.wrapping_mul(1_664_525).wrapping_add(1_013_904_223);
+                let noise = (seed >> 8) as f32 / 8_388_608.0 - 1.0;
+                let root = [58.3, 65.4, 49.0, 77.8][(t * 4.0) as usize % 4];
+                let saws = [1.0, 2.0, 3.01].map(|k| 0.2 * ((t * root * k).fract() - 0.5));
+                let ring = 0.05 * (std::f32::consts::TAU * 430.0 * t).sin();
+                left.push(saws.iter().sum::<f32>() + ring + 0.01 * noise);
+                key.push(0.6 * (std::f32::consts::TAU * 55.0 * t).sin());
+            }
+            let mut right = left.clone();
+            let key = (name == "clash").then_some((&key[..], &key[..]));
+            (effect.process_keyed(&mut left, &mut right, key, context)).unwrap();
+            feed.push(effect.analysis().to_vec());
+        }
+        if name != "rest" {
+            PREVIEW_FEED.with(|p| *p.borrow_mut() = feed.split_off(30));
+        }
+        PREVIEW_FLAGS.with(|p| *p.borrow_mut() = vec![("eq mode", mode)]);
+        let name = format!("eq_one_{name}");
+        render_card(&name, &mut module, "EQ One", panels::BLOCK, None, None);
+        PREVIEW_FEED.with(|p| p.borrow_mut().clear());
+        PREVIEW_FLAGS.with(|p| p.borrow_mut().clear());
+    }
+}
+
 /// OTT's card: silent, with sound, and with a knob held, which lights up what it works on.
 #[test]
 fn the_ott_card_is_written_as_a_picture() {

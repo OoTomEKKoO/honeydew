@@ -1,0 +1,724 @@
+//! EQ ONE's panel (type 1022), one block high: the window with the sound and the line, the six bands, six knobs of the band
+//! in hand, and what helps to hear and find.
+//!
+//! In the window the track's colour is what comes out; quiet over it stands what was taken away, bright what was added. The
+//! line is worked out from the very numbers the sound goes through ([`e::Curve`]). A finger takes the nearest point and
+//! moves it from wherever it came down, so that it never covers it.
+
+use std::sync::{Arc, Mutex};
+
+use eframe::egui::{Align2, Color32, Context, Id, Rect, Sense, Stroke, Ui, pos2, vec2};
+use honeydew_audio::eq_one::find::{Clash, Finder, Spot, clash, overlap};
+use honeydew_audio::eq_one::{self as e, view};
+use honeydew_audio::filter::view as ear;
+
+use super::display as shown;
+use crate::metrics::FontSize;
+use crate::panels::build::*;
+use crate::panels::{Ink, PanelState};
+use crate::params::hertz;
+use crate::song::ModuleInstance;
+use crate::ui::widgets::gear::{self, Key};
+use crate::ui::widgets::{pick, picture};
+use crate::ui::{Touch, UiCtx, touches};
+
+const GAP: f32 = 0.1;
+/// The band in hand, and with it its row of knobs (screen only).
+const BAND: &str = "eq band";
+/// What the window does besides: 0 nothing, or [`FIND`], [`CLASH`] (screen only).
+const MODE: &str = "eq mode";
+const FIND: usize = 1;
+const CLASH: usize = 2;
+/// The band a card begins with.
+const FIRST: usize = 2;
+
+const NAMES: [&str; e::BANDS] = ["LOW CUT", "LOW", "MID 1", "MID 2", "HIGH", "HIGH CUT"];
+const SHAPES: [&str; 4] = ["BELL", "LOW SHELF", "HIGH SHELF", "NOTCH"];
+const SLOPES: [&str; 3] = ["12 DB", "24 DB", "48 DB"];
+
+/// How many bars the window has, its reach up and down for the line (dB), and the sound's range (dB).
+const BARS: usize = 170;
+const REACH: f32 = 18.0;
+const TOP: f32 = 20.0;
+const BOTTOM: f32 = -48.0;
+/// The line's points.
+const POINTS: usize = 260;
+
+pub(in crate::panels) fn panel() -> Panel {
+    let rows = (0..e::BANDS).map(|b| {
+        let cut = e::is_cut(b);
+        let of = [
+            ("FREQ", e::band(b, e::FREQ)),
+            ("GAIN", e::band(b, e::GAIN)),
+            ("WIDTH", e::band(b, e::WIDTH)),
+            ("DYNAMIC", e::band(b, e::DYNAMIC)),
+            ("MID - SIDE", e::band(b, e::SIDE)),
+            ("OUT", e::OUT),
+        ];
+        let knobs = (0u32..).zip(of).map(|(k, (label, p))| {
+            let id = 100 + 10 * b as u32 + k;
+            // A cut takes all there is: no gain.
+            if cut && label == "GAIN" {
+                return spacer(id);
+            }
+            knob(id, label)
+                .label_ink(Ink::TextMuted)
+                .font(FontSize::Pt8)
+                .ink(Ink::Channel)
+                .value_text()
+                .margins(0.05, 0.05, 0.0, 0.05)
+                .p(p)
+        });
+        layer([hstack(knobs)]).show(Show::Flag(BAND, b))
+    });
+    let row = |id, draw: Draw, h: Size| display(id).draw(draw).h(h).margins(0.0, 0.0, GAP, 0.0);
+    Panel::new(vstack([vstack([
+        row(2, window, Size::Flex(1.0)),
+        row(1, bands, Size::U(1.35)),
+        layer(rows).h(Size::U(3.45)).margins(0.0, 0.0, GAP, 0.0),
+        display(3).draw(foot).h(Size::U(1.45)),
+    ])
+    .margins(0.08, 0.12, -0.32, 0.12)]))
+}
+
+/// The tracks an EQ One of this rack can be held against: their ids and names. The rack lends them each frame.
+pub(crate) fn lend_tracks(ctx: &Context, tracks: Vec<(i32, String)>) {
+    ctx.data_mut(|d| d.insert_temp(Id::new("eq one tracks"), Arc::new(tracks)));
+}
+
+fn tracks(ctx: &Context) -> Arc<Vec<(i32, String)>> {
+    ctx.data(|d| d.get_temp(Id::new("eq one tracks")))
+        .unwrap_or_default()
+}
+
+/// What the window heard so far.
+#[derive(Default)]
+struct Memory {
+    finder: Finder,
+    spots: Vec<Spot>,
+    /// Both tracks' levels, slowly.
+    own: Vec<f32>,
+    other: Vec<f32>,
+    clash: Option<Clash>,
+    /// The band a finger holds.
+    held: Option<usize>,
+}
+
+fn memory(ui: &Ui, instance_id: i32) -> Arc<Mutex<Memory>> {
+    let id = ui.id().with(("eq one", instance_id));
+    ui.data_mut(|d| d.get_temp_mut_or_default::<Arc<Mutex<Memory>>>(id).clone())
+}
+
+fn in_hand(st: &mut PanelState) -> usize {
+    (*st.flags.entry(BAND).or_insert(FIRST)).min(e::BANDS - 1)
+}
+
+fn on(p: &[f32], b: usize) -> bool {
+    p[e::band(b, e::ON)] >= 0.5
+}
+
+/// A band that does nothing yet and can become a bell: the one in hand before the others.
+fn free(p: &[f32], hand: usize) -> Option<usize> {
+    let idle = |&b: &usize| !e::is_cut(b) && (!on(p, b) || p[e::band(b, e::GAIN)] == 0.5);
+    [hand, 2, 3, 1, 4].into_iter().find(idle)
+}
+
+/// Makes band `b` a bell and says which params that moved.
+fn bell(p: &mut [f32], b: usize, hz: f32, db: f32, octaves: f32, keyed: bool) -> Vec<usize> {
+    let set = [
+        (e::ON, 1.0),
+        (e::SHAPE, 0.0),
+        (e::FREQ, e::freq_value(hz)),
+        (e::GAIN, e::gain_value(db)),
+        (e::WIDTH, e::width_value(octaves)),
+        (e::DYNAMIC, f32::from(u8::from(keyed))),
+        (e::SIDE, 0.5),
+        (e::KEYED, f32::from(u8::from(keyed))),
+    ];
+    (set.into_iter())
+        .map(|(k, v)| {
+            p[e::band(b, k)] = v;
+            e::band(b, k)
+        })
+        .collect()
+}
+
+fn bands(
+    ui: &mut Ui,
+    cx: &UiCtx,
+    id: Id,
+    r: Rect,
+    module: &mut ModuleInstance,
+    st: &mut PanelState,
+    ink: Color32,
+) -> Vec<usize> {
+    let hand = in_hand(st);
+    let keys: Vec<Key> = (NAMES.iter().enumerate())
+        .map(|(k, n)| Key::new(n, (k == hand).then_some(ink)))
+        .collect();
+    let tapped = gear::rail(ui, cx, id, r, &keys).tapped;
+    let w = r.width() / e::BANDS as f32;
+    for b in (0..e::BANDS).filter(|b| on(&module.params, *b)) {
+        let at = pos2(r.left() + w * (b as f32 + 0.5), r.top() + cx.m.u(0.27));
+        ui.painter().circle_filled(at, cx.m.u(0.07), ink);
+    }
+    let Some(b) = tapped else {
+        return Vec::new();
+    };
+    crate::haptics::fine(ui.ctx());
+    st.flags.insert(BAND, b);
+    // The one in hand is switched on and off; one that is off comes on as it is taken.
+    let switch = e::band(b, e::ON);
+    if b != hand && on(&module.params, b) {
+        return Vec::new();
+    }
+    module.params[switch] = if on(&module.params, b) { 0.0 } else { 1.0 };
+    vec![switch]
+}
+
+fn foot(
+    ui: &mut Ui,
+    cx: &UiCtx,
+    id: Id,
+    r: Rect,
+    module: &mut ModuleInstance,
+    st: &mut PanelState,
+    ink: Color32,
+) -> Vec<usize> {
+    let gap = cx.m.u(GAP);
+    let room = r.width() - 2.0 * gap;
+    let (a, c) = (0.27 * room, 0.24 * room);
+    let field = r.with_max_x(r.left() + a);
+    let act = r.with_min_x(r.right() - c);
+    let middle = Rect::from_x_y_ranges(field.right() + gap..=act.left() - gap, r.y_range());
+    let hand = in_hand(st);
+    let mode = st.flags.get(MODE).copied().unwrap_or(0);
+    let mut changed = Vec::new();
+
+    if mode == CLASH {
+        let tracks = tracks(ui.ctx());
+        let names: Vec<String> = std::iter::once("OFF".to_owned())
+            .chain(tracks.iter().map(|t| t.1.to_uppercase()))
+            .collect();
+        let names: Vec<&str> = names.iter().map(String::as_str).collect();
+        let now = (module.sidechain)
+            .and_then(|id| tracks.iter().position(|t| t.0 == id))
+            .map_or(0, |k| k + 1);
+        let at = (id.with("against"), field);
+        if let Some(k) = pick::pick(ui, cx, at, "AGAINST", &names, now, ink) {
+            module.sidechain = k.checked_sub(1).map(|k| tracks[k].0);
+        }
+    } else {
+        let names: &[&str] = if e::is_cut(hand) { &SLOPES } else { &SHAPES };
+        let p = e::band(hand, e::SHAPE);
+        let now = e::shape_of(hand, module.params[p]);
+        let cap = if e::is_cut(hand) { "SLOPE" } else { "SHAPE" };
+        let at = (id.with("shape"), field);
+        if let Some(k) = pick::pick(ui, cx, at, cap, names, now, ink) {
+            module.params[p] = k as f32 / (names.len() - 1) as f32;
+            changed.push(p);
+        }
+    }
+
+    let listens = st.settings.get(&e::LISTEN).is_some_and(|v| *v > 0.0);
+    let lit = |on: bool| on.then_some(ink);
+    let keys = [
+        Key::new("LISTEN", lit(listens)),
+        Key::new("FIND", lit(mode == FIND)),
+        Key::new("CLASH", lit(mode == CLASH)),
+    ];
+    let mut listen = listens;
+    match gear::rail(ui, cx, id.with("help"), middle, &keys).tapped {
+        Some(0) => listen = !listens,
+        Some(k) => _ = st.flags.insert(MODE, if mode == k { 0 } else { k }),
+        None => {}
+    }
+    // It goes along with the band in hand.
+    let heard = if listen { (hand + 1) as f32 } else { 0.0 };
+    if st.settings.get(&e::LISTEN) != Some(&heard) {
+        st.settings.insert(e::LISTEN, heard);
+    }
+
+    let memory = memory(ui, module.instance_id);
+    let mut memory = memory.lock().unwrap_or_else(|m| m.into_inner());
+    let free = free(&module.params, hand);
+    let spot = memory.spots.first().copied().filter(|_| free.is_some());
+    let way = memory.clash.filter(|_| free.is_some());
+    let (word, light, works) = match mode {
+        FIND => match spot {
+            Some(s) => (format!("FIX {}", short(s.hz)), None, true),
+            None => ("FIX".to_owned(), None, false),
+        },
+        CLASH => ("MAKE ROOM".to_owned(), None, way.is_some()),
+        _ => {
+            let same = module.params[e::SAME_LEVEL] >= 0.5;
+            ("SAME LEVEL".to_owned(), lit(same), true)
+        }
+    };
+    let key = [Key::new(&word, light)];
+    let tapped = ui
+        .add_enabled_ui(works, |ui| {
+            gear::rail(ui, cx, id.with("act"), act, &key).tapped
+        })
+        .inner;
+    if tapped.is_some() && works {
+        crate::haptics::strong(ui.ctx());
+        match (mode, free) {
+            (FIND, Some(b)) => {
+                if let Some(s) = spot {
+                    let db = -(0.8 * s.over).clamp(3.0, 12.0);
+                    changed.extend(bell(&mut module.params, b, s.hz, db, 0.25, false));
+                    st.flags.insert(BAND, b);
+                    // What is left is heard anew.
+                    (memory.finder, memory.spots) = Default::default();
+                }
+            }
+            (CLASH, Some(b)) => {
+                if let Some(c) = way {
+                    let (hz, wide) = c.middle();
+                    let wide = wide.clamp(0.5, 2.0);
+                    changed.extend(bell(&mut module.params, b, hz, -6.0, wide, true));
+                    st.flags.insert(BAND, b);
+                }
+            }
+            _ => {
+                let p = &mut module.params[e::SAME_LEVEL];
+                *p = if *p >= 0.5 { 0.0 } else { 1.0 };
+                changed.push(e::SAME_LEVEL);
+            }
+        }
+    } else if tapped.is_none() && !works {
+        let veil = gear::shade(cx, -0.5).gamma_multiply(0.45);
+        ui.painter()
+            .rect_filled(act.shrink(cx.m.u(0.07)), cx.m.u(0.2), veil);
+    }
+    changed
+}
+
+/// A pitch in few letters.
+fn short(hz: f32) -> String {
+    match hz {
+        h if h < 1000.0 => format!("{h:.0}"),
+        h => format!("{:.1}K", h / 1000.0),
+    }
+}
+
+fn pitch(t: f32) -> f32 {
+    20.0 * 1000.0_f32.powf(t)
+}
+
+fn height(db: f32) -> f32 {
+    ((db - BOTTOM) / (TOP - BOTTOM)).clamp(0.0, 1.0)
+}
+
+fn window(
+    ui: &mut Ui,
+    cx: &UiCtx,
+    id: Id,
+    r: Rect,
+    module: &mut ModuleInstance,
+    st: &mut PanelState,
+    ink: Color32,
+) -> Vec<usize> {
+    let m = cx.m;
+    let (hole, groove) = shown::rooms(cx, r);
+    let f = shown::field(cx, hole);
+    let across = |hz: f32| f.left() + shown::place(hz) * f.width();
+    let high = |db: f32| f.center().y - (db / REACH).clamp(-1.0, 1.0) * 0.48 * f.height();
+    let rate = match crate::panels::sample_rate(ui) {
+        r if r > 0.0 => r,
+        _ => 48_000.0,
+    };
+    let memory = memory(ui, module.instance_id);
+    let mut memory = memory.lock().unwrap_or_else(|m| m.into_inner());
+
+    // The finger.
+    let mut changed = Vec::new();
+    ui.interact(r, id, Sense::click_and_drag());
+    let line = e::Curve::new(&module.params, rate, None, 0, &[1.0; e::BANDS]);
+    let point = |p: &[f32], b: usize| {
+        let hz = e::hz(p[e::band(b, e::FREQ)]);
+        pos2(
+            across(hz).clamp(f.left() + m.u(0.34), f.right() - m.u(0.34)),
+            high(line.db(hz)).clamp(f.top() + m.u(0.3), f.bottom() - m.u(0.3)),
+        )
+    };
+    for touch in touches(ui, id) {
+        match touch {
+            Touch::Press(at) => {
+                let p = &module.params;
+                let near = (0..e::BANDS).filter(|b| on(p, *b)).min_by(|a, b| {
+                    let far = |b: usize| point(p, b).distance(at);
+                    far(*a).total_cmp(&far(*b))
+                });
+                if let Some(b) = near {
+                    memory.held = Some(b);
+                    st.flags.insert(BAND, b);
+                    crate::haptics::play(ui.ctx(), crate::haptics::Kind::DragStart);
+                }
+            }
+            Touch::Drag(_, by) => {
+                let Some(b) = memory.held else { continue };
+                let (freq, gain, width) = (
+                    e::band(b, e::FREQ),
+                    e::band(b, e::GAIN),
+                    e::band(b, e::WIDTH),
+                );
+                let p = &mut module.params;
+                p[freq] = (p[freq] + by.x / f.width()).clamp(0.0, 1.0);
+                // Up and down a cut gets its hump, which is all it has besides.
+                let other = if e::is_cut(b) { width } else { gain };
+                p[other] = (p[other] - by.y / (0.96 * f.height())).clamp(0.0, 1.0);
+                changed.extend([freq, other]);
+            }
+            Touch::Release { double, .. } => {
+                if let (true, Some(b)) = (double, memory.held) {
+                    // Nothing of it any more, where it stands.
+                    let (p, v) = match e::is_cut(b) {
+                        true => (e::ON, 0.0),
+                        false => (e::GAIN, 0.5),
+                    };
+                    module.params[e::band(b, p)] = v;
+                    changed.push(e::band(b, p));
+                    crate::haptics::fine(ui.ctx());
+                }
+                memory.held = None;
+            }
+        }
+    }
+    if ui.input(crate::ui::focus_lost) || !ui.input(|i| i.pointer.any_down() || i.any_touches()) {
+        memory.held = None;
+    }
+    let hand = in_hand(st);
+    let mode = st.flags.get(MODE).copied().unwrap_or(0);
+
+    // The sound.
+    ear::look();
+    let slab = crate::panels::live_analysis_fast(ui, module.instance_id);
+    let works = module.params[0] >= 0.5;
+    let own = slab.as_deref().and_then(view::own).filter(|_| works);
+    let own = own.filter(|h| shown::sounding(Some(h)).is_some());
+    let other = (slab.as_deref().and_then(view::other)).filter(|_| mode == CLASH);
+    let moved = (slab.as_deref().and_then(view::moved)).filter(|_| own.is_some());
+    let dt = ui.input(|i| i.stable_dt).min(0.1);
+    listen(&mut memory, mode, own.as_ref(), other.as_ref(), dt);
+
+    shown::display(ui, cx, r);
+    let p = ui.painter().clone();
+    grid(&p, cx, f, across, high);
+    let glass = gear::shade(cx, -0.6);
+    let slate = gear::mix(picture::slate(cx), Color32::from_rgb(150, 172, 196), 0.2);
+    let red = gear::hue(crate::theme::Tint::Red);
+    let step = f.width() / BARS as f32;
+    let y = |v: f32| f.bottom() - v * f.height();
+    let mut bars = picture::Bars::default();
+    let both = match mode == CLASH && memory.clash.is_some() {
+        true => overlap(&memory.own, &memory.other),
+        false => Vec::new(),
+    };
+    for k in 0..BARS {
+        let (lo, hi) = (
+            pitch(k as f32 / BARS as f32),
+            pitch((k + 1) as f32 / BARS as f32),
+        );
+        let x = f.left() + step * k as f32;
+        let mut bar = |a: f32, b: f32, c: Color32| {
+            if b > a {
+                let r = Rect::from_x_y_ranges(x..=x + 0.68 * step, y(b)..=y(a));
+                bars.add(r, c, c);
+            }
+        };
+        let [came, goes] = match &own {
+            Some(h) => shown::loudness(h, lo, hi).map(height),
+            None => [0.0; 2],
+        };
+        bar(0.0, came.min(goes).max(0.006), gear::mix(glass, ink, 0.6));
+        if mode != CLASH {
+            bar(goes, came, gear::mix(glass, slate, 0.75));
+            bar(came, goes, picture::bright(ink));
+            continue;
+        }
+        bar(came, goes, gear::mix(glass, ink, 0.6));
+        let Some(other) = &other else { continue };
+        let there = height(shown::loudness(other, lo, hi)[0]);
+        bar(goes, there, gear::mix(glass, slate, 0.6));
+        let i = ((k as f32 + 0.5) / BARS as f32 * ear::BANDS as f32) as usize;
+        if both.get(i).is_some_and(|v| *v > 0.25) {
+            bar(0.0, there.min(goes), gear::mix(red, Color32::WHITE, 0.12));
+            let mark = groove.top() + m.u(0.02)..=groove.top() + m.u(0.12);
+            p.rect_filled(Rect::from_x_y_ranges(x..=x + step, mark), 0.0, red);
+        }
+    }
+    bars.paint(&p);
+
+    // The lines: how it is set, quietly, where DYNAMIC holds some of it back, and what is at work now.
+    let now = super::wavetable_osc::live_params(ui, module, st);
+    let wire = |channel: usize, moved: &[f32; e::BANDS], wide: f32, c: Color32| {
+        let line = e::Curve::new(&now, rate, None, channel, moved);
+        let points = (0..=POINTS).filter_map(|k| {
+            let t = k as f32 / POINTS as f32;
+            let db = line.db(pitch(t));
+            (db > -1.1 * REACH).then(|| pos2(f.left() + t * f.width(), high(db)))
+        });
+        p.add(gear::wire(points.collect(), wide * m.t(), c));
+    };
+    let all = [1.0; e::BANDS];
+    let strong = if works { 240 } else { 90 };
+    let sided = (0..e::BANDS).any(|b| on(&now, b) && now[e::band(b, e::SIDE)] != 0.5);
+    if sided {
+        wire(1, &all, 0.8, gear::mix(slate, Color32::WHITE, 0.25));
+    }
+    if moved.is_some_and(|m| m != all) {
+        wire(0, &all, 0.7, Color32::from_white_alpha(80));
+    }
+    wire(
+        0,
+        &moved.unwrap_or(all),
+        1.1,
+        Color32::from_white_alpha(strong),
+    );
+
+    // The scale, and the cap of the band in hand in it.
+    let here = across(e::hz(module.params[e::band(hand, e::FREQ)]));
+    for (hz, word) in shown::MARKS {
+        if (across(hz) - here).abs() > m.u(0.9) || !on(&module.params, hand) {
+            let c = Color32::from_white_alpha(if hz == 1000.0 { 235 } else { 160 });
+            shown::mark(ui, cx, across(hz), groove, word, c);
+        }
+    }
+    if on(&module.params, hand) {
+        let size = vec2(m.u(0.34), groove.height() - m.u(0.1));
+        let cap = Rect::from_center_size(pos2(here, groove.center().y), size);
+        gear::cap(&p, cx, cap);
+        let mark = Rect::from_center_size(cap.center(), vec2(m.u(0.06), m.u(0.28)));
+        p.rect_filled(mark, 1.0, ink);
+    }
+    let order = (0..e::BANDS).filter(|b| *b != hand).chain([hand]);
+    for b in order.filter(|b| on(&module.params, *b)) {
+        let at = point(&module.params, b);
+        dot(&p, cx, at, b, (b == hand).then_some(groove.top()), ink);
+    }
+
+    if mode == FIND {
+        let text = match own.is_some() {
+            true if memory.finder.knows() => "NOTHING STANDS OUT",
+            true => "LISTENING",
+            false => "PLAY TO FIND",
+        };
+        if memory.spots.is_empty() {
+            tag(
+                &p,
+                cx,
+                f,
+                f.center().x,
+                text,
+                Color32::from_white_alpha(200),
+            );
+        }
+        for (k, spot) in memory.spots.iter().enumerate() {
+            let x = across(spot.hz);
+            let bright = if k == 0 { 150 } else { 70 };
+            let w = 0.5 * m.t();
+            let pole = Rect::from_x_y_ranges(x - w..=x + w, f.top() + m.u(0.5)..=f.bottom());
+            p.rect_filled(pole, 0.0, Color32::from_white_alpha(bright));
+            let text = format!("{}  +{:.0}", short(spot.hz), spot.over);
+            let c = Color32::from_white_alpha(if k == 0 { 255 } else { 180 });
+            tag(&p, cx, f, x, &text, c);
+        }
+    }
+    if mode == CLASH {
+        let name = tracks(ui.ctx())
+            .iter()
+            .find(|t| Some(t.0) == module.sidechain)
+            .map(|t| t.1.to_uppercase());
+        let text = match (name, memory.clash) {
+            (None, _) => "CHOOSE A TRACK".to_owned(),
+            (Some(_), None) if own.is_none() => "PLAY TO COMPARE".to_owned(),
+            (Some(n), None) => format!("FREE OF {n}"),
+            (Some(n), Some(c)) => format!("{n}  {} - {} HZ", short(c.low), short(c.high)),
+        };
+        let x = memory.clash.map_or(f.center().x, |c| across(c.middle().0));
+        tag(&p, cx, f, x, &text, Color32::WHITE);
+    }
+    if let (Some(b), 0) = (memory.held, mode) {
+        let of = |k: usize| module.params[e::band(b, k)];
+        let hz = hertz(e::hz(of(e::FREQ))).to_uppercase();
+        let text = match e::is_cut(b) {
+            true => hz,
+            false => format!("{hz}   {:+.1} DB", e::gain_db(of(e::GAIN))),
+        };
+        tag(&p, cx, f, here, &text, Color32::WHITE);
+    }
+    changed
+}
+
+/// Takes in what is heard now.
+fn listen(
+    memory: &mut Memory,
+    mode: usize,
+    own: Option<&ear::Heard>,
+    other: Option<&ear::Heard>,
+    dt: f32,
+) {
+    let side = |h: &ear::Heard, k: usize| h.levels.iter().map(|l| l[k]).collect::<Vec<f32>>();
+    if mode == FIND {
+        if let Some(h) = own {
+            memory.finder.hear(&side(h, 1), dt);
+            memory.spots = memory.finder.spots();
+        }
+    } else if !memory.spots.is_empty() || memory.finder.knows() {
+        (memory.finder, memory.spots) = Default::default();
+    }
+    if mode != CLASH {
+        memory.own.clear();
+        memory.other.clear();
+        memory.clash = None;
+        return;
+    }
+    // Up at once, down slowly: a kick and a bass that take turns are in each other's way too.
+    let slow = |kept: &mut Vec<f32>, now: Vec<f32>| {
+        kept.resize(now.len(), ear::QUIET);
+        for (k, n) in kept.iter_mut().zip(now) {
+            *k = n.max(*k - 12.0 * dt);
+        }
+    };
+    if let (Some(a), Some(b)) = (own, other) {
+        slow(&mut memory.own, side(a, 1));
+        slow(&mut memory.other, side(b, 0));
+        memory.clash = clash(&overlap(&memory.own, &memory.other));
+    }
+}
+
+fn grid(
+    p: &eframe::egui::Painter,
+    cx: &UiCtx,
+    f: Rect,
+    across: impl Fn(f32) -> f32,
+    high: impl Fn(f32) -> f32,
+) {
+    let thin = 0.6 * cx.m.t();
+    for (hz, _) in shown::MARKS {
+        let tens = [100.0, 1000.0, 10_000.0].contains(&hz);
+        let c = gear::ink(cx, if tens { 0.13 } else { 0.06 });
+        let r = Rect::from_center_size(pos2(across(hz), f.center().y), vec2(thin, f.height()));
+        p.rect_filled(r, 0.0, c);
+    }
+    for db in [-12.0, -6.0, 0.0, 6.0, 12.0] {
+        let c = gear::ink(cx, if db == 0.0 { 0.22 } else { 0.06 });
+        let r = Rect::from_center_size(pos2(f.center().x, high(db)), vec2(f.width(), thin));
+        p.rect_filled(r, 0.0, c);
+    }
+}
+
+/// The point of band `b`; the one in `hand` is filled and stands on the scale.
+fn dot(
+    p: &eframe::egui::Painter,
+    cx: &UiCtx,
+    at: eframe::egui::Pos2,
+    b: usize,
+    hand: Option<f32>,
+    ink: Color32,
+) {
+    let m = cx.m;
+    let glass = gear::shade(cx, -0.6);
+    let round = m.u(if hand.is_some() { 0.42 } else { 0.32 });
+    if let Some(foot) = hand {
+        let w = 0.4 * m.t();
+        p.rect_filled(
+            Rect::from_x_y_ranges(at.x - w..=at.x + w, at.y..=foot),
+            0.0,
+            ink,
+        );
+        p.circle_filled(at, round + m.t(), glass);
+        p.circle_filled(at, round, ink);
+    } else {
+        p.circle_filled(at, round, glass);
+        let rim = Stroke::new(1.2 * m.t(), gear::mix(ink, Color32::WHITE, 0.2));
+        p.circle_stroke(at, round, rim);
+    }
+    let c = if hand.is_some() {
+        glass
+    } else {
+        gear::ink(cx, 0.9)
+    };
+    let room = Rect::from_center_size(at, vec2(m.u(1.0), m.u(0.8)));
+    gear::label(
+        p,
+        cx,
+        room,
+        Align2::CENTER_CENTER,
+        &(b + 1).to_string(),
+        7,
+        c,
+    );
+}
+
+/// A word on a dark ground at the window's top, over `x` as far as there is room.
+fn tag(p: &eframe::egui::Painter, cx: &UiCtx, f: Rect, x: f32, text: &str, c: Color32) {
+    let m = cx.m;
+    let w = gear::width(p, cx, text, 7.0) + m.u(0.5);
+    let half = (0.5 * w).min(0.5 * f.width());
+    let at = pos2(
+        x.clamp(f.left() + half, f.right() - half),
+        f.top() + m.u(0.25),
+    );
+    let r = Rect::from_center_size(at, vec2(w, m.u(0.56)));
+    p.rect_filled(r, m.u(0.12), Color32::from_black_alpha(200));
+    gear::label(p, cx, r, Align2::CENTER_CENTER, text, 7, c);
+}
+
+/// The small window of a track's equalizer in the mixer: its line and its sound; `None` while it was never opened.
+pub(crate) fn small(
+    ui: &Ui,
+    cx: &UiCtx,
+    r: Rect,
+    module: Option<&ModuleInstance>,
+    slab: Option<&[f32]>,
+    ink: Color32,
+) {
+    const N: usize = 26;
+    let m = cx.m;
+    let p = ui.painter();
+    gear::glass(p, cx, r, m.u(0.16));
+    let f = r.shrink2(vec2(m.u(0.16), m.u(0.14)));
+    let works = module.is_some_and(|e| e.params[0] >= 0.5);
+    let glass = gear::shade(cx, -0.6);
+    if works {
+        ear::look_from_afar();
+        if let Some(h) = slab
+            .and_then(view::own)
+            .filter(|h| shown::sounding(Some(h)).is_some())
+        {
+            let step = f.width() / N as f32;
+            let c = gear::mix(glass, ink, 0.45);
+            let mut bars = picture::Bars::default();
+            for k in 0..N {
+                let at = |k: usize| pitch(k as f32 / N as f32);
+                let v = height(shown::loudness(&h, at(k), at(k + 1))[1]);
+                let x = f.left() + step * k as f32;
+                let y = f.bottom() - v * f.height()..=f.bottom();
+                bars.add(Rect::from_x_y_ranges(x..=x + 0.7 * step, y), c, c);
+            }
+            bars.paint(p);
+        }
+    }
+    let y = |db: f32| f.center().y - (db / REACH).clamp(-1.0, 1.0) * 0.5 * f.height();
+    let line = match module.filter(|_| works) {
+        Some(e) => {
+            let line = e::Curve::new(&e.params, 48_000.0, None, 0, &[1.0; e::BANDS]);
+            (0..=64)
+                .map(|k| k as f32 / 64.0)
+                .map(|t| pos2(f.left() + t * f.width(), y(line.db(pitch(t)))))
+                .collect()
+        }
+        None => vec![pos2(f.left(), y(0.0)), pos2(f.right(), y(0.0))],
+    };
+    let c = match works {
+        true => picture::bright(ink),
+        false => gear::ink(cx, 0.28),
+    };
+    p.add(gear::wire(line, 1.4 * m.t(), c));
+}
+
+#[cfg(test)]
+mod tests;

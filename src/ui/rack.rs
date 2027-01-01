@@ -198,6 +198,7 @@ pub fn ui_height(type_id: u16) -> Option<f32> {
         | honeydew_audio::filter::FILTER
         | honeydew_audio::distortion::DISTORTION
         | honeydew_audio::room_one::ROOM_ONE
+        | honeydew_audio::eq_one::EQ_ONE
         | ott::OTT
         | trance_gate::TRANCE_GATE => BLOCK,
         snake::SNAKE | sting::STING => BLOCK,
@@ -786,7 +787,7 @@ pub fn apply(rack: &mut Rack, instance_id: i32, action: CardAction) -> Outcome {
 /// `Clear Rack`: removes every module but the instruments, plugin instruments too (#149).
 pub fn clear(rack: &mut Rack) -> Outcome {
     let before = rack.modules.len();
-    rack.modules.retain(|m| is_instrument(m.type_id));
+    rack.modules.retain(|m| is_instrument(m.type_id) || m.fixed);
     if rack.modules.len() < before {
         Outcome::ChainChanged
     } else {
@@ -849,14 +850,15 @@ pub(crate) fn load_rack(
     let is_instrument = |m: &ModuleInstance| is_instrument(m.type_id);
     let takes = room && modules.iter().any(is_instrument);
     let rack = &mut channel.rack;
-    rack.modules.retain(|m| is_instrument(m) && !takes);
+    rack.modules
+        .retain(|m| is_instrument(m) && !takes || m.fixed);
     let note =
         |m: &ModuleInstance| module_spec(m.type_id).is_some_and(|s| s.role == Role::NoteEffect);
     for module in modules.iter().filter(|m| attaches(m, room)) {
         let here = if is_instrument(module) {
             // Under the instruments there, else under the note effects, above any effect.
             let last = rack.modules.iter().rfind(|m| is_instrument(m));
-            let first = rack.modules.iter().find(|m| !note(m));
+            let first = rack.shown().iter().find(|m| !note(m));
             match (last, first) {
                 (Some(m), _) => InsertAt::Below(m.instance_id),
                 (None, Some(m)) => InsertAt::Above(m.instance_id),
@@ -991,7 +993,7 @@ fn named(ch: &Channel, auto: &str) -> bool {
 pub fn paste(channel: &mut Channel, clipboard: &[ModuleInstance], at: InsertAt) -> Outcome {
     let notes = takes_instruments(channel);
     let rack = &mut channel.rack;
-    let mut at = match (at, rack.modules.last()) {
+    let mut at = match (at, rack.shown().last()) {
         (InsertAt::End, Some(last)) => InsertAt::Below(last.instance_id),
         _ => at,
     };
@@ -2037,6 +2039,8 @@ const NAV_GLIDE_SECS: f32 = 0.055;
 /// The rack panel's own state: scrolling, the open menu or dialog, and each card's panel state.
 #[derive(Debug, Default)]
 pub struct RackPanel {
+    /// Only the track's own equalizer shows, opened from the mixer.
+    pub(crate) alone: bool,
     /// The channel index last drawn. Instance ids repeat across channels (every instrument is id 2), so another
     /// channel's rack starts afresh: scroll, open menu or dialog. Panel states are kept.
     channel: usize,
@@ -2513,6 +2517,43 @@ impl RackPanel {
         index: usize,
         channel: &mut Channel,
     ) -> RackActions {
+        // The track's own equalizer is no card among the others: either it shows alone, or the others do without it. What
+        // does not show is laid aside meanwhile, so that no edit of the rack reaches it.
+        let all = std::mem::take(&mut channel.rack.modules);
+        let (fixed, others): (Vec<_>, Vec<_>) = all.into_iter().partition(|m| m.fixed);
+        self.alone = self.alone && !fixed.is_empty();
+        let aside = match self.alone {
+            true => {
+                channel.rack.modules = fixed;
+                others
+            }
+            false => {
+                channel.rack.modules = others;
+                fixed
+            }
+        };
+        let tracks = self.targets.iter().filter(|t| t.key);
+        panels::lend_tracks(ui.ctx(), tracks.map(|t| (t.id, t.name.clone())).collect());
+        let mut actions = self.show_all(ui, cx, rect, index, channel);
+        let back = |rack: &mut Rack, aside: Vec<ModuleInstance>| match self.alone {
+            true => drop(rack.modules.splice(0..0, aside)),
+            false => rack.modules.extend(aside),
+        };
+        if let Some(after) = &mut actions.ask_remove {
+            back(&mut after.rack, aside.clone());
+        }
+        back(&mut channel.rack, aside);
+        actions
+    }
+
+    fn show_all(
+        &mut self,
+        ui: &mut Ui,
+        cx: &UiCtx,
+        rect: Rect,
+        index: usize,
+        channel: &mut Channel,
+    ) -> RackActions {
         let m = cx.m;
         let (ppp, u) = (m.ppp(), m.u_px());
         let hue = channel_color(channel.hue, cx.theme);
@@ -2588,6 +2629,7 @@ impl RackPanel {
                 mod_bar: self.mod_bar,
                 on_side: self.on_side,
                 beside,
+                alone: self.alone,
                 ..Self::default()
             };
         }
@@ -2621,12 +2663,12 @@ impl RackPanel {
         let heights: Vec<f32> = (channel.rack.modules.iter())
             .map(|m| held.map_or(self.card_height(m), |_| CARD_HEADER))
             .collect();
-        let sends = (channel.kind != ChannelKind::Master).then(|| SendRows {
+        let sends = (channel.kind != ChannelKind::Master && !self.alone).then(|| SendRows {
             rows: channel.file.sends.len(),
             disconnected: disconnected(channel, &self.targets),
             midi: (channel.kind.plays_notes()).then_some(channel.file.midi_sends.len()),
         });
-        let input = channel.kind == ChannelKind::AudioRecord;
+        let input = channel.kind == ChannelKind::AudioRecord && !self.alone;
         let end = flow_sends(rack, 0.0, u, input, &heights, sends).bottom;
         // One axis, y in points over the whole rack. Not while a card is held: neither its finger nor the wheel scrolls
         // (the card steps instead), and the offset is not clamped, keeping the card in place as the cards shrink and
@@ -2765,6 +2807,7 @@ impl RackPanel {
         cards.sort_by_key(|(m, _)| held == Some(m.instance_id));
         for (module, card) in cards {
             let id = module.instance_id;
+            let source = module.sidechain;
             let slide = self.slides.get(&id).map_or(0.0, |o| o * u);
             let card = card.translate(vec2(0.0, slide)) / ppp;
             // The held card goes on taking its press wherever it is.
@@ -2780,6 +2823,8 @@ impl RackPanel {
                 ink,
                 if input { 1 } else { 2 },
             );
+            // A card that picked another track to listen to (EQ One's CLASH): the engine hears it from the next build on.
+            actions.replace_song |= module.sidechain != source;
             // The name label's gestures: a double tap is the menu's `Minimize` / `Maximize`, a long press holds the
             // card, and its release lets go.
             let header = edits.header;
@@ -2832,17 +2877,20 @@ impl RackPanel {
         );
         widgets::gear::front(ui.painter(), cx, foot, m.u(0.16));
         let id = ui.id().with("add module");
-        add_key(
-            ui,
-            cx,
-            add.expand2(vec2(cx.m.u(0.1), 0.0)),
-            id,
-            "Add Module",
-            ink,
-        );
-        if ui
-            .interact(add, ui.id().with("add module"), Sense::click())
-            .clicked()
+        if !self.alone {
+            add_key(
+                ui,
+                cx,
+                add.expand2(vec2(cx.m.u(0.1), 0.0)),
+                id,
+                "Add Module",
+                ink,
+            );
+        }
+        if !self.alone
+            && ui
+                .interact(add, ui.id().with("add module"), Sense::click())
+                .clicked()
         {
             actions.open_browser = Some(InsertAt::End);
         }
@@ -2920,13 +2968,21 @@ impl RackPanel {
             .collect();
         let room = chrome_of(rack).name / ppp;
         let room = match housed {
-            true => strip::trough(ui, cx, room, tabs.len()),
+            true => strip::trough(ui, cx, room, tabs.len(), !self.alone),
             false => room,
         };
         let tapped = if tabs.is_empty() {
             None
         } else {
-            strip::show(ui, cx, room, &tabs, active, &self.strip, (ink, housed))
+            strip::show(
+                ui,
+                cx,
+                room,
+                &tabs,
+                active,
+                &self.strip,
+                (ink, housed, !self.alone),
+            )
         };
         self.at = tabs.get(active).map(|tab| tab.id);
         let go = self.nav_go.take();
@@ -4589,6 +4645,12 @@ impl RackPanel {
             };
             let keyed = module.takes_key();
             let mut items = card_menu(module.minimized, module.type_id, full_range(module), keyed);
+            if module.fixed {
+                // It has its place.
+                use CardAction::*;
+                let moves = [MoveUp, MoveDown, InsertAbove, InsertBelow, Replace];
+                items.retain(|i| i.id.is_none_or(|a| !moves.contains(&a)));
+            }
             let plugin = module.file.plugin.as_deref();
             let controller = plugin.is_some_and(crate::plugins::builtin::controller);
             let mseg = honeydew_audio::mseg::is_mseg_like(module.type_id);

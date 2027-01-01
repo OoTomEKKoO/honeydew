@@ -8,6 +8,7 @@ use std::collections::HashMap;
 
 use honeydew_audio::AudioEffect;
 use honeydew_audio::analysis::analyzer::Setting;
+use honeydew_audio::eq_one;
 use honeydew_audio::gmsynth;
 
 use crate::panels::cstm::{
@@ -64,7 +65,9 @@ pub fn prepare(type_id: u16, key: u32, value: f32) {
 /// A setting that is on the screen and in the engine but not in the song (a Multiband's soloed band, a module's
 /// key-learn: UI state): a new engine starts without it, so `AudioLink` sends it again.
 pub fn screen_only(type_id: u16, key: u32) -> bool {
-    (type_id == 36 && key == MULTIBAND_SOLO_BAND) || key == honeydew_audio::instrument::KEY_LEARN
+    (type_id == 36 && key == MULTIBAND_SOLO_BAND)
+        || (type_id == eq_one::EQ_ONE && key == eq_one::LISTEN)
+        || key == honeydew_audio::instrument::KEY_LEARN
 }
 
 /// Every module's saved settings as `(channel, instance_id, key, value)`, each module's in key order: what a build
@@ -134,6 +137,10 @@ pub(super) fn apply(effect: &mut AudioEffect, key: u32, value: f32) {
                 _ => return,
             };
             let _ = effect.set_analyzer(setting);
+        }
+        // The band that is heard alone, 1 … 6, or 0.
+        eq_one::EQ_ONE if key == eq_one::LISTEN => {
+            effect.set_eq_listen((value.round() as usize).checked_sub(1));
         }
         36 if key == MULTIBAND_SOLO_BAND => {
             let band = (value.max(0.0).round() as usize).checked_sub(1);

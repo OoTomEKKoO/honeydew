@@ -1,5 +1,5 @@
 //! EQ One (module type [`EQ_ONE`]), Honeydew's own equalizer for clean mixing, and the same one in the fixed place at the
-//! end of every track ([`TRACK_EQ`]).
+//! end of every track.
 //!
 //! Six bands: LOW CUT, LOW, MID 1, MID 2, HIGH, HIGH CUT. Each has a frequency, a gain, a width, DYNAMIC (it works only as
 //! far as it gets too loud there), MID - SIDE, and may listen to another track ([`KEYED`]) so as to make room for it.
@@ -16,9 +16,10 @@
 use crate::biquad::flush;
 use std::f64::consts::{LN_2, PI};
 
-/// The module in a rack, and the one every track has at its end.
+pub mod find;
+pub mod view;
+
 pub const EQ_ONE: u16 = 1022;
-pub const TRACK_EQ: u16 = 1023;
 
 pub const BANDS: usize = 6;
 pub const LOW_CUT: usize = 0;
@@ -553,7 +554,9 @@ pub struct EqOneState {
     since: usize,
     /// The whole sound's power, for what is too loud in it.
     all: f64,
+    /// LISTEN, which lasts only as long as the window is looked at.
     listen: Option<usize>,
+    watched: bool,
     heard: Part,
     /// How far LISTEN is in.
     solo: f64,
@@ -599,6 +602,7 @@ impl EqOneState {
             since: STEP,
             all: 0.0,
             listen: None,
+            watched: true,
             heard: Part::default(),
             solo: 0.0,
             out: [1.0; 2],
@@ -636,6 +640,11 @@ impl EqOneState {
     /// Only band `listen` is heard.
     pub fn listen(&mut self, listen: Option<usize>) {
         self.listen = listen.filter(|b| *b < BANDS);
+    }
+
+    /// Whether the window is open: nobody is left with a band alone because the card went away.
+    pub(crate) fn watched(&mut self, watched: bool) {
+        self.watched = watched;
     }
 
     pub fn reset(&mut self) {
@@ -776,11 +785,12 @@ impl EqOneState {
                 self.out[0] = self.out[1];
             }
         }
-        if let Some(b) = self.listen {
+        let listen = self.listen.filter(|_| self.watched);
+        if let Some(b) = listen {
             let set = self.bands[b].now;
             self.heard.set(b, &set, self.rate);
         }
-        let solo = f64::from(u8::from(self.listen.is_some()));
+        let solo = f64::from(u8::from(listen.is_some()));
         if self.solo != solo {
             self.solo += (solo - self.solo) * way;
             if (self.solo - solo).abs() < 1e-3 {

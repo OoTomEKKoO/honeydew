@@ -20,11 +20,22 @@ const LOUDEST: f32 = 30.0;
 
 const SIZE: usize = 4096;
 const HOP: usize = 1024;
+/// Of how many hops the small windows get one.
+const SELDOM: usize = 4;
 /// How fast a band falls (dB a second).
 const FALL: f32 = 60.0;
 
 /// Goes up with every look.
 static LOOKS: AtomicU32 = AtomicU32::new(0);
+
+/// The same for small windows that show many tracks at once ([`look_from_afar`]).
+static AFAR: AtomicU32 = AtomicU32::new(0);
+
+/// Small windows over many tracks are open in this frame: those that [show them](Ear::also_afar) listen, but only now and
+/// then, so that a mixer full of them costs little.
+pub fn look_from_afar() {
+    AFAR.fetch_add(1, Relaxed);
+}
 
 /// A window is open in this frame.
 pub fn look() {
@@ -44,6 +55,9 @@ pub(crate) struct Ear {
     /// The last look seen, and the frames it is still good for.
     looks: u32,
     awake: usize,
+    /// The same of the small windows, for an ear that hears for them; and the hops it lets pass for those.
+    afar: Option<(u32, usize)>,
+    passed: usize,
     work: Vec<[f32; 2]>,
     window: Vec<f32>,
     turns: Vec<[f32; 2]>,
@@ -59,6 +73,8 @@ impl Ear {
             since: 0,
             looks: LOOKS.load(Relaxed),
             awake: 0,
+            afar: None,
+            passed: 0,
             work: vec![[0.0; 2]; SIZE],
             // Hann, scaled so that a full wave is 1.
             window: (0..SIZE)
@@ -70,6 +86,17 @@ impl Ear {
                 .collect(),
             levels: vec![[QUIET; 2]; BANDS],
         }
+    }
+
+    /// It hears for the small windows too.
+    pub(crate) fn also_afar(mut self) -> Self {
+        self.afar = Some((AFAR.load(Relaxed), 0));
+        self
+    }
+
+    /// Whether the effect's own window is looked at.
+    pub(crate) fn awake(&self) -> bool {
+        self.awake > 0
     }
 
     pub(crate) fn reset(&mut self) {
@@ -85,22 +112,38 @@ impl Ear {
             if looks != self.looks {
                 (self.looks, self.awake) = (looks, (0.5 * self.sample_rate) as usize);
             }
-            if self.awake > 0 {
-                self.listen(slab);
+            if let Some((seen, left)) = &mut self.afar {
+                let looks = AFAR.load(Relaxed);
+                if looks != *seen {
+                    (*seen, *left) = (looks, (0.5 * self.sample_rate) as usize);
+                }
+            }
+            let afar = self.afar.map_or(0, |a| a.1);
+            if self.awake > 0 || afar > 0 {
+                self.passed += 1;
+                if self.awake > 0 || self.passed >= SELDOM {
+                    let hops = std::mem::take(&mut self.passed);
+                    self.listen(slab, hops);
+                }
                 self.awake = self.awake.saturating_sub(HOP);
-                if self.awake == 0 {
+                let afar = afar.saturating_sub(HOP);
+                if let Some(a) = &mut self.afar {
+                    a.1 = afar;
+                }
+                if self.awake == 0 && afar == 0 {
                     self.reset();
                     slab[1..PLACE].fill(0.0);
                 }
             }
         }
-        if self.awake > 0 {
+        if self.awake > 0 || self.afar.is_some_and(|a| a.1 > 0) {
             self.ring[self.at] = [0.5 * (input.0 + input.1), 0.5 * (output.0 + output.1)];
             self.at = (self.at + 1) % SIZE;
         }
     }
 
-    fn listen(&mut self, slab: &mut [f32]) {
+    /// `hops`: how many went by since the last time.
+    fn listen(&mut self, slab: &mut [f32], hops: usize) {
         let bits = SIZE.trailing_zeros();
         let mut heard = 0.0_f32;
         for i in 0..SIZE {
@@ -109,7 +152,7 @@ impl Ear {
             let w = self.window[i];
             self.work[i.reverse_bits() >> (usize::BITS - bits)] = [a * w, b * w];
         }
-        let fall = FALL * HOP as f32 / self.sample_rate;
+        let fall = FALL * (hops * HOP) as f32 / self.sample_rate;
         if heard < 1e-5 {
             for level in self.levels.as_flattened_mut() {
                 *level = (*level - fall).max(QUIET);

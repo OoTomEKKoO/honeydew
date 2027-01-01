@@ -56,6 +56,7 @@ pub(super) mod distortion_one;
 pub(super) mod dual_filter;
 mod dual_filter_overlay;
 pub(super) mod dynamic_eq;
+pub(crate) mod eq_one;
 pub(super) mod filter_one;
 pub(super) mod fm_mod;
 pub(super) mod half_time;

@@ -13,6 +13,7 @@ mod dual_filter;
 mod dynamic_eq;
 mod effects;
 mod effects_24_51;
+mod eq_one;
 mod filter;
 mod fm_mod;
 mod half_time;
@@ -54,6 +55,9 @@ pub use dynamic_eq::MODULE as DYNAMIC_EQ;
 pub(crate) use effects_24_51::ARP_RHYTHM_PATTERNS;
 pub use effects_24_51::snap_echo_delay;
 pub(crate) use effects_24_51::{arp_pattern, arp_steps};
+/// EQ One, for clean mixing, and the one every track has at its end (`honeydew_audio::eq_one`).
+pub use eq_one::MODULE as EQ_ONE;
+pub(crate) use eq_one::hertz;
 /// FILTER, one filter of ten types and five characters.
 pub use filter::MODULE as FILTER_ONE;
 pub use fm_mod::MODULE as FM_MOD;
@@ -369,6 +373,7 @@ pub fn module_spec(id: u16) -> Option<&'static ModuleSpec> {
             &DUAL_FILTER,
             &FILTER_ONE,
             &DISTORTION_ONE,
+            &EQ_ONE,
             &ROOM_ONE,
         ])
         .find(|m| m.id == id)

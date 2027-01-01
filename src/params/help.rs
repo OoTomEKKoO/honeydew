@@ -4,6 +4,7 @@
 //! the owner's talk with the app; the names stay as the specs have them.
 
 use honeydew_audio::distortion::DISTORTION;
+use honeydew_audio::eq_one::EQ_ONE;
 use honeydew_audio::filter::FILTER;
 use honeydew_audio::room_one::ROOM_ONE;
 use honeydew_audio::sampler::SAMPLER;
@@ -43,6 +44,21 @@ fn own(type_id: u16, name: &str) -> Option<&'static str> {
         }
         (DISTORTION, "Mix") => "Wie viel verzerrter Klang zum sauberen kommt.",
         (DISTORTION, "Low" | "High") => "Nur zwischen diesen beiden Tonhöhen wird verzerrt.",
+        (EQ_ONE, "Out") => "Lautstärke nach allen Bändern.",
+        (EQ_ONE, "Same Level") => {
+            "Gleicht aus, was die Bänder lauter oder leiser machen. So hörst du nur den Klang."
+        }
+        (EQ_ONE, n) if n.ends_with("Freq") => "Die Tonhöhe, an der dieses Band arbeitet.",
+        (EQ_ONE, n) if n.ends_with("Gain") => "Hebt diesen Bereich an oder senkt ihn ab.",
+        (EQ_ONE, n) if n.ends_with("Width") => {
+            "Wie breit das Band greift. Bei LOW CUT und HIGH CUT: die Betonung am Rand."
+        }
+        (EQ_ONE, n) if n.ends_with("Dynamic") => {
+            "Das Band arbeitet nur so viel, wie der Bereich gerade laut ist. Ganz links immer gleich."
+        }
+        (EQ_ONE, n) if n.ends_with("Mid - Side") => {
+            "Links wirkt das Band nur auf die Mitte, rechts nur auf die Seiten."
+        }
         (ROOM_ONE, "Time") => "Abstand der Echos, immer im Takt des Songs.",
         (ROOM_ONE, "Repeats") => {
             "Wie oft das Echo wiederkommt. Das erste Echo bleibt dabei immer gleich laut."

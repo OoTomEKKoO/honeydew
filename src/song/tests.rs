@@ -2075,6 +2075,33 @@ fn a_sidechain_is_saved_apart_read_back_and_goes_with_its_source() {
     assert_eq!(song.channels[1].rack.modules[1].sidechain, None);
 }
 
+/// The track's own equalizer stays the last whatever comes and goes, and a file keeps it.
+#[test]
+fn a_tracks_own_equalizer_is_always_the_last_and_is_saved() {
+    let mut song = Song::default();
+    song.add_channel(ChannelKind::Synth(SynthKind::MiniSynth));
+    let rack = &mut song.channels[1].rack;
+    let (eq, new) = rack.open_eq();
+    assert!(new);
+    assert_eq!(rack.open_eq(), (eq, false));
+    let first = rack.add(8);
+    let second = rack.insert(99, 32);
+    let order = |r: &Rack| r.modules.iter().map(|m| m.instance_id).collect::<Vec<_>>();
+    let synth = rack.modules[0].instance_id;
+    assert_eq!(order(rack), [synth, first, second, eq]);
+    assert!(!rack.move_down(second) && !rack.move_up(eq));
+    assert_eq!(rack.shown().len(), 3);
+    rack.modules[3].params[3] = 0.25;
+    let read = crate::flm::read(&crate::flm::write(&song).unwrap()).unwrap();
+    let back = read.channels[1].rack.own_eq().expect("it is saved");
+    assert_eq!((back.instance_id, back.params[3]), (eq, 0.25));
+    assert_eq!(read.channels[1].rack.shown().len(), 3);
+    // Another app that left the mark on a module in the middle: it goes where it belongs.
+    song.channels[1].rack.modules.rotate_right(1);
+    let read = crate::flm::read(&crate::flm::write(&song).unwrap()).unwrap();
+    assert!(read.channels[1].rack.own_eq().is_some());
+}
+
 #[test]
 fn a_modulator_and_its_target_survive_a_save_and_go_with_the_targets_channel() {
     // The Modulator in an `HDPm`, keyed by channel 1, and its target (channel 1's Pan) in its channel's `HDMd`.
