@@ -4,7 +4,7 @@
 //! Like Android itself, the feel follows the *action*, not just a strength ([Haptics design principles]): each [`Kind`]
 //! is one gesture of the interface with its own pattern. On phones whose motor supports Android's composition
 //! primitives (CLICK, TICK, LOW_TICK, QUICK_RISE, QUICK_FALL, THUD, SLOW_RISE) the patterns are composed from them (a
-//! bounce that fades, a rise into a grab, a double thud for "no"); on the others the system's own constants stand in
+//! bounce that fades, a double thud for "no"); on the others the system's own constants stand in
 //! (`HapticFeedbackConstants`, see `HoneydewActivity.haptic`). Rules kept from before: less is more, so quick
 //! repeats are spaced ([`Kind::gap`]) and a lighter kind yields to a heavier one in the same frame.
 //!
@@ -29,7 +29,7 @@ pub enum Kind {
     On = 3,
     /// A switch turned off: two ticks, falling.
     Off = 4,
-    /// A drag begins (a clip, a note, a swipe): a small rise into the grab.
+    /// A drag begins (a clip, a note, a swipe): a firm click into the grab.
     DragStart = 5,
     /// A drag lets go: a tick that falls away.
     DragEnd = 6,
@@ -37,7 +37,7 @@ pub enum Kind {
     Confirm = 7,
     /// Not possible (a locked slot): two dull thuds.
     Reject = 8,
-    /// A long press recognised: a build-up and a thump.
+    /// A long press recognised: a click and a thump.
     LongPress = 9,
     /// A card springs open: a click that bounces and fades.
     Expand = 10,
@@ -45,7 +45,7 @@ pub enum Kind {
     Collapse = 11,
     /// Something rolls (a fill, a ratchet): ticks getting stronger.
     Roll = 12,
-    /// Play: a rise into a click.
+    /// Play: the full click, and a tick behind it.
     Play = 13,
     /// Stop: a click that falls away.
     Stop = 14,
@@ -105,12 +105,10 @@ fn play_spaced(ctx: &Context, kind: Kind, gap: f64) {
         return;
     }
     let now = ctx.input(|i| i.time);
-    // A key that was felt as it went down is not felt again for what it did as it came up.
-    let done = matches!(
-        kind,
-        Kind::Tick | Kind::On | Kind::Off | Kind::Confirm | Kind::Play | Kind::Stop
-    );
-    if done && ctx.data(|d| d.get_temp::<f64>(pressed_id())).is_some() {
+    let released = ctx.input(|i| i.pointer.any_released());
+    if (ctx.data(|d| d.get_temp::<Pressed>(pressed_id())))
+        .is_some_and(|p| p.covers(kind, now, released))
+    {
         return;
     }
     let (id, any, heavy) = (
@@ -138,20 +136,62 @@ fn pressed_id() -> Id {
     Id::new("haptics_pressed")
 }
 
-/// A button went down (call it each frame with its `response`): it is felt at once as `kind`, and what its release does
-/// is not felt again ([`play`]).
-pub fn pressed(ctx: &Context, response: &eframe::egui::Response, kind: Kind) {
-    let first = response.is_pointer_button_down_on() && ctx.input(|i| i.pointer.primary_pressed());
-    if first || crate::ui::hands::pressed(ctx, response.id) {
-        ctx.data_mut(|d| d.remove::<f64>(pressed_id()));
-        play(ctx, kind);
-        let now = ctx.input(|i| i.time);
-        ctx.data_mut(|d| d.insert_temp(pressed_id(), now));
-    }
+/// The button that was felt as it went down, and since when it is up again.
+#[derive(Clone, Copy, Debug, PartialEq)]
+struct Pressed {
+    button: Id,
+    down: f64,
+    up: Option<f64>,
 }
 
 /// How long after its release a pressed button's effects are not felt: the frames in which a window opens for it.
 const PRESSED_KEEP: f64 = 0.12;
+/// The same for a tick, which a knob under another finger may well give by then.
+const TICK_KEEP: f64 = 0.02;
+
+impl Pressed {
+    /// A key that was felt as it went down is not felt again for what it did as it came up. While it is held, what is felt
+    /// is another finger's. `released`: the pointer goes up in this frame.
+    fn covers(self, kind: Kind, now: f64, released: bool) -> bool {
+        let keep = match kind {
+            Kind::Tick => TICK_KEEP,
+            Kind::On | Kind::Off | Kind::Confirm | Kind::Play | Kind::Stop => PRESSED_KEEP,
+            _ => return false,
+        };
+        now == self.down || self.up.map_or(released, |up| now - up <= keep)
+    }
+}
+
+/// A button went down (call it each frame with its `response`): it is felt at once as `kind`, and what its release does
+/// is not felt again ([`play`]).
+pub fn pressed(ctx: &Context, response: &eframe::egui::Response, kind: Kind) {
+    let first = response.is_pointer_button_down_on() && ctx.input(|i| i.pointer.primary_pressed());
+    let now = ctx.input(|i| i.time);
+    if first || crate::ui::hands::pressed(ctx, response.id) {
+        ctx.data_mut(|d| d.remove::<Pressed>(pressed_id()));
+        play(ctx, kind);
+        let new = Pressed {
+            button: response.id,
+            down: now,
+            up: None,
+        };
+        ctx.data_mut(|d| d.insert_temp(pressed_id(), new));
+    } else if !response.is_pointer_button_down_on() {
+        let_go(ctx, now, |p| p.button == response.id);
+    }
+}
+
+/// The button pressed last is up since `now`, when it is the one meant.
+fn let_go(ctx: &Context, now: f64, meant: impl Fn(&Pressed) -> bool) {
+    ctx.data_mut(|d| {
+        if let Some(p) = d.get_temp::<Pressed>(pressed_id())
+            && p.up.is_none()
+            && meant(&p)
+        {
+            d.insert_temp(pressed_id(), Pressed { up: Some(now), ..p });
+        }
+    });
+}
 
 /// A strong click: a window opens or closes, an action is done.
 pub fn strong(ctx: &Context) {
@@ -254,12 +294,9 @@ pub fn edit_feel(ctx: &Context, ongoing: bool, done: bool) {
 /// closing, or the view changing.
 pub fn navigation<T: PartialEq + Clone + Send + Sync + 'static>(ctx: &Context, now: T) {
     let (now_s, down) = ctx.input(|i| (i.time, i.pointer.any_down()));
-    if let Some(at) = ctx.data(|d| d.get_temp::<f64>(pressed_id())) {
-        if down {
-            ctx.data_mut(|d| d.insert_temp(pressed_id(), now_s));
-        } else if now_s - at > PRESSED_KEEP {
-            ctx.data_mut(|d| d.remove::<f64>(pressed_id()));
-        }
+    // A button that is drawn no more when its finger goes up (its window closed) is up with the last finger.
+    if !down {
+        let_go(ctx, now_s, |_| true);
     }
     let id = Id::new("haptics_navigation");
     let before = ctx.data(|d| d.get_temp::<T>(id));
@@ -302,6 +339,27 @@ mod tests {
         assert!(!rolled(Some(wheel), row(0.0), now + 1.0, false).1);
         let far = rolled(Some(wheel), row(9000.0), now + 0.01, false);
         assert!(!far.1);
+    }
+
+    /// A knob under one finger is felt while another holds a button; what the button does as it comes up is not.
+    #[test]
+    fn a_held_button_mutes_nobody_else() {
+        let button = Id::new("button");
+        let held = Pressed {
+            button,
+            down: 1.0,
+            up: None,
+        };
+        assert!(held.covers(Kind::Tick, 1.0, false), "the press itself");
+        assert!(!held.covers(Kind::Tick, 1.5, false) && !held.covers(Kind::On, 1.5, false));
+        assert!(held.covers(Kind::Confirm, 2.0, true));
+        let up = Pressed {
+            up: Some(2.0),
+            ..held
+        };
+        assert!(up.covers(Kind::Confirm, 2.1, false) && up.covers(Kind::Tick, 2.0, false));
+        assert!(!up.covers(Kind::Tick, 2.1, false) && !up.covers(Kind::Confirm, 2.2, false));
+        assert!(!up.covers(Kind::Key, 2.0, true), "a key is always felt");
     }
 
     #[test]

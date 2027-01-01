@@ -866,24 +866,23 @@ public final class HoneydewActivity extends NativeActivity {
     // Haptics (Rust `android::haptic`, `haptics::Kind`): one gesture of the interface each, felt like Android's own. The
     // pattern is composed from the motor's primitives (CLICK, TICK, LOW_TICK, rises, falls, thud) where it has them; a
     // primitive the motor lacks is replaced by a near one, and a phone without CLICK and TICK gets the system's touch
-    // constants instead. All of it follows the phone's "touch vibration" setting. Called from the app thread, so it hops
-    // to the UI thread.
+    // constants instead. All of it follows the phone's "touch vibration" setting. Called from the app thread. No
+    // pattern begins with a rise (150 to 500 ms): what is felt first is the click, under the finger (owner, 1.1.).
     private int primitiveMask = -1;
 
     // The strength of every pattern, from Settings: 1 Soft, 2 Medium, 3 Hard, 4 Strong.
     private int hapticLevel = 2;
 
     public void haptic(int kind, int level) {
-        runOnUiThread(() -> {
-            try {
-                hapticLevel = Math.max(1, Math.min(4, level));
-                if (!composeHaptic(kind)) {
-                    getWindow().getDecorView().performHapticFeedback(hapticConstant(kind));
-                }
-            } catch (RuntimeException ignored) {
-                // No vibrator, or the system refused: a missing haptic is no error.
-            }
-        });
+        try {
+            hapticLevel = Math.max(1, Math.min(4, level));
+            // The motor takes its orders from any thread; only the view's own constants need the UI thread.
+            if (composeHaptic(kind)) return;
+        } catch (RuntimeException ignored) {
+            // No vibrator, or the system refused: a missing haptic is no error.
+            return;
+        }
+        runOnUiThread(() -> getWindow().getDecorView().performHapticFeedback(hapticConstant(kind)));
     }
 
     // The primitives (bit = primitive id) this motor supports, asked once.
@@ -941,17 +940,17 @@ public final class HoneydewActivity extends NativeActivity {
             case 2: ok = addPrimitive(c, 1, 0.35f, 0); break;
             case 3: ok = addPrimitive(c, 8, 0.5f, 0) && addPrimitive(c, 7, 0.85f, 35); break;
             case 4: ok = addPrimitive(c, 7, 0.85f, 0) && addPrimitive(c, 8, 0.4f, 35); break;
-            case 5: ok = addPrimitive(c, 4, 0.35f, 0) && addPrimitive(c, 7, 0.7f, 10); break;
+            case 5: ok = addPrimitive(c, 1, 0.55f, 0); break;
             case 6: ok = addPrimitive(c, 7, 0.65f, 0) && addPrimitive(c, 6, 0.3f, 15); break;
             case 7: ok = addPrimitive(c, 1, 1.0f, 0); break;
             case 8: ok = addPrimitive(c, 2, 0.7f, 0) && addPrimitive(c, 2, 0.5f, 70); break;
-            case 9: ok = addPrimitive(c, 5, 0.5f, 0) && addPrimitive(c, 1, 0.9f, 30); break;
-            case 10: ok = addPrimitive(c, 4, 0.4f, 0) && addPrimitive(c, 1, 0.8f, 15)
+            case 9: ok = addPrimitive(c, 1, 0.9f, 0) && addPrimitive(c, 2, 0.5f, 25); break;
+            case 10: ok = addPrimitive(c, 1, 0.8f, 0)
                     && addPrimitive(c, 7, 0.5f, 80) && addPrimitive(c, 8, 0.3f, 70); break;
             case 11: ok = addPrimitive(c, 1, 0.6f, 0) && addPrimitive(c, 7, 0.35f, 60); break;
             case 12: ok = addPrimitive(c, 7, 0.4f, 0) && addPrimitive(c, 7, 0.55f, 40)
                     && addPrimitive(c, 7, 0.7f, 40) && addPrimitive(c, 1, 0.9f, 40); break;
-            case 13: ok = addPrimitive(c, 4, 0.4f, 0) && addPrimitive(c, 1, 1.0f, 20); break;
+            case 13: ok = addPrimitive(c, 1, 1.0f, 0) && addPrimitive(c, 7, 0.6f, 40); break;
             case 14: ok = addPrimitive(c, 1, 0.9f, 0) && addPrimitive(c, 6, 0.4f, 20); break;
             case 15: ok = addPrimitive(c, 1, 0.95f, 0) && addPrimitive(c, 2, 0.45f, 25); break;
             default: ok = false;
