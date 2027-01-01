@@ -50,7 +50,8 @@ Kurz halten: nur, was jetzt gilt. Ist ein Auftrag erledigt und vom Besitzer best
 - Unbenutzt geblieben: `Extras` in `transistor_bass.rs` (Zusätze des alten Sting). Absichtlich nicht angefasst, weil dort der Klang der Transistor Bass liegt.
 - **Offen:** Presets (später, mit den anderen Modulen), Klang und Last am Handy.
 - **Selbst entschieden:** ENV bewegt bei Tabellen auch SHAPE (kein eigener Knob); Mouth, Snarl, Feedback Saw heißen die drei alten Wellen; Ladder wird bei voller Resonanz klarer („Klar“).
-- **Danach:** CPU des sichtbaren Wavetable Osc, EQ One und Mixer, Distortion One.
+- **CPU des sichtbaren Wavetable Osc, erledigt (1.1.):** nicht die Wellen waren teuer (unter 0,4 von 3 ms), sondern das Metall des ganzen Racks, das in jedem Bild neu gerechnet wurde. `src/ui/widgets/gear/kept.rs` merkt sich die Teile: 3,0 → 0,8 ms je Bild am Rechner, auch für alle anderen Module; gleiches Bild (Test `what_is_kept_is_what_would_be_made`). Messen: `calm_moved_wavetables` in `src/app/tests/calm.rs`. Umrisse zum Ausblenden merken brachte nichts. Am Handy noch zu prüfen.
+- **Danach:** EQ One und Mixer, Distortion One.
 
 **Lokal erledigt:** Spur klonen nimmt die Ziele der Modulatoren auf die neue Spur mit (`Song::clone_channel`, Test `a_cloned_tracks_modulators_move_its_own_knobs`). Danach: Last des sichtbaren Wavetable Osc.
 

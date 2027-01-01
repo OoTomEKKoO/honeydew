@@ -8,6 +8,7 @@
 - **SPACE** in SPECTRAL is new: a cloud that stays clear and never runs away, DELAY in sixteenths.
 - **Clone Track** takes the modulators with it: they move the clone's own knobs, not those of the track it came from.
 - **QUALITY** for a whole track (≡ of the rack): FULL, ECO or LOW, for Filter One and FM. Freeze and bounce always take FULL, and an export asks. **Eco sound** and **Eco screen** in the settings do it for all that plays, and for the picture.
+- Less processor for the picture: with a rack open a frame takes about a quarter of what it did (the metal is worked out once, and looks the same to the pixel).
 - Less processor: Filter One works out one side where both are the same, and several cores share a heavy song also while envelopes move.
 - **Browser of an instrument** (samples, wavetables, presets): a tap loads the sound at once, OK keeps it, any other way out brings the old one back.
 - **Rack presets** lie in folders by their instrument, those you have too.

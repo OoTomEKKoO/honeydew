@@ -19,10 +19,14 @@ const WORTH: f32 = 0.02;
 fn plate(s: &ClippedShape) -> Option<Rect> {
     let rect = match &s.shape {
         Shape::Mesh(mesh) => {
-            let whole = mesh.texture_id == TextureId::default()
-                && mesh.vertices.len() >= 4
-                && mesh.vertices.iter().all(|v| v.color.is_opaque());
-            if !whole {
+            // A box of two triangles, or a convex plate ([`gear::slab`](crate::ui::widgets::gear::slab)) all round its
+            // middle. Asked first: most meshes are neither.
+            let (n, corners) = (mesh.vertices.len(), mesh.indices.len());
+            let like = n >= 4 && ((n == 4 && corners == 6) || corners == 3 * (n - 1));
+            if !like
+                || mesh.texture_id != TextureId::default()
+                || !mesh.vertices.iter().all(|v| v.color.is_opaque())
+            {
                 return None;
             }
             let bounds = mesh.calc_bounds();
@@ -35,9 +39,6 @@ fn plate(s: &ClippedShape) -> Option<Rect> {
                     })
             };
             let y = side(bounds.left()).intersection(side(bounds.right()));
-            // A box of two triangles, or a convex plate ([`gear::slab`](crate::ui::widgets::gear::slab)) all round its
-            // middle.
-            let (n, corners) = (mesh.vertices.len(), mesh.indices.len());
             let boxed = n == 4 && corners == 6 && y == bounds.y_range();
             let middle = (mesh.vertices[0].pos - bounds.center()).length() < 0.01;
             let round = middle && corners == 3 * (n - 1);

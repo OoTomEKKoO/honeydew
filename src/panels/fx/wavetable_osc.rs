@@ -104,23 +104,6 @@ pub(super) fn live_params(ui: &Ui, module: &ModuleInstance, state: &PanelState) 
 /// smooth.
 const SOURCE_POINTS: usize = 1024;
 
-/// Frame `frame` of `table` as the picture's [`POINTS`] values, read as the sound reads it: through both warp slots of
-/// `params` (the whole table is warped, every frame, as the owner asked). Without a warp it is the plain outline.
-fn outline(
-    table: &honeydew_audio::wavetable::FrameTable,
-    frame: usize,
-    params: &[f32],
-) -> Vec<f32> {
-    let warped = |index: usize| params.get(index).is_some_and(|&v| v > 0.0);
-    if !warped(w::WARP1_MODE) && !warped(w::WARP2_MODE) {
-        return table.outline(frame, POINTS);
-    }
-    through(
-        &table.outline_boosted(frame, SOURCE_POINTS, w::boosts(params)),
-        params,
-    )
-}
-
 /// The cycle `source` of [`SOURCE_POINTS`] points read through the warps of `params`.
 fn through(source: &[f32], params: &[f32]) -> Vec<f32> {
     let read = |phase: f32| {
@@ -176,7 +159,8 @@ fn bent(
     })
 }
 
-/// The wave of position `pos` between two frames: `outline` of the table's neighbours, mixed.
+/// The wave of position `pos` between two frames as the picture's [`POINTS`] values, read as the sound reads it: through both
+/// warp slots of `params` (the whole table is warped, every frame, as the owner asked).
 pub(crate) fn wave(
     table: &honeydew_audio::wavetable::FrameTable,
     pos: f32,
@@ -185,15 +169,34 @@ pub(crate) fn wave(
     if let Some(source) = bent(table, pos, params) {
         return through(&source, params);
     }
+    // The sound mixes the two frames beside its place first and reads that through the warps.
+    let warped = |index: usize| params.get(index).is_some_and(|&v| v > 0.0);
+    if warped(w::WARP1_MODE) || warped(w::WARP2_MODE) {
+        let boosts = w::boosts(params);
+        let source = between(table, pos, |frame| {
+            table.outline_boosted(frame, SOURCE_POINTS, boosts)
+        });
+        return through(&source, params);
+    }
+    between(table, pos, |frame| table.outline(frame, POINTS))
+}
+
+/// What `of` gives for the two frames beside `pos`, mixed.
+fn between(
+    table: &honeydew_audio::wavetable::FrameTable,
+    pos: f32,
+    of: impl Fn(usize) -> Vec<f32>,
+) -> Vec<f32> {
     let at = pos.clamp(0.0, 1.0) * (table.frames() - 1) as f32;
     let first = at.floor() as usize;
     let mix = at - first as f32;
-    let a = outline(table, first, params);
-    if mix == 0.0 {
-        return a;
+    let mut a = of(first);
+    if mix > 0.0 {
+        for (a, b) in a.iter_mut().zip(of(first + 1)) {
+            *a += (b - *a) * mix;
+        }
     }
-    let b = outline(table, first + 1, params);
-    a.iter().zip(&b).map(|(a, b)| a + (b - a) * mix).collect()
+    a
 }
 
 /// A wave's place in the picture: its line across, the height of its middle and how far the wave swings.
@@ -1067,7 +1070,7 @@ fn table_name(module: &ModuleInstance, item: usize) -> &str {
 }
 
 /// Where a module's 2D/3D choice is kept (the picture and the toggle over it share it).
-fn flat_id(instance: i32) -> Id {
+pub(crate) fn flat_id(instance: i32) -> Id {
     Id::new(("wavetable flat view", instance))
 }
 

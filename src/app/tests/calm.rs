@@ -345,3 +345,67 @@ fn the_sound_sleeps_as_the_setting_says() {
     wait(&mut rig, 60);
     assert!(!asleep(&rig), "never");
 }
+
+/// What a frame costs while modulators move the Wavetable Osc that is seen, in each of its warps: milliseconds for the
+/// frame, for its triangles, and the corners of those. A measure to read, no test:
+/// `cargo test --lib --config 'profile.test.package.honeydew.opt-level=3' calm_moved -- --ignored --nocapture --test-threads 1`.
+#[test]
+#[ignore = "a measure"]
+fn calm_moved_wavetables() {
+    use honeydew_audio::wavetable_osc as w;
+    let mut rig = rack_with(SynthKind::WavetableOsc);
+    let at = rig.app.selected_channel;
+    let mut measure = |name: &str, warps: [usize; 2], moved: &[usize], flat: bool| {
+        let id = {
+            let module = &mut rig.app.song.channels[at].rack.modules[0];
+            let of = |mode: usize| mode as f32 / (w::WARP_MODES.len() - 1) as f32;
+            module.params[w::WARP1_MODE] = of(warps[0]);
+            module.params[w::WARP2_MODE] = of(warps[1]);
+            module.instance_id
+        };
+        let view = crate::panels::table_flat_id(id);
+        rig.ctx.data_mut(|d| d.insert_temp(view, flat));
+        for _ in 0..25 {
+            rig.frame(vec![]);
+        }
+        let (mut drawn, mut cut, mut verts) = (0.0, 0.0, 0);
+        const FRAMES: usize = 60;
+        for k in 0..FRAMES {
+            let params = &mut rig.app.song.channels[at].rack.modules[0].params;
+            for (n, &p) in moved.iter().enumerate() {
+                params[p] = 0.5 + 0.45 * (0.13 * (1.0 + 0.3 * n as f32) * k as f32).sin();
+            }
+            let begun = std::time::Instant::now();
+            rig.frame(vec![]);
+            drawn += begun.elapsed().as_secs_f64() * 1000.0;
+            let shapes = rig.out.shapes.clone();
+            let begun = std::time::Instant::now();
+            let meshes = rig.ctx.tessellate(shapes, rig.out.pixels_per_point);
+            cut += begun.elapsed().as_secs_f64() * 1000.0;
+            for p in &meshes {
+                if let egui::epaint::Primitive::Mesh(m) = &p.primitive {
+                    verts += m.vertices.len();
+                }
+            }
+        }
+        let n = FRAMES as f64;
+        println!(
+            "MOVED {name:24} frame {:6.2} ms, triangles {:5.2} ms, {} corners",
+            drawn / n,
+            cut / n,
+            verts / FRAMES
+        );
+    };
+    let (pos, amount) = (w::POSITION, w::WARP1_AMOUNT);
+    measure("still", [0, 0], &[], false);
+    measure("position", [0, 0], &[pos], false);
+    measure("position, 2D", [0, 0], &[pos], true);
+    for warp in w::WARPS_OFFERED {
+        let name = w::WARP_MODES[warp];
+        measure(&format!("{name} by position"), [warp, 0], &[pos], false);
+        measure(&format!("{name} by both"), [warp, 0], &[pos, amount], false);
+    }
+    let both = [pos, amount, w::WARP2_AMOUNT];
+    measure("Pull and Smear", [11, 15], &both, false);
+    measure("Pull and Smear, 2D", [11, 15], &both, true);
+}

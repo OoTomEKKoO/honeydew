@@ -14,6 +14,10 @@ use eframe::egui::{
     StrokeKind, Ui, Vec2, pos2, vec2,
 };
 
+#[path = "gear/kept.rs"]
+mod kept;
+pub use kept::next_frame;
+
 use super::text::shrink;
 use super::{Control, Law, Modulation, drag_control, hovered, primary_down_on};
 use crate::theme::look::{
@@ -236,7 +240,7 @@ fn arc_steps(radius: f32, ppp: f32) -> usize {
 }
 
 /// A convex shape filled from `top` to `bottom` (colours) over `rect`'s height.
-fn shaded(painter: &Painter, rect: Rect, points: &[Pos2], top: Color32, bottom: Color32) {
+fn shaded(rect: Rect, points: &[Pos2], top: Color32, bottom: Color32) -> Mesh {
     let at = |p: Pos2| {
         let t = ((p.y - rect.top()) / rect.height().max(1e-3)).clamp(0.0, 1.0);
         mix(top, bottom, t)
@@ -250,7 +254,7 @@ fn shaded(painter: &Painter, rect: Rect, points: &[Pos2], top: Color32, bottom: 
     for i in 0..n {
         mesh.add_triangle(0, 1 + i, 1 + (i + 1) % n);
     }
-    painter.add(Shape::mesh(mesh));
+    mesh
 }
 
 /// A rounded rect filled from `top` down to `bottom`.
@@ -261,28 +265,41 @@ pub fn slab(painter: &Painter, rect: Rect, radius: f32, top: Color32, bottom: Co
     // A mesh has no soft edge of its own: over the last pixel it fades out all round, its corners too (owner, 27.12.: no
     // steps anywhere).
     let ppp = painter.ctx().pixels_per_point();
-    let half = (0.5 / ppp)
-        .min(0.25 * rect.width())
-        .min(0.25 * rect.height());
-    let radius = radius.min(rect.width() / 2.0).min(rect.height() / 2.0);
-    let arc = arc_steps(radius, ppp);
-    let core = outline(rect.shrink(half), (radius - half).max(0.0), arc);
-    shaded(painter, rect, &core, top, bottom);
-    let mut soft = Mesh::default();
-    for (p, q) in core
-        .iter()
-        .zip(outline(rect.expand(half), radius + half, arc))
-    {
-        let t = ((p.y - rect.top()) / rect.height()).clamp(0.0, 1.0);
-        soft.colored_vertex(q, Color32::TRANSPARENT);
-        soft.colored_vertex(*p, mix(top, bottom, t));
-    }
-    let n = soft.vertices.len() as u32;
-    for i in (0..n).step_by(2) {
-        soft.add_triangle(i, i + 1, (i + 2) % n);
-        soft.add_triangle((i + 2) % n, i + 1, (i + 3) % n);
-    }
-    painter.add(Shape::mesh(soft));
+    let [x0, y0, x1, y1] = kept::of(rect);
+    let of = [
+        x0,
+        y0,
+        x1,
+        y1,
+        radius,
+        kept::ink(top),
+        kept::ink(bottom),
+        ppp,
+    ];
+    kept::paint(painter, 0, &of, |out| {
+        let half = (0.5 / ppp)
+            .min(0.25 * rect.width())
+            .min(0.25 * rect.height());
+        let radius = radius.min(rect.width() / 2.0).min(rect.height() / 2.0);
+        let arc = arc_steps(radius, ppp);
+        let core = outline(rect.shrink(half), (radius - half).max(0.0), arc);
+        let body = shaded(rect, &core, top, bottom);
+        let mut soft = Mesh::default();
+        for (p, q) in core
+            .iter()
+            .zip(outline(rect.expand(half), radius + half, arc))
+        {
+            let t = ((p.y - rect.top()) / rect.height()).clamp(0.0, 1.0);
+            soft.colored_vertex(q, Color32::TRANSPARENT);
+            soft.colored_vertex(*p, mix(top, bottom, t));
+        }
+        let n = soft.vertices.len() as u32;
+        for i in (0..n).step_by(2) {
+            soft.add_triangle(i, i + 1, (i + 2) % n);
+            soft.add_triangle((i + 2) % n, i + 1, (i + 3) % n);
+        }
+        out.extend([body, soft]);
+    });
 }
 
 /// The rect of the [`slab`] whose body `shape` is, and the colour in its middle.
@@ -698,48 +715,53 @@ fn sunk_to(
         return;
     }
     let shine = LOOK.with(|l| l.get().0).min(1.5);
-    let slope = |way: Vec2, deep: f32| {
-        let up = 0.5 + 0.5 * way.y;
-        if up < 0.5 {
-            return Color32::from_black_alpha(
-                (235.0 * deep * (0.62 + 0.38 * (1.0 - 2.0 * up))) as u8,
-            );
-        }
-        let t = (2.0 * up - 1.0).powf(1.3);
-        let light = (62.0 * deep * t * shine) as u8;
-        let dark = (235.0 * deep * 0.62 * (1.0 - t)) as u8;
-        Color32::from_rgba_premultiplied(light, light, light, light.saturating_add(dark))
-    };
-    let stops: &[(f32, f32)] = match rim {
-        Rim::Soft => &[
-            (0.0, 0.0),
-            (0.25, 0.08),
-            (0.5, 0.3),
-            (0.75, 0.62),
-            (1.0, 1.0),
-        ],
-        Rim::Double => &LEDGE,
-    };
-    let outer = (hole.expand(w), round + w);
-    banded(painter, cx, outer, (hole, round), stops, slope);
-    // The shadow the upper edge throws into the window, and a narrow one at its sides.
-    let depth = depth.min(0.4 * hole.height());
-    let side = (0.4 * depth).min(0.4 * hole.width());
-    let inner = Rect::from_min_max(
-        hole.min + vec2(side, depth),
-        hole.max - vec2(side, 0.05 * depth),
-    );
-    let shadow = |way: Vec2, deep: f32| {
-        let t = if way.y < 0.0 {
-            0.38 - 0.27 * way.y
-        } else {
-            0.38 * (1.0 - way.y)
+    let double = f32::from(u8::from(rim == Rim::Double));
+    let [x0, y0, x1, y1] = kept::of(hole);
+    let of = [x0, y0, x1, y1, round, w, depth, double, shine, cx.m.ppp()];
+    kept::paint(painter, 2, &of, |out| {
+        let slope = |way: Vec2, deep: f32| {
+            let up = 0.5 + 0.5 * way.y;
+            if up < 0.5 {
+                return Color32::from_black_alpha(
+                    (235.0 * deep * (0.62 + 0.38 * (1.0 - 2.0 * up))) as u8,
+                );
+            }
+            let t = (2.0 * up - 1.0).powf(1.3);
+            let light = (62.0 * deep * t * shine) as u8;
+            let dark = (235.0 * deep * 0.62 * (1.0 - t)) as u8;
+            Color32::from_rgba_premultiplied(light, light, light, light.saturating_add(dark))
         };
-        Color32::from_black_alpha((255.0 * t * deep) as u8)
-    };
-    let fades = [(0.0, 1.0), (0.3, 0.6), (0.65, 0.22), (1.0, 0.0)];
-    let bend = (round - side).max(0.0);
-    banded(painter, cx, (hole, round), (inner, bend), &fades, shadow);
+        let stops: &[(f32, f32)] = match rim {
+            Rim::Soft => &[
+                (0.0, 0.0),
+                (0.25, 0.08),
+                (0.5, 0.3),
+                (0.75, 0.62),
+                (1.0, 1.0),
+            ],
+            Rim::Double => &LEDGE,
+        };
+        let outer = (hole.expand(w), round + w);
+        banded(out, cx, outer, (hole, round), stops, slope);
+        // The shadow the upper edge throws into the window, and a narrow one at its sides.
+        let depth = depth.min(0.4 * hole.height());
+        let side = (0.4 * depth).min(0.4 * hole.width());
+        let inner = Rect::from_min_max(
+            hole.min + vec2(side, depth),
+            hole.max - vec2(side, 0.05 * depth),
+        );
+        let shadow = |way: Vec2, deep: f32| {
+            let t = if way.y < 0.0 {
+                0.38 - 0.27 * way.y
+            } else {
+                0.38 * (1.0 - way.y)
+            };
+            Color32::from_black_alpha((255.0 * t * deep) as u8)
+        };
+        let fades = [(0.0, 1.0), (0.3, 0.6), (0.65, 0.22), (1.0, 0.0)];
+        let bend = (round - side).max(0.0);
+        banded(out, cx, (hole, round), (inner, bend), &fades, shadow);
+    });
 }
 
 /// The two steps of a double rim, from outside to inside: how steep it is at each part of its way.
@@ -757,36 +779,51 @@ const LEDGE: [(f32, f32); 7] = [
 /// rounded, with a double rim a chamfer.
 fn risen(painter: &Painter, cx: &UiCtx, r: Rect, round: f32) {
     let shine = LOOK.with(|l| l.get().0).min(1.5);
-    let slope = |way: Vec2, deep: f32| {
-        if way.y < 0.0 {
-            Color32::from_white_alpha((46.0 * deep * -way.y * shine) as u8)
-        } else {
-            Color32::from_black_alpha((84.0 * deep * (0.25 + 0.75 * way.y)) as u8)
-        }
-    };
-    let (w, stops): (f32, &[(f32, f32)]) = match rim_of(cx) {
-        Rim::Soft => (0.16, &[(0.0, 1.0), (0.3, 0.55), (0.65, 0.18), (1.0, 0.0)]),
-        // Beside sharp steps a cap with one milled chamfer: a ledge on it too looked odd (owner, 27.12.).
-        Rim::Double => (0.1, &[(0.0, 1.0), (0.82, 0.8), (1.0, 0.0)]),
-    };
-    let w = cx.m.u(w).min(0.3 * r.height()).min(0.3 * r.width());
-    let inner = (r.shrink(w), (round - 0.6 * w).max(0.0));
-    banded(painter, cx, (r, round), inner, stops, slope);
-    // It sits in its trough, a little below the plate: the trough's upper edge throws its shadow on it too.
-    let (side, depth) = (cx.m.u(0.06), cx.m.u(0.3).min(0.4 * r.height()));
-    let low = Rect::from_min_max(r.min + vec2(side, depth), r.max - vec2(side, 0.0));
-    let shadow = |way: Vec2, deep: f32| {
-        Color32::from_black_alpha((95.0 * deep * (0.35 - 0.65 * way.y).max(0.0)) as u8)
-    };
-    let fades = [(0.0, 1.0), (0.35, 0.5), (0.7, 0.15), (1.0, 0.0)];
-    let bend = (round - side).max(0.0);
-    banded(painter, cx, (r, round), (low, bend), &fades, shadow);
+    let double = f32::from(u8::from(rim_of(cx) == Rim::Double));
+    let [x0, y0, x1, y1] = kept::of(r);
+    let of = [
+        x0,
+        y0,
+        x1,
+        y1,
+        round,
+        cx.m.u(1.0),
+        double,
+        shine,
+        cx.m.ppp(),
+    ];
+    kept::paint(painter, 3, &of, |out| {
+        let slope = |way: Vec2, deep: f32| {
+            if way.y < 0.0 {
+                Color32::from_white_alpha((46.0 * deep * -way.y * shine) as u8)
+            } else {
+                Color32::from_black_alpha((84.0 * deep * (0.25 + 0.75 * way.y)) as u8)
+            }
+        };
+        let (w, stops): (f32, &[(f32, f32)]) = match rim_of(cx) {
+            Rim::Soft => (0.16, &[(0.0, 1.0), (0.3, 0.55), (0.65, 0.18), (1.0, 0.0)]),
+            // Beside sharp steps a cap with one milled chamfer: a ledge on it too looked odd (owner, 27.12.).
+            Rim::Double => (0.1, &[(0.0, 1.0), (0.82, 0.8), (1.0, 0.0)]),
+        };
+        let w = cx.m.u(w).min(0.3 * r.height()).min(0.3 * r.width());
+        let inner = (r.shrink(w), (round - 0.6 * w).max(0.0));
+        banded(out, cx, (r, round), inner, stops, slope);
+        // It sits in its trough, a little below the plate: the trough's upper edge throws its shadow on it too.
+        let (side, depth) = (cx.m.u(0.06), cx.m.u(0.3).min(0.4 * r.height()));
+        let low = Rect::from_min_max(r.min + vec2(side, depth), r.max - vec2(side, 0.0));
+        let shadow = |way: Vec2, deep: f32| {
+            Color32::from_black_alpha((95.0 * deep * (0.35 - 0.65 * way.y).max(0.0)) as u8)
+        };
+        let fades = [(0.0, 1.0), (0.35, 0.5), (0.7, 0.15), (1.0, 0.0)];
+        let bend = (round - side).max(0.0);
+        banded(out, cx, (r, round), (low, bend), &fades, shadow);
+    });
 }
 
 /// The ring between two rounded rects, coloured by `color` of the way it faces and of the second part of the `stops` on
 /// its way in. In pieces: one shape round it all would count as the ground of what stands inside (`ui::contrast`).
 fn banded(
-    painter: &Painter,
+    out: &mut Vec<Mesh>,
     cx: &UiCtx,
     outer: (Rect, f32),
     inner: (Rect, f32),
@@ -849,11 +886,11 @@ fn banded(
                 }
             }
         }
-        Shape::mesh(mesh)
+        mesh
     };
     for i in 0..4 {
-        painter.add(piece(&mut (0..=steps).map(|k| (i, k))));
-        painter.add(piece(&mut [(i, steps), ((i + 1) % 4, 0)].into_iter()));
+        out.push(piece(&mut (0..=steps).map(|k| (i, k))));
+        out.push(piece(&mut [(i, steps), ((i + 1) % 4, 0)].into_iter()));
     }
 }
 
@@ -1171,13 +1208,17 @@ fn around(c: Pos2, r: f32) -> Rect {
 
 /// A milled edge on something that stands up, `w` wide at the edge of `r`: light on its upper side, shade on its lower.
 fn milled(painter: &Painter, cx: &UiCtx, (r, round): (Rect, f32), w: f32) {
-    let slope = |way: Vec2, deep: f32| match way.y < 0.0 {
-        true => Color32::from_white_alpha((88.0 * deep * -way.y) as u8),
-        false => Color32::from_black_alpha((120.0 * deep * (0.15 + 0.85 * way.y)) as u8),
-    };
-    let inner = (r.shrink(w), (round - w).max(0.0));
-    let stops = [(0.0, 1.0), (0.8, 0.8), (1.0, 0.0)];
-    banded(painter, cx, (r, round), inner, &stops, slope);
+    let [x0, y0, x1, y1] = kept::of(r);
+    let of = [x0, y0, x1, y1, round, w, cx.m.ppp()];
+    kept::paint(painter, 4, &of, |out| {
+        let slope = |way: Vec2, deep: f32| match way.y < 0.0 {
+            true => Color32::from_white_alpha((88.0 * deep * -way.y) as u8),
+            false => Color32::from_black_alpha((120.0 * deep * (0.15 + 0.85 * way.y)) as u8),
+        };
+        let inner = (r.shrink(w), (round - w).max(0.0));
+        let stops = [(0.0, 1.0), (0.8, 0.8), (1.0, 0.0)];
+        banded(out, cx, (r, round), inner, &stops, slope);
+    });
 }
 
 /// The arc round a knob between two of its values.
@@ -1304,33 +1345,36 @@ fn knob_shadow(painter: &Painter, center: Pos2, d: f32, r: f32, long: f32) {
     const DISCS: f32 = 6.0;
     const ROUND: u32 = 40;
     let px = 1.0 / painter.ctx().pixels_per_point();
-    let mut mesh = Mesh::default();
-    // From just under the cap's edge out past the last disc's.
-    let rings = [-1.0, 0.0, 1.0, 2.0, 3.0, 4.0, 5.0, 6.0, 6.5];
-    for (i, k) in (0u32..).zip(rings) {
-        let f = f32::max(k, 0.0) / DISCS;
-        let at = center + vec2(0.0, 0.055 * long * d * f);
-        let less = if k < 0.0 { 1.5 * px } else { 0.0 };
-        let out = (r + 0.014 * long * f) * d - less;
-        // Between two edges as many discs lie over each other as are still to come.
-        let over = if k > DISCS {
-            0.0
-        } else {
-            DISCS + 0.5 - k.max(0.0)
-        };
-        let alpha = 255.0 * (1.0 - (1.0 - 22.0 / 255.0_f32).powf(over));
-        let ink = Color32::from_black_alpha(alpha.round() as u8);
-        for n in 0..ROUND {
-            let a = n as f32 / ROUND as f32 * std::f32::consts::TAU;
-            mesh.colored_vertex(at + out * vec2(a.cos(), a.sin()), ink);
-            if i > 0 {
-                let (here, next) = (i * ROUND + n, i * ROUND + (n + 1) % ROUND);
-                mesh.add_triangle(here - ROUND, here, next - ROUND);
-                mesh.add_triangle(next - ROUND, here, next);
+    let of = [center.x, center.y, d, r, long, px];
+    kept::paint(painter, 1, &of, |out| {
+        let mut mesh = Mesh::default();
+        // From just under the cap's edge out past the last disc's.
+        let rings = [-1.0, 0.0, 1.0, 2.0, 3.0, 4.0, 5.0, 6.0, 6.5];
+        for (i, k) in (0u32..).zip(rings) {
+            let f = f32::max(k, 0.0) / DISCS;
+            let at = center + vec2(0.0, 0.055 * long * d * f);
+            let less = if k < 0.0 { 1.5 * px } else { 0.0 };
+            let out = (r + 0.014 * long * f) * d - less;
+            // Between two edges as many discs lie over each other as are still to come.
+            let over = if k > DISCS {
+                0.0
+            } else {
+                DISCS + 0.5 - k.max(0.0)
+            };
+            let alpha = 255.0 * (1.0 - (1.0 - 22.0 / 255.0_f32).powf(over));
+            let ink = Color32::from_black_alpha(alpha.round() as u8);
+            for n in 0..ROUND {
+                let a = n as f32 / ROUND as f32 * std::f32::consts::TAU;
+                mesh.colored_vertex(at + out * vec2(a.cos(), a.sin()), ink);
+                if i > 0 {
+                    let (here, next) = (i * ROUND + n, i * ROUND + (n + 1) % ROUND);
+                    mesh.add_triangle(here - ROUND, here, next - ROUND);
+                    mesh.add_triangle(next - ROUND, here, next);
+                }
             }
         }
-    }
-    painter.add(Shape::mesh(mesh));
+        out.push(mesh);
+    });
 }
 
 /// The knob of diameter `d` at `center`, standing at `v`: the lights round it, the turned cap and its pointer.
@@ -2297,7 +2341,7 @@ pub(super) fn paint_button(
     }
     if round {
         let (r, points) = circle(face.center(), radius);
-        shaded(painter, r, &points, top, bottom);
+        painter.add(Shape::mesh(shaded(r, &points, top, bottom)));
         let ring = Stroke::new(m.t() * 0.4, shade(cx, 0.24));
         painter.circle_stroke(face.center(), radius, ring);
     } else {
@@ -2329,7 +2373,12 @@ pub(super) fn paint_switch(
         );
     } else {
         let (r, points) = circle(dot, 2.6 * t);
-        shaded(painter, r, &points, shade(cx, 0.3), shade(cx, -0.1));
+        painter.add(Shape::mesh(shaded(
+            r,
+            &points,
+            shade(cx, 0.3),
+            shade(cx, -0.1),
+        )));
     }
 }
 

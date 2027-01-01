@@ -32,6 +32,11 @@ pub(crate) fn begin(screen: Rect, ppp: f32, on: bool) {
     ROUNDED.set((on && radii.iter().any(|r| *r > 0.0)).then_some((screen, radii)));
 }
 
+/// The window and its corners while they round what lies in them, for what is kept from frame to frame.
+pub(crate) fn rounded() -> Option<(Rect, [f32; 4])> {
+    ROUNDED.get()
+}
+
 /// [`begin`] with corners of `radius` points, for a test's picture.
 #[cfg(test)]
 pub(crate) fn round_all(screen: Rect, radius: f32) {

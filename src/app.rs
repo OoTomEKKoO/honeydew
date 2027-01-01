@@ -2556,6 +2556,7 @@ impl HoneydewApp {
         }
         self.now = ctx.input(|i| i.time);
         crate::ui::widgets::gear::set_look(&self.theme);
+        crate::ui::widgets::gear::next_frame();
         ctx.data_mut(|d| d.insert_temp(crate::ui::sheet::moves_id(), self.moves));
         self.back(ctx);
         // A song new to the app keeps its view zooms per U: a file without the zoom-units flag has them per device

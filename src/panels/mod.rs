@@ -125,6 +125,8 @@ pub fn fx_fm_mod_height() -> f32 {
 }
 
 pub(crate) use fx::wavetable_osc::arrow;
+#[cfg(test)]
+pub(crate) use fx::wavetable_osc::flat_id as table_flat_id;
 
 pub fn fx_wavetable_osc_height() -> f32 {
     fx::wavetable_osc::HEIGHT
