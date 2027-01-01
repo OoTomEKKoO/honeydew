@@ -1,4 +1,4 @@
-"""Drafts of six more things FLIP may do to a slice, and of an FM whose lows stay: flip.py <folder with the dry loops> <out>.
+"""Drafts of more things FLIP may do to a slice, and of an FM whose lows stay: flip.py <folder with the dry loops> <out>.
 By numpy, not by the app. A slice is an eighth, as the app would cut these loops."""
 import sys
 from pathlib import Path
@@ -113,8 +113,91 @@ def throw(x, slices, ks):
     return x + wet * duck[:, None]
 
 
+# --- the second round (2.1.): what plays with time and pitch, as he liked that best -----------------------------------
+
+def ladder_(s, k):
+    """Four repeats, each a step higher."""
+    q = N // 4
+    parts = [ends(at(s[k], np.arange(q) * 2 ** (p / 12))) for p in (0, 3, 7, 12)]
+    s[k] = np.concatenate(parts)
+
+
+def bounce(s, k):
+    """Like a ball let go: the repeats come closer together and get quieter."""
+    y, t, gap, g = np.zeros((N, 2)), 0, N * 0.36, 1.0
+    while t < N - 300 and gap > 240:
+        n = int(min(gap, N - t))
+        y[t:t + n] += ends(s[k][:n]) * g
+        t, gap, g = t + n, gap * 0.68, g * 0.84
+    s[k] = y
+
+
+def boomerang(s, k):
+    """Forwards to its middle, and the same way back."""
+    a = s[k][:N // 2]
+    s[k] = ends(np.concatenate([a, a[::-1]]))
+
+
+def spin(s, k):
+    """Gets going from standing still, as a record does."""
+    t = np.arange(N) / N
+    speed = np.minimum((t / 0.62) ** 1.3, 1)
+    s[k] = ends(at(s[k], np.cumsum(speed)))
+
+
+def double(s, k):
+    """Twice as fast, twice."""
+    a = ends(at(s[k], np.arange(N // 2) * 2.0))
+    s[k] = np.concatenate([a, a])
+
+
+def micro(s, k):
+    """Its place filled with the starts of four slices."""
+    q = N // 4
+    s[k] = np.concatenate([ends(s[j % len(s)][:q]) for j in (k, k + 5, k + 2, k + 7)])
+
+
+def dive(s, k):
+    """Stays in time and falls an octave on its way."""
+    t = np.arange(N) / N
+    s[k] = ends(at(s[k], np.cumsum(2 ** (-t ** 1.4))))
+
+
+def triplet(s, k):
+    """Three in the time of two."""
+    n = 2 * N // 3
+    y = np.concatenate([ends(s[j % len(s)][:n]) for j in (k, k, k + 1)])
+    s[k] = y[:N]
+    if k + 1 < len(s):
+        s[k + 1] = y[N:2 * N]
+
+
+def late(s, k):
+    """A breath, then the slice a sixteenth late: what follows is cut short."""
+    a = N // 2
+    s[k] = np.concatenate([np.zeros((a, 2)), ends(s[k][:N - a])])
+
+
+def scratch(s, k):
+    """A hand on the record: forwards, back, forwards."""
+    t = np.arange(N) / N
+    knots = [(0, 0), (.22, .42), (.42, .08), (.58, .46), (.74, .14), (1, .62)]
+    tx, px = zip(*knots)
+    i = np.clip(np.searchsorted(tx, t, 'right') - 1, 0, len(tx) - 2)
+    tx, px = np.array(tx), np.array(px)
+    u = (t - tx[i]) / (tx[i + 1] - tx[i])
+    u = u * u * (3 - 2 * u)
+    s[k] = ends(at(s[k], (px[i] + (px[i + 1] - px[i]) * u) * N * 0.9))
+
+
 SPOTS = {'stop': (stop, (7, 15)), 'roll': (roll, (7, 15)), 'half': (half, (6, 13)), 'hold': (hold, (4, 10)),
-         'suck': (suck, (3, 11)), 'throw': (None, (4, 13))}
+         'suck': (suck, (3, 11)), 'throw': (None, (4, 13)),
+         'ladder': (ladder_, (6, 15)), 'bounce': (bounce, (3, 12)), 'boomerang': (boomerang, (4, 10)),
+         'spin': (spin, (4, 12)), 'double': (double, (6, 14)), 'micro': (micro, (7, 15)), 'dive': (dive, (6, 14)),
+         'triplet': (triplet, (6, 14)), 'late': (late, (4, 10)), 'scratch': (scratch, (5, 13))}
+# Takes of several, each once.
+TAKES = {'all': ('hold4 roll7 suck11 stop15', 13), 'best': ('suck3 roll7 suck11 stop15', None),
+         'take1': ('boomerang4 ladder7 late10 stop15', None), 'take2': ('spin2 bounce7 double11 micro15', None)}
 for name in ('d_drums', 'o_lead', 'o_pad', 'o_mix'):
     x = np.fromfile(f'{src}{name}_dry.st', np.float32).reshape(-1, 2).astype(float)[:16 * N]
     put(f'{name}_plain', x)
@@ -129,10 +212,13 @@ for name in ('d_drums', 'o_lead', 'o_pad', 'o_mix'):
         else:
             y = throw(np.concatenate(s), s, ks)
         put(f'{name}_{fx}', y)
-    # As a take would throw them: each once.
-    s = [v.copy() for v in base]
-    hold(s, 4), roll(s, 7), suck(s, 11), stop(s, 15)
-    put(f'{name}_all', throw(np.concatenate([fit(v, N) for v in s]), s, (13,)))
+    for take, (what_, echo) in TAKES.items():
+        s = [v.copy() for v in base]
+        for w in what_.split():
+            fx = w.rstrip('0123456789')
+            SPOTS[fx][0](s, int(w[len(fx):]))
+        y = np.concatenate([fit(v, N) for v in s])
+        put(f'{name}_{take}', throw(y, s, (echo,)) if echo else y)
 
 # --- FM ---------------------------------------------------------------------------------------------------------------
 KEYS = [29, 0, 29, 29, 0, 29, 32, 0, 29, 0, 29, 29, 0, 36, 34, 32]

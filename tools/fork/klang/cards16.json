@@ -1,0 +1,446 @@
+[
+ {
+  "id": "l11_ladder_d_drums",
+  "g": "FLIP: LADDER",
+  "t": "LADDER auf Drums",
+  "x": "Vier Wiederholungen, jede eine Stufe höher. „Mit“ hat es auf zwei Slices. Soll das in den FLIP?",
+  "v": [
+   {
+    "n": "Ohne",
+    "f": "d_drums_now",
+    "k": "FLIP heute"
+   },
+   {
+    "n": "Mit",
+    "f": "d_drums_ladder",
+    "k": "LADDER"
+   }
+  ]
+ },
+ {
+  "id": "l11_ladder_o_lead",
+  "g": "FLIP: LADDER",
+  "t": "LADDER auf Lead",
+  "x": "Vier Wiederholungen, jede eine Stufe höher. „Mit“ hat es auf zwei Slices. Soll das in den FLIP?",
+  "v": [
+   {
+    "n": "Ohne",
+    "f": "o_lead_now",
+    "k": "FLIP heute"
+   },
+   {
+    "n": "Mit",
+    "f": "o_lead_ladder",
+    "k": "LADDER"
+   }
+  ]
+ },
+ {
+  "id": "l11_bounce_d_drums",
+  "g": "FLIP: BOUNCE",
+  "t": "BOUNCE auf Drums",
+  "x": "Wie ein Ball, den man fallen lässt: Die Wiederholungen kommen immer dichter und leiser. „Mit“ hat es auf zwei Slices. Soll das in den FLIP?",
+  "v": [
+   {
+    "n": "Ohne",
+    "f": "d_drums_now",
+    "k": "FLIP heute"
+   },
+   {
+    "n": "Mit",
+    "f": "d_drums_bounce",
+    "k": "BOUNCE"
+   }
+  ]
+ },
+ {
+  "id": "l11_bounce_o_lead",
+  "g": "FLIP: BOUNCE",
+  "t": "BOUNCE auf Lead",
+  "x": "Wie ein Ball, den man fallen lässt: Die Wiederholungen kommen immer dichter und leiser. „Mit“ hat es auf zwei Slices. Soll das in den FLIP?",
+  "v": [
+   {
+    "n": "Ohne",
+    "f": "o_lead_now",
+    "k": "FLIP heute"
+   },
+   {
+    "n": "Mit",
+    "f": "o_lead_bounce",
+    "k": "BOUNCE"
+   }
+  ]
+ },
+ {
+  "id": "l11_boomerang_d_drums",
+  "g": "FLIP: BOOMERANG",
+  "t": "BOOMERANG auf Drums",
+  "x": "Bis zur Mitte vorwärts und denselben Weg rückwärts zurück. „Mit“ hat es auf zwei Slices. Soll das in den FLIP?",
+  "v": [
+   {
+    "n": "Ohne",
+    "f": "d_drums_now",
+    "k": "FLIP heute"
+   },
+   {
+    "n": "Mit",
+    "f": "d_drums_boomerang",
+    "k": "BOOMERANG"
+   }
+  ]
+ },
+ {
+  "id": "l11_boomerang_o_lead",
+  "g": "FLIP: BOOMERANG",
+  "t": "BOOMERANG auf Lead",
+  "x": "Bis zur Mitte vorwärts und denselben Weg rückwärts zurück. „Mit“ hat es auf zwei Slices. Soll das in den FLIP?",
+  "v": [
+   {
+    "n": "Ohne",
+    "f": "o_lead_now",
+    "k": "FLIP heute"
+   },
+   {
+    "n": "Mit",
+    "f": "o_lead_boomerang",
+    "k": "BOOMERANG"
+   }
+  ]
+ },
+ {
+  "id": "l11_spin_d_drums",
+  "g": "FLIP: SPIN UP",
+  "t": "SPIN UP auf Drums",
+  "x": "Das Gegenstück zu STOP: Die Slice läuft aus dem Stand an wie eine Schallplatte. „Mit“ hat es auf zwei Slices. Soll das in den FLIP?",
+  "v": [
+   {
+    "n": "Ohne",
+    "f": "d_drums_now",
+    "k": "FLIP heute"
+   },
+   {
+    "n": "Mit",
+    "f": "d_drums_spin",
+    "k": "SPIN UP"
+   }
+  ]
+ },
+ {
+  "id": "l11_spin_o_lead",
+  "g": "FLIP: SPIN UP",
+  "t": "SPIN UP auf Lead",
+  "x": "Das Gegenstück zu STOP: Die Slice läuft aus dem Stand an wie eine Schallplatte. „Mit“ hat es auf zwei Slices. Soll das in den FLIP?",
+  "v": [
+   {
+    "n": "Ohne",
+    "f": "o_lead_now",
+    "k": "FLIP heute"
+   },
+   {
+    "n": "Mit",
+    "f": "o_lead_spin",
+    "k": "SPIN UP"
+   }
+  ]
+ },
+ {
+  "id": "l11_double_d_drums",
+  "g": "FLIP: DOUBLE",
+  "t": "DOUBLE auf Drums",
+  "x": "Doppelt so schnell, dafür zweimal, eine Oktave höher. „Mit“ hat es auf zwei Slices. Soll das in den FLIP?",
+  "v": [
+   {
+    "n": "Ohne",
+    "f": "d_drums_now",
+    "k": "FLIP heute"
+   },
+   {
+    "n": "Mit",
+    "f": "d_drums_double",
+    "k": "DOUBLE"
+   }
+  ]
+ },
+ {
+  "id": "l11_double_o_lead",
+  "g": "FLIP: DOUBLE",
+  "t": "DOUBLE auf Lead",
+  "x": "Doppelt so schnell, dafür zweimal, eine Oktave höher. „Mit“ hat es auf zwei Slices. Soll das in den FLIP?",
+  "v": [
+   {
+    "n": "Ohne",
+    "f": "o_lead_now",
+    "k": "FLIP heute"
+   },
+   {
+    "n": "Mit",
+    "f": "o_lead_double",
+    "k": "DOUBLE"
+   }
+  ]
+ },
+ {
+  "id": "l11_micro_d_drums",
+  "g": "FLIP: MICRO",
+  "t": "MICRO auf Drums",
+  "x": "Der Platz wird mit vier kleinen Stücken aus vier verschiedenen Slices gefüllt. „Mit“ hat es auf zwei Slices. Soll das in den FLIP?",
+  "v": [
+   {
+    "n": "Ohne",
+    "f": "d_drums_now",
+    "k": "FLIP heute"
+   },
+   {
+    "n": "Mit",
+    "f": "d_drums_micro",
+    "k": "MICRO"
+   }
+  ]
+ },
+ {
+  "id": "l11_micro_o_lead",
+  "g": "FLIP: MICRO",
+  "t": "MICRO auf Lead",
+  "x": "Der Platz wird mit vier kleinen Stücken aus vier verschiedenen Slices gefüllt. „Mit“ hat es auf zwei Slices. Soll das in den FLIP?",
+  "v": [
+   {
+    "n": "Ohne",
+    "f": "o_lead_now",
+    "k": "FLIP heute"
+   },
+   {
+    "n": "Mit",
+    "f": "o_lead_micro",
+    "k": "MICRO"
+   }
+  ]
+ },
+ {
+  "id": "l11_dive_d_drums",
+  "g": "FLIP: DIVE",
+  "t": "DIVE auf Drums",
+  "x": "Der Ton rutscht auf seinem Weg eine Oktave nach unten, das Timing bleibt. „Mit“ hat es auf zwei Slices. Soll das in den FLIP?",
+  "v": [
+   {
+    "n": "Ohne",
+    "f": "d_drums_now",
+    "k": "FLIP heute"
+   },
+   {
+    "n": "Mit",
+    "f": "d_drums_dive",
+    "k": "DIVE"
+   }
+  ]
+ },
+ {
+  "id": "l11_dive_o_lead",
+  "g": "FLIP: DIVE",
+  "t": "DIVE auf Lead",
+  "x": "Der Ton rutscht auf seinem Weg eine Oktave nach unten, das Timing bleibt. „Mit“ hat es auf zwei Slices. Soll das in den FLIP?",
+  "v": [
+   {
+    "n": "Ohne",
+    "f": "o_lead_now",
+    "k": "FLIP heute"
+   },
+   {
+    "n": "Mit",
+    "f": "o_lead_dive",
+    "k": "DIVE"
+   }
+  ]
+ },
+ {
+  "id": "l11_triplet_d_drums",
+  "g": "FLIP: TRIPLET",
+  "t": "TRIPLET auf Drums",
+  "x": "Drei Schläge im Platz von zweien. „Mit“ hat es auf zwei Slices. Soll das in den FLIP?",
+  "v": [
+   {
+    "n": "Ohne",
+    "f": "d_drums_now",
+    "k": "FLIP heute"
+   },
+   {
+    "n": "Mit",
+    "f": "d_drums_triplet",
+    "k": "TRIPLET"
+   }
+  ]
+ },
+ {
+  "id": "l11_triplet_o_lead",
+  "g": "FLIP: TRIPLET",
+  "t": "TRIPLET auf Lead",
+  "x": "Drei Schläge im Platz von zweien. „Mit“ hat es auf zwei Slices. Soll das in den FLIP?",
+  "v": [
+   {
+    "n": "Ohne",
+    "f": "o_lead_now",
+    "k": "FLIP heute"
+   },
+   {
+    "n": "Mit",
+    "f": "o_lead_triplet",
+    "k": "TRIPLET"
+   }
+  ]
+ },
+ {
+  "id": "l11_late_d_drums",
+  "g": "FLIP: LATE",
+  "t": "LATE auf Drums",
+  "x": "Kurze Pause, dann kommt die Slice ein Sechzehntel zu spät. „Mit“ hat es auf zwei Slices. Soll das in den FLIP?",
+  "v": [
+   {
+    "n": "Ohne",
+    "f": "d_drums_now",
+    "k": "FLIP heute"
+   },
+   {
+    "n": "Mit",
+    "f": "d_drums_late",
+    "k": "LATE"
+   }
+  ]
+ },
+ {
+  "id": "l11_late_o_lead",
+  "g": "FLIP: LATE",
+  "t": "LATE auf Lead",
+  "x": "Kurze Pause, dann kommt die Slice ein Sechzehntel zu spät. „Mit“ hat es auf zwei Slices. Soll das in den FLIP?",
+  "v": [
+   {
+    "n": "Ohne",
+    "f": "o_lead_now",
+    "k": "FLIP heute"
+   },
+   {
+    "n": "Mit",
+    "f": "o_lead_late",
+    "k": "LATE"
+   }
+  ]
+ },
+ {
+  "id": "l11_scratch_d_drums",
+  "g": "FLIP: SCRATCH",
+  "t": "SCRATCH auf Drums",
+  "x": "Wie eine Hand auf der Platte: vor, zurück, vor. „Mit“ hat es auf zwei Slices. Soll das in den FLIP?",
+  "v": [
+   {
+    "n": "Ohne",
+    "f": "d_drums_now",
+    "k": "FLIP heute"
+   },
+   {
+    "n": "Mit",
+    "f": "d_drums_scratch",
+    "k": "SCRATCH"
+   }
+  ]
+ },
+ {
+  "id": "l11_scratch_o_lead",
+  "g": "FLIP: SCRATCH",
+  "t": "SCRATCH auf Lead",
+  "x": "Wie eine Hand auf der Platte: vor, zurück, vor. „Mit“ hat es auf zwei Slices. Soll das in den FLIP?",
+  "v": [
+   {
+    "n": "Ohne",
+    "f": "o_lead_now",
+    "k": "FLIP heute"
+   },
+   {
+    "n": "Mit",
+    "f": "o_lead_scratch",
+    "k": "SCRATCH"
+   }
+  ]
+ },
+ {
+  "id": "l11_takes_d_drums",
+  "g": "FLIP: Würfe",
+  "t": "Ganze Würfe: Drums",
+  "x": "A ist aus dem, was dir schon gefiel (STOP, ROLL, SUCK). B und C sind aus den neuen Ideen. Welcher Wurf flippt am besten?",
+  "v": [
+   {
+    "n": "Heute",
+    "f": "d_drums_now",
+    "k": "FLIP heute"
+   },
+   {
+    "n": "Wurf A",
+    "f": "d_drums_best",
+    "k": "Favoriten"
+   },
+   {
+    "n": "Wurf B",
+    "f": "d_drums_take1",
+    "k": "Neu"
+   },
+   {
+    "n": "Wurf C",
+    "f": "d_drums_take2",
+    "k": "Neu"
+   }
+  ]
+ },
+ {
+  "id": "l11_takes_o_lead",
+  "g": "FLIP: Würfe",
+  "t": "Ganze Würfe: Lead",
+  "x": "A ist aus dem, was dir schon gefiel (STOP, ROLL, SUCK). B und C sind aus den neuen Ideen. Welcher Wurf flippt am besten?",
+  "v": [
+   {
+    "n": "Heute",
+    "f": "o_lead_now",
+    "k": "FLIP heute"
+   },
+   {
+    "n": "Wurf A",
+    "f": "o_lead_best",
+    "k": "Favoriten"
+   },
+   {
+    "n": "Wurf B",
+    "f": "o_lead_take1",
+    "k": "Neu"
+   },
+   {
+    "n": "Wurf C",
+    "f": "o_lead_take2",
+    "k": "Neu"
+   }
+  ]
+ },
+ {
+  "id": "l11_takes_o_mix",
+  "g": "FLIP: Würfe",
+  "t": "Ganze Würfe: ganzer Beat",
+  "x": "A ist aus dem, was dir schon gefiel (STOP, ROLL, SUCK). B und C sind aus den neuen Ideen. Welcher Wurf flippt am besten?",
+  "v": [
+   {
+    "n": "Heute",
+    "f": "o_mix_now",
+    "k": "FLIP heute"
+   },
+   {
+    "n": "Wurf A",
+    "f": "o_mix_best",
+    "k": "Favoriten"
+   },
+   {
+    "n": "Wurf B",
+    "f": "o_mix_take1",
+    "k": "Neu"
+   },
+   {
+    "n": "Wurf C",
+    "f": "o_mix_take2",
+    "k": "Neu"
+   }
+  ]
+ }
+]

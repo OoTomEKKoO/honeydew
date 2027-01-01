@@ -103,6 +103,10 @@ Kurz halten: nur, was jetzt gilt. Ist ein Auftrag erledigt und vom Besitzer best
      - **„Die Darstellung von True Peak verstehe ich nicht … wie man die lesen soll … der Visualizer ist verwirrend“** → einfacher, ohne den Begriff.
      - **Neuer Entwurf:** SAFE · STREAM · CLUB · MAX (Ziel, AUTO findet den Pegel selbst), LOUD, BODY, BITE, CEILING, BEFORE. Bild verschickt; `limiter_draft.rs`.
      - **Hörseite 10 (1.1.), 20 Karten:** FLIP-Effekte STOP, ROLL, HALF, HOLD, SUCK, THROW; Limiter ohne/mit; FM mit festem Bass: https://claude.ai/artifact/8hBvvqhiJiyM2ti6NCEVCD, slug `3e4c7507-97e8-4085-b655-8a863e409712`, Sammlung `answers`, `cards15.json`, `flip.py`.
+     - **Antworten Hörseite 10 (1.1.):** FLIP: STOP ja (Drums, Lead), SUCK ja (Drums, Lead), ROLL ja (Lead; Drums offen), HALF nur auf dem ganzen Beat, HOLD nein, THROW nein; die gemischten Würfe alle „Neu“. Limiter: CLUB (Beat und Drums). FM: Sinus 1:1 heute, Sinus 2:1 „Wärmer“, Säge „Bass bleibt“ (nur Idee, nichts ändern).
+     - **FLIP: er will noch mehr Ideen hören und die besten sammeln**, „weil das Flip-Prinzip so gut funktioniert“.
+       **Hörseite 11, 23 Karten:** LADDER, BOUNCE, BOOMERANG, SPIN UP, DOUBLE, MICRO, DIVE, TRIPLET, LATE, SCRATCH und ganze Würfe: https://claude.ai/artifact/YRxPvaLM8ypF1FsLJfpyow, slug `fe874997-6f46-409a-9938-ca650cbfb99a`, Sammlung `answers`, `cards16.json`. STEREO dritte Fassung verschickt.
+     - **Analyzer: 3D fällt weg** (braucht er nicht). STEREO: „Prinzip ist gut, sieht aber optisch halbgar aus“ → schöner zeichnen.
   8. [ ] **FM-Klang: erstmal nichts ändern**, nur die Hörprobe mit Claudes Idee (voller Bass) zeigen.
   9. **FLIP im Audio-Editor** („ziemlich nice“, das Würfeln der Flips „ziemlich geil“):
      - [ ] Fehler: Der Stand hält nicht, wenn die App geschlossen wird.

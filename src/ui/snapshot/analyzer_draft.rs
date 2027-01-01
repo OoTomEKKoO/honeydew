@@ -762,70 +762,115 @@ fn window(
             );
         }
         _ => {
-            // Seen from above, as one sits before the speakers: left is left, the lows are below. How far the shape
-            // reaches says how wide it is there, how bright it is how loud.
-            let n = 260;
+            // Seen from the front: left is left, the lows are below. How far the shape reaches says how wide it is there,
+            // how bright it is how loud. One soft body of light, no bars: it is a thing to look at, not to count.
+            let n = 200;
             let [l, r] = &SOUND.bass;
             let side: Vec<f32> = l.iter().zip(r).map(|(a, b)| 0.5 * (a - b)).collect();
             let (mid, side) = (levels(&mid(), n), levels(&side, n));
-            let h = f.height() / n as f32;
             let (c, half) = (f.center().x, 0.5 * f.width());
-            let (mut one, mut two) = (Vec::new(), Vec::new());
-            let safe = 0.5 * half;
-            for s in [-1.0, 1.0] {
-                bar(c + s * safe, px, f.top(), f.bottom(), gear::ink(cx, 0.22));
-                let edge = c + s * half;
-                bar(
-                    edge.min(c + s * safe),
-                    half - safe,
-                    f.top(),
-                    f.bottom(),
-                    BAD.gamma_multiply(0.10),
-                );
-            }
-            bar(c, px, f.top(), f.bottom(), gear::ink(cx, 0.35));
-            let soft = |x: &[f32], k: usize| {
-                let (a, z) = (k.saturating_sub(15), (k + 16).min(n));
-                x[a..z].iter().map(|v| 10f32.powf(v / 10.0)).sum::<f32>() / (z - a) as f32
+            // Round over a third of an octave and more, or the partials make it ragged.
+            let soft = |x: &dyn Fn(usize) -> f32, k: usize, by: f32| {
+                let (mut sum, mut all) = (0.0, 0.0);
+                for j in 0..n {
+                    let g = (-0.5 * ((j as f32 - k as f32) / by).powi(2)).exp();
+                    sum += g * x(j);
+                    all += g;
+                }
+                sum / all
             };
-            for k in 0..n {
-                let (a, b) = (soft(&mid, k).sqrt(), soft(&side, k).sqrt());
-                let there = ((db(a * a + b * b) + 66.0) / 40.0).clamp(0.0, 1.0);
-                let wide = (b / (a + b)).clamp(0.012, 1.0) * half;
-                let row = |k: usize| ((f.bottom() - k as f32 * h) * m.ppp()).round() / m.ppp();
-                let (y, h) = (row(k), row(k) - row(k + 1));
-                one.push(pos2(c - wide, y - 0.5 * h));
-                two.push(pos2(c + wide, y - 0.5 * h));
-                let tone = |x: f32| ink.gamma_multiply(x * (0.12 + 0.88 * there));
-                bar(
-                    c - wide.min(safe),
-                    2.0 * wide.min(safe),
-                    y - h,
-                    y,
-                    tone(1.0),
-                );
-                if wide > safe {
-                    let red = BAD.gamma_multiply(0.25 + 0.75 * there);
-                    bar(c - wide, wide - safe, y - h, y, red);
-                    bar(c + safe, wide - safe, y - h, y, red);
+            let power = |x: &[f32], k: usize| soft(&|j| 10f32.powf(x[j] / 10.0), k, 5.0);
+            let raw: Vec<(f32, f32)> = (0..n)
+                .map(|k| {
+                    let (a, b) = (power(&mid, k), power(&side, k));
+                    let there = ((db(a + b) + 62.0) / 38.0).clamp(0.0, 1.0);
+                    (b.sqrt() / (a.sqrt() + b.sqrt()), there)
+                })
+                .collect();
+            let shape: Vec<(f32, f32)> = (0..n)
+                .map(|k| {
+                    let wide = soft(&|j| raw[j].0, k, 6.0).max(0.018);
+                    (wide, soft(&|j| raw[j].1, k, 4.0))
+                })
+                .collect();
+            let y = |k: usize| f.bottom() - (k as f32 + 0.5) / n as f32 * f.height();
+            // The room it stands in: a few thin lines of pitch, and where mono begins to lose, dotted.
+            for hz in [100.0f32, 1000.0, 10_000.0] {
+                let at = f.bottom() - (hz / 20.0).log(1000.0) * f.height();
+                bar(f.left(), f.width(), at, at + px, gear::ink(cx, 0.07));
+            }
+            bar(c, px, f.top(), f.bottom(), gear::ink(cx, 0.16));
+            for s in [-0.5f32, 0.5] {
+                let mut at = f.top();
+                while at < f.bottom() {
+                    bar(
+                        c + s * half,
+                        px,
+                        at,
+                        (at + m.u(0.07)).min(f.bottom()),
+                        gear::ink(cx, 0.28),
+                    );
+                    at += m.u(0.17);
                 }
             }
-            for line in [one, two] {
-                p.add(gear::wire(line, 0.8 * m.t(), ink));
+            // Past the dots it turns to red, little by little.
+            let tone = |x: f32| {
+                let t = ((x - 0.42) / 0.3).clamp(0.0, 1.0);
+                gear::mix(ink, BAD, t * t * (3.0 - 2.0 * t))
+            };
+            let across = 24;
+            let mut mesh = egui::Mesh::default();
+            for (k, (wide, there)) in shape.iter().enumerate() {
+                for q in 0..=2 * across {
+                    let u = q as f32 / across as f32 - 1.0;
+                    // Bright down the middle, and once more at the edge, as glass has it.
+                    let core = (-(u * u) * 5.0).exp();
+                    let edge = u.abs().powi(6);
+                    let light = (0.3 + 0.5 * core + 0.2 * edge) * (0.3 + 0.7 * there);
+                    mesh.colored_vertex(
+                        pos2(c + u * wide * half, y(k)),
+                        tone(wide * u.abs()).gamma_multiply(light),
+                    );
+                }
             }
-            for (v, t) in [(0.07, "HIGH"), (0.5, "MID"), (0.93, "LOW")] {
-                let y = f.top() + v * f.height();
-                words(f.left() + m.u(0.9), y, t, gear::ink(cx, 0.75));
+            let row = 2 * across as u32 + 1;
+            for k in 0..n as u32 - 1 {
+                for q in 0..row - 1 {
+                    let a = k * row + q;
+                    mesh.add_triangle(a, a + 1, a + row);
+                    mesh.add_triangle(a + 1, a + row, a + row + 1);
+                }
             }
+            p.add(mesh);
+            for s in [-1.0, 1.0] {
+                for k in 1..n {
+                    let ((a, t), (b, _)) = (shape[k - 1], shape[k]);
+                    p.line_segment(
+                        [
+                            pos2(c + s * a * half, y(k - 1)),
+                            pos2(c + s * b * half, y(k)),
+                        ],
+                        egui::Stroke::new(0.55 * m.t(), tone(a).gamma_multiply(0.25 + 0.75 * t)),
+                    );
+                }
+            }
+            let small = |x: f32, at: f32, t: &str, c: Color32| {
+                let rect = Rect::from_center_size(pos2(x, at), vec2(m.u(1.4), m.u(0.4)));
+                gear::label(p, cx, rect, Align2::CENTER_CENTER, t, 6, c);
+            };
+            for (hz, t) in [(100.0f32, "100"), (1000.0, "1K"), (10_000.0, "10K")] {
+                let at = f.bottom() - (hz / 20.0).log(1000.0) * f.height();
+                small(f.left() + m.u(0.4), at - m.u(0.2), t, gear::ink(cx, 0.5));
+            }
+            small(
+                f.right() - m.u(0.95),
+                f.bottom() - m.u(0.3),
+                "TOO WIDE",
+                gear::mix(BAD, Color32::WHITE, 0.15),
+            );
             mark(f.left() + m.u(0.7), "LEFT");
             mark(c, "CENTRE");
             mark(f.right() - m.u(0.7), "RIGHT");
-            words(
-                f.right() - m.u(2.2),
-                f.top() + m.u(0.4),
-                "GONE IN MONO",
-                gear::mix(BAD, Color32::WHITE, 0.3),
-            );
         }
     }
     Vec::new()
