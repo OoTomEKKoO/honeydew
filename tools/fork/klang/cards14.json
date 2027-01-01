@@ -1,0 +1,249 @@
+[
+ {
+  "id": "l9_d_drums",
+  "g": "Limiter: Stil",
+  "t": "Sehr laut gemacht: Drums",
+  "x": "Alle gleich laut und gleich weit getrieben, so laut wie eine fertige Club-Nummer. Achte auf Druck, Pumpen und Kratzen. Welcher klingt am besten?",
+  "v": [
+   {
+    "n": "Heute",
+    "f": "d_drums_heute",
+    "k": "App"
+   },
+   {
+    "n": "Clean",
+    "f": "d_drums_clean",
+    "k": "Entwurf"
+   },
+   {
+    "n": "Punch",
+    "f": "d_drums_punch",
+    "k": "Entwurf"
+   },
+   {
+    "n": "Warm",
+    "f": "d_drums_warm",
+    "k": "Entwurf"
+   },
+   {
+    "n": "Hard",
+    "f": "d_drums_hard",
+    "k": "Entwurf"
+   }
+  ]
+ },
+ {
+  "id": "l9_o_mix",
+  "g": "Limiter: Stil",
+  "t": "Sehr laut gemacht: ganzer Beat",
+  "x": "Alle gleich laut und gleich weit getrieben, so laut wie eine fertige Club-Nummer. Achte auf Druck, Pumpen und Kratzen. Welcher klingt am besten?",
+  "v": [
+   {
+    "n": "Heute",
+    "f": "o_mix_heute",
+    "k": "App"
+   },
+   {
+    "n": "Clean",
+    "f": "o_mix_clean",
+    "k": "Entwurf"
+   },
+   {
+    "n": "Punch",
+    "f": "o_mix_punch",
+    "k": "Entwurf"
+   },
+   {
+    "n": "Warm",
+    "f": "o_mix_warm",
+    "k": "Entwurf"
+   },
+   {
+    "n": "Hard",
+    "f": "o_mix_hard",
+    "k": "Entwurf"
+   }
+  ]
+ },
+ {
+  "id": "l9_o_lead",
+  "g": "Limiter: Stil",
+  "t": "Sehr laut gemacht: Lead",
+  "x": "Alle gleich laut und gleich weit getrieben, so laut wie eine fertige Club-Nummer. Achte auf Druck, Pumpen und Kratzen. Welcher klingt am besten?",
+  "v": [
+   {
+    "n": "Heute",
+    "f": "o_lead_heute",
+    "k": "App"
+   },
+   {
+    "n": "Clean",
+    "f": "o_lead_clean",
+    "k": "Entwurf"
+   },
+   {
+    "n": "Punch",
+    "f": "o_lead_punch",
+    "k": "Entwurf"
+   },
+   {
+    "n": "Warm",
+    "f": "o_lead_warm",
+    "k": "Entwurf"
+   },
+   {
+    "n": "Hard",
+    "f": "o_lead_hard",
+    "k": "Entwurf"
+   }
+  ]
+ },
+ {
+  "id": "l9_o_pad",
+  "g": "Limiter: Stil",
+  "t": "Sehr laut gemacht: Akkorde",
+  "x": "Alle gleich laut und gleich weit getrieben, so laut wie eine fertige Club-Nummer. Achte auf Druck, Pumpen und Kratzen. Welcher klingt am besten?",
+  "v": [
+   {
+    "n": "Heute",
+    "f": "o_pad_heute",
+    "k": "App"
+   },
+   {
+    "n": "Clean",
+    "f": "o_pad_clean",
+    "k": "Entwurf"
+   },
+   {
+    "n": "Punch",
+    "f": "o_pad_punch",
+    "k": "Entwurf"
+   },
+   {
+    "n": "Warm",
+    "f": "o_pad_warm",
+    "k": "Entwurf"
+   },
+   {
+    "n": "Hard",
+    "f": "o_pad_hard",
+    "k": "Entwurf"
+   }
+  ]
+ },
+ {
+  "id": "l9_body_d_drums",
+  "g": "Limiter: BODY",
+  "t": "BODY auf Drums",
+  "x": "BODY holt Leises nach vorn: Raum, Ausklang, was zwischen den Schlägen liegt. Gleich laut. Gut, oder zu viel?",
+  "v": [
+   {
+    "n": "0 %",
+    "f": "d_drums_b0",
+    "k": "BODY"
+   },
+   {
+    "n": "50 %",
+    "f": "d_drums_b50",
+    "k": "BODY"
+   },
+   {
+    "n": "100 %",
+    "f": "d_drums_b100",
+    "k": "BODY"
+   }
+  ]
+ },
+ {
+  "id": "l9_body_o_mix",
+  "g": "Limiter: BODY",
+  "t": "BODY auf ganzer Beat",
+  "x": "BODY holt Leises nach vorn: Raum, Ausklang, was zwischen den Schlägen liegt. Gleich laut. Gut, oder zu viel?",
+  "v": [
+   {
+    "n": "0 %",
+    "f": "o_mix_b0",
+    "k": "BODY"
+   },
+   {
+    "n": "50 %",
+    "f": "o_mix_b50",
+    "k": "BODY"
+   },
+   {
+    "n": "100 %",
+    "f": "o_mix_b100",
+    "k": "BODY"
+   }
+  ]
+ },
+ {
+  "id": "l9_body_o_lead",
+  "g": "Limiter: BODY",
+  "t": "BODY auf Lead",
+  "x": "BODY holt Leises nach vorn: Raum, Ausklang, was zwischen den Schlägen liegt. Gleich laut. Gut, oder zu viel?",
+  "v": [
+   {
+    "n": "0 %",
+    "f": "o_lead_b0",
+    "k": "BODY"
+   },
+   {
+    "n": "50 %",
+    "f": "o_lead_b50",
+    "k": "BODY"
+   },
+   {
+    "n": "100 %",
+    "f": "o_lead_b100",
+    "k": "BODY"
+   }
+  ]
+ },
+ {
+  "id": "l9_low",
+  "g": "Limiter: LOW",
+  "t": "Bass getrennt halten",
+  "x": "LOW hält den Bass für sich, damit der Kick den Rest nicht wegdrückt. Extrem laut, damit man es hört.",
+  "v": [
+   {
+    "n": "0 %",
+    "f": "o_mix_l0",
+    "k": "LOW"
+   },
+   {
+    "n": "50 %",
+    "f": "o_mix_l50",
+    "k": "LOW"
+   },
+   {
+    "n": "100 %",
+    "f": "o_mix_l100",
+    "k": "LOW"
+   }
+  ]
+ },
+ {
+  "id": "l9_rel",
+  "g": "Limiter: RELEASE",
+  "t": "Wie schnell er loslässt",
+  "x": "Schnell ist lauter und dichter, langsam ruhiger. Extrem laut, damit man es hört.",
+  "v": [
+   {
+    "n": "Schnell",
+    "f": "o_mix_r0",
+    "k": "RELEASE"
+   },
+   {
+    "n": "Mittel",
+    "f": "o_mix_r30",
+    "k": "RELEASE"
+   },
+   {
+    "n": "Langsam",
+    "f": "o_mix_r100",
+    "k": "RELEASE"
+   }
+  ]
+ }
+]

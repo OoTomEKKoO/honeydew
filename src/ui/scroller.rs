@@ -178,7 +178,7 @@ impl Axis {
         };
     }
 
-    fn outside(&self) -> bool {
+    pub(crate) fn outside(&self) -> bool {
         self.pos < self.range[0] || self.pos > self.max()
     }
 }

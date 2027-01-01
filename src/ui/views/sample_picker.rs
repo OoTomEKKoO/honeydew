@@ -758,7 +758,7 @@ pub fn show(
     // The title says which pad the pick is for.
     let whose = at.and_then(|row| {
         let kit = kit?;
-        let name = kit.slots.get(row)?.display_name().to_owned();
+        let name = crate::ui::drums::lane_title(kit.slots.get(row)?).to_owned();
         Some((name, crate::ui::drums::lane_color(kit, row)))
     });
     if let Some(picker) = &mut state.picker {

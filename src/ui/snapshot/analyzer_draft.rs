@@ -4,7 +4,7 @@
 use std::f32::consts::TAU;
 use std::sync::LazyLock;
 
-use eframe::egui::{Align2, Color32, Id, Rect, Stroke, Ui, pos2, vec2};
+use eframe::egui::{self, Align2, Color32, Id, Pos2, Rect, Stroke, Ui, pos2, vec2};
 
 use super::{PREVIEW_FLAGS, render_card};
 use crate::metrics::FontSize;
@@ -20,8 +20,8 @@ const RATE: f32 = 48_000.0;
 const BEAT: usize = 20_571;
 const PAGES: [&str; 5] = ["SPECTRUM", "PHASE", "SCOPE", "LEVEL", "STEREO"];
 const PAGE: &str = "draft page";
-const BAD: Color32 = Color32::from_rgb(214, 74, 74);
-const GOOD: Color32 = Color32::from_rgb(84, 178, 128);
+pub(super) const BAD: Color32 = Color32::from_rgb(214, 74, 74);
+pub(super) const GOOD: Color32 = Color32::from_rgb(84, 178, 128);
 
 struct Sound {
     kick: Vec<f32>,
@@ -335,9 +335,9 @@ fn says(
                 None,
             ),
             (
-                "TRUE PEAK",
-                "+0.4 dB".into(),
-                "OVER: 3 TIMES".into(),
+                "CLIPPING",
+                "3 TIMES".into(),
+                "BY UP TO 0.4 dB".into(),
                 Some(BAD),
             ),
             ("DYNAMICS", "9.6 dB".into(), "PEAK TO LOUDNESS".into(), None),
@@ -445,7 +445,7 @@ fn foot(
             &["BEFORE", "FREEZE"],
         ),
         1 => (against, &["1 BEAT", "1 BAR"], 0, &["FLIP", "BEST"]),
-        2 => (against, &["1/4", "1 BEAT", "1 BAR"], 1, &["FREEZE"]),
+        2 => (against, &["1/4", "1/2", "1 BEAT", "1 BAR"], 1, &["FREEZE"]),
         3 => (("FOR", "CLUB"), &["SHORT", "LONG"], 0, &["RESET"]),
         _ => (
             ("SHOW", "BY PITCH"),
@@ -492,7 +492,6 @@ fn window(
     );
     let p = ui.painter();
     let px = 1.0 / m.ppp();
-    let pale = gear::ink(cx, 0.3);
     let bar = |x: f32, w: f32, a: f32, z: f32, c: Color32| {
         p.rect_filled(
             Rect::from_min_max(pos2(x, a.min(z)), pos2(x + w, a.max(z))),
@@ -648,7 +647,7 @@ fn window(
             );
         }
         2 => {
-            beats(4);
+            beats(2);
             let x = mid();
             let (c, half) = (f.center().y, 0.48 * f.height());
             for (v, t) in [(1.0, "0"), (0.5, "-6"), (-0.5, "")] {
@@ -672,33 +671,48 @@ fn window(
                     gear::ink(cx, 0.4),
                 );
             }
-            let n = f.width() as usize;
-            let reach = |x: &[f32], s: usize| {
-                let (a, z) = (BEAT + s * BEAT / n, BEAT + (s + 1) * BEAT / n);
-                x[a..z]
-                    .iter()
-                    .fold((f32::MAX, f32::MIN), |m, v| (m.0.min(*v), m.1.max(*v)))
+            // Two turns a beat are shown whole: a line through every sample there is a place for, with soft edges, and the
+            // body of the wave under it. Where many samples share a place the line has their highest and lowest.
+            let per = 3.0;
+            let n = (f.width() * per) as usize;
+            let trace = |x: &[f32], by: f32| {
+                let mut line: Vec<Pos2> = Vec::new();
+                for s in 0..n {
+                    let (a, z) = (BEAT + s * (BEAT / 2) / n, BEAT + (s + 1) * (BEAT / 2) / n);
+                    let at = f.left() + s as f32 / per;
+                    let part = &x[a..z.max(a + 1)];
+                    let (l, h) = part
+                        .iter()
+                        .fold((f32::MAX, f32::MIN), |m, v| (m.0.min(*v), m.1.max(*v)));
+                    let y = |v: f32| c - half * (by * v).clamp(-1.0, 1.0);
+                    let up = part[0] <= part[part.len() - 1];
+                    let (one, two) = if up { (l, h) } else { (h, l) };
+                    line.push(pos2(at, y(one)));
+                    if h - l > 0.02 {
+                        line.push(pos2(at, y(two)));
+                    }
+                }
+                line
             };
-            for s in 0..n {
-                let (kl, kh) = reach(&SOUND.kick, s);
-                bar(
-                    f.left() + s as f32,
-                    1.0,
-                    c - half * kh.max(0.0),
-                    c - half * kl.min(0.0),
-                    gear::ink(cx, 0.15),
-                );
-            }
-            for s in 0..n {
-                let (l, h) = reach(&x, s);
-                bar(
-                    f.left() + s as f32,
-                    1.0,
-                    c - half * 1.3 * h - px,
-                    c - half * 1.3 * l + px,
-                    ink,
-                );
-            }
+            let body = |line: &[Pos2], c0: Color32| {
+                let mut mesh = egui::Mesh::default();
+                for q in line {
+                    let far = ((q.y - c).abs() / half).min(1.0);
+                    mesh.colored_vertex(*q, c0.gamma_multiply(0.22 + 0.55 * far));
+                    mesh.colored_vertex(pos2(q.x, c), c0.gamma_multiply(0.05));
+                }
+                for k in 1..line.len() as u32 {
+                    mesh.add_triangle(2 * k - 2, 2 * k - 1, 2 * k);
+                    mesh.add_triangle(2 * k - 1, 2 * k, 2 * k + 1);
+                }
+                p.add(mesh);
+            };
+            let k = trace(&SOUND.kick, 1.0);
+            body(&k, gear::ink(cx, 0.5));
+            p.add(gear::wire(k, 0.7 * m.t(), gear::ink(cx, 0.4)));
+            let own = trace(&x, 1.3);
+            body(&own, ink);
+            p.add(gear::wire(own, 0.8 * m.t(), ink));
             words(
                 f.left() + m.u(1.6),
                 f.top() + m.u(0.4),
@@ -708,138 +722,117 @@ fn window(
         }
         3 => {
             let lufs = |v: f32| f.bottom() - ((v + 30.0) / 34.0).clamp(0.0, 1.0) * f.height();
-            for v in [0.0, -14.0, -20.0] {
-                bar(
-                    f.left(),
-                    f.width(),
-                    lufs(v),
-                    lufs(v) + px,
-                    gear::ink(cx, 0.1),
-                );
-            }
             for (k, t) in ["-30 s", "-20 s", "-10 s"].iter().enumerate() {
                 mark(f.left() + m.u(0.7) + k as f32 * f.width() / 3.0, t);
             }
             mark(f.right() - m.u(0.6), "NOW");
-            let n = 150;
-            let w = f.width() / n as f32;
+            // Where the loudness should be: a band to stay in, nothing to read.
+            let (top, low) = (lufs(-7.0), lufs(-10.0));
+            bar(f.left(), f.width(), top, low, GOOD.gamma_multiply(0.22));
+            for y in [top, low] {
+                bar(f.left(), f.width(), y, y + px, GOOD.gamma_multiply(0.7));
+            }
+            let n = f.width() as usize;
+            let mut line = Vec::new();
             for k in 0..n {
                 let t = k as f32 / n as f32;
-                let quiet = if (0.34..0.52).contains(&t) { -7.0 } else { 0.0 };
-                let v = -9.4 + quiet + 0.9 * (t * 19.0).sin() + 0.5 * (t * 47.0).sin();
-                let x = f.left() + k as f32 * w;
-                bar(
-                    x,
-                    0.74 * w,
-                    lufs(v),
-                    f.bottom(),
-                    if v > -8.0 {
-                        gear::mix(ink, Color32::WHITE, 0.25)
-                    } else {
-                        gear::mix(ink, Color32::BLACK, 0.2)
-                    },
-                );
-                let top = -0.8 + 0.4 * quiet + 0.7 * (t * 31.0).sin() + 0.6 * (t * 83.0).sin();
-                bar(
-                    x,
-                    0.74 * w,
-                    lufs(top),
-                    lufs(top) + 1.6 * px,
-                    if top > 0.0 { BAD } else { pale },
-                );
+                // A break: it gets quieter and comes back louder than before.
+                let soft = |a: f32| 1.0 / (1.0 + (-(t - a) * 60.0).exp());
+                let quiet = -8.0 * (soft(0.34) - soft(0.52)) + 3.6 * soft(0.72);
+                let v = -9.4 + quiet + 0.5 * (t * 19.0).sin() + 0.25 * (t * 47.0).sin();
+                let x = f.left() + k as f32;
+                bar(x, 1.0, lufs(v), f.bottom(), ink.gamma_multiply(0.34));
+                if v > -7.0 {
+                    bar(x, 1.0, lufs(v), lufs(-7.0), BAD);
+                }
+                line.push(pos2(x, lufs(v)));
             }
-            bar(
-                f.left(),
-                f.width(),
-                lufs(-8.0) - px,
-                lufs(-8.0) + px,
-                Color32::WHITE,
-            );
-            for (v, t) in [(0.0, "0"), (-14.0, "-14"), (-20.0, "-20")] {
-                words(f.left() + m.u(0.6), lufs(v), t, gear::ink(cx, 0.7));
-            }
+            p.add(gear::wire(line, 1.0 * m.t(), ink));
             words(
-                f.right() - m.u(1.4),
-                lufs(-8.0) - m.u(0.4),
-                "TARGET -8",
-                Color32::WHITE,
+                f.left() + m.u(1.6),
+                0.5 * (top + low),
+                "CLUB LEVEL",
+                gear::mix(GOOD, Color32::WHITE, 0.4),
             );
             words(
-                f.left() + 0.43 * f.width(),
-                lufs(0.0) + m.u(0.45),
-                "TRUE PEAK",
-                gear::ink(cx, 0.6),
+                f.right() - m.u(1.6),
+                f.top() + m.u(0.4),
+                "TOO LOUD",
+                gear::mix(BAD, Color32::WHITE, 0.3),
             );
         }
         _ => {
-            let n = 130;
+            // Seen from above, as one sits before the speakers: left is left, the lows are below. How far the shape
+            // reaches says how wide it is there, how bright it is how loud.
+            let n = 260;
             let [l, r] = &SOUND.bass;
             let side: Vec<f32> = l.iter().zip(r).map(|(a, b)| 0.5 * (a - b)).collect();
             let (mid, side) = (levels(&mid(), n), levels(&side, n));
-            let w = f.width() / n as f32;
-            let (c, half) = (f.center().y, 0.46 * f.height());
-            for (hz, t) in [
-                (50.0f32, "50"),
-                (100.0, "100"),
-                (200.0, "200"),
-                (500.0, "500"),
-                (1000.0, "1K"),
-                (2000.0, "2K"),
-                (5000.0, "5K"),
-                (10_000.0, "10K"),
-            ] {
-                let x = f.left() + (hz / 20.0).log(1000.0) * f.width();
-                bar(x, px, f.top(), f.bottom(), gear::ink(cx, 0.08));
-                mark(x, t);
-            }
-            for k in 0..n {
-                let (a, b) = (10f32.powf(mid[k] / 20.0), 10f32.powf(side[k] / 20.0));
-                let there = ((mid[k].max(side[k]) + 66.0) / 40.0).clamp(0.0, 1.0);
-                let wide = (b / (a + b)).clamp(0.02, 1.0);
-                let x = f.left() + k as f32 * w;
-                let col = if b > a { BAD } else { ink };
+            let h = f.height() / n as f32;
+            let (c, half) = (f.center().x, 0.5 * f.width());
+            let (mut one, mut two) = (Vec::new(), Vec::new());
+            let safe = 0.5 * half;
+            for s in [-1.0, 1.0] {
+                bar(c + s * safe, px, f.top(), f.bottom(), gear::ink(cx, 0.22));
+                let edge = c + s * half;
                 bar(
-                    x,
-                    0.74 * w,
-                    c - half * wide,
-                    c + half * wide,
-                    col.gamma_multiply(0.15 + 0.85 * there),
+                    edge.min(c + s * safe),
+                    half - safe,
+                    f.top(),
+                    f.bottom(),
+                    BAD.gamma_multiply(0.10),
                 );
             }
-            bar(
-                f.left(),
-                f.width(),
-                c - 0.5 * half,
-                c - 0.5 * half + px,
-                gear::ink(cx, 0.25),
-            );
-            bar(
-                f.left(),
-                f.width(),
-                c + 0.5 * half,
-                c + 0.5 * half + px,
-                gear::ink(cx, 0.25),
-            );
+            bar(c, px, f.top(), f.bottom(), gear::ink(cx, 0.35));
+            let soft = |x: &[f32], k: usize| {
+                let (a, z) = (k.saturating_sub(15), (k + 16).min(n));
+                x[a..z].iter().map(|v| 10f32.powf(v / 10.0)).sum::<f32>() / (z - a) as f32
+            };
+            for k in 0..n {
+                let (a, b) = (soft(&mid, k).sqrt(), soft(&side, k).sqrt());
+                let there = ((db(a * a + b * b) + 66.0) / 40.0).clamp(0.0, 1.0);
+                let wide = (b / (a + b)).clamp(0.012, 1.0) * half;
+                let row = |k: usize| ((f.bottom() - k as f32 * h) * m.ppp()).round() / m.ppp();
+                let (y, h) = (row(k), row(k) - row(k + 1));
+                one.push(pos2(c - wide, y - 0.5 * h));
+                two.push(pos2(c + wide, y - 0.5 * h));
+                let tone = |x: f32| ink.gamma_multiply(x * (0.12 + 0.88 * there));
+                bar(
+                    c - wide.min(safe),
+                    2.0 * wide.min(safe),
+                    y - h,
+                    y,
+                    tone(1.0),
+                );
+                if wide > safe {
+                    let red = BAD.gamma_multiply(0.25 + 0.75 * there);
+                    bar(c - wide, wide - safe, y - h, y, red);
+                    bar(c + safe, wide - safe, y - h, y, red);
+                }
+            }
+            for line in [one, two] {
+                p.add(gear::wire(line, 0.8 * m.t(), ink));
+            }
+            for (v, t) in [(0.07, "HIGH"), (0.5, "MID"), (0.93, "LOW")] {
+                let y = f.top() + v * f.height();
+                words(f.left() + m.u(0.9), y, t, gear::ink(cx, 0.75));
+            }
+            mark(f.left() + m.u(0.7), "LEFT");
+            mark(c, "CENTRE");
+            mark(f.right() - m.u(0.7), "RIGHT");
             words(
-                f.left() + m.u(1.2),
-                c - 0.5 * half - m.u(0.4),
-                "LOST IN MONO",
-                BAD,
-            );
-            words(
-                f.left() + m.u(1.0),
-                c - m.u(0.55),
-                "MONO",
-                gear::ink(cx, 0.7),
+                f.right() - m.u(2.2),
+                f.top() + m.u(0.4),
+                "GONE IN MONO",
+                gear::mix(BAD, Color32::WHITE, 0.3),
             );
         }
     }
-    p.rect_stroke(f, 0.0, Stroke::NONE, eframe::egui::StrokeKind::Inside);
     Vec::new()
 }
 
 /// The window and the groove of the display on `rect`.
-fn display_of(ui: &Ui, cx: &UiCtx, rect: Rect) -> (Rect, Rect) {
+pub(super) fn display_of(ui: &Ui, cx: &UiCtx, rect: Rect) -> (Rect, Rect) {
     let m = cx.m;
     let painter = ui.painter();
     gear::trough(painter, cx, rect);

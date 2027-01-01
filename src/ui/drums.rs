@@ -53,11 +53,18 @@ fn lane_tag(slot: &SamplerSlot) -> Option<Tag> {
 
 /// The one line of a drum lane's header: its custom name, else its kind in a word. A folder that names a kind says it
 /// best (`Closed Hat`); a sample from any other folder gets the kind its own name tells, so that no long file or folder
-/// name stands there.
+/// name stands there. One of no kind that lies straight among the user's own samples or recordings goes by its name:
+/// that folder would say the same of all of them.
 pub fn lane_title(slot: &SamplerSlot) -> &str {
     match (slot.file.custom_pad_name.as_str(), slot.pad_name()) {
         ("", folder) if tag_of(folder).is_some() => folder,
-        ("", folder) => tag_of(&slot.name).map_or(folder, |tag| tag.label()),
+        ("", folder) => match tag_of(&slot.name) {
+            Some(tag) => tag.label(),
+            None if ["My Samples", "My Recordings"].contains(&folder) && !slot.name.is_empty() => {
+                &slot.name
+            }
+            None => folder,
+        },
         (custom, _) => custom,
     }
 }

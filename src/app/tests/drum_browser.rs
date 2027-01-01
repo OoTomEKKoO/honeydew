@@ -6,7 +6,7 @@ use eframe::egui::{Pos2, vec2};
 use std::path::Path;
 
 fn frames(rig: &mut Rig, n: usize) {
-    (0..n).for_each(|_| drop(rig.frame(vec![])));
+    (0..n).for_each(|_| rig.frame(vec![]));
 }
 
 /// A tap with a frame between its press and its lift, as a finger's.

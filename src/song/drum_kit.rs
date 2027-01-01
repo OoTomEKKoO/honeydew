@@ -114,13 +114,9 @@ impl SamplerSlot {
     }
 
     /// The sample file's parent folder (`Kick` for `Drum Samples/Kick`): the last part of the content folder. The
-    /// pad name drawn large unless a custom name replaces it ([`Self::display_name`]). A sound that lies straight in
-    /// the user's own samples or recordings says nothing by its folder: it goes by its own name.
+    /// pad name drawn large unless a custom name replaces it ([`Self::display_name`]).
     pub fn pad_name(&self) -> &str {
-        match self.folder.rsplit(['\\', '/']).next().unwrap_or_default() {
-            "My Samples" | "My Recordings" if !self.name.is_empty() => &self.name,
-            folder => folder,
-        }
+        self.folder.rsplit(['\\', '/']).next().unwrap_or_default()
     }
 
     /// The pad's name: the custom pad name (`MAIN`@1051, "" = none), else [`Self::pad_name`]. A row header's first

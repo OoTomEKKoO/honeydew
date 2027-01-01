@@ -928,6 +928,7 @@ fn a_lane_is_titled_by_its_kind() {
     assert_eq!(title("808 01", "Drum Samples\\Closed Hat"), "Closed Hat");
     assert_eq!(title("Deep Warehouse Kick 04", "My Samples"), "Kick");
     assert_eq!(title("Door 7", "Field Recordings"), "Field Recordings");
+    assert_eq!(title("Door 7", "My Samples"), "Door 7");
     let mut named = slot("Deep Kick", "My Samples");
     named.file.custom_pad_name = "Mine".into();
     assert_eq!(lane_title(&named), "Mine");

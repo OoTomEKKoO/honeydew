@@ -3208,7 +3208,8 @@ mod samples {
                 ],
                 "grid {grid}"
             );
-            rig.click(pos2(1000.0, 300.0));
+            // The editor beside it stays in reach: no tap there closes it.
+            super::rack_wiring::close_picker(&mut rig);
             assert_eq!(rig.overlays(), []);
             let slot = &rig.kit().slots[1];
             assert_eq!(slot.file.path, user("My Samples/Kick 01.wav"));
@@ -3373,14 +3374,10 @@ mod samples {
             };
             assert_eq!(current, 4);
             let name = header_lines(&mut rig, view(grid), 4);
-            assert!(name.len() == 1 && name[0].starts_with("My Re"), "{name:?}");
-            // The pad shows the folder too, whole; the slot's folder is
-            // The file's real one.
+            assert_eq!(name, ["Take"]);
+            // The pad shows it too: the folder would say the same of every sound of one's own.
             let pads = pad_names(&mut rig);
-            assert!(
-                pads.iter().any(|t| t.replace('\n', " ") == "My Recordings"),
-                "{pads:?}"
-            );
+            assert!(pads.iter().any(|t| t == "Take"), "{pads:?}");
             assert_eq!(rig.kit().slots[4].folder, "My Recordings");
             assert_eq!(rig.kit().slots[4].file.custom_pad_name, "");
             // No undo step.
@@ -3511,9 +3508,10 @@ mod samples {
     }
 
     #[test]
-    fn an_undo_under_the_open_picker_that_changes_the_kit_closes_it_in_both_drum_modes() {
+    fn an_undo_under_the_open_picker_that_changes_the_kit_never_leaves_it_on_the_wrong_pad() {
         // Clone Snare (Kick, Snare, Snare*, Hat, Clap), `Load Sample` on row 3 (Hat), then an undo under the picker:
-        // row 3 is Clap now. The picker closes rather than load into the wrong pad.
+        // row 3 is Clap now. The picker stays with Hat, on row 2; without an editor beside it (the undo took the clip
+        // that the steps show) it closes.
         for grid in [false, true] {
             let mut rig = sample_rig(grid);
             let before = rig.kit().clone();
@@ -3526,10 +3524,15 @@ mod samples {
             let mut want = before.clone();
             want.file.last_slot_id = last;
             assert_eq!(rig.kit(), &want, "the clone's id stays taken");
-            assert_eq!(rig.overlays(), [], "grid {grid}");
-            // Nothing is left to pick into Clap, now on row 3.
             rig.frame(vec![]);
-            assert_eq!(rig.overlays(), []);
+            let hat = Overlay::SamplePicker {
+                channel: 1,
+                pad: Some(2),
+            };
+            match rig.app.nav.view {
+                View::Playlist => assert_eq!(rig.overlays(), []),
+                _ => assert_eq!(rig.overlays(), [hat]),
+            }
             assert!(rig.kit().slots.iter().all(|s| s.file.path.is_none()));
         }
     }

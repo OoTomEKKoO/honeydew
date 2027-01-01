@@ -480,6 +480,8 @@ pub struct StepSeqView {
     pub selected: usize,
     /// A row to bring into view with the one after it, above a browser open over the editor's lower part, once.
     pub reveal: Option<usize>,
+    /// Such a browser was open: once it goes, rows scrolled out from under it come back.
+    roofed: bool,
     /// The pointer is over an overlay: the wheel, zoom and pinch are not the view's. The host sets it each frame.
     pub covered: bool,
     /// The transport's song tick, playing or stopped (every editor's playhead), 0 without an output; and whether it
@@ -1036,8 +1038,9 @@ impl StepSeqView {
         if self.views.contains_key(&key) {
             self.scroller.spring_back(X, &axes[X]);
         }
-        // A browser over the lower rows went: so do the rows scrolled out from under it.
-        self.scroller.spring_back(Y, &axes[Y]);
+        if come_back(ui.ctx(), &mut self.roofed, body, &axes[Y]) {
+            self.scroller.spring_back(Y, &axes[Y]);
+        }
         let report = (self.scroller).update(ui, id().with("scroll"), u, &zones, &mut axes, opts);
         if follow {
             scroller::follow(&mut axes[X], drawn / BEAT);
@@ -2841,6 +2844,13 @@ pub(crate) fn under_browser(ctx: &egui::Context, body: Rect, u: f32) -> Rect {
         Some(y) => body.with_max_y(y.clamp(body.top() + PITCH_MIN * u, body.bottom())),
         None => body,
     }
+}
+
+/// Whether the rows are to spring back after a browser over them went (`roofed`: one was there).
+pub(crate) fn come_back(ctx: &egui::Context, roofed: &mut bool, body: Rect, y: &Axis) -> bool {
+    let now = crate::ui::modules_browser::deck::roof(ctx, body).is_some();
+    *roofed = now || *roofed && y.outside();
+    *roofed && !now
 }
 
 /// Scrolls the rows' axis until the row asked for shows with the one after it, once the browser stands that hid it.
