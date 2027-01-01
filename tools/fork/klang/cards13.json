@@ -1,0 +1,246 @@
+[
+ {
+  "id": "o8_d_drums",
+  "g": "OTT",
+  "t": "OTT auf Drums",
+  "x": "DEPTH überall 100 %, alle gleich laut. Welche Fassung soll OTT sein, oder ist es zu viel?",
+  "v": [
+   {
+    "n": "Ohne",
+    "f": "d_drums_dry",
+    "k": "Original"
+   },
+   {
+    "n": "Heute",
+    "f": "d_drums_heute",
+    "k": "App"
+   },
+   {
+    "n": "A Fett",
+    "f": "d_drums_fett",
+    "k": "Entwurf"
+   },
+   {
+    "n": "B Dicht",
+    "f": "d_drums_dicht",
+    "k": "Entwurf"
+   },
+   {
+    "n": "C Beides, heller",
+    "f": "d_drums_voll",
+    "k": "Entwurf"
+   }
+  ]
+ },
+ {
+  "id": "o8_o_mix",
+  "g": "OTT",
+  "t": "OTT auf ganzer Beat",
+  "x": "DEPTH überall 100 %, alle gleich laut. Welche Fassung soll OTT sein, oder ist es zu viel?",
+  "v": [
+   {
+    "n": "Ohne",
+    "f": "o_mix_dry",
+    "k": "Original"
+   },
+   {
+    "n": "Heute",
+    "f": "o_mix_heute",
+    "k": "App"
+   },
+   {
+    "n": "A Fett",
+    "f": "o_mix_fett",
+    "k": "Entwurf"
+   },
+   {
+    "n": "B Dicht",
+    "f": "o_mix_dicht",
+    "k": "Entwurf"
+   },
+   {
+    "n": "C Beides, heller",
+    "f": "o_mix_voll",
+    "k": "Entwurf"
+   }
+  ]
+ },
+ {
+  "id": "o8_o_lead",
+  "g": "OTT",
+  "t": "OTT auf Lead",
+  "x": "DEPTH überall 100 %, alle gleich laut. Welche Fassung soll OTT sein, oder ist es zu viel?",
+  "v": [
+   {
+    "n": "Ohne",
+    "f": "o_lead_dry",
+    "k": "Original"
+   },
+   {
+    "n": "Heute",
+    "f": "o_lead_heute",
+    "k": "App"
+   },
+   {
+    "n": "A Fett",
+    "f": "o_lead_fett",
+    "k": "Entwurf"
+   },
+   {
+    "n": "B Dicht",
+    "f": "o_lead_dicht",
+    "k": "Entwurf"
+   },
+   {
+    "n": "C Beides, heller",
+    "f": "o_lead_voll",
+    "k": "Entwurf"
+   }
+  ]
+ },
+ {
+  "id": "o8_o_pad",
+  "g": "OTT",
+  "t": "OTT auf Fläche",
+  "x": "DEPTH überall 100 %, alle gleich laut. Welche Fassung soll OTT sein, oder ist es zu viel?",
+  "v": [
+   {
+    "n": "Ohne",
+    "f": "o_pad_dry",
+    "k": "Original"
+   },
+   {
+    "n": "Heute",
+    "f": "o_pad_heute",
+    "k": "App"
+   },
+   {
+    "n": "A Fett",
+    "f": "o_pad_fett",
+    "k": "Entwurf"
+   },
+   {
+    "n": "B Dicht",
+    "f": "o_pad_dicht",
+    "k": "Entwurf"
+   },
+   {
+    "n": "C Beides, heller",
+    "f": "o_pad_voll",
+    "k": "Entwurf"
+   }
+  ]
+ },
+ {
+  "id": "f8_d_drums",
+  "g": "OTT",
+  "t": "FAT auf Drums",
+  "x": "Nur der Knopf FAT. Heute ändert er fast nichts, weil der Klang zu leise bei ihm ankommt. Neu greift er schon bei der Hälfte.",
+  "v": [
+   {
+    "n": "FAT 0 %",
+    "f": "d_drums_heute_f0",
+    "k": "App"
+   },
+   {
+    "n": "Heute 100 %",
+    "f": "d_drums_heute_f1",
+    "k": "App"
+   },
+   {
+    "n": "Neu 50 %",
+    "f": "d_drums_fett_f0.5",
+    "k": "Entwurf"
+   },
+   {
+    "n": "Neu 100 %",
+    "f": "d_drums_fett_f1",
+    "k": "Entwurf"
+   }
+  ]
+ },
+ {
+  "id": "f8_o_mix",
+  "g": "OTT",
+  "t": "FAT auf ganzer Beat",
+  "x": "Nur der Knopf FAT. Heute ändert er fast nichts, weil der Klang zu leise bei ihm ankommt. Neu greift er schon bei der Hälfte.",
+  "v": [
+   {
+    "n": "FAT 0 %",
+    "f": "o_mix_heute_f0",
+    "k": "App"
+   },
+   {
+    "n": "Heute 100 %",
+    "f": "o_mix_heute_f1",
+    "k": "App"
+   },
+   {
+    "n": "Neu 50 %",
+    "f": "o_mix_fett_f0.5",
+    "k": "Entwurf"
+   },
+   {
+    "n": "Neu 100 %",
+    "f": "o_mix_fett_f1",
+    "k": "Entwurf"
+   }
+  ]
+ },
+ {
+  "id": "e8_lang",
+  "g": "EQ One",
+  "t": "Kick mit langem Bass",
+  "x": "DYNAMIC hört auf den Kick und macht ihm im Bass Platz. Wie schnell soll der Bass weg und wieder da sein? Am besten mit Kopfhörern.",
+  "v": [
+   {
+    "n": "Ohne",
+    "f": "lang_ohne",
+    "k": "Original"
+   },
+   {
+    "n": "Heute",
+    "f": "lang_heute",
+    "k": "App"
+   },
+   {
+    "n": "Mittel",
+    "f": "lang_mittel",
+    "k": "Entwurf"
+   },
+   {
+    "n": "Schnell",
+    "f": "lang_schnell",
+    "k": "Entwurf"
+   }
+  ]
+ },
+ {
+  "id": "e8_lauf",
+  "g": "EQ One",
+  "t": "Kick mit laufendem Bass",
+  "x": "DYNAMIC hört auf den Kick und macht ihm im Bass Platz. Wie schnell soll der Bass weg und wieder da sein? Am besten mit Kopfhörern.",
+  "v": [
+   {
+    "n": "Ohne",
+    "f": "lauf_ohne",
+    "k": "Original"
+   },
+   {
+    "n": "Heute",
+    "f": "lauf_heute",
+    "k": "App"
+   },
+   {
+    "n": "Mittel",
+    "f": "lauf_mittel",
+    "k": "Entwurf"
+   },
+   {
+    "n": "Schnell",
+    "f": "lauf_schnell",
+    "k": "Entwurf"
+   }
+  ]
+ }
+]
