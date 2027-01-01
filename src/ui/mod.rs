@@ -39,6 +39,7 @@ pub mod save_dialog;
 pub mod settings_tab;
 pub mod song_options;
 pub mod soundfont_picker;
+pub(crate) mod stairs;
 pub mod step_seq;
 pub mod targets;
 pub(crate) mod thumbs;

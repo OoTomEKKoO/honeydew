@@ -107,6 +107,7 @@ use crate::ui::popup;
 use crate::ui::preview::ClipKey;
 use crate::ui::region::{self, RegionOp, TimeRange};
 use crate::ui::scroller::{self, Scroller, X, Y, Zones};
+use crate::ui::stairs::{self, Stairs, Step};
 use crate::ui::step_seq::pop_in;
 use crate::ui::timeline::{self, KnobGesture, PlayheadKnob, RangeRuler, RangeSelect, vline_px};
 use crate::ui::widgets::{self, SnapTouch, gear};
@@ -246,6 +247,8 @@ enum Gesture {
 struct Drag {
     /// The ↔ bar: a scale.
     scale: bool,
+    /// A step is held, not a point ([`crate::ui::stairs`]).
+    step: Option<Step>,
     origin: Pos2,
     /// The content tick under the press: the view may move under the finger (continuous scrolling).
     origin_tick: f64,
@@ -332,6 +335,24 @@ fn hline(painter: &Painter, xs: Rangef, y: f32, w: f32, color: Color32, m: &Metr
     let px = 1.0 / m.ppp();
     let top = m.round_px(y - w * px / 2.0);
     painter.rect_filled(Rect::from_x_y_ranges(xs, top..=top + w * px), 0.0, color);
+}
+
+/// The steps among `pts`: an edge takes a tick or two.
+fn stairs(pts: &[Point]) -> Stairs {
+    let at: Vec<[f32; 2]> = (pts.iter())
+        .map(|p| [p.tick as f32, f32::from(p.value)])
+        .collect();
+    Stairs::new(&at, 2.0)
+}
+
+/// `pts` without the chosen ones; steps close up ([`Stairs::closing`]).
+fn without(pts: &[Point], sel: &[bool]) -> Vec<Point> {
+    let mut all = pts.to_vec();
+    for (k, to) in stairs(pts).closing(sel) {
+        all[k].tick = pts[to].tick;
+    }
+    let keep = all.into_iter().zip(sel).filter(|(_, s)| !**s);
+    keep.map(|(p, _)| p).collect()
 }
 
 /// The selected points' box on screen, from the points' drawn centres.
@@ -725,8 +746,7 @@ impl AutomationEditor {
             match i {
                 0 => set_clipboard(ui.ctx(), points::copy(&pts, &self.sel, max)),
                 1 => {
-                    let keep = (pts.iter().zip(&self.sel)).filter(|(_, s)| !**s);
-                    let keep: Vec<Point> = keep.map(|(p, _)| *p).collect();
+                    let keep = without(&pts, &self.sel);
                     let n = keep.len();
                     edit = Some((keep, vec![false; n]));
                 }
@@ -906,8 +926,7 @@ impl AutomationEditor {
             }
             EditKey::Copy | EditKey::SelectAll => return None,
             EditKey::Cut | EditKey::Delete if chosen => {
-                let keep = (pts.iter().zip(&self.sel)).filter(|(_, s)| !**s);
-                let keep: Vec<Point> = keep.map(|(p, _)| *p).collect();
+                let keep = without(pts, &self.sel);
                 let n = keep.len();
                 return Some((keep, vec![false; n]));
             }
@@ -977,9 +996,19 @@ impl AutomationEditor {
             let frame = sel_box(pts, &self.sel, at).map(|b| b.expand(m.u(HIT_R)));
             let shown = self.sel.contains(&true) && !self.quiet;
             let inside = shown && frame.is_some_and(|r| r.contains(p));
+            // A step under the finger is held whole, unless more than it is chosen and the finger is on that.
+            let step = (stairs(pts).under(p, m.u(HIT_R), |k| at(&pts[k])))
+                .filter(|_| !shift && !matches!(target, Some((_, true))))
+                .filter(|s| {
+                    let own = |k: usize| k == s.first() || k == s.first() + 1;
+                    !inside || (self.sel.iter().enumerate()).all(|(k, on)| !on || own(k))
+                })
+                // A point of its own that is nearer.
+                .filter(|_| target.is_none_or(|(i, _)| stairs(pts).holds(i)));
             let drag = |scale, sel: &[bool]| {
                 Gesture::Drag(Drag {
                     scale,
+                    step,
                     origin: p,
                     origin_tick: ax.tick(p.x),
                     since: now,
@@ -997,6 +1026,12 @@ impl AutomationEditor {
                     Gesture::Stroke(Vec::new())
                 }
                 _ if shift => Gesture::Box(Marquee::at(p, true)),
+                _ if step.is_some() => {
+                    self.cursor = Some((ax.tick(p.x).max(0.0), f.row_at(p.y)));
+                    let own = |k: usize| step.is_some_and(|s| k == s.first() || k == s.first() + 1);
+                    self.sel = (0..pts.len()).map(own).collect();
+                    drag(false, &self.sel)
+                }
                 Some((i, scale)) => {
                     // The point becomes the cursor target.
                     self.cursor = Some((ax.tick(p.x).max(0.0), f.row_at(p.y)));
@@ -1096,7 +1131,10 @@ impl AutomationEditor {
                             // selection too) is the selection. A long press only shows the touch-down's selection.
                             if !d.armed && !d.scale && !gesture::is_long(now - d.since) {
                                 let point = f.hit(ax, pts, max, d.origin, m).filter(|_| !d.shown);
-                                self.sel = (0..pts.len()).map(|j| Some(j) == point).collect();
+                                self.sel = match d.step.filter(|_| !d.shown) {
+                                    Some(_) => d.sel.clone(),
+                                    None => (0..pts.len()).map(|j| Some(j) == point).collect(),
+                                };
                             }
                         }
                     }
@@ -1179,7 +1217,16 @@ impl AutomationEditor {
         snap: Option<f64>,
     ) -> Option<Edit> {
         // In beats from the view as it is now.
-        let dt = ax.tick(p.x) - d.origin_tick;
+        let mut dt = ax.tick(p.x) - d.origin_tick;
+        match d.step {
+            Some(Step::Edge(k)) => {
+                return points::edge_moved(&d.orig, k, dt, snap).map(|new| (new, d.sel.clone()));
+            }
+            // A level stays where it is in time, whatever the grid says.
+            Some(Step::Level(_)) => dt = 0.0,
+            None => {}
+        }
+        let snap = snap.filter(|_| d.step.is_none());
         if d.scale {
             // No grab offset: the box's end goes to the finger's tick.
             points::scaled_to(&d.orig, &d.sel, |left| box_end(ax.tick(p.x), left, snap))
@@ -1331,10 +1378,21 @@ impl AutomationEditor {
             let from = pos2(a.x.max(grid.left()), a.y);
             gp.line_segment([from, pos2(grid.right(), a.y)], stroke(sel[pts.len() - 1]));
         }
+        let stairs = stairs(pts);
+        for k in stairs.levels() {
+            let (a, z) = (at(&pts[k]), at(&pts[k + 1]));
+            if z.x >= grid.left() && a.x <= grid.right() {
+                let held = sel[k] && sel[k + 1];
+                stairs::bar(&gp, cx, (a, z), held, if held { text } else { color });
+            }
+        }
         self.anims.retain(|a| pop_in(ANIM_RATE, now - a.2) > 0.0);
         let mut moving = !self.anims.is_empty();
         let r = m.u(POINT_R);
         for (i, (q, &s)) in pts.iter().zip(sel).enumerate() {
+            if stairs.holds(i) {
+                continue;
+            }
             let p = at(q);
             // Close together they are smaller, so that a drawn curve stays a curve.
             let near = |j: Option<usize>| {
@@ -1378,7 +1436,9 @@ impl AutomationEditor {
         // The values of the selected points (a drag's live) and of the hovered one, in the target's units.
         let mut taken = Vec::new();
         for (i, (q, &s)) in pts.iter().zip(sel).enumerate() {
-            if s || hover == Some(i) {
+            // A level says its value once.
+            let said = i > 0 && sel[i - 1] && stairs.holds(i) && pts[i - 1].value == q.value;
+            if (s || hover == Some(i)) && !said {
                 let r = r * self.scale(q, s, now);
                 value_label(&gp, cx, at(q), r, &target.value_text(q.value), &mut taken);
             }

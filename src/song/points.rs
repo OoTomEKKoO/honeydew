@@ -400,6 +400,19 @@ pub fn moved(
     (pts != orig).then_some((pts, sel))
 }
 
+/// The edge between two steps, the points `k` and `k + 1` of `orig`, moved by the finger's `dt` ticks: the second one, where
+/// the next step begins, snaps; neither goes past its neighbours. `None` when nothing changed.
+pub fn edge_moved(orig: &[Point], k: usize, dt: f64, snap: Option<f64>) -> Option<Vec<Point>> {
+    let (&a, &b) = (orig.get(k)?, orig.get(k + 1)?);
+    let gap = b.tick - a.tick;
+    let least = k.checked_sub(1).map_or(0, |j| orig[j].tick + 1) + gap;
+    let most = orig.get(k + 2).map_or(u32::MAX, |p| p.tick - 1);
+    let to = snapped(f64::from(b.tick) + dt, snap).clamp(least, most.max(least));
+    let mut new = orig.to_vec();
+    (new[k].tick, new[k + 1].tick) = (to - gap, to);
+    (new != orig).then_some(new)
+}
+
 /// Right-edge handle: with ≥ 2 selected points, the box's right edge moves by the finger's `dt` ticks and snaps
 /// (never left of the box's left edge), and the selected ticks scale about the left edge. `None` when nothing
 /// changed.

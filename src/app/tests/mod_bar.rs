@@ -319,6 +319,32 @@ fn the_plates_show_what_each_source_does_and_leave_the_rest_alone() {
     }
     frames(&mut r, 3);
     assert_eq!((mods(&r)[1].nodes.len(), mods(&r)[1].nodes[0][2]), (3, 0.5));
+    // A step is pulled whole, and two taps take it away.
+    r.app.song.channels[1].file.mods[1].nodes = crate::song::mods::shapes::ready(6);
+    frames(&mut r, 5);
+    let u = crate::metrics::Metrics::from_pixels_per_point(1.0, crate::metrics::DEFAULT_UI_SCALE)
+        .u(1.0);
+    let place = |x: f32, v: f32| {
+        let (top, foot) = (field.top() + 1.36 * u, field.bottom() - 0.3 * u);
+        let (left, right) = (field.left() + 0.34 * u, field.right() - 0.34 * u);
+        pos2(left + x * (right - left), foot - v * (foot - top))
+    };
+    picture(&mut r, "mod_plate_mseg_steps");
+    pull(&mut r, place(0.375, 1.0 / 3.0), 2.0 * u, 6);
+    let now = mods(&r)[1].nodes.clone();
+    assert!(now[2][1] > 0.4 && now[2][1] == now[3][1], "{now:?}");
+    assert_eq!((now.len(), now[1][1], now[4][1]), (8, 0.0, 2.0 / 3.0));
+    frames(&mut r, 60);
+    let on = place(0.375, now[2][1]);
+    for pressed in [true, false, true, false] {
+        r.frame(vec![egui::Event::PointerMoved(on), press(on, pressed)]);
+    }
+    frames(&mut r, 3);
+    let now = mods(&r)[1].nodes.clone();
+    assert!(
+        now.len() == 6 && (now[1][0] - 0.499).abs() < 1e-3,
+        "{now:?}"
+    );
     // Its line goes through every point, an edge stands upright.
     let curve = &mut r.app.song.channels[1].file.mods[1];
     curve.nodes = crate::song::mods::shapes::ready(10);

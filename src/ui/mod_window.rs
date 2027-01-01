@@ -14,6 +14,7 @@ use crate::song::mods::{
 };
 use crate::theme::Tint;
 use crate::ui::UiCtx;
+use crate::ui::stairs::{self, Stairs, Step};
 use crate::ui::widgets::{envelope, gear};
 
 /// How many seconds FOLLOW shows.
@@ -33,6 +34,8 @@ type Heard = Vec<(f64, [f32; 2])>;
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub(super) enum Grab {
     Node(usize),
+    /// A step, not one of its points ([`crate::ui::stairs`]).
+    Step(Step),
     Bend(usize),
     Hold(usize),
     /// Pressed beside them all, at this place: it draws once it moves, else it sets a point.
@@ -593,7 +596,7 @@ fn ringed(cx: &UiCtx, field: Rect, s: &ModSource, k: usize) -> bool {
 }
 
 /// The points of an MSEG over its picture, and the hand on them: a point is pulled, the way between two is bent by the ring
-/// on its middle, a tap sets a point, two take one away, and a pull across the glass draws. With `draws` (DRAW under SHAPE)
+/// on its middle, a step goes as one ([`crate::ui::stairs`]), a tap sets a point, two take one away, and a pull across the glass draws. With `draws` (DRAW under SHAPE)
 /// the hand only draws, over the points too.
 pub(super) fn mseg(
     ui: &Ui,
@@ -629,12 +632,13 @@ pub(super) fn mseg(
             let near = |x: f32, v: f32| at(field, x, v).distance(p);
             let now = ui.input(|i| i.time);
             let began = grab.is_none();
-            ui.data_mut(|d| {
+            let gone = ui.data_mut(|d| {
                 let tap = d.get_temp_mut_or(tap_id, (now, p, 0.0f32));
                 if began {
                     *tap = (now, p, 0.0);
                 }
                 tap.2 = tap.2.max(tap.1.distance(p));
+                tap.2
             });
             let held = grab.get_or_insert_with(|| {
                 let reach = m.u(0.75);
@@ -653,12 +657,21 @@ pub(super) fn mseg(
                 // The band is the loop's alone, whatever points lie under it (owner, 29.12.).
                 let strip = holds && p.y < window.top() + m.u(HOLD_H);
                 let hold = usize::from((s.hold[1] - q[0]).abs() < (s.hold[0] - q[0]).abs());
+                let steps = stairs(s);
+                let step = steps
+                    .under(p, reach, |k| at(field, s.nodes[k][0], s.nodes[k][1]))
+                    // A point of its own, or a ring, that the finger is on comes first.
+                    .filter(|_| match node {
+                        Some((_, Grab::Node(k))) => steps.holds(k),
+                        _ => bend.is_none(),
+                    });
                 match (strip, node, bend) {
                     (true, ..) => Grab::Hold(hold),
                     _ if draws => {
                         drawn(s, q, q);
                         Grab::Draws(q)
                     }
+                    _ if let Some(step) = step => Grab::Step(step),
                     (_, Some(n), Some(b)) => {
                         if n.0 <= b.0 {
                             n.1
@@ -680,6 +693,17 @@ pub(super) fn mseg(
                         s.nodes[k][0] = rounded(q[0]).clamp(a, b.max(a));
                     }
                     s.nodes[k][1] = q[1];
+                }
+                // A tap is no pull: a finger is never quite still.
+                Grab::Step(_) if gone < m.u(0.2) => {}
+                Grab::Step(Step::Level(k)) if moved => {
+                    (s.nodes[k][1], s.nodes[k + 1][1]) = (q[1], q[1]);
+                }
+                Grab::Step(Step::Edge(k)) if moved => {
+                    let gap = s.nodes[k + 1][0] - s.nodes[k][0];
+                    let (a, b) = (s.nodes[k - 1][0] + gap + 1e-2, s.nodes[k + 2][0] - 1e-2);
+                    let x = rounded(q[0]).clamp(a, b.max(a));
+                    (s.nodes[k][0], s.nodes[k + 1][0]) = (x - gap, x);
                 }
                 Grab::Bend(k) if moved => {
                     let by = -ui.input(|i| i.pointer.delta().y) / field.height();
@@ -723,16 +747,18 @@ pub(super) fn mseg(
             // egui, which took many for pulls (owner, 1.1.: single points are hard to delete).
             let last_tap = id.with("last tap");
             let twice = match done {
-                Some(Grab::Node(k)) => ui.data_mut(|d| {
-                    let quick = (d.get_temp::<(f64, Pos2, f32)>(tap_id))
-                        .is_some_and(|(t, _, far)| now - t < 0.35 && far < m.u(0.5));
-                    let before = d.get_temp::<(usize, f64)>(last_tap);
-                    d.remove::<(usize, f64)>(last_tap);
-                    if quick {
-                        d.insert_temp(last_tap, (k, now));
-                    }
-                    (quick && before.is_some_and(|(b, t)| b == k && now - t < 0.6)).then_some(k)
-                }),
+                Some(Grab::Node(k) | Grab::Step(Step::Level(k) | Step::Edge(k))) => {
+                    ui.data_mut(|d| {
+                        let quick = (d.get_temp::<(f64, Pos2, f32)>(tap_id))
+                            .is_some_and(|(t, _, far)| now - t < 0.35 && far < m.u(0.5));
+                        let before = d.get_temp::<(usize, f64)>(last_tap);
+                        d.remove::<(usize, f64)>(last_tap);
+                        if quick {
+                            d.insert_temp(last_tap, (k, now));
+                        }
+                        (quick && before.is_some_and(|(b, t)| b == k && now - t < 0.6)).then_some(k)
+                    })
+                }
                 _ => None,
             };
             if let Some(Grab::Free(q)) = done {
@@ -749,10 +775,28 @@ pub(super) fn mseg(
                 && ui
                     .data(|d| d.get_temp::<f64>(fresh))
                     .is_none_or(|t| now - t > 0.6)
-                && k > 0
-                && k < s.nodes.len() - 1
+                && let Some(left) = match done {
+                    // A step goes whole, as long as one is left.
+                    Some(Grab::Step(Step::Level(_))) => {
+                        let gone: Vec<bool> =
+                            (0..s.nodes.len()).map(|i| i == k || i == k + 1).collect();
+                        let mut left = s.nodes.clone();
+                        let close = stairs(s).closing(&gone);
+                        for &(i, to) in &close {
+                            left[i][0] = s.nodes[to][0];
+                        }
+                        left.drain(k..k + 2);
+                        (!close.is_empty()).then_some(left)
+                    }
+                    Some(Grab::Node(_)) if k > 0 && k < s.nodes.len() - 1 => {
+                        let mut left = s.nodes.clone();
+                        left.remove(k);
+                        Some(left)
+                    }
+                    _ => None,
+                }
             {
-                s.nodes.remove(k);
+                s.nodes = left;
                 crate::haptics::play(ui.ctx(), crate::haptics::Kind::Off);
             } else if r.double_clicked()
                 && !draws
@@ -807,7 +851,13 @@ pub(super) fn mseg(
             painter.circle_stroke(c, big, Stroke::new(m.t(), ink));
         }
     }
-    for (k, n) in s.nodes.iter().enumerate().filter(|_| !draws) {
+    let steps = stairs(s);
+    for k in steps.levels().filter(|_| !draws) {
+        let held = *grab == Some(Grab::Step(Step::Level(k)));
+        let end = |k: usize| at(field, s.nodes[k][0], s.nodes[k][1]);
+        stairs::bar(painter, cx, (end(k), end(k + 1)), held, ink);
+    }
+    for (k, n) in (s.nodes.iter().enumerate()).filter(|(k, _)| !draws && !steps.holds(*k)) {
         let size = if *grab == Some(Grab::Node(k)) {
             0.3
         } else {
@@ -824,6 +874,12 @@ pub(super) fn mseg(
         // The engine learns of new points as the hand lets go.
         _ => Did::Shaped,
     }
+}
+
+/// The steps of an MSEG: an edge in it takes as good as no time.
+fn stairs(s: &ModSource) -> Stairs {
+    let at: Vec<[f32; 2]> = s.nodes.iter().map(|n| [n[0], n[1]]).collect();
+    Stairs::new(&at, 6e-3)
 }
 
 /// A hand draws an MSEG from `from` to `to`: what was there gives way.
@@ -951,6 +1007,17 @@ pub(super) fn recording(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// A pull on a step keeps it one.
+    #[test]
+    fn a_step_is_known_in_the_ready_shapes() {
+        let of = |k: usize| {
+            let mut s = ModSource::new(ModKind::Curve, &[]);
+            s.nodes = mods::shapes::ready(k);
+            stairs(&s).levels().count()
+        };
+        assert_eq!((of(4), of(6), of(1), of(7)), (2, 4, 0, 0));
+    }
 
     /// What is drawn comes down to a few points that are far enough apart to be taken hold of, and sounds the same.
     #[test]

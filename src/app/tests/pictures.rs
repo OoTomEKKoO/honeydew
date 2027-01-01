@@ -1630,6 +1630,13 @@ fn automation_clips_and_a_clips_keys_beside_open_heads() {
     }));
     settle(&mut r);
     picture(&mut r, "look_points");
+    // Steps, as DRAW makes them: bars, one of them chosen.
+    let heights = [0.3, 0.55, 0.8, 0.4, 0.9, 0.2, 0.65, 0.5];
+    let all =
+        (heights.iter().zip(0u32..)).flat_map(|(&v, k)| [point(k * 64, v), point(k * 64 + 63, v)]);
+    r.app.song.channels[3].lanes[lane].clips[0].events = all.collect();
+    settle(&mut r);
+    picture(&mut r, "look_steps");
 }
 
 /// On a phone, whose width is 14 or 15 U, a clip's keys show beside open track heads too, where the grid is narrower than

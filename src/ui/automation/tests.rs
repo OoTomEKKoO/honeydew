@@ -1649,3 +1649,55 @@ fn the_channels_notes_lie_behind_the_curve() {
     assert_eq!(g[0].width(), 127.0);
     assert!(g[1].bottom() < g[0].top());
 }
+
+/// Stepped automation: the hand moves a step, up and down with both its ends, and the edge between two of them, never one
+/// point (owner, 1.1.). A step that is deleted leaves no slope.
+#[test]
+fn a_step_is_pulled_whole_and_its_edge_sideways() {
+    let (low, high) = (16000, 48000);
+    let all = [
+        p(0, low),
+        p(127, low),
+        p(128, high),
+        p(255, high),
+        p(256, low),
+        p(383, low),
+    ];
+    let middle = |a: Point, b: Point| touch(a) + (touch(b) - touch(a)) / 2.0;
+    let mut rig = Rig::new(&all);
+    // The middle one, held at its middle and pulled sideways as well: it only goes down.
+    rig.drag(middle(all[2], all[3]), &[vec2(30.0, 20.0)]);
+    let now = rig.points();
+    assert_eq!(rig.edits, 1);
+    assert!(
+        now[2].value < high && now[2].value == now[3].value,
+        "{now:?}"
+    );
+    let ticks = |pts: &[Point]| pts.iter().map(|q| q.tick).collect::<Vec<_>>();
+    assert_eq!(ticks(&now), ticks(&all));
+    assert!([0, 1, 4, 5].iter().all(|&k| now[k] == all[k]));
+    // Held at its very end it is the step all the same.
+    let mut rig = Rig::new(&all);
+    rig.drag(touch(all[3]) - vec2(4.0, 0.0), &[vec2(0.0, 20.0)]);
+    let now = rig.points();
+    assert!(
+        now[2].value < high && now[2].value == now[3].value,
+        "{now:?}"
+    );
+    // The edge: both its points, and no value.
+    let mut rig = Rig::new(&all);
+    let by = touch(p(32, 0)).x - touch(p(0, 0)).x;
+    rig.drag(middle(all[1], all[2]), &[vec2(by, 15.0)]);
+    let now = rig.points();
+    assert!(
+        now[2].tick > 128 && now[1].tick + 1 == now[2].tick,
+        "{now:?}"
+    );
+    assert!(now.iter().zip(&all).all(|(a, b)| a.value == b.value));
+    // A tap chooses the step, and without it the one before lasts on.
+    let mut rig = Rig::new(&all);
+    rig.tap(middle(all[2], all[3]));
+    assert_eq!(rig.selected(), [false, false, true, true, false, false]);
+    let left = without(&all, &rig.selected());
+    assert_eq!(left, [p(0, low), p(255, low), p(256, low), p(383, low)]);
+}
