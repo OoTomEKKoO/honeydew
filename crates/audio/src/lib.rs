@@ -17,6 +17,7 @@ pub mod dual_filter;
 pub mod dw_sampler;
 pub mod dwp;
 pub mod dynamic_eq;
+pub mod eq_one;
 pub mod filter;
 pub mod filter_models;
 pub mod flac_writer;
