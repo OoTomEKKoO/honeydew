@@ -59,9 +59,9 @@ pub(in crate::panels) fn panel() -> Panel {
             .draw(picture)
             .h(Size::Flex(1.0))
             .margins(0.0, 0.0, 0.05, 0.0),
-        row(2, &bands).h(Size::U(2.35)),
-        display(11).draw(groups).h(Size::U(0.6)),
-        row(5, &sound).h(Size::U(2.85)),
+        row(2, &bands).h(Size::U(3.05)),
+        display(11).draw(groups).h(Size::U(0.5)),
+        row(5, &sound).h(Size::U(3.35)),
     ])
     .margins(0.08, 0.12, -0.32, 0.12)]))
 }
