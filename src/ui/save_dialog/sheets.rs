@@ -1,6 +1,8 @@
 //! What the Save dialog draws, and where ([`super`]).
 
-use eframe::egui::{Context, Id, Key, Rect, TextEdit, Ui, pos2, vec2};
+use eframe::egui::{Context, Id, Key, Rect, TextEdit, Ui, vec2};
+#[cfg(test)]
+use eframe::egui::{Pos2, pos2};
 
 use super::{DialogAction, ExportFormat, Page, RenderPage, SaveDialog};
 use crate::metrics::Metrics;
@@ -99,32 +101,32 @@ pub(crate) fn layout(screen: Rect, m: &Metrics) -> Places {
 #[cfg(test)]
 impl Places {
     /// The middle of the `i`th format, in their order.
-    pub(crate) fn format(&self, i: usize) -> eframe::egui::Pos2 {
+    pub(crate) fn format(&self, i: usize) -> Pos2 {
         let r = self.rails[i / 4];
         pos2(
             r.left() + r.width() * ((i % 4) as f32 + 0.5) / 4.0,
             r.center().y,
         )
     }
-    fn answer(&self, i: f32) -> eframe::egui::Pos2 {
+    fn answer(&self, i: f32) -> Pos2 {
         let r = self.answers;
         pos2(r.left() + r.width() * (0.25 + 0.5 * i), r.center().y)
     }
     /// `Send`, and on the render page `Back`.
-    pub(crate) fn send(&self) -> eframe::egui::Pos2 {
+    pub(crate) fn send(&self) -> Pos2 {
         self.answer(0.0)
     }
     /// `Save`, and on the render page `Render`; the one answer of a preset's too.
-    pub(crate) fn save(&self) -> eframe::egui::Pos2 {
+    pub(crate) fn save(&self) -> Pos2 {
         self.answer(1.0)
     }
     /// The key that closes the sheet.
-    pub(crate) fn close(&self, m: &Metrics) -> eframe::egui::Pos2 {
+    pub(crate) fn close(&self, m: &Metrics) -> Pos2 {
         let y = self.field.top() - m.u(sheet::HEAD) + m.u((0.35 + sheet::HEAD) / 2.0);
         pos2(self.answers.right() - m.u(1.15 / 2.0), y)
     }
     /// `Normalize level`, `High quality`, `Split mixer tracks`, `Enable master FX`.
-    pub(crate) fn switch(&self, i: usize, m: &Metrics) -> eframe::egui::Pos2 {
+    pub(crate) fn switch(&self, i: usize, m: &Metrics) -> Pos2 {
         self.switches(m)[[0, 2, 1, 3][i]].center()
     }
 }
