@@ -610,7 +610,7 @@ impl Pen<'_> {
             cx,
             row,
             Align2::LEFT_CENTER,
-            "LP 24",
+            "Low Pass 24    Ladder",
             10,
             gear::ink(cx, 1.0),
         );
@@ -1022,6 +1022,100 @@ impl Pen<'_> {
         );
         self.row(&p, x + list, y, w, &[("DRIVE", 0.35)]);
     }
+
+    /// The line turned over: what is heard in colour, what was written as a shade behind it.
+    fn flipped(&self, p: &Painter, r: Rect) {
+        let cx = self.cx;
+        let field = self.window(p, r).shrink(self.u(0.12));
+        let glass = gear::shade(cx, -0.44);
+        let (w, h) = (field.width() / 16.0, field.height() / 8.0);
+        let note = |s: usize, late: f32, row: i32, wide: f32| {
+            let at = pos2(
+                field.left() + w * (s as f32 + late),
+                field.bottom() - h * (row as f32 + 1.0),
+            );
+            Rect::from_min_size(at, vec2(w * wide, h)).shrink(cx.m.t() * 0.5)
+        };
+        for s in 0..16 {
+            let bright = if (s / 4) % 2 == 0 { 0.07 } else { 0.12 };
+            let at = pos2(field.left() + w * s as f32, field.top());
+            let column = Rect::from_min_size(at, vec2(w, field.height()));
+            p.rect_filled(
+                column.shrink(cx.m.t() * 0.6),
+                self.u(0.08),
+                gear::mix(glass, Color32::WHITE, bright),
+            );
+        }
+        for (s, step) in LINE.iter().enumerate() {
+            if let Some(row) = step.0 {
+                p.rect_filled(
+                    note(s, 0.0, row, 1.0),
+                    self.u(0.06),
+                    gear::mix(glass, Color32::WHITE, 0.3),
+                );
+            }
+        }
+        let late = [
+            0.0, 0.38, -0.06, 0.3, 0.0, 0.4, 0.08, 0.34, 0.0, 0.34, -0.1, 0.38, 0.05, 0.3, 0.0, 0.2,
+        ];
+        let notes = [0, -1, 0, 7, 3, -1, 5, 0, -1, 1, 0, 0, 6, -1, 0, 5];
+        for (s, &row) in notes.iter().enumerate() {
+            if row < 0 {
+                continue;
+            }
+            let loud = [1.0, 0.3, 0.6, 0.85][(s * 5 + 1) % 4];
+            let fill = gear::mix(gear::mix(glass, self.color, 0.55), self.color, loud);
+            gear::hit(p, cx, note(s, late[s], row, 0.8), self.u(0.06), fill);
+        }
+    }
+
+    fn flip(&self, ui: &mut Ui, y: f32) {
+        let p = ui.painter().clone();
+        self.flipped(&p, self.at(0.15, y, W - 0.3, 2.3));
+        let list = 4.0;
+        let w = (W - 0.3 - 2.0 * list) / 4.0;
+        let y1 = y + 2.35;
+        self.list(
+            &p,
+            self.at(0.25, y1 + 0.72, list - 0.3, 1.85),
+            "GROOVE",
+            "Garage",
+        );
+        self.row(&p, 0.15 + list, y1, w, &[("MORPH", 0.5), ("DEPTH", 0.8)]);
+        let x = 0.15 + list + 2.0 * w;
+        self.list(
+            &p,
+            self.at(x + 0.1, y1 + 0.72, list - 0.3, 1.85),
+            "PLAY",
+            "Zigzag",
+        );
+        self.row(&p, x + list, y1, w, &[("LENGTH", 1.0), ("REPEAT", 0.0)]);
+        let y2 = y1 + KNOBS + 0.02;
+        let knobs = [
+            ("RHYTHM", 0.3),
+            ("NOTE", 0.0),
+            ("ACCENT", 0.2),
+            ("MIRROR", 1.0),
+            ("SPREAD", 0.0),
+            ("THIN", 0.15),
+        ];
+        self.row(&p, 0.15, y2, (W - 0.3) / 6.0, &knobs);
+        let keys = self.at(0.15, y2 + KNOBS + 0.05, W - 0.3, 1.45);
+        self.rail(ui, keys, &["FLIP", "ORIGINAL", "KEEP"], 9, None);
+    }
+
+    fn tabs_five(&self, ui: &mut Ui, y: f32, on: usize) {
+        let keys = self.at(0.15, y, 11.9, 1.45);
+        let names = ["SEQ", "DICE", "FLIP", "SOUND", "FX"];
+        self.rail(ui, keys, &names, on, Some(&[0.9, 1.0, 0.95, 1.25, 0.75]));
+        self.rail(
+            ui,
+            self.at(12.2, y, W - 12.35, 1.45),
+            &["A", "B", "C", "D"],
+            0,
+            None,
+        );
+    }
 }
 
 fn card(name: &str, h: f32, theme: u32, draw: &dyn Fn(&Pen, &mut Ui)) {
@@ -1190,6 +1284,14 @@ fn the_new_sting_is_drawn() {
             }
         });
     }
+    card("sting_flip", BLOCK, THEME_ID, &|p, ui| {
+        p.tabs_five(ui, TOP, 2);
+        p.flip(ui, page);
+    });
+    card("sting_flip_sound", BLOCK, THEME_ID, &|p, ui| {
+        p.tabs_five(ui, TOP, 3);
+        p.sound_last(ui, page);
+    });
     // The other way: two blocks, the steps always there and the pages under them.
     let high = 2.0 * BLOCK + crate::panels::BLOCK_GAP;
     card("sting_new_double", high, THEME_ID, &|p, ui| {

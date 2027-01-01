@@ -1,0 +1,239 @@
+[
+ {
+  "id": "s5_g1",
+  "g": "Groove",
+  "t": "Dieselbe Line, anderer Groove",
+  "x": "Noten und Klang sind überall gleich, Kick und Hat bleiben gerade. Ein Groove verschiebt jeden Step einzeln und ändert, wie stark er gespielt wird.",
+  "v": [
+   {
+    "n": "Gerade",
+    "f": "g_straight",
+    "k": "Entwurf"
+   },
+   {
+    "n": "Swing",
+    "f": "g_swing",
+    "k": "Entwurf"
+   },
+   {
+    "n": "Laid Back",
+    "f": "g_drag",
+    "k": "Entwurf"
+   },
+   {
+    "n": "Garage",
+    "f": "g_garage",
+    "k": "Entwurf"
+   }
+  ]
+ },
+ {
+  "id": "s5_g2",
+  "g": "Groove",
+  "t": "Drei weitere Grooves",
+  "x": "",
+  "v": [
+   {
+    "n": "Gerade",
+    "f": "g_straight",
+    "k": "Entwurf"
+   },
+   {
+    "n": "3-3-2",
+    "f": "g_clave",
+    "k": "Entwurf"
+   },
+   {
+    "n": "Triolen",
+    "f": "g_triplet",
+    "k": "Entwurf"
+   },
+   {
+    "n": "Drunk",
+    "f": "g_drunk",
+    "k": "Entwurf"
+   }
+  ]
+ },
+ {
+  "id": "s5_morph",
+  "g": "Groove",
+  "t": "Durch die Grooves morphen",
+  "x": "Ein Knob fährt von Gerade über Swing und Garage bis Drunk, mit jedem Durchlauf ein Stück weiter.",
+  "v": [
+   {
+    "n": "Gerade",
+    "f": "g_long",
+    "k": "Entwurf"
+   },
+   {
+    "n": "Morph",
+    "f": "g_morph",
+    "k": "Entwurf"
+   }
+  ]
+ },
+ {
+  "id": "s5_play",
+  "g": "Flip",
+  "t": "Playmodi",
+  "x": "Dieselben Steps, andere Wege hindurch.",
+  "v": [
+   {
+    "n": "Original",
+    "f": "g_straight",
+    "k": "Entwurf"
+   },
+   {
+    "n": "Zigzag",
+    "f": "p_zigzag",
+    "k": "Entwurf"
+   },
+   {
+    "n": "Dreier",
+    "f": "p_three",
+    "k": "Entwurf"
+   },
+   {
+    "n": "Spirale",
+    "f": "p_spiral",
+    "k": "Entwurf"
+   }
+  ]
+ },
+ {
+  "id": "s5_flip",
+  "g": "Flip",
+  "t": "Ein Teil wird gedreht",
+  "x": "Rhythmus: Die Notenfolge bleibt, die Pausen wandern. Melodie: gespiegelt, der Grundton bleibt. Akzente: wandern weiter.",
+  "v": [
+   {
+    "n": "Original",
+    "f": "g_straight",
+    "k": "Entwurf"
+   },
+   {
+    "n": "Rhythmus",
+    "f": "f_shift",
+    "k": "Entwurf"
+   },
+   {
+    "n": "Melodie",
+    "f": "f_turn",
+    "k": "Entwurf"
+   },
+   {
+    "n": "Akzente",
+    "f": "f_accent",
+    "k": "Entwurf"
+   }
+  ]
+ },
+ {
+  "id": "s5_all",
+  "g": "Flip",
+  "t": "Alles zusammen",
+  "x": "Groove, Playmodus und Flips kombiniert. Ist die Line noch verwandt und trotzdem neu?",
+  "v": [
+   {
+    "n": "Original",
+    "f": "g_straight",
+    "k": "Entwurf"
+   },
+   {
+    "n": "Flip 1",
+    "f": "f_all1",
+    "k": "Entwurf"
+   },
+   {
+    "n": "Flip 2",
+    "f": "f_all2",
+    "k": "Entwurf"
+   },
+   {
+    "n": "Flip 3",
+    "f": "f_all3",
+    "k": "Entwurf"
+   }
+  ]
+ },
+ {
+  "id": "s5_low",
+  "g": "Filter aus Filter One",
+  "t": "Low Pass, vier Charaktere",
+  "x": "Das Filter aus Filter One, in Sting eingebaut, mit Hüllkurve und Akzenten von Sting. „Runde 1“ ist das Filter, das du schon gut fandest.",
+  "v": [
+   {
+    "n": "Runde 1",
+    "f": "g_straight",
+    "k": "Entwurf"
+   },
+   {
+    "n": "Clean",
+    "f": "c_clean",
+    "k": "Entwurf"
+   },
+   {
+    "n": "Acid",
+    "f": "c_acid",
+    "k": "Entwurf"
+   },
+   {
+    "n": "Scream",
+    "f": "c_scream",
+    "k": "Entwurf"
+   }
+  ]
+ },
+ {
+  "id": "s5_kind",
+  "g": "Filter aus Filter One",
+  "t": "Andere Filterarten",
+  "x": "",
+  "v": [
+   {
+    "n": "Runde 1",
+    "f": "g_straight",
+    "k": "Entwurf"
+   },
+   {
+    "n": "Band Pass",
+    "f": "c_band",
+    "k": "Entwurf"
+   },
+   {
+    "n": "Vowel",
+    "f": "c_vowel",
+    "k": "Entwurf"
+   },
+   {
+    "n": "Phaser",
+    "f": "c_phaser",
+    "k": "Entwurf"
+   }
+  ]
+ },
+ {
+  "id": "s5_kind2",
+  "g": "Filter aus Filter One",
+  "t": "Noch zwei Arten",
+  "x": "",
+  "v": [
+   {
+    "n": "Runde 1",
+    "f": "g_straight",
+    "k": "Entwurf"
+   },
+   {
+    "n": "High Pass",
+    "f": "c_high",
+    "k": "Entwurf"
+   },
+   {
+    "n": "Comb",
+    "f": "c_comb",
+    "k": "Entwurf"
+   }
+  ]
+ }
+]

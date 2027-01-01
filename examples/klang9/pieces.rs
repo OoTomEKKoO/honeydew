@@ -289,6 +289,109 @@ fn pieces(jobs: &mut Jobs) {
         let sound = Sound { old: of(was), wave, wave_env, cutoff: 0.66, reso: 0.45, env: 0.7, decay: 0.5, thick: 0.25, ..b() };
         both(jobs, &format!("o_{name}"), text, Play { oct, ..PLAY }, sound, vec![bank(was), (s::ENV_WAVE, 0.5 + 0.5 * wave_env), (s::BODY, 1.0)]);
     }
+    // The fifth round: the same line turned over, with a beat.
+    const FLIPS: &str = "0! 0 12 0 - 3 0! 10 12~ 0 - 0! 3 5 0 12!";
+    let under = |jobs: &mut Jobs, name: &str, steps: Vec<Step>, times: usize, sound: Sound, turn: Option<[[(f32, f32); 16]; 4]>| {
+        let play = Play { bpm: 128.0, times, oct: 1, gate: 0.7 };
+        jobs.push((name.into(), Box::new(move || {
+            let pass = times as f32;
+            let morph = move |x: f32, s: &mut Sound| {
+                if let Some(g) = turn {
+                    // From one groove to the next, a little further with every pass.
+                    let at = (x * pass).floor() / (pass - 1.0) * 3.0;
+                    let (i, f) = ((at as usize).min(2), at - (at as usize).min(2) as f32);
+                    s.groove = std::array::from_fn(|k| {
+                        let (a, b) = (g[i][k], g[i + 1][k]);
+                        (a.0 + (b.0 - a.0) * f, a.1 + (b.1 - a.1) * f)
+                    });
+                }
+            };
+            let mut x = draft(&steps, play, &sound, Some(&morph));
+            let rms = (x.iter().map(|v| v * v).sum::<f32>() / x.len() as f32).sqrt().max(1e-6);
+            x.iter_mut().for_each(|v| *v *= 0.13 / rms);
+            beat(&mut x, play);
+            x
+        })));
+    };
+    let of_four = |late: [f32; 4], hard: [f32; 4]| -> [(f32, f32); 16] { std::array::from_fn(|k| (late[k % 4], hard[k % 4])) };
+    let straight = [(0.0, 1.0); 16];
+    let swing = of_four([0.0, 0.3, 0.0, 0.3], [1.0, 0.65, 0.9, 0.65]);
+    let drag = of_four([0.0, 0.22, 0.16, 0.3], [1.0, 0.5, 0.85, 0.6]);
+    let garage = {
+        let late = [0.0, 0.38, -0.06, 0.3, 0.0, 0.4, 0.08, 0.34, 0.0, 0.34, -0.1, 0.38, 0.05, 0.3, 0.0, 0.42];
+        let hard = [1.0, 0.45, 0.8, 0.9, 0.6, 0.5, 1.0, 0.55, 0.9, 0.45, 0.7, 1.0, 0.6, 0.5, 0.95, 0.7];
+        std::array::from_fn(|k| (late[k], hard[k]))
+    };
+    let clave = {
+        let hard = [1.0, 0.4, 0.45, 1.0, 0.4, 0.45, 1.0, 0.45, 1.0, 0.4, 0.45, 1.0, 0.4, 0.45, 1.0, 0.45];
+        let late = [0.0, 0.05, 0.12, -0.05, 0.05, 0.12, -0.08, 0.1];
+        std::array::from_fn(|k| (late[k % 8], hard[k]))
+    };
+    let triplet = of_four([0.0, 0.333, 0.667, 0.5], [1.0, 0.7, 0.85, 0.5]);
+    let drunk = {
+        let late = [0.0, 0.28, 0.1, -0.08, 0.14, 0.4, -0.06, 0.2, 0.05, 0.1, 0.3, 0.02, 0.2, 0.36, -0.1, 0.25];
+        let hard = [1.0, 0.55, 0.9, 0.5, 0.75, 0.65, 1.0, 0.45, 0.85, 0.7, 0.5, 0.95, 0.6, 0.5, 0.9, 0.75];
+        std::array::from_fn(|k| (late[k], hard[k]))
+    };
+    let tune = || line(FLIPS);
+    let plain = || Sound { cutoff: 0.58, accent: 0.5, ..b() };
+    for (name, groove) in [("g_straight", straight), ("g_swing", swing), ("g_drag", drag), ("g_garage", garage), ("g_clave", clave), ("g_triplet", triplet), ("g_drunk", drunk)] {
+        under(jobs, name, tune(), 4, Sound { groove, ..plain() }, None);
+    }
+    under(jobs, "g_long", tune(), 8, plain(), None);
+    under(jobs, "g_morph", tune(), 8, plain(), Some([straight, swing, garage, drunk]));
+    // Other ways through the same steps.
+    let walk = |order: [usize; 16]| -> Vec<Step> { let all = line(FLIPS); order.iter().map(|&k| all[k]).collect() };
+    let zigzag = [0, 1, 2, 1, 2, 3, 2, 3, 6, 7, 8, 7, 8, 9, 8, 9];
+    let three = [0, 1, 2, 0, 1, 2, 0, 1, 6, 7, 8, 6, 7, 8, 14, 15];
+    let spiral = [0, 15, 1, 14, 2, 13, 3, 12, 0, 11, 5, 9, 6, 8, 7, 15];
+    for (name, order) in [("p_zigzag", zigzag), ("p_three", three), ("p_spiral", spiral)] {
+        under(jobs, name, walk(order), 4, plain(), None);
+    }
+    // The rhythm moves under the notes, the notes stand on their heads, the accents wander.
+    let shifted = |steps: Vec<Step>, by: usize| -> Vec<Step> {
+        let notes: Vec<Option<u8>> = steps.iter().filter(|s| s.note.is_some()).map(|s| s.note).collect();
+        let mut next = notes.iter().cycle();
+        (0..16).map(|k| {
+            let from = steps[(k + by) % 16];
+            Step { note: if from.note.is_some() { *next.next().unwrap() } else { None }, ..from }
+        }).collect()
+    };
+    let turned = |steps: Vec<Step>| -> Vec<Step> {
+        const MINOR: [u8; 7] = [0, 2, 3, 5, 7, 8, 10];
+        steps.into_iter().map(|s| Step {
+            note: s.note.map(|n| match MINOR.iter().position(|&m| m == n % 12) {
+                // The roots stay, all else is as far under the octave as it was over the root.
+                Some(d) if d > 0 => MINOR[7 - d],
+                _ => n,
+            }),
+            ..s
+        }).collect()
+    };
+    let wandering = |steps: Vec<Step>, by: usize| -> Vec<Step> { (0..16).map(|k| Step { accent: steps[(k + by) % 16].accent, ..steps[k] }).collect() };
+    under(jobs, "f_shift", shifted(tune(), 3), 4, plain(), None);
+    under(jobs, "f_turn", turned(tune()), 4, plain(), None);
+    under(jobs, "f_accent", wandering(tune(), 3), 4, plain(), None);
+    under(jobs, "f_all1", turned(shifted(tune(), 5)), 4, Sound { groove: swing, ..plain() }, None);
+    under(jobs, "f_all2", wandering(walk(three), 2), 4, Sound { groove: drag, ..plain() }, None);
+    under(jobs, "f_all3", turned(wandering(walk(zigzag), 5)), 4, Sound { groove: garage, ..plain() }, None);
+    // Filter One's filters in the voice, with the envelope and the accents of Sting.
+    use honeydew_audio::filter as o1;
+    let with = |kind: usize, character: usize, option: f32| Sound { filter: Some((kind, character, o1::shape_rest(kind), option)), ..plain() };
+    for (name, kind, character, option) in [
+        ("c_clean", o1::LOW_PASS, o1::CLEAN, 0.5),
+        ("c_warm", o1::LOW_PASS, o1::WARM, 0.5),
+        ("c_acid", o1::LOW_PASS, o1::ACID, 0.5),
+        ("c_scream", o1::LOW_PASS, o1::SCREAM, 0.5),
+        ("c_band", o1::BAND_PASS, o1::WARM, 0.5),
+        ("c_high", o1::HIGH_PASS, o1::WARM, 0.5),
+        ("c_notch", o1::NOTCH, o1::CLEAN, 0.5),
+        ("c_comb", o1::COMB, o1::WARM, 0.0),
+        ("c_phaser", o1::PHASER, o1::WARM, 0.5),
+        ("c_vowel", o1::VOWEL, o1::CLEAN, 0.5),
+    ] {
+        under(jobs, name, tune(), 4, with(kind, character, option), None);
+    }
     // A quick wobble of the cutoff.
     {
         let at = s::LFO_TARGETS.iter().position(|t| t.0 == 2).expect("the cutoff");

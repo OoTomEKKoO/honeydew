@@ -157,6 +157,10 @@ struct Sound {
     old: Option<u8>,
     /// The way back from behind the loudness into the filter: semitones over the note, how much, how dark.
     ring: (f32, f32, f32),
+    /// How late each step is (in steps) and how hard it is played.
+    groove: [(f32, f32); 16],
+    /// Filter One's filter in the ladder's place: its type, character, SHAPE and OPTION.
+    filter: Option<(usize, usize, f32, f32)>,
     /// What the sound becomes on an accent; an accent of half strength is half way there.
     sting: Option<Box<Sound>>,
 }
@@ -236,6 +240,8 @@ impl Default for Sound {
             roll: Roll::First,
             old: None,
             ring: (0.0, 0.0, 0.0),
+            groove: [(0.0, 1.0); 16],
+            filter: None,
             sting: None,
         }
     }
@@ -785,6 +791,14 @@ fn draft(steps: &[Step], play: Play, sound: &Sound, moves: Option<Turn>) -> Vec<
         p
     };
     let mut drive = sound.drive.map(|d| d1::DistortionState::new(&dials(d), FS));
+    let mut house = sound.filter.map(|(kind, character, shape, option)| {
+        use honeydew_audio::filter as o;
+        let mut p = o::DEFAULTS;
+        o::set_kind(&mut p, kind);
+        p[o::CHARACTER] = character as f32 / (o::CHARACTERS.len() - 1) as f32;
+        (p[o::SHAPE], p[o::OPTION]) = (shape, option);
+        (o::FilterState::new(&p, FS), p)
+    });
     let mut kept: Vec<Kept> = sound.fx.iter().map(|_| Kept::new()).collect();
     let mut body = Body::new();
     let mut hits_before = 0;
@@ -792,8 +806,14 @@ fn draft(steps: &[Step], play: Play, sound: &Sound, moves: Option<Turn>) -> Vec<
     let mut hold_before = false;
     for f in 0..n {
         let place = f as f64 / step;
-        let k = place as usize;
-        let inside = (place - k as f64) as f32;
+        let starts = |k: usize| k as f64 + f64::from(sound.groove[k % 16].0);
+        let mut k = place as usize;
+        if place < starts(k) && k > 0 {
+            k -= 1;
+        } else if place >= starts(k + 1) {
+            k += 1;
+        }
+        let inside = ((place - starts(k)) / (starts(k + 1) - starts(k))) as f32;
         let now = steps[k % steps.len()];
         if let Some(m) = moves {
             m(f as f32 / n as f32, &mut sound);
@@ -822,8 +842,9 @@ fn draft(steps: &[Step], play: Play, sound: &Sound, moves: Option<Turn>) -> Vec<
                         pitch = key;
                     }
                     if !hold_before {
-                        meg = 1.0;
-                        veg = 1.0;
+                        let hard = sound.groove[k % 16].1;
+                        meg = 0.55 + 0.45 * hard;
+                        veg = hard;
                         accent = now.accent;
                         hits_before = 0;
                         let hz = 440.0 * ((key - 81.0) / 12.0).exp2();
@@ -875,6 +896,7 @@ fn draft(steps: &[Step], play: Play, sound: &Sound, moves: Option<Turn>) -> Vec<
         }
         let [cutoff, reso, wave, env] = *knobs;
         let mut y = [0.0f32; 2];
+        let mut set = (0.0f32, 0.0f32);
         for half in 0..2 {
             let glide = if sliding {
                 0.005 * 100f32.powf(sound.slide)
@@ -949,6 +971,7 @@ fn draft(steps: &[Step], play: Play, sound: &Sound, moves: Option<Turn>) -> Vec<
             let fc = 30.0 * 200.0_f32.powf(cutoff.powf(1.5)) * octaves.exp2();
             let fc = fc.clamp(20.0, 19_000.0);
             let r = (reso + 0.08 * accent_now).min(1.0) * 0.97;
+            set = (fc, r);
             // The gate rises in a millisecond and falls in six, a curve without a corner.
             let level = if open {
                 veg * (0.7 + (0.5 + 0.25 * sound.bite) * accent_now)
@@ -981,6 +1004,14 @@ fn draft(steps: &[Step], play: Play, sound: &Sound, moves: Option<Turn>) -> Vec<
                     input
                 };
                 let low = 160.0 * (30.0 / 160.0_f32).powf(sound.body);
+                if house.is_some() {
+                    y[c] = if half == 0 {
+                        x[c]
+                    } else {
+                        down[c].down(y[c], x[c])
+                    };
+                    continue;
+                }
                 let v = ladders[c].run(
                     input * (1.0 + 0.5 * accent_now * sound.warm),
                     fc,
@@ -1001,6 +1032,16 @@ fn draft(steps: &[Step], play: Play, sound: &Sound, moves: Option<Turn>) -> Vec<
             if half == 1 && sound.thick == 0.0 {
                 y[1] = y[0];
             }
+        }
+        if let Some((o, p)) = &mut house {
+            use honeydew_audio::filter as o1;
+            if f % 8 == 0 {
+                p[o1::CUTOFF] = (set.0 / 20.0).ln() / 1000f32.ln();
+                p[o1::RESO] = 0.75 * set.1;
+                o.refresh(&p[..], FS);
+            }
+            let (l, r) = o.process_frame(0.5 * y[0], 0.5 * y[1]);
+            y = [l * vca * 0.5, r * vca * 0.5];
         }
         if let Some((kind, ring, much)) = sound.body_kind {
             let hz = 440.0 * ((pitch - 81.0) / 12.0).exp2();
