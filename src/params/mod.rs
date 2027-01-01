@@ -24,6 +24,7 @@ mod inst_rows;
 mod inst_tests;
 mod instruments;
 mod lemon;
+mod limiter_one;
 mod modulator;
 mod mseg;
 mod ott;
@@ -66,6 +67,8 @@ pub use half_time::MODULE as HALF_TIME;
 pub(crate) use instruments::{GMSYNTH_SOURCES, GMSYNTH_WAVESHAPES};
 /// Lemon Studio's reverb and limiter, Honeydew's own effects (`honeydew_audio::lemon`).
 pub use lemon::MODULES as LEMON_MODULES;
+/// Limiter One, Honeydew's own limiter (`honeydew_audio::limiter_one`).
+pub use limiter_one::MODULE as LIMITER_ONE;
 /// The Modulator, Honeydew's own effect (`honeydew_audio::modulator`).
 pub use modulator::MODULE as MODULATOR;
 pub use mseg::MODULE as MSEG;
@@ -374,6 +377,7 @@ pub fn module_spec(id: u16) -> Option<&'static ModuleSpec> {
             &FILTER_ONE,
             &DISTORTION_ONE,
             &EQ_ONE,
+            &LIMITER_ONE,
             &ROOM_ONE,
         ])
         .find(|m| m.id == id)

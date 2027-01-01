@@ -93,3 +93,8 @@ Der Song und die ersten acht Spuren, die klingen, werden 2 Minuten behalten (je 
 
 **Was.** Jede Spur hat ihren EQ fest hinter allen Modulen und vor dem Fader, auch der Master (`Rack::own_eq`). Im Rack ist er nicht zu sehen, nur im Mixer. Der erste Tipp legt ihn an.
 **Folgen.** Auf dem Master sitzt er hinter einem Limiter: Hebt man damit an, kann es wieder über 0 dB gehen. Das Anlegen ist ein Schritt in UNDO. Bei CLASH bleibt die Spur unter AGAINST gespeichert wie ein Sidechain.
+
+## Limiter One: AUTO hört, statt vorher zu rechnen
+
+**Was.** AUTO misst beim Spielen die lauten Stellen und stellt LOUD selbst (`limiter_one.rs`, `Ear`). Was es gefunden hat, steht im Song (LOUD und ein unsichtbarer Wert HEARD), sobald die Karte beim Spielen zu sehen war.
+**Folgen.** Ein Export fängt mit dem Gefundenen an. Lief der Song nie mit offener Karte, sucht AUTO im Export die ersten Sekunden. Der Ton kommt rund 5 ms später; diese Verzögerung gleicht die App (wie bei jedem Limiter bisher) zwischen den Spuren nicht aus.

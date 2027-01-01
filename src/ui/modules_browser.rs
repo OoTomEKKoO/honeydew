@@ -350,7 +350,8 @@ const SECTIONS: [(Option<&str>, &[Entry]); 12] = [
             M(honeydew_audio::denoise::DENOISE),
             M(27),
             M(20),
-            M(28),
+            // The old Limiter (28) plays on in songs that have it.
+            M(honeydew_audio::limiter_one::LIMITER),
             M(36),
             M(honeydew_audio::ott::OTT),
             M(honeydew_audio::trance_gate::TRANCE_GATE),

@@ -690,6 +690,10 @@ pub fn panel_for(type_id: u16) -> Option<&'static Panel> {
             ),
             (honeydew_audio::room_one::ROOM_ONE, fx::room_one::panel()),
             (honeydew_audio::eq_one::EQ_ONE, fx::eq_one::panel()),
+            (
+                honeydew_audio::limiter_one::LIMITER,
+                fx::limiter_one::panel(),
+            ),
             (honeydew_audio::de_esser::DE_ESSER, fx::de_esser::panel()),
             (honeydew_audio::denoise::DENOISE, fx::denoise::panel()),
             (honeydew_audio::half_time::HALF_TIME, fx::half_time::panel()),

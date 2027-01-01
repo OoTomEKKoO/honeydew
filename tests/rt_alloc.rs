@@ -2539,6 +2539,8 @@ fn the_equalizer_at_the_end_of_a_track_does_not_allocate() {
     let distortion = song.channels[1].rack.add(1020);
     let module = song.channels[1].rack.get_mut(distortion).unwrap();
     module.params[honeydew_audio::distortion::FEEDBACK] = 0.8;
+    // A limiter that looks for its level on the master.
+    let _ = (song.channels[0].rack).add(honeydew_audio::limiter_one::LIMITER);
     let (id, _) = song.channels[1].rack.open_eq();
     let module = song.channels[1].rack.get_mut(id).unwrap();
     module.sidechain = Some(key);

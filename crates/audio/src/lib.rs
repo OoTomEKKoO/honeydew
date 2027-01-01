@@ -33,6 +33,7 @@ pub mod halfband;
 pub mod input;
 pub mod instrument;
 pub mod lemon;
+pub mod limiter_one;
 pub mod metronome;
 pub mod minisynth;
 pub mod mixer;
@@ -145,6 +146,7 @@ pub fn effect_info(id: u16) -> Option<EffectInfo> {
         distortion::DISTORTION => ("Distortion One", distortion::PARAMS),
         room_one::ROOM_ONE => ("Room One", room_one::PARAMS),
         eq_one::EQ_ONE => ("EQ One", eq_one::PARAMS),
+        limiter_one::LIMITER => ("Limiter One", limiter_one::PARAMS),
         denoise::DENOISE => ("Denoise", denoise::PARAMS),
         half_time::HALF_TIME => ("Half Time", half_time::PARAMS),
         ott::OTT => ("OTT", ott::PARAMS),
@@ -611,6 +613,11 @@ impl AudioEffect {
                 let state = eq_one::EqOneState::new(&eq_one::DEFAULTS, sample_rate);
                 (eq_one::DEFAULTS.to_vec(), Processor::EqOne(Box::new(state)))
             }
+            limiter_one::LIMITER => {
+                let params = limiter_one::DEFAULTS.to_vec();
+                let state = limiter_one::LimiterOneState::new(&params, sample_rate);
+                (params, Processor::LimiterOne(Box::new(state)))
+            }
             room_one::ROOM_ONE => {
                 let state = room_one::RoomOneState::new(&room_one::DEFAULTS, sample_rate);
                 (
@@ -708,6 +715,7 @@ impl AudioEffect {
             Processor::Pitcher(state) => state.latency_samples(),
             Processor::Pitcher2(state) => state.latency_samples(),
             Processor::LemonLimiter(state) => state.latency(),
+            Processor::LimiterOne(state) => state.latency(),
             Processor::Denoise(state) => state.latency(),
             _ => 0,
         }
@@ -804,6 +812,13 @@ impl AudioEffect {
                 Ok(())
             }
             _ => Err(EffectError::UnsupportedNoteInput(self.id)),
+        }
+    }
+
+    /// Lets a Limiter One's sound be heard as it came; nothing for any other effect.
+    pub fn set_before(&mut self, on: bool) {
+        if let Processor::LimiterOne(state) = &mut self.processor {
+            state.set_before(on);
         }
     }
 
@@ -1004,6 +1019,9 @@ impl AudioEffect {
             } else if let Processor::Ott(state) = &mut self.processor {
                 self.common.inside = true;
                 state.mixed(self.common.mix, self.common.target_gain);
+            } else if let Processor::LimiterOne(state) = &mut self.processor {
+                self.common.inside = true;
+                state.mixed(self.common.mix, self.common.target_gain);
             } else if let Processor::DistortionOne(state) = &mut self.processor {
                 self.common.inside = true;
                 state.mixed(self.common.mix, self.common.target_gain);
@@ -1139,6 +1157,7 @@ enum Processor {
     DistortionOne(Box<distortion::DistortionState>),
     RoomOne(Box<room_one::RoomOneState>),
     EqOne(Box<eq_one::EqOneState>),
+    LimiterOne(Box<limiter_one::LimiterOneState>),
     Denoise(Box<denoise::DenoiseState>),
     HalfTime(Box<half_time::HalfTimeState>),
     Ott(Box<ott::OttState>),
@@ -1193,6 +1212,7 @@ impl Processor {
             Self::DistortionOne(state) => state.refresh(params, sample_rate),
             Self::RoomOne(state) => state.refresh(params, sample_rate),
             Self::EqOne(state) => state.refresh(params, sample_rate),
+            Self::LimiterOne(state) => state.refresh(params, sample_rate),
             Self::Denoise(state) => state.refresh(params, sample_rate),
             Self::HalfTime(state) => state.refresh(params, sample_rate),
             Self::Ott(state) => state.refresh(params, sample_rate),
@@ -1284,6 +1304,7 @@ impl Processor {
             Self::DistortionOne(state) => state.process_frame(l, r),
             Self::RoomOne(state) => state.process_frame(l, r),
             Self::EqOne(state) => state.process_frame(l, r, None),
+            Self::LimiterOne(state) => state.process_frame(l, r),
             Self::Denoise(state) => state.process_frame(l, r),
             Self::HalfTime(state) => state.process_frame(l, r),
             Self::Ott(state) => state.process_frame(l, r),
@@ -1355,6 +1376,7 @@ impl Processor {
             Self::DistortionOne(state) => state.reset(),
             Self::RoomOne(state) => state.reset(),
             Self::EqOne(state) => state.reset(),
+            Self::LimiterOne(state) => state.reset(),
             Self::Denoise(state) => state.reset(),
             Self::HalfTime(state) => state.reset(),
             Self::Ott(state) => state.reset(),

@@ -58,6 +58,10 @@ fn the_banks_hold_the_planned_presets_per_category() {
         counts(bank(honeydew_audio::room_one::ROOM_ONE)),
         [("Ear Candy", 4), ("Echo", 4), ("Room", 2)]
     );
+    assert_eq!(
+        counts(bank(honeydew_audio::limiter_one::LIMITER)),
+        [("Master", 4), ("Track", 4)]
+    );
 }
 
 #[test]
@@ -131,7 +135,7 @@ fn each_preset_reads_back_through_the_preset_loader_and_fits_its_module() {
             read += 1;
         }
     }
-    assert_eq!(read, 12 + 11 + 8 + 14 + 10 + 5 + 11 + 10);
+    assert_eq!(read, 12 + 11 + 8 + 14 + 10 + 5 + 11 + 10 + 8);
 }
 
 /// Each module folder lists its categories, or (Transistor Bass) its presets, as the picker's root shows them after

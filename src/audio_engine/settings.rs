@@ -8,8 +8,8 @@ use std::collections::HashMap;
 
 use honeydew_audio::AudioEffect;
 use honeydew_audio::analysis::analyzer::Setting;
-use honeydew_audio::eq_one;
 use honeydew_audio::gmsynth;
+use honeydew_audio::{eq_one, limiter_one};
 
 use crate::panels::cstm::{
     DIRECTWAVE, Field, MULTIBAND_SOLO_BAND, PITCHER, SLICER, cstm_from_settings, settings_from_cstm,
@@ -67,6 +67,7 @@ pub fn prepare(type_id: u16, key: u32, value: f32) {
 pub fn screen_only(type_id: u16, key: u32) -> bool {
     (type_id == 36 && key == MULTIBAND_SOLO_BAND)
         || (type_id == eq_one::EQ_ONE && key == eq_one::LISTEN)
+        || (type_id == limiter_one::LIMITER && key == limiter_one::BEFORE)
         || key == honeydew_audio::instrument::KEY_LEARN
 }
 
@@ -142,6 +143,7 @@ pub(super) fn apply(effect: &mut AudioEffect, key: u32, value: f32) {
         eq_one::EQ_ONE if key == eq_one::LISTEN => {
             effect.set_eq_listen((value.round() as usize).checked_sub(1));
         }
+        limiter_one::LIMITER if key == limiter_one::BEFORE => effect.set_before(value >= 0.5),
         36 if key == MULTIBAND_SOLO_BAND => {
             let band = (value.max(0.0).round() as usize).checked_sub(1);
             let _ = effect.set_multiband_solo_band(band.filter(|&band| band < 3));

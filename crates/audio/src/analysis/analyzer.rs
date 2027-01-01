@@ -73,7 +73,7 @@ const HISTOGRAM: usize = 800;
 
 /// A biquad in direct form I, f64.
 #[derive(Clone, Copy, Default)]
-struct Biquad {
+pub(crate) struct Biquad {
     b: [f64; 3],
     a: [f64; 2],
     x: [f64; 2],
@@ -81,7 +81,7 @@ struct Biquad {
 }
 
 impl Biquad {
-    fn run(&mut self, input: f64) -> f64 {
+    pub(crate) fn run(&mut self, input: f64) -> f64 {
         let y = self.b[0] * input + self.b[1] * self.x[0] + self.b[2] * self.x[1]
             - self.a[0] * self.y[0]
             - self.a[1] * self.y[1];
@@ -92,7 +92,7 @@ impl Biquad {
 }
 
 /// BS.1770's K-weighting at `rate`: the high shelf, then the high pass (the standard coefficients at 48 kHz).
-fn k_weighting(rate: f64) -> [Biquad; 2] {
+pub(crate) fn k_weighting(rate: f64) -> [Biquad; 2] {
     let (f0, gain, q) = (1681.974450955533, 3.999843853973347, 0.7071752369554196);
     let k = (std::f64::consts::PI * f0 / rate).tan();
     let vh = 10f64.powf(gain / 20.0);
@@ -187,7 +187,7 @@ impl Histogram {
 }
 
 /// LUFS of a K-weighted channel-sum mean square.
-fn lufs(ms: f64) -> f64 {
+pub(crate) fn lufs(ms: f64) -> f64 {
     if ms > 0.0 {
         -0.691 + 10.0 * ms.log10()
     } else {

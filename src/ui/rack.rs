@@ -199,6 +199,7 @@ pub fn ui_height(type_id: u16) -> Option<f32> {
         | honeydew_audio::distortion::DISTORTION
         | honeydew_audio::room_one::ROOM_ONE
         | honeydew_audio::eq_one::EQ_ONE
+        | honeydew_audio::limiter_one::LIMITER
         | ott::OTT
         | trance_gate::TRANCE_GATE => BLOCK,
         snake::SNAKE | sting::STING => BLOCK,

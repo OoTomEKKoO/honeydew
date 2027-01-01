@@ -8,7 +8,6 @@
 //! The look values of a card (size, colours) are the constants below, apart from the panel's own code.
 
 mod analyzer_draft;
-mod limiter_draft;
 
 use std::collections::HashMap;
 use std::path::PathBuf;
@@ -472,6 +471,47 @@ fn the_ott_card_is_written_as_a_picture() {
         }
         let name = format!("ott_{name}");
         render_card(&name, &mut module, "OTT", panels::BLOCK, held, None);
+        PREVIEW_FEED.with(|p| p.borrow_mut().clear());
+    }
+}
+
+/// Limiter One's card: at rest, with a beat on the way to its level, and as it only watches over the top.
+#[test]
+fn the_limiter_one_card_is_written_as_a_picture() {
+    use honeydew_audio::limiter_one as l;
+    for (name, target) in [("rest", l::CLUB), ("club", l::CLUB), ("safe", l::SAFE)] {
+        let mut module = ModuleInstance::new(l::LIMITER, 1);
+        module.params[l::TARGET] = l::target_value(target);
+        if name != "rest" {
+            let rate = 48_000.0;
+            let mut effect = honeydew_audio::AudioEffect::new(l::LIMITER, rate).unwrap();
+            for (i, v) in module.params.iter().enumerate() {
+                effect.set_parameter(i, *v).unwrap();
+            }
+            let context = honeydew_audio::ProcessContext {
+                sample_rate: rate,
+                tempo_bpm: 120.0,
+                start_beat: 0.0,
+                playing: true,
+            };
+            let beat = |i: usize| {
+                let t = i as f32 / rate;
+                let b = (t * 2.0).fract() * 0.5;
+                let kick = (std::f32::consts::TAU * 50.0 * b).sin() * (-b * 9.0).exp();
+                let groove = ((t * 110.0).fract() - 0.5) * (b * 20.0).min(1.0);
+                let loud = if target == l::SAFE { 1.3 } else { 0.45 };
+                loud * (kick + (0.5 + 0.2 * (t * 1.3).sin()) * groove)
+            };
+            for block in 0..840 {
+                let mut left: Vec<f32> = (0..512).map(|k| beat(block * 512 + k)).collect();
+                let mut right = left.clone();
+                effect.process(&mut left, &mut right, context).unwrap();
+            }
+            let slab = effect.analysis().to_vec();
+            PREVIEW_FEED.with(|p| *p.borrow_mut() = vec![slab; 3]);
+        }
+        let name = format!("limiter_one_{name}");
+        render_card(&name, &mut module, "Limiter One", panels::BLOCK, None, None);
         PREVIEW_FEED.with(|p| p.borrow_mut().clear());
     }
 }

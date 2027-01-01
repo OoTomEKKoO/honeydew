@@ -273,8 +273,8 @@ impl AudioEditor {
                 gear::rim(painter, cx, well.shrink(m.u(0.03)), m.u(0.18), m.u(0.06));
             }
             if held(k) {
-                let at = pos2(well.right() - m.u(0.34), well.top() + m.u(0.36));
-                let size = m.u(0.36);
+                let at = pos2(well.right() - m.u(0.3), well.top() + m.u(0.32));
+                let size = m.u(0.2);
                 let seat = Rect::from_center_size(at, vec2(size, size));
                 draw_icon(painter, seat, IconId::Locked, gear::ink(cx, 0.9), 1.0, m);
             }

@@ -4149,6 +4149,7 @@ mod tests {
     mod pictures;
     // The surface resized between frames (a phone's rotation; PR #87).
     mod eq_one;
+    mod limiter_one;
     mod room_one;
     mod rotation;
     mod sting;

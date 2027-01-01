@@ -60,6 +60,7 @@ fn banks() -> impl Iterator<Item = (u16, &'static [Preset])> {
             DISTORTION_BANK,
         )))
         .chain(once((honeydew_audio::room_one::ROOM_ONE, ROOM_BANK)))
+        .chain(once((honeydew_audio::limiter_one::LIMITER, LIMITER_BANK)))
 }
 
 /// The module preset `name` of the module `type_id` makes.
@@ -753,6 +754,72 @@ const TRANSISTOR_BASS: &[Preset] = &[
             ("#7", 1.0),
             ("#9", 0.11),
             ("#10", 0.85),
+        ],
+    ),
+];
+
+// ---- Limiter One (1023) ----
+// `Target` is SAFE, STREAM, CLUB or MAX (k / 3). On the master AUTO finds `Loud`; on a track it is a fixed drive (36 dB from
+// -12), under a ceiling of -1 dB. BITE is what the target is made for in its middle.
+const LIMITER_BANK: &[Preset] = &[
+    p("Master", "Club Master", &[("Target", 2.0 / 3.0)]),
+    p(
+        "Master",
+        "Streaming",
+        &[("Target", 1.0 / 3.0), ("Body", 0.2), ("Bite", 0.4)],
+    ),
+    p(
+        "Master",
+        "Loud Clean",
+        &[("Target", 2.0 / 3.0), ("Body", 0.1), ("Bite", 0.15)],
+    ),
+    p("Master", "Safety", &[("Target", 0.0), ("Body", 0.0)]),
+    p(
+        "Track",
+        "Drum Bus",
+        &[
+            ("Target", 2.0 / 3.0),
+            ("Auto", 0.0),
+            ("Loud", 0.5),
+            ("Body", 0.6),
+            ("Bite", 0.7),
+            ("Ceiling", 0.833),
+        ],
+    ),
+    p(
+        "Track",
+        "Bass",
+        &[
+            ("Target", 2.0 / 3.0),
+            ("Auto", 0.0),
+            ("Loud", 0.47),
+            ("Body", 0.3),
+            ("Bite", 0.35),
+            ("Ceiling", 0.833),
+        ],
+    ),
+    p(
+        "Track",
+        "Synth",
+        &[
+            ("Target", 2.0 / 3.0),
+            ("Auto", 0.0),
+            ("Loud", 0.47),
+            ("Body", 0.4),
+            ("Bite", 0.3),
+            ("Ceiling", 0.833),
+        ],
+    ),
+    p(
+        "Track",
+        "Vocal",
+        &[
+            ("Target", 1.0 / 3.0),
+            ("Auto", 0.0),
+            ("Loud", 0.5),
+            ("Body", 0.7),
+            ("Bite", 0.3),
+            ("Ceiling", 0.833),
         ],
     ),
 ];

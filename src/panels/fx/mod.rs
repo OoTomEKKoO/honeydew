@@ -61,6 +61,7 @@ pub(super) mod filter_one;
 pub(super) mod fm_mod;
 pub(super) mod half_time;
 pub(super) mod lemon;
+pub(super) mod limiter_one;
 pub(super) mod modulator;
 pub(super) mod mseg;
 pub(super) mod ott;

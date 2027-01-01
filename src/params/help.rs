@@ -6,6 +6,7 @@
 use honeydew_audio::distortion::DISTORTION;
 use honeydew_audio::eq_one::EQ_ONE;
 use honeydew_audio::filter::FILTER;
+use honeydew_audio::limiter_one::LIMITER;
 use honeydew_audio::room_one::ROOM_ONE;
 use honeydew_audio::sampler::SAMPLER;
 use honeydew_audio::{dual_filter, fm_mod, mseg, ott, sting, trance_gate};
@@ -59,6 +60,10 @@ fn own(type_id: u16, name: &str) -> Option<&'static str> {
         (EQ_ONE, n) if n.ends_with("Mid - Side") => {
             "Links wirkt das Band nur auf die Mitte, rechts nur auf die Seiten."
         }
+        (LIMITER, "Loud") => "Wie laut es wird. Mit AUTO findet er es selbst.",
+        (LIMITER, "Body") => "Holt leise Stellen hoch: voller und dichter.",
+        (LIMITER, "Bite") => "Links sauber und weich, rechts hart und mit Biss.",
+        (LIMITER, "Ceiling") => "Lauter als hier wird es nie.",
         (ROOM_ONE, "Time") => "Abstand der Echos, immer im Takt des Songs.",
         (ROOM_ONE, "Repeats") => {
             "Wie oft das Echo wiederkommt. Das erste Echo bleibt dabei immer gleich laut."

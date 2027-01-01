@@ -31,7 +31,7 @@ const SPEC: &[(&str, &[&str])] = &[
             "Denoise",
             "Gate",
             "Leveller",
-            "Limiter",
+            "Limiter One",
             "Multiband Compressor",
             "OTT",
             "Trance Gate",
@@ -171,6 +171,7 @@ fn every_current_effect_is_listed_once_and_legacy_ids_never() {
         32,
         35,
         41,
+        28,
         honeydew_audio::lemon::REVERB,
     ] {
         assert!(!listed.contains(&legacy), "legacy id {legacy} is listed");
@@ -192,9 +193,10 @@ fn every_current_effect_is_listed_once_and_legacy_ids_never() {
             &params::DISTORTION_ONE,
             &params::ROOM_ONE,
             &params::EQ_ONE,
+            &params::LIMITER_ONE,
         ])
-        // Distortion One and Room One took the place of these; songs that have them play on.
-        .filter(|m| !m.legacy && ![6, 41, 16, 18, 32, 35].contains(&m.id))
+        // Distortion One, Room One and Limiter One took the place of these; songs that have them play on.
+        .filter(|m| !m.legacy && ![6, 28, 41, 16, 18, 32, 35].contains(&m.id))
         .filter(|m| m.id != honeydew_audio::lemon::REVERB)
         .map(|m| m.id)
         .collect();
@@ -209,7 +211,7 @@ fn every_current_effect_is_listed_once_and_legacy_ids_never() {
             })
             .unwrap()
     };
-    assert_eq!((id_of("Limiter"), id_of("Autoduck")), (28, 29));
+    assert_eq!((id_of("Limiter One"), id_of("Autoduck")), (1023, 29));
 }
 
 /// The SYNTH rows' module ids by display name.
@@ -1024,7 +1026,6 @@ fn top_level_lists_the_actions_then_the_instruments_then_the_effects_each_by_typ
             "Pitcher",
             "Analyzer",
             "Gate",
-            "Limiter",
             "Autoduck",
             "Tuned EQ",
             "Spacer",
@@ -1058,6 +1059,7 @@ fn top_level_lists_the_actions_then_the_instruments_then_the_effects_each_by_typ
             "Distortion One",
             "Room One",
             "EQ One",
+            "Limiter One",
             "Lemon Balance",
             "Lemon Chorus",
             "Lemon Fast Distortion",

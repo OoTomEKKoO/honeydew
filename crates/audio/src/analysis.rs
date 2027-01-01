@@ -81,6 +81,8 @@ enum Kind {
     Ott(Box<crate::filter::view::Ear>),
     /// What comes in and goes out of an EQ One, and the other track it may be keyed by.
     Eq(Box<[crate::filter::view::Ear; 2]>),
+    /// Limiter One: its last seconds ([`crate::limiter_one::view`]).
+    LimiterOne(crate::limiter_one::view::Eye),
     /// Trance Gate: the pattern position now in steps, and how many steps the pattern has.
     TranceGate,
 }
@@ -122,6 +124,10 @@ impl Probe {
                 let ear = || crate::filter::view::Ear::new(sample_rate).also_afar();
                 (Kind::Eq(Box::new([ear(), ear()])), crate::eq_one::view::LEN)
             }
+            crate::limiter_one::LIMITER => (
+                Kind::LimiterOne(crate::limiter_one::view::Eye::new(sample_rate)),
+                crate::limiter_one::view::LEN,
+            ),
             crate::ott::OTT => (
                 Kind::Ott(Box::new(crate::filter::view::Ear::new(sample_rate))),
                 6 + crate::filter::view::LEN,
@@ -173,6 +179,7 @@ impl Probe {
             Kind::Pitcher | Kind::Pitcher2 => self.slab[1] = -1.0,
             Kind::Analyzer(analyzer) => analyzer.reset(&mut self.slab),
             Kind::Filter(ear) | Kind::Ott(ear) => ear.reset(),
+            Kind::LimiterOne(eye) => eye.reset(&mut self.slab),
             Kind::Eq(ears) => ears.iter_mut().for_each(|ear| ear.reset()),
             Kind::None
             | Kind::Tremolo
@@ -229,6 +236,7 @@ impl Probe {
             (Kind::Analyzer(analyzer), _) => analyzer.frame(slab, input),
             (Kind::Filter(ear), _) => ear.frame(slab, input, output),
             (Kind::Ott(ear), _) => ear.frame(&mut slab[6..], input, output),
+            (Kind::LimiterOne(eye), Processor::LimiterOne(state)) => eye.frame(slab, output, state),
             (Kind::Eq(ears), _) => ears[0].frame(
                 &mut slab[crate::eq_one::view::OWN..crate::eq_one::view::OTHER],
                 input,
