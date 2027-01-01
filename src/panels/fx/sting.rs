@@ -174,6 +174,7 @@ pub(in crate::panels) fn panel() -> Panel {
             dial(303, "ENV", s::ENV),
             dial(304, "ATTACK", s::ATTACK),
             dial(305, "DECAY", s::DECAY),
+            dial(313, "GATE", s::GATE),
             dial(306, "ACCENT", s::ACCENT),
             dial(307, "BITE", s::BITE),
         ]),
@@ -789,14 +790,19 @@ fn filter(
     let sound = s::sound_of(&live);
     let hole = window(ui.painter(), cx, rect);
     let painter = ui.painter().with_clip_rect(hole);
+    // How far along the window a pitch stands.
+    let along = |hz: f32| ((hz / 20.0).log2() / OCTAVES).clamp(0.0, 1.0);
+    let nearest = |hz: f32| ((POINTS - 1) as f32 * along(hz)).round() as usize;
     let response = |hz: f32| -> Vec<f32> {
-        let set = voice::filter_picture(sound.filter, sound.reso, hz.min(18_000.0));
-        (0..POINTS)
-            .map(|i| {
-                let hz = 20.0 * (OCTAVES * i as f32 / (POINTS - 1) as f32).exp2();
-                ((set.db(hz) - LOW) / (TOP - LOW)).clamp(-UNDER, 0.97)
-            })
-            .collect()
+        let hz = hz.min(18_000.0);
+        let set = voice::filter_picture(sound.filter, sound.reso, hz);
+        let high = |hz: f32| ((set.db(hz) - LOW) / (TOP - LOW)).clamp(-UNDER, 0.97);
+        let mut points: Vec<f32> = (0..POINTS)
+            .map(|i| high(20.0 * (OCTAVES * i as f32 / (POINTS - 1) as f32).exp2()))
+            .collect();
+        // The peak is narrower than the way from point to point: without its own height it would jump as it passes them.
+        points[nearest(hz)] = high(hz);
+        points
     };
     let glass = gear::shade(cx, -0.44);
     let draw = |values: &[f32], bright: f32| {
@@ -825,8 +831,8 @@ fn filter(
         draw(&response(hz), 0.85);
     }
     // The grip stands on the curve where the cutoff is.
-    let t = ((rest / 20.0).log2() / OCTAVES).clamp(0.0, 1.0);
-    let v = now[((POINTS - 1) as f32 * t).round() as usize];
+    let t = along(rest);
+    let v = now[nearest(rest)];
     let at = pos2(
         hole.left() + t * hole.width(),
         hole.bottom() - v * hole.height(),
