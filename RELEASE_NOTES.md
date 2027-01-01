@@ -4,6 +4,7 @@
 - **EQ One** is a new equalizer, one module high: six bands that do exactly what the line shows, FREQ, GAIN, WIDTH, DYNAMIC (only as much as it is loud there), MID - SIDE and OUT. LISTEN plays one band alone, FIND shows what rings and FIX takes it out, CLASH lays another track behind and MAKE ROOM steps aside only while that one plays. SAME LEVEL evens out the loudness. Flat or off it changes nothing, to the bit.
 - **EQ One**: two fingers zoom into the picture, every band has its number on its ring, and A / B compares with how it was when you opened it.
 - **OTT** has larger knobs.
+- **Save and export** come up from below like every other menu.
 - **Haptics**: knobs tick while another key is held, and no click comes late.
 - **Distortion One, OTT, Sting** take less processor and sound the same.
 - **Every track has an EQ One of its own**, at the end of its rack, before the fader. Its window is in the mixer under the name; a tap opens it. It takes no place in the rack.
