@@ -816,12 +816,12 @@ fn ring(
         let pole = Rect::from_x_y_ranges(at.x - w..=at.x + w, at.y + round..=foot);
         p.rect_filled(pole, 0.0, ink);
     }
-    // A dark edge inside and outside: it is seen on the bars as well.
-    let wide = m.t() * if hand.is_some() { 1.6 } else { 1.2 };
+    // A fine line (owner, 1.1.) with a breath of dark at its sides, by which it is seen on the bars as well.
+    let wide = m.t() * if hand.is_some() { 0.75 } else { 0.5 };
     p.circle_stroke(
         at,
         round,
-        Stroke::new(wide + 1.6 * m.t(), Color32::from_black_alpha(170)),
+        Stroke::new(wide + 0.9 * m.t(), Color32::from_black_alpha(120)),
     );
     p.circle_stroke(at, round, Stroke::new(wide, c));
     let up = at.y - round - m.u(0.34);
@@ -831,7 +831,7 @@ fn ring(
         at.y + round + m.u(0.34)
     };
     let room = Rect::from_center_size(pos2(at.x, y), vec2(m.u(0.42), m.u(0.44)));
-    p.rect_filled(room, m.u(0.1), Color32::from_black_alpha(150));
+    p.rect_filled(room, m.u(0.1), Color32::from_black_alpha(90));
     let c = if hand.is_some() { Color32::WHITE } else { c };
     gear::label(
         p,
