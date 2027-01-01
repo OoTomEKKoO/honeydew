@@ -1101,6 +1101,9 @@ fn built(steps: &[Step], play: Play, sound: &honeydew_audio::sting_voice::Sound)
     l.iter().zip(&r).flat_map(|(a, b)| [*a, *b]).collect()
 }
 
+/// A note's key, its accent, how hard it is struck, and whether it is slid into.
+type Strike = (f32, f32, f32, bool);
+
 /// What the app's Sting would play: sixteen steps through FLIP and a groove, in minor over D, with the built voice.
 fn played(
     patterns: &[sl::Pattern],
@@ -1121,7 +1124,7 @@ fn played(
     let (n, step) = (play.frames(16), play.step());
     let (mut l, mut r) = (vec![0.0; n], vec![0.0; n]);
     // What happens when: a strike, a hit of a roll, or the end of a note.
-    let mut events: Vec<(usize, Option<(f32, f32, f32, bool)>, bool)> = vec![];
+    let mut events: Vec<(usize, Option<Strike>, bool)> = vec![];
     let mut held = false;
     for k in 0..(16 * bars) as i64 {
         let s = patterns[k as usize / 16 % patterns.len()][k as usize % 16];
