@@ -2,6 +2,10 @@
 
 - **Sting** is new from the ground up, one module high: an acid synth that writes its own lines. SEQ: sixteen steps with note, accent in three strengths, slide and rolls, each row with a die of its own. DICE: four engines, and you say which rows may change; VARIATION, FILL, BACK and a chain of patterns. FLIP turns the same line over (play modes, rhythm, melody and accents against each other, mirrored, spread, thinned) and leaves what is written alone; eight grooves to morph through. SOUND: fifteen waves, five filters to take hold of, six drives. FX: three places for eight effects that know the note and the accent.
 - **EQ One** is a new equalizer, one module high: six bands that do exactly what the line shows, FREQ, GAIN, WIDTH, DYNAMIC (only as much as it is loud there), MID - SIDE and OUT. LISTEN plays one band alone, FIND shows what rings and FIX takes it out, CLASH lays another track behind and MAKE ROOM steps aside only while that one plays. SAME LEVEL evens out the loudness. Flat or off it changes nothing, to the bit.
+- **EQ One**: two fingers zoom into the picture, every band has its number on its ring, and A / B compares with how it was when you opened it.
+- **OTT** has larger knobs.
+- **Haptics**: knobs tick while another key is held, and no click comes late.
+- **Distortion One, OTT, Sting** take less processor and sound the same.
 - **Every track has an EQ One of its own**, at the end of its rack, before the fader. Its window is in the mixer under the name; a tap opens it. It takes no place in the rack.
 - **Distortion One**: TUBE, TAPE and FOLD anew. The tube has two stages and gives way when it gets loud, tape lifts the lows and softens loud highs, FOLD folds four times over. RATE follows the key that plays and stays in tune. **FEEDBACK** lets it hear itself and sing along on the key. Less processor for a sound that is the same on both sides.
 - **FM** has wavetables of its own, made for bending: Basic Shapes, Lean, Fold, Kick, Stack, Zap, Deep, Twist, Metal, Growl, Vowels and Phase Scramble. RING is gone. The picture shows the wave with its BITE and FEEDBACK, and POSITION holds a little and clicks where a real wave stands, in the Wavetable Osc too.
@@ -17,7 +21,7 @@
 - **Rack presets** lie in folders by their instrument, those you have too.
 - **Rack**: the module at the top stays there as a MOD plate opens and shuts.
 - **Coming back**: when Android has ended the app in the background, rack, MOD plate and editor stand again as they did, and settings changed in Android no longer make it start anew.
-- **MSEG**: five seconds after DRAW the points come by themselves. **CAPTURE**: play is on the right. The ring at a knob always shows the modulator's colour on top.
+- **MSEG**: soon after DRAW the points come by themselves, only as many as the line needs; two taps on one delete it. **CAPTURE**: play is on the right. The ring at a knob always shows the modulator's colour on top.
 - **FM** anew, inside the voices of the Wavetable Osc: every key starts afresh with the same phase, also in MONO, and the modulator follows the osc's pitch through FINE, DRIFT, GLIDE and unison. Any wavetable can be the modulator, with POSITION; OVER TIME has an envelope with HOLD and SUSTAIN.
 - **Wavetable Osc**: unison starts from fixed points, the same with every note and with a full attack. Three warps that bend the partials (PULL, SHIFT, SMEAR), VARY spreads the voices, Basic Shapes have all their overtones. The die throws a wild table of its own each time.
 - **Filter One** sounds fuller: every stage of the ladder saturates, and AMOUNT reaches over the whole range. New types MORPH (low over band to high pass) and DROPS, GROWL (the cut-off moved at the pitch of the key), new vowels and bodies.

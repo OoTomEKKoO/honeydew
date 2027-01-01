@@ -13,8 +13,6 @@ pub(crate) use mod_sources::{NODES as MOD_NODES, time as mod_time};
 mod modulation;
 #[cfg(multi_core)]
 mod parallel;
-#[cfg(target_os = "android")]
-pub(crate) mod threads;
 mod prepare;
 mod preview;
 mod routing;
@@ -23,6 +21,8 @@ pub(crate) mod settings;
 pub(crate) mod slicer;
 pub(crate) mod slicer_data;
 mod slides;
+#[cfg(target_os = "android")]
+pub(crate) mod threads;
 pub(crate) mod zones;
 
 pub use input::{LiveInput, MONITOR_MAX_LAG_FRAMES, RecordTap, TakeStart};

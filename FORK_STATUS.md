@@ -79,12 +79,12 @@ Kurz halten: nur, was jetzt gilt. Ist ein Auftrag erledigt und vom Besitzer best
 - **CPU gemessen (1.1., Cloud, `--release`, `tools/fork/messen/cost.rs` nach `crates/audio/examples/` kopieren; Anteil eines Kerns):** Sting 1,8 %; Distortion One 1,0 bis 1,8 % mit einer Art, 2,9 % mit A und B, 3,4 % mit FEEDBACK (rechnet alles mit 8-facher Rate); OTT 2,0; Room One 1,3; Filter One Werk 0,5 bis 0,7; EQ One Werk 0,14. Zum Vergleich alte Module: meist 0,05 bis 0,4, Distortion alt 0,07, Reverb 0,8 bis 0,9. LTO mit einer Codegen-Unit: nicht schneller, eher langsamer. APK ist schon `--release`.
   **Zusammen etwa 5 %, das Handy zeigt 30 %.** Vermutung, nicht geprüft: Android taktet den Kern bei wenig Last herunter, die Anzeige misst Zeit je Puffer; das würde auch „Eco bringt null“ erklären. Die App gibt Android keinen Hinweis (Performance Hint API, ab Android 12). Eco und QUALITY wirken außerdem nur auf Filter One und FM, nicht auf Sting, Distortion One, OTT, Room One.
 - **AUFTRAG (Besitzer, 1.1.): kleiner Build mit den Fixes, lokal, noch keine APK** („falls nochwas dazu kommt bei meinem testen“). Zur Leistung: „Die App sollte schon in der Lage sein die Leistung zu bekommen von meinem Gerät … wenn wir auf Sparflamme regeln bringt das nix“, Klang darf nicht leiden, „Es soll nur nicht wieder auf 10% Akku und warmen Prozessor gehen. Aber wir können es probieren.“ Reihenfolge bestätigt:
-  1. [ ] CPU: Distortion One, OTT, Sting sparsamer ohne hörbaren Unterschied; Android um Tempo bitten (Performance Hint)
-  2. [ ] Haptik: Ticks beim Halten einer Taste, kein Anschwellen vor dem Klick; Muster nach seinen Antworten auf der Haptik-Seite
-  3. [ ] EQ One: Ringe mit Nummer darüber, Nummern überall, Zoom, einfacher A/B-Vergleich; DYNAMIC für Kicks schnell genug?
-  4. [ ] Sting: GATE zurück auf SOUND neben DECAY; Cutoff-Punkt springt nicht mehr
-  5. [ ] OTT: größere Knobs, mehr Wirkung (erst Hörprobe)
-  6. [ ] Export-Menü im neuen Aussehen, einzelne MSEG-Punkte löschen, runder Plus-Button im leeren Song weg
+  1. [x] CPU: Distortion One, OTT, Sting sparsamer, Ausgabe Zahl für Zahl gleich (Tube 3,1 → 1,8 %, Tape 2,7 → 1,7, OTT 1,8 → 0,9, Sting etwa ein Fünftel weniger Befehle); Android bekommt gesagt, wie lange der Klang braucht (`Tempo` in `HoneydewActivity.java`, ab Android 12). **Ob das Handy dadurch weniger % zeigt und kühl bleibt, kann nur der Besitzer prüfen.**
+  2. [x] Haptik: Ticks beim Halten einer Taste, kein Anschwellen vor dem Klick; offen: Muster nach seinen Antworten auf der Haptik-Seite
+  3. [x] EQ One: Ringe mit Nummer darüber, Nummern überall, Zoom mit zwei Fingern (doppelt tippen stellt zurück), A/B im Fuß (A = wie beim Öffnen). DYNAMIC gemessen: weicht der Kick nach etwa 12 ms aus und ist erst nach 260 bis 330 ms ganz zurück; schneller wäre eine Klang-Änderung, kommt auf die Hörseite
+  4. [x] Sting: GATE zurück auf SOUND neben DECAY; Cutoff-Punkt springt nicht mehr
+  5. [ ] OTT: größere Knobs fertig; mehr Wirkung offen (erst Hörprobe)
+  6. [ ] runder Plus-Button weg: fertig. MSEG: fertig (nach DRAW nur noch die nötigen Punkte, nach 1,5 s; Löschen verzeiht einen wackelnden Finger). Export-Menü: **Vorschlag als Bild gezeigt (1.1.), Antwort offen**; Code in `src/ui/save_dialog/sheets.rs`, noch nur mit `roomy_menus` an. Nach dem OK: für alle einschalten, altes Band und seine Tests umstellen
   Danach mit Hörproben: DROPS, Würfel im Wavetable Osc, Room One.
 - **Danach:** Room One (kleiner Raum), Drums, Gruppen-Solo, Einzelstücke.
 
