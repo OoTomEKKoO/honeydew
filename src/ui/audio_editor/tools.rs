@@ -18,7 +18,7 @@ use std::sync::mpsc::{Receiver, TryRecvError};
 use std::sync::{Arc, Weak};
 
 use honeydew_audio::clip_edit::{
-    ClipEdit, MAX_ITEMS, MAX_SLICE_FADE, SLICE_FADE, Slice, WarpMode, faded,
+    ClipEdit, MAX_ITEMS, MAX_SLICE_FADE, SLICE_FADE, Shape as Made, Slice, WarpMode, faded,
 };
 use honeydew_audio::sample::SampleData;
 use honeydew_audio::sample_edit::peaks;
@@ -118,6 +118,11 @@ pub struct Tools {
     pub wanted: Option<usize>,
     /// The picked slice or marker.
     pub picked: Option<usize>,
+    /// The picked slice is in focus (owner, 2.1.: "the same page, the same knobs, only for one slice"): the view is close to
+    /// it, and what the pages do is done to it alone ([`Tools::focus`]).
+    pub close: bool,
+    /// The last throw for it, its slice and seed: the knobs of `FLIP` make it again.
+    pub(crate) thrown: Option<(usize, u64)>,
     /// A slice to play as soon as its render is there: its place in the clip.
     pub audition: Option<(f64, f64)>,
     /// How long that has waited for its render, in seconds.
@@ -135,6 +140,8 @@ pub struct Tools {
     pub(super) row_only: bool,
     /// The page is `FLIP`: a held slice is locked, not lifted.
     pub(super) flipping: bool,
+    /// The slices are neither a take's nor the ORIGINAL's: by hand, while all wells were held.
+    pub(super) astray: bool,
     /// Its takes.
     pub(crate) flips: super::flip::Flips,
     /// The plan as a drag would leave it.
@@ -148,12 +155,15 @@ impl Default for Tools {
         Self {
             grid: false,
             flipping: false,
+            astray: false,
             flips: Default::default(),
             step: 3,
             wanted: None,
             waited: 0.0,
             fade_tap: None,
             picked: None,
+            close: false,
+            thrown: None,
             audition: None,
             lit: None,
             owner: None,
@@ -355,7 +365,7 @@ impl Tools {
     pub fn follow(&mut self, at: At, tool: Tool, sample: &Arc<SampleData>, ctx: &egui::Context) {
         if self.owner != Some((at, tool)) {
             self.owner = Some((at, tool));
-            self.picked = None;
+            self.leave();
             self.audition = None;
             self.end_touch();
         }
@@ -400,6 +410,16 @@ impl Tools {
         }
     }
 
+    /// The slice in focus.
+    pub fn focus(&self) -> Option<usize> {
+        self.picked.filter(|_| self.close)
+    }
+
+    /// Back to all slices.
+    pub fn leave(&mut self) {
+        (self.picked, self.close, self.thrown) = (None, false, None);
+    }
+
     /// The hits are found (of the sample last followed).
     pub fn ready(&self) -> bool {
         self.hits_at.is_some()
@@ -427,7 +447,11 @@ impl Tools {
             edit.mode = WarpMode::Beats;
         }
         if tool == Tool::Slice && edit.slices.is_empty() {
-            self.cut(&mut edit, end_beats);
+            match slot.file.flips.as_deref().filter(|f| f.any()) {
+                // The ORIGINAL plays, a whole clip: its slices are those the takes are made of.
+                Some(flips) if !flips.base.is_empty() => edit.slices.clone_from(&flips.base),
+                _ => self.cut(&mut edit, end_beats),
+            }
         }
         edit
     }
@@ -512,6 +536,19 @@ impl Tools {
                 self.paint_slice_fades(painter, cx, (s, f.grid), (*place, slice), picked, ink);
             }
         }
+    }
+
+    /// Where the slice in focus lies, left to right in shares of the clip, its number on the screen and what it is: another
+    /// one, or another take, and the view goes there.
+    pub(super) fn aim(&self, plan: &ClipEdit, rev: bool) -> Option<super::fine::Aim> {
+        let i = self.focus()?;
+        let (a, b) = *plan.places().get(i)?;
+        let n = plan.slices.len();
+        Some(super::fine::Aim {
+            key: (i, n, self.flips.playing()),
+            place: if rev { (1.0 - b, 1.0 - a) } else { (a, b) },
+            number: if rev { n - i } else { i + 1 },
+        })
     }
 
     /// The plan to draw, a drag's while one goes on.
@@ -740,13 +777,14 @@ impl Tools {
                     Grab::Slice(index) if long && self.flipping => {
                         scroller.yield_touch();
                         crate::haptics::play(ui.ctx(), crate::haptics::Kind::Confirm);
-                        self.flips.lock(&plan.slices[index]);
+                        self.flips.lock(index);
                         self.touch = Touch::Idle;
                     }
                     Grab::Cut(index) | Grab::Slice(index) if long && plan.slices.len() > 1 => {
                         scroller.yield_touch();
                         crate::haptics::step(ui.ctx(), true);
-                        self.picked = None;
+                        // The view goes back: the slice is to be dropped anywhere.
+                        self.leave();
                         self.touch = Touch::Lift { index, at: p };
                     }
                     _ if moved => self.touch = Touch::Pan,
@@ -848,7 +886,16 @@ impl Tools {
                     })
                 }
                 Grab::Slice(i) | Grab::Cut(i) | Grab::Part(i) => {
-                    self.picked = (!self.flipping).then_some(i);
+                    // What is heard in the second half of a TRIPLET is the slice before it.
+                    let i = match i.checked_sub(1) {
+                        Some(k) if self.flipping && plan.slices[k].shape == Made::Triplet => k,
+                        _ => i,
+                    };
+                    if self.picked != Some(i) {
+                        self.thrown = None;
+                    }
+                    self.close |= matches!(grab, Grab::Slice(_)) && s.cuts > 0.0;
+                    self.picked = (self.close || !self.flipping).then_some(i);
                     self.audition = plan.places().get(i).copied();
                     None
                 }
@@ -862,7 +909,9 @@ impl Tools {
                     self.picked.map(|_| edit)
                 }
                 Grab::Nothing => {
-                    self.picked = None;
+                    if !self.close {
+                        self.picked = None;
+                    }
                     None
                 }
             },
@@ -1072,7 +1121,7 @@ impl Tools {
             }
             let foot = if sliding { PART_H + 0.5 } else { 0.4 };
             let mut notes = notes(slice);
-            if self.flipping && self.flips.is_locked(slice) {
+            if self.flipping && self.flips.is_locked(i) {
                 notes.clear();
                 let side = (0.95 * u).min(x1 - x0 - 0.2 * u);
                 if side > 0.4 * u {

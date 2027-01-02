@@ -99,6 +99,8 @@ pub enum Ctl {
     Flip,
     FlipAgain,
     Take(u8),
+    /// The slices the takes are made of.
+    Original,
     Keep,
     /// The song gets the page's locks.
     FlipStore,

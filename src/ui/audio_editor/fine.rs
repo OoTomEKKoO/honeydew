@@ -129,6 +129,99 @@ impl Fine {
     }
 }
 
+/// How much of the width the slice in focus has: beside it a piece of its neighbours is seen.
+const SHARE: f64 = 0.7;
+
+/// The slice in focus ([`super::Tools::aim`]).
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(super) struct Aim {
+    /// The view goes to it where this changes: its place in the row, how many there are, the take.
+    pub key: (usize, usize, Option<usize>),
+    /// From where to where it lies, left to right, in shares of the clip.
+    pub place: (f64, f64),
+    /// As it is written on it.
+    pub number: usize,
+}
+
+/// The view close to one slice, and the one from before it, which it goes back to.
+#[derive(Clone, Copy, Debug, Default)]
+pub(super) struct Near {
+    home: Option<View>,
+    key: Option<(usize, usize, Option<usize>)>,
+    trip: Option<Trip>,
+    /// How far the neighbours have stepped back, 0 … 1.
+    dark: f32,
+}
+
+impl Near {
+    pub fn home(&self) -> Option<View> {
+        self.home
+    }
+
+    pub fn dark(&self) -> f32 {
+        self.dark
+    }
+
+    /// The user's fingers took the view: it stays where they leave it, and the way back is still to the one from before.
+    pub fn stay(&mut self) {
+        self.trip = None;
+    }
+
+    /// The view of this frame, from `view`, with the slice `aim` in focus in a clip of `beats`; `settled`: the view to come
+    /// back to, where `view` is only a closer look for now.
+    pub fn step(
+        &mut self,
+        ctx: &Context,
+        view: View,
+        settled: Option<View>,
+        aim: Option<(Aim, f64)>,
+        (grid, limits): (Rect, [f32; 2]),
+    ) -> View {
+        let now = ctx.input(|i| i.time);
+        let to = match aim {
+            Some((aim, beats)) if self.key != Some(aim.key) => {
+                self.home.get_or_insert(settled.unwrap_or(view));
+                self.key = Some(aim.key);
+                let (a, b) = (aim.place.0 * beats, aim.place.1 * beats);
+                let width = f64::from(grid.width());
+                let beat_w =
+                    ((SHARE * width / (b - a).max(1e-9)) as f32).clamp(limits[0], limits[1]);
+                let left = 0.5 * (a + b) - 0.5 * width / f64::from(beat_w);
+                Some(View {
+                    left: left.max(0.0),
+                    beat_w,
+                    ..view
+                })
+            }
+            None if self.key.take().is_some() => self.home.take(),
+            _ => None,
+        };
+        if let Some(to) = to {
+            self.trip = Some(Trip {
+                from: view,
+                to,
+                since: now,
+            });
+        }
+        let goal = f32::from(u8::from(aim.is_some()));
+        let by = (crate::ui::anim::frame_dt(ctx) / ZOOM_S as f32).min(1.0);
+        self.dark += (goal - self.dark).clamp(-by, by);
+        if self.dark != goal {
+            ctx.request_repaint();
+        }
+        let Some(trip) = self.trip else {
+            return view;
+        };
+        ctx.request_repaint();
+        let t = ((now - trip.since) / ZOOM_S).clamp(0.0, 1.0);
+        if t >= 1.0 {
+            self.trip = None;
+            return trip.to;
+        }
+        between(trip.from, trip.to, t)
+    }
+}
+
 /// The view at the share `t` of the way: the zoom runs evenly to the eye, and one place of the picture stands still.
 fn between(a: View, b: View, t: f64) -> View {
     let t = t * t * (3.0 - 2.0 * t);

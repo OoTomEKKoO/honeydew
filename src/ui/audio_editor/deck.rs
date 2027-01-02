@@ -78,10 +78,20 @@ impl AudioEditor {
             Page::Warp(w) => w.mode,
             _ => self.mode.unwrap_or(row.mode),
         };
-        let field = (!self.desk.side && self.lane != FLIP).then(|| Key::of("MODE", mode.name()));
+        // With a slice in focus its key stands there, and is the way back to all of them.
+        let focus = (self.aim.filter(|_| matches!(row.page, Page::Slice(_))))
+            .map(|(aim, _)| format!("SLICE {}", aim.number));
+        let field = match &focus {
+            _ if self.desk.side => None,
+            Some(name) => Some(Key::lit(name, true)),
+            None => (self.lane != FLIP).then(|| Key::of("MODE", mode.name())),
+        };
         let at = (id.with("block"), split);
         if (self.block).tabs_with(ui, cx, at, &TABS, (&label, field), ink) {
-            self.desk.asked = Some(RowAction::Tap(Ctl::Mode));
+            match focus {
+                Some(_) => self.tools.leave(),
+                None => self.desk.asked = Some(RowAction::Tap(Ctl::Mode)),
+            }
         }
         if self.block.page != page {
             self.lane = match self.block.page {

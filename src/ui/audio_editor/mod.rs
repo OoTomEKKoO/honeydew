@@ -444,6 +444,13 @@ pub fn set_plan(clip: &mut Clip, edit: ClipEdit) -> bool {
     if slot.file.stretch_mode == 0 && edit.as_ref().is_some_and(|e| !e.pins.is_empty()) {
         (slot.file.stretch_mode, slot.file.stretch_ratio) = (1, 1.0);
     }
+    let slices = |e: &Option<Box<ClipEdit>>| e.as_ref().map_or(Vec::new(), |e| e.slices.clone());
+    let new = slices(&edit);
+    if let Some(flips) = &mut slot.file.flips
+        && new != slices(&slot.file.edit)
+    {
+        flips.by_hand(&new);
+    }
     slot.file.edit = edit;
     true
 }
@@ -668,6 +675,9 @@ pub struct AudioEditor {
     /// The view brought closer while a handle is held, and what the finger did with the handles last.
     fine: fine::Fine,
     finger: fine::Finger,
+    /// The view close to the slice in focus, and where that lies, in a clip of so many beats, as last drawn.
+    near: fine::Near,
+    aim: Option<(fine::Aim, f64)>,
     /// The Level is nothing but its fades: no curve is drawn and no point is touched, the row has their grips.
     bare: bool,
     /// How the clip is stretched, as its warp has it, for the pages that do not show it themselves.
@@ -716,7 +726,23 @@ impl AudioEditor {
     pub(crate) fn refit(&mut self) {
         self.views.clear();
         self.fine.drop();
+        self.out_of_focus();
         self.said = None;
+    }
+
+    /// Another clip, or the editor closed: nothing is in focus, and the view goes nowhere.
+    fn out_of_focus(&mut self) {
+        (self.near, self.aim) = (Default::default(), None);
+        self.tools.leave();
+    }
+
+    /// Android's Back: the slice in focus is left. Whether there was one.
+    pub(crate) fn leave_focus(&mut self) -> bool {
+        let focus = self.tools.focus().is_some() && Tools::of(self.lane) == Some(Tool::Slice);
+        if focus {
+            self.tools.leave();
+        }
+        focus
     }
 
     /// Follows every clip's view and the selection's clip to `track(channel, lane)` after channels or tracks moved;
@@ -829,10 +855,12 @@ impl AudioEditor {
             if self.seen.as_ref().is_some_and(|s| s.0 != at) {
                 // Another clip's view: a fling of the last one stops.
                 self.scroller = Scroller::default();
-                if let (Some(home), Some((was, ..))) = (self.fine.home(), &self.seen) {
+                let home = self.near.home().or(self.fine.home());
+                if let (Some(home), Some((was, ..))) = (home, &self.seen) {
                     self.views.insert(*was, home);
                 }
                 self.fine.drop();
+                self.out_of_focus();
                 self.said = None;
             }
             self.sel = vec![false; pts.len()];
@@ -854,6 +882,7 @@ impl AudioEditor {
         let was = self.drawn.replace((pass, at));
         if was.is_some_and(|(last, clip)| clip != at || last + 2 < pass) {
             self.views.remove(&at);
+            self.out_of_focus();
         }
         if !self.views.contains_key(&at) {
             self.fitting = Some(at);
@@ -903,7 +932,18 @@ impl AudioEditor {
             if report.zoomed[X] {
                 self.fine.drop();
             }
-            let at = (f.grid, song.tempo_bpm / 60.0, geom::zoom_limits(u, sig));
+            if report.zoomed[X] || report.scrolled[X] {
+                self.near.stay();
+            }
+            let limits = geom::zoom_limits(u, sig);
+            let (aim, settled) = (self.aim.take(), self.fine.home());
+            let near = (self.near).step(ui.ctx(), view, settled, aim, (f.grid, limits));
+            if near != view {
+                // Another slice while a grip's closer look goes back: this way counts.
+                self.fine.drop();
+                view = near;
+            }
+            let at = (f.grid, song.tempo_bpm / 60.0, limits);
             let mut finger = self.finger;
             finger.down |= touched;
             view = self.fine.step(ui.ctx(), view, finger, at).0;
@@ -971,6 +1011,10 @@ impl AudioEditor {
             }
             self.mode = Some(self.tools.plan(slot, Tool::Warp, wave.end()).mode);
         }
+        if tool != Some(Tool::Slice) && self.tools.close {
+            // Only the slices' two pages have one in focus.
+            self.tools.leave();
+        }
         if let Some(tool) = tool {
             if let (Some(source), Some(slot), Some(wave)) = (source, slot, wave) {
                 self.tools.follow(at, tool, &source.data, ui.ctx());
@@ -980,6 +1024,8 @@ impl AudioEditor {
                     let cut = (slot.file.edit.as_ref()).is_some_and(|e| !e.slices.is_empty());
                     let stored = slot.file.flips.as_deref();
                     (self.tools.flips).follow(at, &edit, cut, &source.data, stored);
+                    let flips = &self.tools.flips.kept;
+                    self.tools.astray = cut && flips.now.is_none() && flips.base != edit.slices;
                 }
                 let scale = Scale::new(axis, wave).with(row_h, tempo);
                 let place = (scale.with_cuts(cuts_h), &f);
@@ -993,6 +1039,12 @@ impl AudioEditor {
                 }
                 let shown = self.tools.shown(&edit);
                 self.finger = self.tools.finger(&shown, place.0);
+                if self.tools.focus().is_some_and(|i| i >= shown.slices.len()) {
+                    self.tools.leave();
+                }
+                if gear && tool == Tool::Slice {
+                    self.aim = (self.tools.aim(&shown, wave.reversed)).map(|a| (a, wave.end()));
+                }
                 plan = Some(shown);
             }
         } else {
@@ -1209,6 +1261,20 @@ impl AudioEditor {
             let scale = Scale::new(axis, w).with(row_h, tempo);
             let place = (scale.with_cuts(cuts_h), &f);
             (self.tools).paint(&gp, cx, tool, plan, place, (s, w), snap, ink);
+            // The neighbours of the slice in focus step back.
+            if let Some((aim, beats)) = self.aim.filter(|_| self.near.dark() > 0.0) {
+                let black = (165.0 * self.near.dark()) as u8;
+                let x = |share: f64| axis.x(share * beats * f64::from(PPQ));
+                let room = f.grid.with_min_y(f.grid.top() + cuts_h + row_h);
+                for side in [
+                    room.with_max_x(x(aim.place.0).min(room.right())),
+                    room.with_min_x(x(aim.place.1).max(room.left())),
+                ] {
+                    if side.is_positive() {
+                        gp.rect_filled(side, 0.0, Color32::from_black_alpha(black));
+                    }
+                }
+            }
             display = self.tools.says(plan, place.0, snap, m).filter(|_| gear);
         }
         if gear && tool.is_none() && slot.is_some() {

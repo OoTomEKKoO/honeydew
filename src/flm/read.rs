@@ -792,6 +792,9 @@ impl Reader {
         if !has_main || (!has_link && prefix == Prefix::Magic(MAGIC_SL02)) {
             return Err(FlmError::new(&chunk.path, FlmErrorKind::MissingChunk));
         }
+        if let Some(flips) = slot.file.flips.as_mut().filter(|f| f.now.is_none()) {
+            flips.find(slot.file.edit.as_ref().map_or(&[], |e| &e.slices));
+        }
         // STR1 wins; STRC alone forces mode 1 and rounds the pitch ratio to semitones.
         let state = str1.or_else(|| {
             strc.map(|(_, ratio, pitch)| {
@@ -1502,24 +1505,31 @@ fn clip_edit(mut r: Cursor<'_>) -> Option<ClipEdit> {
     Some(edit)
 }
 
-/// An `HDFl` (`flm::write`). A take that holds nothing sensible is left out; `None` for a version not known.
+/// An `HDFl` (`flm::write`). A take that holds nothing sensible is left out; `None` for a version not known. Version 1 had
+/// the locked slices by where they start in the source, and left open which take plays ([`Flips::find`]).
 fn flips(chunk: &Chunk<'_>) -> Option<Flips> {
     let mut r = chunk.reader();
-    if r.u8().ok()? != 1 {
-        return None;
-    }
+    let version = r.u8().ok().filter(|v| (1..=2).contains(v))?;
     let mut flips = Flips::default();
     for v in &mut flips.amounts.0 {
         *v = r.f32().ok().filter(|v| (0.0..=1.0).contains(v))?;
     }
     flips.cut = r.u8().ok()? != 0;
     flips.next = usize::from(r.u8().ok()?) % TAKES;
+    if version > 1 {
+        flips.now = Some(usize::from(r.u8().ok()?)).filter(|&k| k < TAKES);
+    }
     let count = r.u32().ok().filter(|&n| n as usize <= MAX_ITEMS)?;
+    let mut starts = Vec::new();
     for _ in 0..count {
-        flips.locks.push(r.f64().ok().filter(|v| v.is_finite())?);
+        match version {
+            1 => starts.push(r.f64().ok()?),
+            _ => flips.locks.push(r.u32().ok()? as usize),
+        }
     }
     while let Ok(well) = r.u8() {
-        let held = r.u8().ok()? != 0;
+        let flags = r.u8().ok()?;
+        let (held, hand) = (flags & 1 != 0, flags & 2 != 0);
         let seed = u64::from(r.u32().ok()?) | u64::from(r.u32().ok()?) << 32;
         let len = r.u32().ok()? as usize;
         let slices = clip_edit(Cursor::new(r.take(len).ok()?, ""))?.slices;
@@ -1527,10 +1537,20 @@ fn flips(chunk: &Chunk<'_>) -> Option<Flips> {
             continue;
         }
         match flips.takes.get_mut(usize::from(well)) {
-            Some(take) => *take = Some(Take { seed, slices, held }),
+            Some(take) => {
+                *take = Some(Take {
+                    seed,
+                    slices,
+                    held,
+                    hand,
+                })
+            }
             None => flips.base = slices,
         }
     }
+    let of = |start: &f64| flips.base.iter().position(|s| s.start == *start);
+    flips.locks.extend(starts.iter().filter_map(of));
+    flips.now = flips.now.filter(|&k| flips.takes[k].is_some());
     Some(flips)
 }
 
@@ -2085,6 +2105,62 @@ mod table_tests {
         cut.truncate(6);
         assert!(table_chunk(&cut).is_none(), "cut inside the name");
         assert!(table_chunk(&[]).is_none() && table_chunk(&[0, 1]).is_none());
+    }
+}
+
+#[cfg(test)]
+mod flip_tests {
+    use super::*;
+
+    /// The takes as the APK of 2.1. wrote them: the locks are starts in the source, and nothing says which one plays.
+    #[test]
+    fn takes_of_version_1_keep_their_locks_and_their_original() {
+        let mut bytes: Vec<u8> = vec![1];
+        (0..6).for_each(|_| bytes.extend(0.5_f32.to_le_bytes()));
+        bytes.extend([1, 2]);
+        bytes.extend(2_u32.to_le_bytes());
+        // One of them is no slice's any more.
+        bytes.extend(0.5_f64.to_le_bytes());
+        bytes.extend(0.3_f64.to_le_bytes());
+        let slices = |second: f32| {
+            let mut plan: Vec<u8> = vec![1, 0];
+            plan.extend([0; 16]);
+            plan.extend(2_u32.to_le_bytes());
+            for (a, b, pitch) in [(0.0_f64, 0.5_f64, 0.0), (0.5, 1.0, second)] {
+                plan.extend([a.to_le_bytes(), b.to_le_bytes()].concat());
+                for v in [1.0, pitch, 1.0_f32] {
+                    plan.extend(v.to_le_bytes());
+                }
+                plan.extend([1, 0]);
+            }
+            plan
+        };
+        for (well, held, pitch) in [(255, 0, 0.0), (1, 1, 7.0)] {
+            bytes.extend([well, held]);
+            bytes.extend(9_u64.to_le_bytes());
+            let plan = slices(pitch);
+            bytes.extend((plan.len() as u32).to_le_bytes());
+            bytes.extend(plan);
+        }
+        let chunk = Chunk {
+            id: *b"HDFl",
+            payload: &bytes,
+            path: String::new(),
+        };
+        let mut read = flips(&chunk).expect("takes");
+        assert_eq!(
+            (read.locks.as_slice(), read.next, read.cut),
+            (&[1][..], 2, true)
+        );
+        let take = read.takes[1].clone().expect("a take");
+        assert!(take.held && !take.hand && take.seed == 9);
+        assert_eq!(read.base.len(), 2);
+        assert!(read.base.iter().all(Slice::is_plain));
+        read.find(&take.slices);
+        assert_eq!(read.now, Some(1));
+        let base = read.base.clone();
+        read.find(&base);
+        assert_eq!(read.now, None);
     }
 }
 

@@ -2811,7 +2811,8 @@ fn the_takes_of_a_flip_survive_a_save_and_a_reload() {
         base: vec![Slice::new(0.0, 0.5), Slice::new(0.5, 1.0)],
         cut: true,
         next: 3,
-        locks: vec![0.5],
+        locks: vec![1],
+        now: Some(2),
         ..Flips::default()
     };
     flips.amounts.0[4] = 0.75;
@@ -2822,6 +2823,7 @@ fn the_takes_of_a_flip_survive_a_save_and_a_reload() {
             seed: u64::MAX - k as u64,
             slices,
             held: k == 2,
+            hand: k == 0,
         });
     }
     let slot = |song: &mut Song| {

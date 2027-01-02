@@ -725,7 +725,11 @@ fn flip_makes_takes_of_a_loop() {
     assert_eq!(slices(&rig), first);
     rig.click_id(take(0));
     frames(&mut rig, 6);
+    assert_eq!(slices(&rig), first, "once more it only plays");
+    rig.click_id(egui::Id::new("audio_editor").with("flip").with("original"));
+    frames(&mut rig, 6);
     assert!(slices(&rig).is_empty());
+    picture(&mut rig, "app_audio_flip_original");
     rig.click_id(take(3));
     frames(&mut rig, 6);
     assert_eq!(slices(&rig), last);
@@ -768,6 +772,129 @@ fn flip_makes_takes_of_a_loop() {
         "it is under the finger"
     );
 }
+
+/// A finger on a slice brings it close, `FLIP` and `ORIGINAL` are for it alone then, a tap beside it goes on to the next one,
+/// and its key and Android's Back lead back to the very view from before. The ORIGINAL outlives all of it.
+#[test]
+fn a_tapped_slice_comes_into_focus_and_is_flipped_alone() {
+    let mut rig = audio(5, "app_audio_focus_first");
+    let own = |name: &'static str| egui::Id::new("audio_editor").with("flip").with(name);
+    let (flip, original) = (own("FLIP").with("FLIP"), own("original"));
+    let view = |rig: &Rig| rig.app.slots.audio_editor.editor.view_of();
+    let focus = |rig: &Rig| rig.app.slots.audio_editor.editor.tools.focus();
+    let slices = |rig: &Rig| {
+        let edit = slot(rig).file.edit.as_deref();
+        edit.map_or(Vec::new(), |e| e.slices.clone())
+    };
+    let flips = |rig: &Rig| slot(rig).file.flips.clone().expect("takes");
+    let grid = rig
+        .ctx
+        .read_response(egui::Id::new("audio_editor").with("grid"));
+    let grid = grid.expect("the sound").rect;
+    let tap = |rig: &mut Rig, share: f32| {
+        rig.click(pos2(grid.left() + share * grid.width(), grid.center().y));
+        frames(rig, 30);
+    };
+    let whole = view(&rig);
+    tap(&mut rig, 0.3);
+    let i = focus(&rig).expect("in focus");
+    let near = view(&rig);
+    assert!(near.beat_w > 2.0 * whole.beat_w, "{near:?}");
+    picture(&mut rig, "app_audio_focus");
+    assert!(slot(&rig).file.edit.is_none(), "a look changes nothing");
+    // The ORIGINAL plays: a take of its own comes of it, with only this slice another one.
+    let steps = rig.app.history.steps();
+    rig.click_id(flip);
+    frames(&mut rig, 6);
+    assert_eq!(rig.app.history.steps(), steps + 1);
+    let base = flips(&rig).base;
+    let changed = |a: &[honeydew_audio::clip_edit::Slice]| -> Vec<usize> {
+        assert_eq!(a.len(), base.len());
+        (0..a.len()).filter(|&k| a[k] != base[k]).collect()
+    };
+    assert_eq!(changed(&slices(&rig)), [i]);
+    assert_eq!((flips(&rig).now, focus(&rig)), (Some(0), Some(i)));
+    // Again and again in the same well, every time another one.
+    for _ in 0..10 {
+        let was = slices(&rig);
+        rig.click_id(flip);
+        frames(&mut rig, 6);
+        assert_ne!(slices(&rig), was);
+        assert_eq!(changed(&slices(&rig)), [i]);
+    }
+    assert!(flips(&rig).takes[1].is_none());
+    assert_eq!(view(&rig), near);
+    picture(&mut rig, "app_audio_focus_flipped");
+    // The one beside it: what is left of it at the edge is enough for the finger.
+    tap(&mut rig, 0.95);
+    assert_eq!(focus(&rig), Some(i + 1));
+    assert!(view(&rig).left > near.left);
+    rig.click_id(flip);
+    frames(&mut rig, 6);
+    assert_eq!(changed(&slices(&rig)), [i, i + 1]);
+    rig.click_id(original);
+    frames(&mut rig, 6);
+    assert_eq!(changed(&slices(&rig)), [i], "only this one is brought back");
+    // A held take stays as it is: the throw is a new one.
+    rig.click_id(own("KEEP").with("KEEP"));
+    frames(&mut rig, 6);
+    let held = flips(&rig).takes[0].clone();
+    rig.click_id(flip);
+    frames(&mut rig, 6);
+    assert_eq!(
+        (flips(&rig).now, flips(&rig).takes[0].clone()),
+        (Some(1), held)
+    );
+    // Its key leads back to the very view, and so does Back.
+    let field = egui::Id::new("audio_editor").with("block").with("field");
+    let name = format!("SLICE {}", i + 2);
+    rig.click_id(field.with(name.as_str()));
+    frames(&mut rig, 30);
+    assert_eq!((focus(&rig), view(&rig)), (None, whole));
+    tap(&mut rig, 0.3);
+    assert_eq!(focus(&rig), Some(i));
+    let back = |pressed| egui::Event::Key {
+        key: egui::Key::BrowserBack,
+        physical_key: None,
+        pressed,
+        repeat: false,
+        modifiers: egui::Modifiers::NONE,
+    };
+    rig.frame(vec![back(true), back(false)]);
+    frames(&mut rig, 30);
+    assert_eq!((focus(&rig), view(&rig)), (None, whole));
+    assert!(rig.app.nav.overlays.is_empty(), "no question whether to go");
+    // By hand on the other page, where the take goes along.
+    let tabs = rig.ctx.read_response(desk("block", "tabs")).unwrap().rect;
+    let page = |rig: &mut Rig, k: usize| {
+        let x = tabs.left() + tabs.width() * (k as f32 + 0.5) / TABS as f32;
+        rig.click(pos2(x, tabs.center().y));
+        frames(rig, 30);
+    };
+    page(&mut rig, 2);
+    tap(&mut rig, 0.3);
+    assert_eq!(focus(&rig), Some(i));
+    let before = (slices(&rig), flips(&rig));
+    rig.click_id(desk("slice foot", "M"));
+    frames(&mut rig, 6);
+    assert_eq!(flips(&rig).takes[1].as_ref().unwrap().slices, slices(&rig));
+    assert_ne!(slices(&rig), before.0);
+    undo(&mut rig);
+    assert_eq!((slices(&rig), flips(&rig)), before);
+    page(&mut rig, 3);
+    assert_eq!(focus(&rig), Some(i), "between the two pages it stays");
+    page(&mut rig, 0);
+    frames(&mut rig, 20);
+    assert_eq!(view(&rig), whole);
+    page(&mut rig, 3);
+    rig.click_id(original);
+    frames(&mut rig, 6);
+    assert!(slices(&rig).is_empty());
+    assert_eq!(flips(&rig).base, base, "bit for bit");
+}
+
+/// How many pages the block has.
+const TABS: usize = 4;
 
 /// The field over the heads: LOOP takes the loop away and brings it back, the position opens a list of places, and a menu
 /// goes with the view it was opened in.

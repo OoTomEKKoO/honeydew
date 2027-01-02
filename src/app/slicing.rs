@@ -6,7 +6,7 @@
 use std::path::Path;
 use std::sync::Arc;
 
-use honeydew_audio::clip_edit::{ClipEdit, WarpMode};
+use honeydew_audio::clip_edit::{ClipEdit, Slice, WarpMode};
 use honeydew_audio::sample::{SampleData, SampleMeta};
 use honeydew_audio::wav_writer::float32_wav;
 
@@ -24,7 +24,7 @@ use crate::ui::drums::PAD_COUNT;
 use crate::ui::file_drag::{self, Pull};
 use crate::ui::preview::ClipKey;
 use crate::ui::sample_row::{self, CUT_STEPS, Ctl, Page, clip_mut};
-use crate::ui::views::{Nav, SongEdit, View, sample_picker};
+use crate::ui::views::{Nav, Overlay, SongEdit, View, sample_picker};
 use honeydew_audio::device::AudioCommand;
 
 /// A whole clip plays after `DICE` up to this long, in seconds.
@@ -174,6 +174,74 @@ pub(crate) fn page(
     page().unwrap_or_default()
 }
 
+impl Tools {
+    /// The clip was cut anew: the takes, where there are any, stand beside that as their ORIGINAL, for the song to keep.
+    fn recut(&mut self, slices: &[Slice], cut: bool) -> Option<Box<Flips>> {
+        if !self.flips.kept.any() {
+            return None;
+        }
+        self.flips.kept.recut(slices, cut);
+        self.flips.store()
+    }
+
+    /// Key `ctl` of the `FLIP` page for all slices. Whether it did anything.
+    fn flip_all(&mut self, edit: &mut ClipEdit, ctl: Ctl, seed: u64) -> bool {
+        let flips = &mut self.flips.kept;
+        match ctl {
+            Ctl::Flip => flips.roll(edit, seed).is_some(),
+            Ctl::FlipAgain => flips.again(edit),
+            Ctl::Take(k) => flips.pick(edit, k.into()),
+            _ => {
+                flips.original(edit);
+                true
+            }
+        }
+    }
+
+    /// Key `ctl` of the `FLIP` page for slice `i` alone, which is in focus; the wells still are whole takes.
+    fn flip_focus(&mut self, edit: &mut ClipEdit, i: usize, ctl: Ctl, seed: u64) -> bool {
+        let flips = &mut self.flips.kept;
+        let original = flips.base.clone();
+        match ctl {
+            Ctl::Flip if !flips.locked(i) => {
+                let Some((slice, made)) =
+                    clip_ops::flip_one(edit, &original, i, &flips.amounts, seed)
+                else {
+                    return false;
+                };
+                let done = flips.one(edit, i, slice);
+                self.thrown = done.then_some((i, made));
+                done
+            }
+            // The knobs are this throw's.
+            Ctl::FlipAgain => {
+                let seed = self.thrown.filter(|t| t.0 == i && flips.open().is_some());
+                let slice =
+                    seed.and_then(|t| clip_ops::throw(edit, &original, i, &flips.amounts, t.1));
+                slice.is_some_and(|s| flips.one(edit, i, s))
+            }
+            Ctl::Take(k) => {
+                self.thrown = None;
+                flips.pick(edit, k.into())
+            }
+            Ctl::Original => {
+                self.thrown = None;
+                let back = clip_ops::original_at(edit, &original, i);
+                match back.filter(|_| flips.now.is_some() || edit.slices != original) {
+                    Some(s) if s != edit.slices[i] => flips.one(edit, i, s),
+                    _ => {
+                        if flips.now.is_none() && edit.slices == original {
+                            flips.original(edit);
+                        }
+                        true
+                    }
+                }
+            }
+            _ => false,
+        }
+    }
+}
+
 impl HoneydewApp {
     fn tool(&self, key: ClipKey) -> Option<Tool> {
         tool(self.nav.view, &self.slots.audio_editor.editor, key)
@@ -234,15 +302,16 @@ impl HoneydewApp {
         }
         let mut edit = tools.plan(&w.slot, tool, end);
         let stored = w.slot.file.edit.as_ref();
-        let mut touched = true;
+        let (mut touched, mut flips) = (true, None);
         match ctl {
             Ctl::Tighten => edit.tighten = v,
             Ctl::Swing => edit.swing = v,
             // The song's slices follow the setting; a clip that has none yet only shows where it would be cut.
             Ctl::Sens | Ctl::CutStep if tool == Tool::Slice => {
                 touched = stored.is_some_and(|e| !e.slices.is_empty());
-                tools.picked = None;
+                tools.leave();
                 tools.cut(&mut edit, end);
+                flips = tools.recut(&edit.slices, touched);
             }
             Ctl::Sens => touched = edit.tighten > 0.0 || edit.swing > 0.0,
             // `FADE` without a picked slice is every slice's.
@@ -262,9 +331,10 @@ impl HoneydewApp {
             let place = tools.picked.and_then(|i| edit.places().get(i).copied());
             tools.audition = place;
         }
-        if touched {
-            let changed = self.give_plan(key, edit);
-            self.drag_edit(changed, done, tick);
+        let kept = flips.is_some_and(|f| self.give_flips(key, f));
+        if touched || kept {
+            let changed = touched && self.give_plan(key, edit);
+            self.drag_edit(changed || kept, done, tick);
         }
         true
     }
@@ -342,11 +412,17 @@ impl HoneydewApp {
             }
             Ctl::CutHits | Ctl::CutGrid => {
                 tools.grid = ctl == Ctl::CutGrid;
-                tools.picked = None;
+                tools.leave();
+                tools.cut(&mut edit, end);
+                flips = tools.recut(&edit.slices, stored);
                 if !stored {
+                    if let Some(flips) = flips
+                        && self.give_flips(key, flips)
+                    {
+                        self.song_edited(SongEdit::Param, tick);
+                    }
                     return;
                 }
-                tools.cut(&mut edit, end);
             }
             Ctl::Dice => {
                 clip_ops::dice(&mut edit, seed);
@@ -354,19 +430,33 @@ impl HoneydewApp {
                 let seconds = end * 60.0 / self.song.tempo_bpm;
                 tools.audition = (seconds <= DICE_PLAY_S).then_some((0.0, 1.0));
             }
-            Ctl::Flip | Ctl::FlipAgain | Ctl::Take(_) => {
-                match ctl {
-                    Ctl::Flip if tools.flips.roll(&mut edit, seed) => {}
-                    Ctl::Take(k) if tools.flips.pick(&mut edit, k.into()) => {}
-                    Ctl::FlipAgain if tools.flips.again(&mut edit) => {}
+            Ctl::Flip | Ctl::FlipAgain | Ctl::Take(_) | Ctl::Original => {
+                let focus = tools.focus().filter(|&i| i < edit.slices.len());
+                let done = match focus {
+                    Some(i) => tools.flip_focus(&mut edit, i, ctl, seed),
+                    None => tools.flip_all(&mut edit, ctl, seed),
+                };
+                if !done {
                     // The knobs are the clip's, whether a take follows them or not.
-                    Ctl::FlipAgain => return self.store_flips(key, tick),
-                    _ => return,
+                    if ctl == Ctl::FlipAgain {
+                        self.store_flips(key, tick);
+                    }
+                    return;
                 }
                 flips = tools.flips.store();
-                tools.picked = None;
-                let seconds = end * 60.0 / self.song.tempo_bpm;
-                tools.audition = (seconds <= DICE_PLAY_S).then_some((0.0, 1.0));
+                match focus.map(|i| i.min(edit.slices.len().saturating_sub(1))) {
+                    // The slice at this place, whichever take it is of now.
+                    Some(i) => {
+                        tools.picked = Some(i);
+                        let shown = tools.flips.shown(&edit);
+                        tools.audition = shown.places().get(i).copied();
+                    }
+                    None => {
+                        tools.picked = None;
+                        let seconds = end * 60.0 / self.song.tempo_bpm;
+                        tools.audition = (seconds <= DICE_PLAY_S).then_some((0.0, 1.0));
+                    }
+                }
             }
             Ctl::Keep => {
                 tools.flips.keep();
@@ -375,7 +465,10 @@ impl HoneydewApp {
             Ctl::FlipStore => return self.store_flips(key, tick),
             Ctl::Reset => {
                 edit.slices.clear();
-                tools.picked = None;
+                let mut fresh = edit.clone();
+                tools.cut(&mut fresh, end);
+                flips = tools.recut(&fresh.slices, false);
+                tools.leave();
             }
             Ctl::All => {
                 tools.picked = None;
@@ -412,6 +505,17 @@ impl HoneydewApp {
         } else if kept {
             self.song_edited(SongEdit::Param, tick);
         }
+    }
+
+    /// Android's Back leaves the slice in focus first, while its editor stands in front. Whether there was one.
+    pub(super) fn leave_focus(&mut self) -> bool {
+        let rack = |o: &Overlay| matches!(o, Overlay::Rack(_));
+        let front = self.nav.overlays.is_empty()
+            || self.nav.rack_behind && self.nav.overlays.iter().all(rack);
+        matches!(self.nav.view, View::AudioEditor(_))
+            && front
+            && !self.back_modal
+            && self.slots.audio_editor.editor.leave_focus()
     }
 
     /// Keeps what the `FLIP` page has changed with the clip.

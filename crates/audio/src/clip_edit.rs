@@ -141,7 +141,8 @@ pub struct ClipEdit {
     /// How far `TIGHTEN` pulls the hits to the grid, 0 … 1, and `SWING` the off steps, 0 … 1.
     pub tighten: f32,
     pub swing: f32,
-    /// In playing order; empty: not sliced. Together they are the whole source.
+    /// In playing order; empty: not sliced. Cut, they are the whole source once; a take of `FLIP` may play a part of it twice
+    /// in the place of another, as long as that one was.
     pub slices: Vec<Slice>,
 }
 
@@ -176,8 +177,8 @@ impl ClipEdit {
             && self.slices.windows(2).all(|w| w[0].end == w[1].start)
     }
 
-    /// Makes a plan from anywhere (a file) hold its invariants: finite, in order, in range. Slices that do not cover
-    /// the source once each go.
+    /// Makes a plan from anywhere (a file) hold its invariants: finite, in order, in range. Slices that are no parts of
+    /// the source, or nowhere near as long as it all together, go.
     pub fn mend(&mut self) {
         let inside = |x: f64| x > 0.0 && x < 1.0;
         self.hits.retain(|&h| (0.0..1.0).contains(&h));
@@ -220,13 +221,9 @@ impl ClipEdit {
                 false => SLICE_FADE,
             });
         }
-        let mut order: Vec<(f64, f64)> = self.slices.iter().map(|s| (s.start, s.end)).collect();
-        order.sort_by(|a, b| a.0.total_cmp(&b.0));
-        let covers = order.first().is_some_and(|s| s.0 == 0.0)
-            && order.last().is_some_and(|s| s.1 == 1.0)
-            && order.iter().all(|s| s.1 > s.0)
-            && order.windows(2).all(|w| w[0].1 == w[1].0);
-        if !covers || self.slices.len() > MAX_ITEMS {
+        let parts = (self.slices.iter()).all(|s| s.start >= 0.0 && s.end <= 1.0 && s.end > s.start);
+        // Markers moved since a part was copied leave them a little longer or shorter: that is evened out ([`Self::places`]).
+        if !parts || !(0.5..=2.0).contains(&self.total()) || self.slices.len() > MAX_ITEMS {
             self.slices.clear();
         }
     }
@@ -257,13 +254,29 @@ impl ClipEdit {
         }
     }
 
+    /// How long all slices are together, as they lie in the warped source: 1, but where one is a copy and a marker moved.
+    fn total(&self) -> f64 {
+        (self.slices.iter())
+            .map(|s| self.warped(s.end) - self.warped(s.start))
+            .sum()
+    }
+
     /// Where each slice plays: (start, end) in the list's order; the last ends at 1.
     pub fn places(&self) -> Vec<(f64, f64)> {
         let mut at = 0.0;
+        let total = if self.slices.is_empty() {
+            1.0
+        } else {
+            self.total()
+        };
+        let even = match (total - 1.0).abs() > 1e-9 && total > 0.0 {
+            true => 1.0 / total,
+            false => 1.0,
+        };
         let mut places: Vec<(f64, f64)> = (self.whole_or_slices().iter())
             .map(|s| {
                 let from = at;
-                at += self.warped(s.end) - self.warped(s.start);
+                at += (self.warped(s.end) - self.warped(s.start)) * even;
                 (from, at)
             })
             .collect();

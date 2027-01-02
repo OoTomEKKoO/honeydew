@@ -61,11 +61,21 @@ pub fn split(edit: &mut ClipEdit, index: usize, grid: Option<f64>) -> bool {
 }
 
 /// Joins slice `index` with the one of the source next to it, the later one where there is one; what was done to
-/// `index` holds for both. Returns the joined slice's place in the list.
+/// `index` holds for both. A copy, which has none, takes the time of the one that plays after it, or before. Returns the
+/// joined slice's place in the list.
 pub fn join(edit: &mut ClipEdit, index: usize) -> Option<usize> {
     let s = *edit.slices.get(index)?;
     let next = edit.slices.iter().position(|o| o.start == s.end);
-    let other = next.or_else(|| edit.slices.iter().position(|o| o.end == s.start))?;
+    let before = || edit.slices.iter().position(|o| o.end == s.start);
+    let Some(other) = next.or_else(before) else {
+        let other = match index + 1 < edit.slices.len() {
+            true => index + 1,
+            false => index.checked_sub(1)?,
+        };
+        edit.slices[index] = fitted(edit, s, long(edit, index) + long(edit, other));
+        edit.slices.remove(other);
+        return Some(index - usize::from(other < index));
+    };
     let o = edit.slices[other];
     (edit.slices[index].start, edit.slices[index].end) = (s.start.min(o.start), s.end.max(o.end));
     edit.slices.remove(other);
@@ -73,13 +83,14 @@ pub fn join(edit: &mut ClipEdit, index: usize) -> Option<usize> {
 }
 
 /// Moves the cut that starts slice `index` to the source place `to`, between the ends of its two neighbours in the
-/// source. Whether it moved; the source's own start does not.
+/// source. A copy, which has none before it there, takes the time from the one that plays before it. Whether it moved; the
+/// source's own start does not.
 pub fn move_cut(edit: &mut ClipEdit, index: usize, to: f64) -> bool {
     let Some(&s) = edit.slices.get(index) else {
         return false;
     };
     let Some(before) = edit.slices.iter().position(|o| o.end == s.start) else {
-        return false;
+        return move_copy(edit, index, to);
     };
     let (low, high) = (edit.slices[before].start + MIN_GAP, s.end - MIN_GAP);
     if low >= high {
@@ -88,6 +99,25 @@ pub fn move_cut(edit: &mut ClipEdit, index: usize, to: f64) -> bool {
     let to = to.clamp(low, high);
     (edit.slices[before].end, edit.slices[index].start) = (to, to);
     to != s.start
+}
+
+/// [`move_cut`] of a slice that goes on from no other one: what it loses, the one that plays before it gains.
+fn move_copy(edit: &mut ClipEdit, index: usize, to: f64) -> bool {
+    let (Some(before), s) = (index.checked_sub(1), edit.slices[index]) else {
+        return false;
+    };
+    let b = edit.slices[before];
+    let (from, end) = (edit.warped(s.start), edit.warped(b.end));
+    // Both stay inside the source and keep a little.
+    let low = (edit.warped(b.start) + MIN_GAP - end).max(-from);
+    let high = (edit.warped(s.end) - MIN_GAP - from).min(1.0 - end);
+    if low >= high {
+        return false;
+    }
+    let by = (edit.warped(to) - from).clamp(low, high);
+    let (start, stop) = (edit.unwarped(from + by), edit.unwarped(end + by));
+    (edit.slices[index].start, edit.slices[before].end) = (start, stop);
+    start != s.start
 }
 
 /// Moves slice `index` so that it plays before the one now at `before` (the list's length: last). Returns its new
@@ -148,25 +178,34 @@ impl Default for Flip {
     }
 }
 
-/// A take of `edit`'s slices: the first one stays (the downbeat), and so do the `locked` ones; the others swap only with
-/// ones about as long, so that the beat stays, and have things done to them as `by` says. Every slice draws the same
-/// numbers whatever `by` says: turning one of its knobs up only adds to the take. One thing at a time is made of a slice
-/// ([`Shape`]), and no two rolls that go somewhere come one after the other: that would be too much.
-pub fn flip(edit: &ClipEdit, by: &Flip, locked: impl Fn(&Slice) -> bool, seed: u64) -> Vec<Slice> {
+/// The numbers a seed gives, 0 up to 1, one after the other.
+fn numbers(seed: u64) -> impl FnMut() -> f32 {
     let mut state = seed ^ 0x9e37_79b9_7f4a_7c15;
-    let mut unit = || {
+    move || {
         // splitmix64
         state = state.wrapping_add(0x9e37_79b9_7f4a_7c15);
         let mut z = state;
         z = (z ^ (z >> 30)).wrapping_mul(0xbf58_476d_1ce4_e5b9);
         z = (z ^ (z >> 27)).wrapping_mul(0x94d0_49bb_1331_11eb);
         ((z ^ (z >> 31)) >> 40) as f32 / (1u32 << 24) as f32
-    };
+    }
+}
+
+/// Which of `n` the number `r` is.
+fn pick(r: f32, n: usize) -> usize {
+    ((r * n as f32) as usize).min(n.saturating_sub(1))
+}
+
+/// A take of `edit`'s slices: the first one stays (the downbeat), and so do those at the `locked` places; the others swap
+/// only with ones about as long, so that the beat stays, and have things done to them as `by` says. Every slice draws the
+/// same numbers whatever `by` says: turning one of its knobs up only adds to the take. One thing at a time is made of a
+/// slice ([`Shape`]), and no two rolls that go somewhere come one after the other: that would be too much.
+pub fn flip(edit: &ClipEdit, by: &Flip, locked: impl Fn(usize) -> bool, seed: u64) -> Vec<Slice> {
+    let mut unit = numbers(seed);
     let mut slices = edit.slices.clone();
-    let free: Vec<usize> = (1..slices.len()).filter(|&i| !locked(&slices[i])).collect();
-    let [order, reverse, roll, pitch, tape, gate] = by.0;
+    let free: Vec<usize> = (1..slices.len()).filter(|&i| !locked(i)).collect();
+    let order = by.0[0];
     let long = |s: &Slice| edit.warped(s.end) - edit.warped(s.start);
-    let pick = |r: f32, n: usize| ((r * n as f32) as usize).min(n.saturating_sub(1));
     for &i in &free {
         let (r, mate) = (unit(), free[pick(unit(), free.len())]);
         let (a, b) = (long(&slices[i]), long(&slices[mate]));
@@ -186,53 +225,151 @@ pub fn flip(edit: &ClipEdit, by: &Flip, locked: impl Fn(&Slice) -> bool, seed: u
             let (a, b) = (long(&slices[i]), long(next));
             free.contains(&(i + 1)) && next.shape == Shape::Plain && a.min(b) > 0.9 * a.max(b)
         });
-        let s = &mut slices[i];
-        // What is there by hand stays.
-        let plain = s.shape == Shape::Plain && s.repeat == 1;
-        if plain && r[0] < roll {
-            let far = rolled.is_none_or(|k| i > k + 2);
-            match pick(r[1], 10) {
-                5..=7 if far => s.shape = Shape::Roll,
-                8 if far => s.shape = Shape::Ladder,
-                9 if far && room => s.shape = Shape::Triplet,
-                k => s.repeat = [2, 2, 3, 4, 4, 2, 4, 8, 3, 3][k],
-            }
-            if s.shape != Shape::Plain {
-                rolled = Some(i);
-            }
-        } else if plain && r[2] < tape {
-            s.shape = match r[3] < 0.6 {
-                true => Shape::Stop,
-                false => Shape::SpinUp,
-            };
-        } else if r[4] < reverse {
-            match plain && r[5] < 0.4 {
-                true => s.shape = Shape::Suck,
-                false => s.reverse ^= true,
-            }
-        } else if plain && r[6] < 0.12 * order {
-            s.shape = Shape::Micro;
-        }
-        if r[7] < pitch {
-            match s.shape == Shape::Plain && s.repeat == 1 && r[8] < 0.3 {
-                true => s.shape = Shape::Dive,
-                false => {
-                    let by = [-12.0, -7.0, -5.0, 5.0, 7.0, 12.0][pick(r[8], 6)];
-                    s.pitch = (s.pitch + by).clamp(-24.0, 24.0);
-                }
-            }
-        }
-        // Cut short, or for a third of them left out: never what something was made of.
-        if r[9] < gate && s.shape == Shape::Plain {
-            let share = r[9] / gate;
-            match share < 1.0 / 3.0 {
-                true => s.mute = true,
-                false => s.decay = s.decay.min([0.25, 0.4, 0.6][pick(1.5 * share - 0.5, 3)]),
-            }
+        let far = rolled.is_none_or(|k| i > k + 2);
+        if treat(&mut slices[i], r, by, (far, room)) {
+            rolled = Some(i);
         }
     }
     slices
 }
+
+/// Makes of `s` what `by` and the numbers `r` say: a roll that goes somewhere only where there is none near (`far`), a
+/// TRIPLET only with `room` for it. Whether it is such a roll now.
+fn treat(s: &mut Slice, r: [f32; 10], by: &Flip, (far, room): (bool, bool)) -> bool {
+    let [order, reverse, roll, pitch, tape, gate] = by.0;
+    // What is there by hand stays.
+    let plain = s.shape == Shape::Plain && s.repeat == 1;
+    let mut rolls = false;
+    if plain && r[0] < roll {
+        match pick(r[1], 10) {
+            5..=7 if far => s.shape = Shape::Roll,
+            8 if far => s.shape = Shape::Ladder,
+            9 if far && room => s.shape = Shape::Triplet,
+            k => s.repeat = [2, 2, 3, 4, 4, 2, 4, 8, 3, 3][k],
+        }
+        rolls = s.shape != Shape::Plain;
+    } else if plain && r[2] < tape {
+        s.shape = match r[3] < 0.6 {
+            true => Shape::Stop,
+            false => Shape::SpinUp,
+        };
+    } else if r[4] < reverse {
+        match plain && r[5] < 0.4 {
+            true => s.shape = Shape::Suck,
+            false => s.reverse ^= true,
+        }
+    } else if plain && r[6] < 0.12 * order {
+        s.shape = Shape::Micro;
+    }
+    if r[7] < pitch {
+        match s.shape == Shape::Plain && s.repeat == 1 && r[8] < 0.3 {
+            true => s.shape = Shape::Dive,
+            false => {
+                let by = [-12.0, -7.0, -5.0, 5.0, 7.0, 12.0][pick(r[8], 6)];
+                s.pitch = (s.pitch + by).clamp(-24.0, 24.0);
+            }
+        }
+    }
+    // Cut short, or for a third of them left out: never what something was made of.
+    if r[9] < gate && s.shape == Shape::Plain {
+        let share = r[9] / gate;
+        match share < 1.0 / 3.0 {
+            true => s.mute = true,
+            false => s.decay = s.decay.min([0.25, 0.4, 0.6][pick(1.5 * share - 0.5, 3)]),
+        }
+    }
+    rolls
+}
+
+/// `s` made `len` long as it lies in the warped source of `edit`: cut, or going on into what comes after it, and where the
+/// source ends before that, begun earlier.
+fn fitted(edit: &ClipEdit, s: Slice, len: f64) -> Slice {
+    let from = edit.warped(s.start);
+    if (edit.warped(s.end) - from - len).abs() < 1e-12 {
+        return s;
+    }
+    let at = from.min(1.0 - len).max(0.0);
+    let start = if at == from {
+        s.start
+    } else {
+        edit.unwarped(at)
+    };
+    let end = match at + len > 1.0 - 1e-12 {
+        true => 1.0,
+        false => edit.unwarped(at + len),
+    };
+    Slice { start, end, ..s }
+}
+
+/// How long slice `i` of `edit` is as it lies in the warped source.
+fn long(edit: &ClipEdit, i: usize) -> f64 {
+    edit.warped(edit.slices[i].end) - edit.warped(edit.slices[i].start)
+}
+
+/// Which slice of `original` has the place of slice `i` of `edit`: the one of its number, or after a split or a join the one
+/// that plays in its middle.
+fn same_place(edit: &ClipEdit, original: &[Slice], i: usize) -> Option<usize> {
+    if edit.slices.len() == original.len() {
+        return (i < original.len()).then_some(i);
+    }
+    let (a, b) = *edit.places().get(i)?;
+    let whole = ClipEdit {
+        slices: original.to_vec(),
+        ..edit.clone()
+    };
+    (whole.places().iter()).position(|p| (p.0..p.1).contains(&(0.5 * (a + b))))
+}
+
+/// What `original` has at the place of slice `i` of `edit`, as long as that is: all others stay where they are.
+pub fn original_at(edit: &ClipEdit, original: &[Slice], i: usize) -> Option<Slice> {
+    let k = same_place(edit, original, i)?;
+    Some(fitted(edit, original[k], long(edit, i)))
+}
+
+/// One throw for slice `i` of `edit` alone: what `original` has there, or a copy of another of its slices (`ORDER`), with
+/// something done to it as `by` says, and just as long as the slice is now.
+pub fn throw(edit: &ClipEdit, original: &[Slice], i: usize, by: &Flip, seed: u64) -> Option<Slice> {
+    let own = same_place(edit, original, i)?;
+    let (len, mut unit) = (long(edit, i), numbers(seed));
+    // One that starts too late has not enough source left.
+    let others: Vec<usize> = (0..original.len())
+        .filter(|&k| k != own && edit.warped(original[k].start) + len <= 1.0 + 1e-9)
+        .collect();
+    let (r, k) = (unit(), pick(unit(), others.len()));
+    let from = if r < by.0[0] && !others.is_empty() {
+        others[k]
+    } else {
+        own
+    };
+    let mut s = fitted(edit, original[from], len);
+    // No TRIPLET: that takes the next one's place.
+    treat(&mut s, std::array::from_fn(|_| unit()), by, (true, false));
+    Some(s)
+}
+
+/// `FLIP` for slice `i` of `edit` alone ([`throw`]): thrown until it is another one than now and than the
+/// ORIGINAL's, which has a key of its own; and the seed that made it.
+/// Towards the last throws the knobs count for more, so that a small one brings something too. `None` where nothing does.
+pub fn flip_one(
+    edit: &ClipEdit,
+    original: &[Slice],
+    i: usize,
+    by: &Flip,
+    seed: u64,
+) -> Option<(Slice, u64)> {
+    let now = *edit.slices.get(i)?;
+    let plain = original_at(edit, original, i)?;
+    (0..THROWS).find_map(|n| {
+        let more = 1.0 + 0.5 * n.saturating_sub(THROWS / 2) as f32;
+        let by = Flip(by.0.map(|v| (v * more).min(1.0)));
+        let seed = seed.wrapping_add(n.wrapping_mul(0x9e37_79b9_7f4a_7c15));
+        let s = throw(edit, original, i, &by, seed)?;
+        (s != now && s != plain).then_some((s, seed))
+    })
+}
+
+/// So often [`flip_one`] tries.
+const THROWS: u64 = 64;
 
 /// How far a marker may go: its place in the source and the markers beside it, each part at most [`MAX_BEND`] times
 /// slower or faster.
@@ -522,7 +659,7 @@ mod tests {
         assert_eq!(still, edit.slices);
         let all = Flip([1.0; 6]);
         for seed in 0..20 {
-            let take = flip(&edit, &all, |s| s.start == 0.375, seed);
+            let take = flip(&edit, &all, |i| i == 3, seed);
             assert_eq!((take[0], take[3]), (edit.slices[0], edit.slices[3]));
             assert_ne!(take, edit.slices);
             let mut rolls = (take.iter().enumerate())
@@ -530,10 +667,106 @@ mod tests {
                 .map(|(i, _)| i);
             let first = rolls.next();
             assert!(rolls.all(|i| i > first.unwrap() + 2), "one roll at a time");
-            assert_eq!(take, flip(&edit, &all, |s| s.start == 0.375, seed));
+            assert_eq!(take, flip(&edit, &all, |i| i == 3, seed));
             let mut starts: Vec<f64> = take.iter().map(|s| s.start).collect();
             starts.sort_by(f64::total_cmp);
             assert!(starts.windows(2).all(|w| w[0] < w[1]), "every slice once");
         }
+    }
+
+    #[test]
+    fn one_slice_is_thrown_alone_and_all_others_stay_where_they_are() {
+        let hand = true;
+        let pins = [(0.3, 0.36), (0.7, 0.66)].map(|(src, dst)| Pin { src, dst, hand });
+        for pins in [Vec::new(), pins.to_vec()] {
+            let mut edit = ClipEdit {
+                pins,
+                ..ClipEdit::default()
+            };
+            cut_at(&mut edit, &[0.1, 0.25, 0.4, 0.5, 0.65, 0.75, 0.9]);
+            let original = edit.slices.clone();
+            let mut copies = 0;
+            for seed in 0..200 {
+                let i = seed as usize % edit.slices.len();
+                let before = edit.clone();
+                let by = Flip([0.8, 0.3, 0.3, 0.2, 0.2, 0.2]);
+                let (slice, made) = flip_one(&edit, &original, i, &by, seed).expect("another one");
+                assert_ne!(slice, edit.slices[i], "every throw brings something");
+                assert_eq!(throw(&edit, &original, i, &by, made), Some(slice));
+                edit.slices[i] = slice;
+                for k in (0..edit.slices.len()).filter(|&k| k != i) {
+                    assert_eq!(edit.slices[k], before.slices[k]);
+                }
+                for (a, b) in edit.places().iter().zip(before.places()) {
+                    assert!((a.0 - b.0).abs() < 1e-9 && (a.1 - b.1).abs() < 1e-9);
+                }
+                assert_ne!(slice.shape, Shape::Triplet);
+                copies += usize::from((slice.start - original[i].start).abs() > 1e-9);
+                whole(&edit);
+            }
+            assert!(copies > 50, "{copies}");
+            // At the end of the sample there is nothing to go on into: a longer one begins earlier.
+            let last = original[original.len() - 1];
+            let longer = fitted(&edit, last, 0.2);
+            assert_eq!((longer.end, longer.start < last.start), (1.0, true));
+            assert!((1.0 - edit.warped(longer.start) - 0.2).abs() < 1e-9);
+            // Back to what was there, bit for bit.
+            for i in 0..original.len() {
+                edit.slices[i] = original_at(&edit, &original, i).unwrap();
+            }
+            for (a, b) in edit.slices.iter().zip(&original) {
+                assert!((a.start - b.start).abs() < 1e-9 && (a.end - b.end).abs() < 1e-9);
+                assert_eq!(
+                    Slice {
+                        start: b.start,
+                        end: b.end,
+                        ..*a
+                    },
+                    *b
+                );
+            }
+            // No knob, nothing new.
+            edit.slices.clone_from(&original);
+            assert_eq!(flip_one(&edit, &original, 2, &Flip([0.0; 6]), 1), None);
+        }
+    }
+
+    #[test]
+    fn a_copy_is_joined_and_cut_like_any_other_slice() {
+        let mut edit = quarters();
+        // The second quarter plays again in the place of the last, and a marker moves after that.
+        edit.slices[3] = edit.slices[1];
+        edit.slices[0] = Slice {
+            start: 0.5,
+            end: 0.75,
+            ..edit.slices[0]
+        };
+        whole(&edit);
+        let mut cut = edit.clone();
+        assert!(move_cut(&mut cut, 2, 0.55));
+        assert!(
+            (cut.places()[2].0 - 0.55).abs() < 1e-9,
+            "{:?}",
+            cut.places()
+        );
+        assert_eq!(cut.places().last().unwrap().1, 1.0);
+        let mut joined = edit.clone();
+        assert_eq!(join(&mut joined, 3), Some(2));
+        let (_, last) = (joined.places()[0], joined.places()[2]);
+        assert!((last.0 - 0.5).abs() < 1e-9 && last.1 == 1.0, "{last:?}");
+        whole(&joined);
+        edit.pins.push(Pin {
+            src: 0.5,
+            dst: 0.6,
+            hand: true,
+        });
+        let places = edit.places();
+        assert!(
+            places
+                .windows(2)
+                .all(|w| w[0].1 == w[1].0 && w[0].1 > w[0].0)
+        );
+        assert_eq!(places.last().unwrap().1, 1.0);
+        whole(&edit);
     }
 }

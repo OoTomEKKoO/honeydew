@@ -4054,6 +4054,9 @@ impl HoneydewApp {
         let back = ctx.input_mut(|i| i.consume_key(egui::Modifiers::NONE, egui::Key::BrowserBack));
         #[cfg(target_os = "android")]
         let back = crate::android::take_back(ctx) || (back && !crate::android::back_callback());
+        if back && self.leave_focus() {
+            return;
+        }
         // With overlays open and no popup over them, the topmost overlay takes the close itself (`Slots::overlays`): no
         // view under it takes Back's Escape on the way (a focused editor's Escape only deselects, #147).
         let hand = !self.nav.overlays.is_empty() && !self.back_modal;

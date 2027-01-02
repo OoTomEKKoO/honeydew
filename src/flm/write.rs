@@ -937,26 +937,28 @@ fn write_clip_edit(writer: &mut ChunkWriter, edit: &ClipEdit) -> Result<(), FlmE
     Ok(())
 }
 
-/// An `HDFl`, the takes of a clip's `FLIP` page: u8 version 1, six f32 knobs, u8 whether the clip was cut, u8 next well, a
-/// u32 count of locked slices and the f64 start of each. Then records of u8 well (255: the slices the takes are made of),
-/// u8 held, u64 seed, a u32 length and an `HDWp` of that length with the slices.
+/// An `HDFl`, the takes of a clip's `FLIP` page: u8 version 2, six f32 knobs, u8 whether the clip was cut, u8 next well, u8
+/// the take that plays (255: none), a u32 count of locked slices and the u32 place of each. Then records of u8 well (255:
+/// the slices the takes are made of), u8 flags (1 held, 2 changed by hand), u64 seed, a u32 length and an `HDWp` of that length with the slices.
 fn write_flips(writer: &mut ChunkWriter, flips: &Flips) -> Result<(), FlmError> {
-    writer.u8(1)?;
+    writer.u8(2)?;
     for v in flips.amounts.0 {
         writer.f32(v)?;
     }
     writer.u8(flips.cut.into())?;
     writer.u8(flips.next as u8)?;
+    writer.u8(flips.now.map_or(255, |k| k as u8))?;
     writer.u32(flips.locks.len() as u32)?;
     for &lock in &flips.locks {
-        writer.f64(lock)?;
+        writer.u32(lock as u32)?;
     }
-    let base = (!flips.base.is_empty()).then_some((255, false, 0, &flips.base));
+    let base = (!flips.base.is_empty()).then_some((255, 0, 0, &flips.base));
+    let flags = |t: &crate::song::flips::Take| u8::from(t.held) | u8::from(t.hand) << 1;
     let takes = (flips.takes.iter().enumerate())
-        .filter_map(|(k, t)| t.as_ref().map(|t| (k as u8, t.held, t.seed, &t.slices)));
-    for (well, held, seed, slices) in base.into_iter().chain(takes) {
+        .filter_map(|(k, t)| t.as_ref().map(|t| (k as u8, flags(t), t.seed, &t.slices)));
+    for (well, flags, seed, slices) in base.into_iter().chain(takes) {
         writer.u8(well)?;
-        writer.u8(held.into())?;
+        writer.u8(flags)?;
         writer.raw(&seed.to_le_bytes())?;
         let edit = ClipEdit {
             slices: slices.clone(),
