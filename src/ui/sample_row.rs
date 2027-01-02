@@ -104,6 +104,14 @@ pub enum Ctl {
     Keep,
     /// The song gets the page's locks.
     FlipStore,
+    // COMP ([`crate::ui::audio_editor`]): the plan of picture `k`, a thrown one, the one in well `k`, and its `KEEP`.
+    Pattern(u8),
+    CompDice,
+    CompTake(u8),
+    CompKeep,
+    /// Lane `k` plays all through, or goes out of the clip.
+    LaneAll(u8),
+    LaneOut(u8),
     SliceGain,
     SlicePitch,
     SliceRepeat,
@@ -465,7 +473,7 @@ pub fn apply(song: &mut Song, key: ClipKey, ctl: Ctl, v: f32) -> bool {
         return false;
     };
     let mut slot = clip.file.sample.as_deref().cloned().unwrap_or_default();
-    set(&mut slot, ctl, v);
+    slot.work(|lane| set(lane, ctl, v));
     let changed = clip.file.sample.as_deref() != Some(&slot);
     if changed {
         clip.file.sample = Some(Box::new(slot));

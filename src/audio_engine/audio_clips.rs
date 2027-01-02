@@ -171,16 +171,17 @@ pub(super) fn build(
     let (mut pads, mut params, mut spans) = (Vec::new(), Vec::new(), Vec::new());
     for (clip, slot) in clips(channel) {
         let file = &slot.file;
+        let (own, reverse) = slot.outer();
         pads.push(Pad {
             sample: samples.pad_sample(slot),
             params: DEFAULTS,
             note: None,
-            reverse: file.reverse,
+            reverse,
             cut_group: 0,
             overlap: file.overlapping_voices,
             curves: file.curves,
         });
-        params.push(slot.params);
+        params.push(own);
         let start_beat = f64::from(clip.start_tick) / f64::from(PPQ);
         let end_beat = start_beat + clip.visible_ticks() / f64::from(PPQ);
         let mut envelopes: [Vec<(u32, f32)>; 3] = Default::default();
@@ -200,7 +201,7 @@ pub(super) fn build(
             offset: clip.offset_beats,
             envelopes,
             sync: slot.file.stretch_mode != 0,
-            speed: speed_ratio(slot.params[SPEED]),
+            speed: speed_ratio(own[SPEED]),
         });
     }
     if pads.is_empty() {
@@ -244,7 +245,7 @@ pub fn fit_audio_clip(clip: &mut Clip, samples: &SampleCache, bpm: f64, b: u32) 
     let beats = source_beats(
         sample.frames(),
         sample.sample_rate(),
-        slot.params[SPEED],
+        slot.outer().0[SPEED],
         bpm,
     );
     if !(beats.is_finite() && beats > 0.0) {
@@ -290,7 +291,7 @@ pub(super) fn actions(
             start,
             Action::ClipHit {
                 pad,
-                offset: offset * speed_ratio(slot.params[SPEED]) * 60.0 / f64::from(tempo_bpm),
+                offset: offset * speed_ratio(slot.outer().0[SPEED]) * 60.0 / f64::from(tempo_bpm),
             },
         )?;
         // At most one repetition a loop pass; `plays` bounded the passes.

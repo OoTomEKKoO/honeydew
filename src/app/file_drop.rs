@@ -269,7 +269,7 @@ impl HoneydewApp {
     }
 
     /// The message of a dropped file that did not load.
-    fn drop_failed(&mut self, path: &std::path::Path, error: &str) {
+    pub(super) fn drop_failed(&mut self, path: &std::path::Path, error: &str) {
         let lines = [
             IMPORT_FAILED.to_owned(),
             format!("{}: {error}", path.display()),
@@ -319,6 +319,8 @@ impl HoneydewApp {
         if let Some(Place::Clip(key)) = place {
             let (path, decoded) = picks.into_iter().next()?;
             match &decoded.wave {
+                // Two sounds: what becomes of them is asked.
+                Some(_) if self.has_sound(key) => self.ask_drop(key, path, decoded),
                 Some(wave) => {
                     let tempo = wave.data.meta.tempo;
                     self.slots.sample_picker.replace = Some(Replace { key, path, tempo });

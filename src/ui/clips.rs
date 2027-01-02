@@ -699,7 +699,7 @@ impl Clips {
             if let Some(clip) = find(app.song, r).filter(|_| !takes.iter().any(live)) {
                 let silent =
                     preview.is_some_and(|k| (k.channel, k.lane, k.id) != (r.channel, r.lane, r.id));
-                let wave = audio_wave(&mut app.audio.samples, app.files, clip, tempo);
+                let wave = heard_wave(&mut app.audio.samples, app.files, clip, tempo);
                 let channel = &app.song.channels[r.channel];
                 let pick = self.pick.filter(|p| p.0 == r).map_or(0, |p| p.1);
                 let look = Look {
@@ -2314,7 +2314,17 @@ fn stretch_clip(song: &mut Song, r: ClipRef, (frames, rate): (usize, u32), k: f6
         len_beats: len,
         ratio,
     };
+    // The clip as a whole, whichever of its lanes the editor works on.
+    let pick = |song: &mut Song, lane: usize| {
+        let slot = find_mut(song, r).and_then(|c| c.file.sample.as_deref_mut());
+        slot.and_then(|s| s.file.comp.as_deref_mut())
+            .map(|c| std::mem::replace(&mut c.picked, lane))
+    };
+    let worked = pick(song, 0);
     let changed = audio_editor::apply(song, (r.channel, r.lane, r.id), &stretched);
+    if let Some(lane) = worked {
+        pick(song, lane);
+    }
     if let Some(clip) = find_mut(song, r) {
         clip.visible_len_beats = visible;
     }
@@ -2756,6 +2766,22 @@ fn audio_wave(
     (wave.per_beat > 0.0 && wave.per_beat.is_finite()).then_some((source, wave))
 }
 
+/// [`audio_wave`] of what the clip plays: for one with more lanes the sound they are put together to.
+fn heard_wave(
+    samples: &mut SampleCache,
+    files: &ProjectFiles,
+    clip: &Clip,
+    tempo: f64,
+) -> Option<(Waveform, Wave)> {
+    let Some(whole) = (clip.file.sample.as_deref()).and_then(|s| samples.composite(s)) else {
+        return audio_wave(samples, files, clip, tempo);
+    };
+    let (speed, _) = clip.file.sample.as_deref()?.outer();
+    let (frames, rate) = (whole.data.frames(), whole.data.sample_rate);
+    let wave = Wave::new(frames, rate, tempo, speed[SPEED], 1.0, false);
+    (wave.per_beat > 0.0 && wave.per_beat.is_finite()).then_some((whole, wave))
+}
+
 /// An audio clip's waveform in `area` in `ink`, by the audio editor's laws (a column a device pixel from min/max peaks,
 /// mono centred at h/2 with scale h/2, stereo in halves, a column under a pixel a pixel line, a reversed sample
 /// mirrored, Speed and a SYNC stretch in the scale): each loop pass from its start, up to the sample's end or the
@@ -2786,6 +2812,8 @@ fn waveform(
     let sound = (wave.end() * ppq).min(lp);
     let rows = wave_rows(area, source.summary.len() > 1);
     let edit = clip.file.sample.as_deref();
+    // Lanes have their edits in the sound they are put together to.
+    let edit = edit.filter(|s| s.file.comp.is_none());
     let edit = edit.and_then(|s| s.file.edit.as_deref());
     let passes =
         ((from - base) / lp).floor().max(0.0) as u64..((to - base) / lp).ceil().max(0.0) as u64;

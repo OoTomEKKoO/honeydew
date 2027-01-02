@@ -847,7 +847,8 @@ pub fn show_clip(
     }
     let slot = |song: &Song, path: &Path, files: &ProjectFiles| {
         let clip = key.clip(song)?;
-        clip_pick(clip.file.sample.as_deref().cloned(), song, path, files)
+        let worked = clip.file.sample.as_deref().map(|s| s.solo(s.picked()));
+        clip_pick(worked, song, path, files)
     };
     let (path, decoded) = match pick(state, ui, app, picker, (true, false, None), slot) {
         Shown::Open => return None,
@@ -856,6 +857,23 @@ pub fn show_clip(
     };
     let tempo = decoded.wave.as_ref().and_then(|w| w.data.meta.tempo);
     let bpm = app.song.tempo_bpm;
+    let samples = &mut app.audio.samples;
+    if let Some(clip) = sample_row::clip_mut(app.song, key)
+        && let Some(slot) = clip.file.sample.as_deref_mut()
+        && slot.lanes() > 1
+    {
+        // The lane that is worked on gets it, as long as the clip is.
+        let lane = slot.picked();
+        if load_lane(slot, lane, &path, app.files, (tempo, bpm), |_| {
+            samples.forget_missing();
+            samples.absorb(decoded.samples);
+            samples
+        }) {
+            app.files.song_changed();
+            app.pick_loaded();
+        }
+        return landed(state, app.audio);
+    }
     if let Some(clip) = sample_row::clip_mut(app.song, key) {
         let mut slot = clip.file.sample.as_deref().cloned().unwrap_or_default();
         if load_clip_sample(&mut slot, &path, app.files, tempo, bpm) {
@@ -913,15 +931,11 @@ pub fn show_replace(
     nav
 }
 
-/// The audio clips of `song` playing the sample `key` ([`SampleKey::of_slot`]), in song order.
+/// The audio clips of `song` playing the sample `key` ([`SampleKey::of_slot`]), in any of their lanes, in song order.
 pub(crate) fn playing(song: &Song, key: &SampleKey) -> Vec<ClipRef> {
     let plays = |c: &&Clip| {
-        c.file
-            .sample
-            .as_deref()
-            .and_then(SampleKey::of_slot)
-            .as_ref()
-            == Some(key)
+        let slot = c.file.sample.as_deref();
+        slot.is_some_and(|s| (s.sounds()).any(|s| SampleKey::of_slot(s).as_ref() == Some(key)))
     };
     let mut clips = Vec::new();
     for (channel, c) in song.channels.iter().enumerate() {
@@ -966,7 +980,13 @@ pub(crate) fn replace_sample(
             continue;
         };
         // The same file for each: the first one not taking it is the first clip, unchanged.
-        if !load_clip_sample(slot, path, files, tempo, bpm) {
+        let mut took = true;
+        slot.each_sound(|slot| {
+            if SampleKey::of_slot(slot).as_ref() == Some(from) {
+                took &= load_clip_sample(slot, path, files, tempo, bpm);
+            }
+        });
+        if !took {
             return false;
         }
         if clip.visible_len_beats <= 0.0 {
@@ -976,6 +996,10 @@ pub(crate) fn replace_sample(
     samples.load_live(song, song, &sample_cache::reader(files));
     for &r in &clips {
         if let Some(clip) = sample_row::clip_mut(song, r.into()) {
+            // A clip's other lanes last as long as its first one does now.
+            if let Some(slot) = clip.file.sample.as_deref_mut() {
+                slot.fit_lanes(0, |s| sound_seconds(samples, s));
+            }
             fit_audio_clip(clip, samples, bpm, bar);
             if clip.offset_beats >= clip.file.source_len_beats {
                 clip.offset_beats = 0.0;
@@ -1762,6 +1786,35 @@ pub(crate) fn load_clip_sample(
     }
     sync(slot, tempo, bpm);
     true
+}
+
+/// Gives lane `lane` of a clip's `slot` the sample file at `path`, as [`load_clip_sample`] gives it to a clip with one sound, and
+/// makes it as long as the clip; where it is the first lane, the others as long as that is now. `absorbed` takes the decode into
+/// the cache it returns, which says how long the sounds are. Returns whether the lane took the file.
+pub(crate) fn load_lane<'a>(
+    slot: &mut SamplerSlot,
+    lane: usize,
+    path: &Path,
+    files: &ProjectFiles,
+    (tempo, bpm): (Option<f32>, f64),
+    absorbed: impl FnOnce(()) -> &'a mut SampleCache,
+) -> bool {
+    let target = match lane.checked_sub(1) {
+        Some(k) => (slot.file.comp.as_mut()).and_then(|c| c.lanes.get_mut(k)),
+        None => Some(&mut *slot),
+    };
+    if !target.is_some_and(|t| load_clip_sample(t, path, files, tempo, bpm)) {
+        return false;
+    }
+    let samples = absorbed(());
+    slot.fit_lanes(lane, |s| sound_seconds(samples, s));
+    true
+}
+
+/// How long the file of `slot` is, in seconds, once `samples` has it.
+pub(crate) fn sound_seconds(samples: &SampleCache, slot: &SamplerSlot) -> Option<f64> {
+    let sample = samples.get(&SampleKey::of_slot(slot)?)?;
+    Some(sample.frames() as f64 / f64::from(sample.sample_rate.max(1)))
 }
 
 /// [`load_clip_sample`]'s SYNC: a file with a tempo (`tempo`) turns it on with ratio fileBPM/songBPM (`bpm`); without

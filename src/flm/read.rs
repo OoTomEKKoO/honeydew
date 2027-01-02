@@ -26,6 +26,7 @@ use super::chunk::{
 use crate::panels::cstm::settings_from_cstm;
 use crate::params;
 use crate::song::Section;
+use crate::song::comp::{self, Comp, Part};
 use crate::song::flips::{Flips, TAKES, Take};
 use crate::song::mods::{
     MAX_NODES, MAX_SOURCES, MAX_STEPS, MAX_TARGETS, ModKind, ModSource, ModTarget,
@@ -688,6 +689,16 @@ impl Reader {
 
     /// A slot and its `MAIN` pad index.
     fn slot(&mut self, chunk: &Chunk<'_>) -> Result<(f64, SamplerSlot), FlmError> {
+        self.slot_or_lane(chunk, false)
+    }
+
+    /// `lane`: it is another lane of an audio clip, which has none of its own.
+    fn slot_or_lane(
+        &mut self,
+        chunk: &Chunk<'_>,
+        lane: bool,
+    ) -> Result<(f64, SamplerSlot), FlmError> {
+        let (mut comp, mut lanes) = (None, Vec::new());
         let (prefix, children) =
             chunk.container_expect(PrefixKind::Magic, &[MAGIC_SL02, MAGIC_SL01])?;
         self.charge(2 * size_of::<SamplerSlot>(), &chunk.path)?;
@@ -772,6 +783,16 @@ impl Reader {
                     }
                     None => self.unknown(&child, &mut slot.file.unknown_chunks)?,
                 },
+                b"HDCm" if !lane => match who_plays(&child) {
+                    Some(plays) => {
+                        self.charge(2 * child.payload.len(), &child.path)?;
+                        comp = Some(plays);
+                    }
+                    None => self.unknown(&child, &mut slot.file.unknown_chunks)?,
+                },
+                b"HDLa" if !lane && lanes.len() + 1 < comp::LANES => {
+                    lanes.push(self.slot_or_lane(&child, true)?.1)
+                }
                 b"PRST" => {
                     let mut reader = child.reader();
                     if let (Ok(path), Ok(provenance)) = (reader.vstr32(), reader.vstr32()) {
@@ -794,6 +815,16 @@ impl Reader {
         }
         if let Some(flips) = slot.file.flips.as_mut().filter(|f| f.now.is_none()) {
             flips.find(slot.file.edit.as_ref().map_or(&[], |e| &e.slices));
+        }
+        if !lanes.is_empty() {
+            // Lanes without a plan that is known are there, and A plays.
+            let mut comp = comp.unwrap_or_else(|| Comp::new(SamplerSlot::default(), Vec::new()));
+            comp.lanes = lanes;
+            let count = comp.count();
+            comp.picked = comp.picked.min(count - 1);
+            comp::mend(&mut comp.plan, count);
+            (comp.takes.iter_mut().flatten()).for_each(|t| comp::mend(&mut t.plan, count));
+            slot.file.comp = Some(Box::new(comp));
         }
         // STR1 wins; STRC alone forces mode 1 and rounds the pitch ratio to semitones.
         let state = str1.or_else(|| {
@@ -1552,6 +1583,34 @@ fn flips(chunk: &Chunk<'_>) -> Option<Flips> {
     flips.locks.extend(starts.iter().filter_map(of));
     flips.now = flips.now.filter(|&k| flips.takes[k].is_some());
     Some(flips)
+}
+
+/// An `HDCm` (`flm::write`), its lanes still to come; `None` for a version not known or one cut short.
+fn who_plays(chunk: &Chunk<'_>) -> Option<Comp> {
+    let mut r = chunk.reader();
+    r.u8().ok().filter(|&v| v == 1)?;
+    let mut comp = Comp::new(SamplerSlot::default(), Vec::new());
+    comp.takes = Default::default();
+    comp.picked = r.u8().ok()?.into();
+    comp.next = usize::from(r.u8().ok()?) % comp::TAKES;
+    comp.now = Some(usize::from(r.u8().ok()?)).filter(|&k| k < comp::TAKES);
+    while let Ok(well) = r.u8() {
+        let held = r.u8().ok()? != 0;
+        let count = r.u32().ok().filter(|&n| n as usize <= comp::MAX_PARTS)?;
+        let mut plan = Vec::new();
+        for _ in 0..count {
+            plan.push(Part {
+                end: r.f64().ok()?,
+                lane: r.u8().ok()?.into(),
+            });
+        }
+        match comp.takes.get_mut(usize::from(well)) {
+            Some(take) => *take = Some(comp::Take { plan, held }),
+            None => comp.plan = plan,
+        }
+    }
+    comp.now = comp.now.filter(|&k| comp.takes[k].is_some());
+    Some(comp)
 }
 
 /// An `HDLp` (`flm::write`): a flags byte (bit 0: the loop was set by hand) and a count byte. Records after them (pad

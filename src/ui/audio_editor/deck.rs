@@ -8,10 +8,11 @@
 use eframe::egui::{self, Align2, Color32, Id, Painter, Pos2, Rect, Stroke, Ui, pos2, vec2};
 
 use super::tools::slice_level;
-use super::{AudioEditor, FLIP, LANES, Peaks, Wave};
+use super::{AudioEditor, COMP, FLIP, LANES, Peaks, Wave};
 use crate::metrics::Metrics;
 use crate::sample_cache::Waveform;
 use crate::song::PPQ;
+use crate::song::comp;
 use crate::song::points::{Point, shape_value};
 use crate::ui::UiCtx;
 use crate::ui::automation::geom::Frame;
@@ -25,7 +26,7 @@ use honeydew_audio::clip_edit::ClipEdit;
 
 /// The height the editor opens at with its block, in U: the ruler, a good stretch of sound and the whole page.
 pub(crate) const BLOCK_FIT: f32 = 20.0;
-const TABS: [&str; 4] = ["CLIP", "WARP", "SLICE", "FLIP"];
+const TABS: [&str; 5] = ["CLIP", "WARP", "SLICE", "FLIP", "COMP"];
 /// The first of [`LANES`] that is a page.
 const PAGES: usize = 3;
 /// How far apart the bars of the sound stand, in U: some 170 of them across a phone.
@@ -64,6 +65,11 @@ impl AudioEditor {
                 1 => "1 marker".to_owned(),
                 n => format!("{n} markers"),
             },
+            _ if self.lane == COMP => self.comp_says(),
+            // Which one of its lanes, else how the locks are made.
+            Page::Slice(_) if self.lane == FLIP && self.comping.count > 1 => {
+                format!("lane {}", comp::NAMES[self.comping.picked])
+            }
             Page::Slice(s) if self.lane == FLIP => self.flip_says(s.count),
             Page::Slice(s) => match (self.tools.picked, s.count) {
                 (Some(i), n) if s.picked.is_some() => format!("Slice {} of {n}", i + 1),
@@ -84,7 +90,7 @@ impl AudioEditor {
         let field = match &focus {
             _ if self.desk.side => None,
             Some(name) => Some(Key::lit(name, true)),
-            None => (self.lane != FLIP).then(|| Key::of("MODE", mode.name())),
+            None => (self.lane < FLIP).then(|| Key::of("MODE", mode.name())),
         };
         let at = (id.with("block"), split);
         if (self.block).tabs_with(ui, cx, at, &TABS, (&label, field), ink) {
@@ -105,6 +111,7 @@ impl AudioEditor {
         let outer = ui.clip_rect();
         ui.set_clip_rect(outer.intersect(rect));
         match row.page {
+            _ if self.lane == COMP => self.comp_page(ui, cx, (id, rect), ink),
             Page::Slice(s) if self.lane == FLIP => self.flip_page(ui, cx, (id, rect), s, ink),
             _ => self.page(ui, cx, (id, rect), row, ink),
         }
@@ -466,8 +473,9 @@ pub(super) fn bars(
     peaks: &mut Peaks,
     (f, axis): (&Frame, TimeAxis),
     (source, wave, edit): (&Waveform, Wave, Option<&ClipEdit>),
-    (points, max): (&[Point], u16),
-    ink: Color32,
+    // `from`: the beat of the clip the sound begins at, where it is one of several rounds.
+    (points, max, from): (&[Point], u16, f64),
+    ink: &dyn Fn(f64) -> Color32,
     played: Option<Played>,
     tempo: f64,
 ) {
@@ -513,9 +521,9 @@ pub(super) fn bars(
         let share = beat / end;
         let dst = if wave.reversed { 1.0 - share } else { share };
         let faded = sliced.map_or(1.0, |e| slice_level(e, &places, dst, clip_ms));
-        let heard = through(points, beat * f64::from(PPQ), f32::from(max)) * faded * half;
+        let heard = through(points, (from + beat) * f64::from(PPQ), f32::from(max)) * faded * half;
         let glow = played.map_or(0.0, |p| p.at(x, wide, m));
-        let tone = gear::mix(ink, Color32::WHITE, 0.9 * glow);
+        let tone = gear::mix(ink(from + beat), Color32::WHITE, 0.9 * glow);
         gear::wave_bar(painter, (x, wide), (cy, heard), (low, high), tone);
     }
 }
@@ -554,4 +562,4 @@ pub(super) fn bubble(painter: &Painter, cx: &UiCtx, f: &Frame, at: Pos2, lane: u
     );
 }
 
-const _: () = assert!(LANES.len() == PAGES + 3);
+const _: () = assert!(LANES.len() == PAGES + 4);

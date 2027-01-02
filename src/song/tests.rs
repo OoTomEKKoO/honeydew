@@ -2901,3 +2901,62 @@ fn a_tracks_quality_survives_a_file() {
     song.full_quality();
     assert_eq!((song.seal(1), song.eases()), (seal, false));
 }
+
+/// The lanes of an audio clip come back, each with what was done to it, with the plan and its takes. A clip without any
+/// writes none of it, and an app that does not know them reads the clip as it was.
+#[test]
+fn the_lanes_of_a_clip_survive_a_save_and_a_reload() {
+    use crate::song::comp::{Comp, Pattern};
+    let (mut song, edit) = sliced_song();
+    let plain = crate::flm::write(&song).unwrap();
+    let ours = [b"HDCm", b"HDLa"];
+    let known = |bytes: &[u8]| {
+        bytes
+            .windows(4)
+            .filter(|w| ours.iter().any(|o| w == *o))
+            .count()
+    };
+    assert_eq!(known(&plain), 0);
+    let old = crate::flm::read(&plain).unwrap();
+    let slot = |song: &Song| (song.channels[1].lanes[0].clips[0].file.sample.clone()).unwrap();
+    assert!(slot(&old).file.comp.is_none());
+    let mut b = (*slot(&song)).clone();
+    b.name = "answer".into();
+    (b.file.stretch_mode, b.file.stretch_ratio) = (1, 1.25);
+    b.params[0] = 0.5;
+    let mut comp = Comp::new(b.clone(), Pattern::Trade.plan(2, &[]));
+    comp.add(SamplerSlot {
+        name: "third".into(),
+        ..SamplerSlot::default()
+    });
+    assert!(comp.throw(4) && comp.keep() && comp.throw(5));
+    comp.picked = 1;
+    let sample = song.channels[1].lanes[0].clips[0].file.sample.as_mut();
+    sample.unwrap().file.comp = Some(Box::new(comp.clone()));
+    let bytes = crate::flm::write(&song).unwrap();
+    assert_eq!(known(&bytes), 3);
+    let read = crate::flm::read(&bytes).unwrap();
+    let back = slot(&read).file.comp.clone().unwrap();
+    assert_eq!((&back.plan, &back.takes), (&comp.plan, &comp.takes));
+    assert_eq!((back.picked, back.now, back.next), (1, comp.now, comp.next));
+    assert_eq!(back.lanes[0].file.edit.as_deref(), Some(&edit));
+    assert_eq!(back.lanes[0].params, b.params);
+    assert_eq!(back.lanes[0].file.stretch_ratio, 1.25);
+    assert_eq!(back.lanes[1].name, "third");
+    // What is read is written as it was: lane for lane, whatever a reader fills in the first time.
+    let again = crate::flm::write(&read).unwrap();
+    let twice = crate::flm::read(&again).unwrap();
+    assert_eq!(slot(&twice).file.comp, slot(&read).file.comp);
+    assert_eq!(known(&again), 3);
+    assert!(crate::flm::write(&twice).unwrap() == again);
+    // Of a later version the plan is not guessed at: A plays, and the other sounds are there.
+    let mut later = bytes.clone();
+    let at = later.windows(4).position(|w| w == b"HDCm").unwrap() + 8;
+    later[at] = 9;
+    let read = slot(&crate::flm::read(&later).unwrap());
+    let comp = read.file.comp.as_ref().unwrap();
+    assert_eq!(
+        (comp.plan.len(), comp.plan[0].lane, comp.count()),
+        (1, 0, 3)
+    );
+}

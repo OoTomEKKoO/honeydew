@@ -191,6 +191,8 @@ pub(super) struct Scale {
     beat_ms: f64,
     /// How high the row of the cuts' grips is, over the fades'.
     cuts: f32,
+    /// A clip with more lanes: how far under the rows the picked one begins, and how far over the foot it ends.
+    lane: (f32, f32),
 }
 
 impl Scale {
@@ -202,7 +204,25 @@ impl Scale {
             cuts: 0.0,
             row: 0.0,
             beat_ms: 500.0,
+            lane: (0.0, 0.0),
         }
+    }
+
+    /// The sound lies in the strip `lane` of the clip's lanes, not in all of `grid`.
+    pub(super) fn in_lane(self, grid: Rect, lane: Option<Rect>) -> Self {
+        let lane = lane.map_or((0.0, 0.0), |r| {
+            (
+                r.top() - grid.top() - self.top(),
+                grid.bottom() - r.bottom(),
+            )
+        });
+        Self { lane, ..self }
+    }
+
+    /// Where the sound lies in `grid`.
+    fn room(self, grid: Rect) -> Rect {
+        let top = grid.top() + self.top() + self.lane.0;
+        Rect::from_x_y_ranges(grid.x_range(), top..=grid.bottom() - self.lane.1)
     }
 
     /// With a row of the cuts' grips over the one of the fades, `cuts` high.
@@ -604,7 +624,7 @@ impl Tools {
                     && let (Some(&place), Some(slice)) = (places.get(i), plan.slices.get(i))
                     && slice.repeat > 1
                     && s.span(place).1 - s.span(place).0 >= m.u(PART_LEAST)
-                    && p.y >= f.grid.bottom() - m.u(PART_H + 0.45)
+                    && p.y >= s.room(f.grid).bottom() - m.u(PART_H + 0.45)
                     && (s.span(place).0 - near / 2.0..=s.span(place).1 + near / 2.0).contains(&p.x)
                 {
                     return Grab::Part(i);
@@ -1018,7 +1038,8 @@ impl Tools {
                 {
                     let step = snap.map_or(0.25, |g| g / f64::from(PPQ));
                     let x = s.x(s.line(pin.dst, step));
-                    let line = [pos2(x, f.grid.top() + s.row), pos2(x, f.grid.bottom())];
+                    let room = s.room(f.grid);
+                    let line = [pos2(x, room.top()), pos2(x, room.bottom())];
                     let stroke = Stroke::new(cx.m.u(0.06).max(1.0), widgets::gear::ink(cx, 0.75));
                     let dash = cx.m.u(0.22);
                     painter.extend(Shape::dashed_line(&line, stroke, dash, dash));
@@ -1039,7 +1060,7 @@ impl Tools {
     ) {
         let (m, colors) = (cx.m, &cx.theme.colors);
         let (u, whole) = (m.u(1.0), f.grid);
-        let g = whole.with_min_y(whole.top() + s.top());
+        let g = s.room(whole);
         let (text, back) = (colors.text.to_color32(), colors.background.to_color32());
         let lifted = match self.touch {
             Touch::Lift { index, at } => Some((index, at)),
@@ -1271,6 +1292,7 @@ impl Tools {
         let m = cx.m;
         let u = m.u(1.0);
         let row = g.with_max_y(g.top() + s.row);
+        let room = s.room(g);
         let seen = |x: f32| x > g.left() - u && x < g.right() + u;
         for &hit in &plan.hits {
             let x = s.x(plan.warped(hit));
@@ -1286,8 +1308,10 @@ impl Tools {
             let (a, b) = (x0.max(g.left()), x1.min(g.right()));
             // How much each part is stretched, where there is room to say so.
             if !plan.pins.is_empty() && b - a > 2.4 * u && (percent - 100.0).abs() >= 0.5 {
-                let room =
-                    Rect::from_x_y_ranges(a..=b, g.bottom() - 0.8 * u..=g.bottom() - 0.15 * u);
+                let room = Rect::from_x_y_ranges(
+                    a..=b,
+                    room.bottom() - 0.8 * u..=room.bottom() - 0.15 * u,
+                );
                 let (mid, tone) = (egui::Align2::CENTER_CENTER, widgets::gear::ink(cx, 0.6));
                 widgets::gear::label(painter, cx, room, mid, &format!("{percent:.0} %"), 7, tone);
             }
@@ -1303,11 +1327,7 @@ impl Tools {
                 true => ink,
                 false => widgets::gear::ink(cx, if pin.hand { 0.5 } else { 0.25 }),
             };
-            painter.vline(
-                x,
-                row.bottom()..=g.bottom(),
-                Stroke::new(m.u(0.05).max(1.0), line),
-            );
+            painter.vline(x, room.y_range(), Stroke::new(m.u(0.05).max(1.0), line));
             match pin.hand || picked {
                 true => rows::grip(painter, cx, row, x, picked.then_some(ink)),
                 // `TIGHTEN`'s own are smaller.

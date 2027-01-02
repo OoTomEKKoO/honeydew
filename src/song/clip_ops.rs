@@ -179,7 +179,7 @@ impl Default for Flip {
 }
 
 /// The numbers a seed gives, 0 up to 1, one after the other.
-fn numbers(seed: u64) -> impl FnMut() -> f32 {
+pub(super) fn numbers(seed: u64) -> impl FnMut() -> f32 {
     let mut state = seed ^ 0x9e37_79b9_7f4a_7c15;
     move || {
         // splitmix64

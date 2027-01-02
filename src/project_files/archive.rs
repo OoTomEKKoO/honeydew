@@ -263,9 +263,11 @@ pub(crate) fn relink(song: &mut Song, map: &dyn Fn(&ContentPath) -> Option<Conte
             .flat_map(|lane| &mut lane.clips)
             .filter_map(|clip| clip.file.sample.as_deref_mut());
         for slot in pads.chain(clips) {
-            if let Some(new) = slot.file.path.as_ref().and_then(map) {
-                slot.file.path = Some(new);
-            }
+            slot.each_sound(|slot| {
+                if let Some(new) = slot.file.path.as_ref().and_then(map) {
+                    slot.file.path = Some(new);
+                }
+            });
         }
         for module in &mut channel.rack.modules {
             // The DW Sampler's blob starts with its magic; the others' are chunks.

@@ -414,7 +414,12 @@ impl Out {
     fn audio(&mut self, channel: &Channel, cache: &SampleCache, base: FlChannel) {
         let tempo = self.tempo;
         let ms = |beats: f64| (beats * 60_000.0 / tempo) as f32;
-        let mut made: Vec<(Option<crate::flm::chunk::ContentPath>, u16)> = Vec::new();
+        // By the sample, and by the lanes put together from it.
+        type Made = (
+            Option<crate::flm::chunk::ContentPath>,
+            Option<Box<crate::song::comp::Comp>>,
+        );
+        let mut made: Vec<(Made, u16)> = Vec::new();
         let track = self.tracks.len() as u32 + 1;
         let mut used = false;
         for clip in channel
@@ -426,7 +431,7 @@ impl Out {
             let Some(slot) = clip.file.sample.as_deref() else {
                 continue;
             };
-            let key = slot.file.path.clone();
+            let key = (slot.file.path.clone(), slot.file.comp.clone());
             let n = match made.iter().find(|(k, _)| *k == key) {
                 Some(&(_, n)) => n,
                 None => {

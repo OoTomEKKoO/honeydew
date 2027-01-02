@@ -74,6 +74,25 @@ impl Stream {
         self.filled.load(Ordering::Acquire)
     }
 
+    pub fn stereo(&self) -> bool {
+        self.right.is_some()
+    }
+
+    /// All its frames, written by now, as a sample.
+    pub(crate) fn whole(&self, meta: SampleMeta) -> SampleData {
+        let read = |data: &[AtomicU32]| -> Arc<[f32]> {
+            (data.iter())
+                .map(|x| f32::from_bits(x.load(Ordering::Relaxed)))
+                .collect()
+        };
+        SampleData {
+            sample_rate: self.sample_rate,
+            left: read(&self.left),
+            right: self.right.as_deref().map(read),
+            meta,
+        }
+    }
+
     /// The bytes its frames take, all channels.
     pub fn byte_len(&self) -> usize {
         Self::bytes_for(self.frames(), self.right.is_some())
@@ -108,6 +127,20 @@ pub enum PadSample {
 }
 
 impl PadSample {
+    /// Frame `i` of the left (0) or right (1) side; a mono sound is the same on both. Silence past the frames there are.
+    pub(crate) fn at(&self, side: usize, i: usize) -> f32 {
+        match self {
+            Self::Whole(s) => {
+                let data = s.right.as_ref().filter(|_| side == 1).unwrap_or(&s.left);
+                Frames::Whole(data).get(i)
+            }
+            Self::Streaming(s) => {
+                let data = s.right.as_ref().filter(|_| side == 1).unwrap_or(&s.left);
+                Frames::Filled(data).get(i)
+            }
+        }
+    }
+
     /// `self` plays the data `old` did: the very same (not a copy), or the whole render of `old`, a stream, now that it
     /// has landed (its length and rate): a clip voice playing the stream plays on.
     pub fn same_data(&self, old: &PadSample) -> bool {
@@ -968,18 +1001,7 @@ impl Stretching {
         while self.stream.filled() < self.stream.frames() {
             self.fill(self.stream.filled() + STREAM_FRAMES);
         }
-        let read = |data: &[AtomicU32]| -> Arc<[f32]> {
-            (data.iter())
-                .map(|x| f32::from_bits(x.load(Ordering::Relaxed)))
-                .collect()
-        };
-        let stream = &self.stream;
-        SampleData {
-            sample_rate: stream.sample_rate,
-            left: read(&stream.left),
-            right: stream.right.as_deref().map(read),
-            meta: self.meta,
-        }
+        self.stream.whole(self.meta)
     }
 }
 

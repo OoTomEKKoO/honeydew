@@ -90,7 +90,8 @@ fn fixed_text(song: &Song) -> Result<(), Conflict> {
             ch.lanes
                 .iter()
                 .flat_map(|l| &l.clips)
-                .filter_map(|c| c.file.sample.as_deref()),
+                .filter_map(|c| c.file.sample.as_deref())
+                .flat_map(|s| s.sounds()),
         );
         for slot in slots {
             text(&slot.name, 512)?;

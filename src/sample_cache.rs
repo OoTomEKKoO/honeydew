@@ -19,12 +19,13 @@ use std::sync::{Arc, OnceLock};
 
 use honeydew_audio::builtin_drums::builtin;
 use honeydew_audio::clip_edit::ClipEdit;
+use honeydew_audio::comp::{self, Composing};
 use honeydew_audio::drums::{
-    PadSample, STREAM_FRAMES, Stream, Stretching, stretch, stretch_frames,
+    LEVEL, PAN, PadSample, SPEED, STREAM_FRAMES, Stream, Stretching, stretch, stretch_frames,
 };
 use honeydew_audio::dwp::{self, Zone};
 use honeydew_audio::sample::{DecodeError, MAX_FRAMES, SampleData, decode, decode_with_limit};
-use honeydew_audio::sample_edit::summarize;
+use honeydew_audio::sample_edit::{speed_ratio, summarize};
 use honeydew_audio::sfz;
 use honeydew_audio::soundfont::SoundFont;
 use honeydew_audio::stream::{Pcm, Source, Streamed, Streamer, head_frames, head_spans};
@@ -144,7 +145,41 @@ fn stretching(slot: &SamplerSlot, sample: &SampleData) -> Stretching {
     }
 }
 
-/// What `slot` plays of its `sample`, rendered whole at once: for a job that has to have it now (`TO PADS`).
+/// The lanes of `slot` ([`crate::song::comp`]) put together by its plan, each from the sample `sample` gives for its key
+/// or the whole stretch `stretch` has of it. `None` without lanes, and while A's sample is missing.
+fn composing(
+    slot: &SamplerSlot,
+    sample: impl Fn(&SampleKey) -> Option<Arc<SampleData>>,
+    stretch: impl Fn(&StretchKey) -> Option<Arc<SampleData>>,
+) -> Option<Composing> {
+    let comp = slot.file.comp.as_deref()?;
+    let lane = |slot: &SamplerSlot| {
+        let source = SampleKey::of_slot(slot).and_then(|key| {
+            let Some(stretched) = StretchKey::of_sound(slot, key.clone()) else {
+                return Some(comp::Source::Whole(sample(&key)?));
+            };
+            if let Some(whole) = stretch(&stretched) {
+                return Some(comp::Source::Whole(whole));
+            }
+            let stretching = stretching(slot, &*sample(&key)?);
+            Some(comp::Source::Filling(Box::new(stretching)))
+        });
+        comp::Lane {
+            source,
+            speed: speed_ratio(slot.params[SPEED]),
+            reverse: slot.file.reverse,
+            level: slot.params[LEVEL],
+            pan: slot.params[PAN],
+        }
+    };
+    let lanes: Vec<comp::Lane> = slot.sounds().map(lane).collect();
+    lanes[0].source.as_ref()?;
+    let plan: Vec<(f64, usize)> = comp.plan.iter().map(|p| (p.end, p.lane)).collect();
+    Some(Composing::new(lanes, &plan))
+}
+
+/// What `slot` plays of its `sample`, rendered whole at once: for a job that has to have it now (`TO PADS`). Of a clip with
+/// lanes this is A's sound alone ([`SampleCache::heard`]).
 pub fn rendered(slot: &SamplerSlot, sample: &SampleData) -> Arc<SampleData> {
     Arc::new(stretching(slot, sample).finish())
 }
@@ -156,10 +191,35 @@ pub fn rendered(slot: &SamplerSlot, sample: &SampleData) -> Arc<SampleData> {
 /// place.
 pub struct StretchJob {
     key: StretchKey,
-    sample: Arc<SampleData>,
+    /// The samples it is made of.
+    samples: Vec<(SampleKey, Arc<SampleData>)>,
     stream: Arc<Stream>,
-    stretching: Option<Stretching>,
+    work: Option<Work>,
     render: Option<SampleData>,
+    /// The stretches of a clip's lanes, rendered on the way: the next plan of them takes them as they are.
+    lanes: Vec<(StretchKey, SampleData)>,
+}
+
+/// What a [`StretchJob`] renders: one sound, or a clip's lanes and their plan.
+enum Work {
+    One(Box<Stretching>),
+    Lanes(Box<Composing>),
+}
+
+impl Work {
+    fn stream(&self) -> &Arc<Stream> {
+        match self {
+            Self::One(s) => s.stream(),
+            Self::Lanes(c) => c.stream(),
+        }
+    }
+
+    fn fill(&mut self, upto: usize) {
+        match self {
+            Self::One(s) => s.fill(upto),
+            Self::Lanes(c) => c.fill(upto),
+        }
+    }
 }
 
 /// The [`StretchJob`]s started and not yet taken ([`SampleCache::take_jobs`]). A clone of the cache takes none: they are
@@ -178,7 +238,7 @@ impl StretchJob {
     /// land, once neither the cache nor an engine holds the stream (only the job does, twice): no one would hear the
     /// rest (quick `Stretch` increments, undo steps).
     pub fn render(mut self) -> Self {
-        let Some(mut stretching) = self.stretching.take() else {
+        let Some(mut work) = self.work.take() else {
             return self;
         };
         let stream = &self.stream;
@@ -186,28 +246,86 @@ impl StretchJob {
             if Arc::strong_count(stream) <= 2 {
                 return self;
             }
-            stretching.fill(stream.filled() + STREAM_FRAMES);
+            work.fill(stream.filled() + STREAM_FRAMES);
         }
-        self.render = Some(stretching.finish());
+        match work {
+            Work::One(s) => self.render = Some(s.finish()),
+            Work::Lanes(c) => {
+                let (render, stretches) = c.finish();
+                self.render = Some(render);
+                let lanes = (self.key.5.iter().flat_map(|c| &c.lanes)).map(|l| l.sound.clone());
+                let made = lanes.zip(stretches);
+                self.lanes = made.filter_map(|(key, s)| Some((key, s?))).collect();
+            }
+        }
         self
     }
 }
 
 /// A slot's sample with its `STR1` rendered: the sample, the mode, and the bits of the ratio and the semitones.
-/// Last the bits of an audio clip's edit ([`ClipEdit::bits`]), none without one.
+/// Then the bits of an audio clip's edit ([`ClipEdit::bits`]), none without one. Last, of a clip with lanes, all that says
+/// how they are put together; the sample is A's then, and the others say nothing.
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
-struct StretchKey(SampleKey, u8, u64, u64, Vec<u64>);
+struct StretchKey(SampleKey, u8, u64, u64, Vec<u64>, Option<Box<CompKey>>);
+
+/// A clip's lanes as they are played, and the bits of the plan.
+#[derive(Clone, Debug, PartialEq, Eq, Hash)]
+struct CompKey {
+    lanes: Vec<LaneKey>,
+    plan: Vec<(u64, usize)>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Hash)]
+struct LaneKey {
+    sound: StretchKey,
+    /// Nothing is stretched: it plays its sample.
+    plain: bool,
+    reverse: bool,
+    /// The bits of its level, pan and speed.
+    params: [u32; 3],
+}
 
 impl StretchKey {
+    /// What `slot` plays rendered: its lanes put together, or its own sound ([`Self::of_sound`]).
+    fn of_slot(slot: &SamplerSlot, key: SampleKey) -> Option<Self> {
+        let Some(comp) = slot.file.comp.as_deref() else {
+            return Self::of_sound(slot, key);
+        };
+        let lane = |slot: &SamplerSlot| {
+            // A lane without a sound of its own is silent, like one that is missing.
+            let key = SampleKey::of_slot(slot).unwrap_or(SampleKey::Builtin(String::new()));
+            let (sound, plain) = match Self::of_sound(slot, key.clone()) {
+                Some(sound) => (sound, false),
+                None => (Self(key, 0, 0, 0, Vec::new(), None), true),
+            };
+            LaneKey {
+                sound,
+                plain,
+                reverse: slot.file.reverse,
+                params: [LEVEL, PAN, SPEED].map(|k| slot.params[k].to_bits()),
+            }
+        };
+        let lanes = slot.sounds().map(lane).collect();
+        let plan = (comp.plan.iter().map(|p| (p.end.to_bits(), p.lane))).collect();
+        let comp = Some(Box::new(CompKey { lanes, plan }));
+        Some(Self(key, 0, 0, 0, Vec::new(), comp))
+    }
+
+    /// The samples it is made of.
+    fn samples(&self) -> impl Iterator<Item = &SampleKey> {
+        let lanes = self.5.iter().flat_map(|c| &c.lanes).map(|l| &l.sound.0);
+        std::iter::once(&self.0).chain(lanes)
+    }
+
     /// The rendered sample `slot` plays, `None` when its `STR1` changes nothing: mode 0 (no time-stretch) and no
     /// semitones.
-    fn of_slot(slot: &SamplerSlot, key: SampleKey) -> Option<Self> {
+    fn of_sound(slot: &SamplerSlot, key: SampleKey) -> Option<Self> {
         let file = &slot.file;
         let (mode, ratio, semitones) =
             (file.stretch_mode, file.stretch_ratio, file.pitch_semitones);
         let edit = clip_edit(slot).map_or_else(Vec::new, ClipEdit::bits);
         (mode != 0 || semitones != 0.0 || !edit.is_empty())
-            .then(|| Self(key, mode, ratio.to_bits(), semitones.to_bits(), edit))
+            .then(|| Self(key, mode, ratio.to_bits(), semitones.to_bits(), edit, None))
     }
 }
 
@@ -308,6 +426,10 @@ pub struct SampleCache {
     shapes: HashMap<SampleKey, Option<Arc<Wave>>>,
     /// Decoded samples of `samples` with their summaries, made when a view first draws one ([`SampleCache::waveform`]).
     waveforms: HashMap<SampleKey, Waveform>,
+    /// The same of what clips with more lanes play, and which one a clip of its first sample showed last
+    /// ([`SampleCache::composite`]).
+    composites: HashMap<StretchKey, Waveform>,
+    shown: HashMap<SampleKey, StretchKey>,
     /// The stretches rendered so far.
     renders: usize,
     /// The Custom tables built so far.
@@ -545,16 +667,35 @@ impl SampleCache {
             self.stretched.insert(key, None);
             return;
         }
-        let mut stretching = stretching(slot, &sample);
-        let stream = stretching.stream().clone();
-        stretching.fill(STREAM_FRAMES);
+        let whole = |key: &StretchKey| self.stretched.get(key).cloned().flatten();
+        let work = match composing(slot, |key| self.get(key), whole) {
+            Some(mut lanes) => {
+                if lanes.stream().byte_len() > self.room() {
+                    self.stretched.insert(key, None);
+                    return;
+                }
+                // Else the worker renders its first frames too.
+                if lanes.quick() {
+                    lanes.fill(STREAM_FRAMES);
+                }
+                Work::Lanes(Box::new(lanes))
+            }
+            None => {
+                let mut stretching = stretching(slot, &sample);
+                stretching.fill(STREAM_FRAMES);
+                Work::One(Box::new(stretching))
+            }
+        };
+        let stream = work.stream().clone();
         self.streams.insert(key.clone(), stream.clone());
+        let of = |key: &SampleKey| Some((key.clone(), self.get(key)?));
         self.jobs.0.push(StretchJob {
+            samples: key.samples().filter_map(of).collect(),
             key,
-            sample,
             stream,
-            stretching: Some(stretching),
+            work: Some(work),
             render: None,
+            lanes: Vec::new(),
         });
     }
 
@@ -569,7 +710,10 @@ impl SampleCache {
     /// ratio any more: the slot moved on) or [`Self::forget`] dropped (the file was read again) is dropped.
     pub fn put_stretch(&mut self, job: StretchJob) -> bool {
         let current = (self.streams.get(&job.key)).is_some_and(|s| Arc::ptr_eq(s, &job.stream));
-        let same = (self.get(&job.key.0)).is_some_and(|sample| Arc::ptr_eq(&sample, &job.sample));
+        let is = |(key, sample): &(SampleKey, Arc<SampleData>)| {
+            self.get(key).is_some_and(|s| Arc::ptr_eq(&s, sample))
+        };
+        let same = job.samples.iter().all(is);
         let Some(render) = job.render.filter(|_| current && same) else {
             return false;
         };
@@ -577,6 +721,11 @@ impl SampleCache {
         let fits = pcm_bytes(&render) <= self.room();
         self.stretched
             .insert(job.key, fits.then(|| Arc::new(render)));
+        for (key, render) in job.lanes {
+            if !self.stretched.contains_key(&key) && pcm_bytes(&render) <= self.room() {
+                self.stretched.insert(key, Some(Arc::new(render)));
+            }
+        }
         true
     }
 
@@ -608,6 +757,19 @@ impl SampleCache {
             Some(stretched) => self.stretched.get(&stretched).cloned().flatten(),
             None => self.get(&key),
         }
+    }
+
+    /// What `slot` plays, whole: the render this cache has, or one made now. `None` while its sample is missing.
+    pub fn heard(&self, slot: &SamplerSlot) -> Option<Arc<SampleData>> {
+        if let Some(sample) = self.slot(slot) {
+            return Some(sample);
+        }
+        let sample = self.get(&SampleKey::of_slot(slot)?)?;
+        let whole = |key: &StretchKey| self.stretched.get(key).cloned().flatten();
+        Some(match composing(slot, |key| self.get(key), whole) {
+            Some(lanes) => Arc::new(lanes.finish().0),
+            None => rendered(slot, &sample),
+        })
     }
 
     /// What a pad playing `slot` plays: [`Self::slot`], or its render still streaming in ([`StretchJob`]).
@@ -643,6 +805,25 @@ impl SampleCache {
                 .or_insert_with(|| Waveform::new(data))
                 .clone(),
         )
+    }
+
+    /// What a clip with more lanes plays, for the playlist's picture of it: the sound they are put together to. While a new one
+    /// is still being rendered it is the last there was. `None` for any other slot, and until the first is there.
+    pub fn composite(&mut self, slot: &SamplerSlot) -> Option<Waveform> {
+        slot.file.comp.as_ref()?;
+        let first = SampleKey::of_slot(slot)?;
+        let key = StretchKey::of_slot(slot, first.clone())?;
+        if let Some(sound) = self.stretched.get(&key).cloned().flatten() {
+            if !self.composites.contains_key(&key) {
+                let kept = &self.stretched;
+                self.composites.retain(|k, _| kept.contains_key(k));
+                (self.composites).insert(key.clone(), Waveform::new(sound));
+            }
+            let shown = self.composites.get(&key).cloned();
+            self.shown.insert(first, key);
+            return shown;
+        }
+        self.composites.get(self.shown.get(&first)?).cloned()
     }
 
     /// The SoundFont at the `SF2D` path `path`, `None` when it is missing or was never loaded.
@@ -698,8 +879,8 @@ impl SampleCache {
         self.programs.remove(key);
         self.shapes.remove(key);
         self.waveforms.remove(key);
-        self.stretched.retain(|k, _| k.0 != *key);
-        self.streams.retain(|k, _| k.0 != *key);
+        self.stretched.retain(|k, _| k.samples().all(|k| k != key));
+        self.streams.retain(|k, _| k.samples().all(|k| k != key));
     }
 
     /// The keys `song` plays, nothing read or decoded: [`Self::load`]'s plan walk. A program's zones are not among
@@ -720,6 +901,10 @@ impl SampleCache {
     /// Lets the next load try the missing samples, stretch renders, Custom tables, DW programs and SoundFonts again: a
     /// song load, or a new pick. A program with a missing embedded zone is read again.
     pub fn forget_missing(&mut self) {
+        // Lanes put together without one of their sounds are put together again once it is there.
+        let missing = |k: &SampleKey| matches!(self.samples.get(k), Some(None));
+        self.stretched.retain(|k, _| !k.samples().any(missing));
+        self.streams.retain(|k, _| !k.samples().any(missing));
         self.samples.retain(|_, sample| sample.is_some());
         let samples = &self.samples;
         let whole = |zones: &DwProgram| {
@@ -1130,6 +1315,13 @@ impl Refs<'_> {
         let Some(stretched) = StretchKey::of_slot(slot, key.clone()) else {
             return;
         };
+        for lane in stretched.5.iter().flat_map(|c| &c.lanes) {
+            // Each lane's sound, and its stretch kept for the next plan of them.
+            self.add(lane.sound.0.clone());
+            if !lane.plain {
+                self.met.stretched.insert(lane.sound.clone());
+            }
+        }
         self.met.stretched.insert(stretched.clone());
         if self.plan || self.cache.stretched.contains_key(&stretched) {
             return;
@@ -1143,9 +1335,12 @@ impl Refs<'_> {
         let Some(sample) = self.cache.get(&key) else {
             return;
         };
-        let rendered = match clip_edit(slot) {
-            Some(_) => stretching(slot, &sample).finish(),
-            None => {
+        let whole = |key: &StretchKey| self.cache.stretched.get(key).cloned().flatten();
+        let lanes = composing(slot, |key| self.cache.get(key), whole);
+        let rendered = match (lanes, clip_edit(slot)) {
+            (Some(lanes), _) => lanes.finish().0,
+            (None, Some(_)) => stretching(slot, &sample).finish(),
+            (None, None) => {
                 let (ratio, semitones) = str1(slot);
                 stretch(&sample, ratio, semitones)
             }

@@ -72,6 +72,9 @@ impl Song {
             // on keeps it. A zero stays zero. The loop length (@8) is refit on the clip's next update.
             if slot.file.stretch_mode == 0 {
                 *source_len /= factor;
+            } else {
+                // The clip's other lanes last as long as it does.
+                slot.follow(factor);
             }
         }
     }

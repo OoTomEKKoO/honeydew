@@ -28,7 +28,7 @@ use crate::ui::views::{Nav, Overlay, SongEdit, View, sample_picker};
 use honeydew_audio::device::AudioCommand;
 
 /// A whole clip plays after `DICE` up to this long, in seconds.
-const DICE_PLAY_S: f64 = 12.0;
+pub(super) const DICE_PLAY_S: f64 = 12.0;
 /// A tapped slice's render is waited for up to this long, in seconds.
 const AUDITION_WAIT_S: f32 = 5.0;
 /// A slice made into a file fades out over this long, in seconds, so that its end never clicks.
@@ -104,7 +104,7 @@ fn whole_bars(beats: f64, bar: f64) -> f64 {
 
 /// The part `place` of a whole clip's `render`, as a sample of its own, its end faded; backwards for a clip that plays
 /// its render `reverse`d.
-fn part(render: &SampleData, reverse: bool, place: (f64, f64)) -> SampleData {
+pub(super) fn part(render: &SampleData, reverse: bool, place: (f64, f64)) -> SampleData {
     let frames = render.frames();
     let at = |share: f64| ((share * frames as f64).round() as usize).min(frames);
     let (a, b) = (at(place.0), at(place.1).max(at(place.0)));
@@ -144,7 +144,9 @@ fn tool(view: View, editor: &AudioEditor, key: ClipKey) -> Option<Tool> {
 
 impl Working {
     fn of(song: &Song, samples: &SampleCache, key: ClipKey) -> Option<Self> {
-        let slot = key.clip(song)?.file.sample.as_deref()?.clone();
+        // The lane the editor works on, by itself.
+        let slot = key.clip(song)?.file.sample.as_deref()?;
+        let slot = slot.solo(slot.picked());
         let source = samples.get(&SampleKey::of_slot(&slot)?)?;
         let wave = Wave::new(
             source.frames(),
@@ -341,6 +343,9 @@ impl HoneydewApp {
 
     /// Button `ctl` of the panel for clip `key`; `seed` is `DICE`'s.
     pub(super) fn tap_tool(&mut self, key: ClipKey, ctl: Ctl, seed: u64, tick: u64) {
+        if self.tap_comp(key, ctl, seed, tick) {
+            return;
+        }
         let Some(w) = self.working(key) else {
             return;
         };
@@ -529,7 +534,8 @@ impl HoneydewApp {
 
     fn give_flips(&mut self, key: ClipKey, flips: Box<Flips>) -> bool {
         let slot = clip_mut(&mut self.song, key).and_then(|c| c.file.sample.as_deref_mut());
-        slot.map(|s| s.file.flips = Some(flips)).is_some()
+        slot.map(|s| s.work(|lane| lane.file.flips = Some(flips)))
+            .is_some()
     }
 
     /// Gives clip `key` the plan `edit`; whether it changed.
@@ -683,9 +689,11 @@ impl HoneydewApp {
                 (file, slot.map(|s| s.name.clone()).unwrap_or_default())
             }
             Some(Pull::Slice(place)) => {
-                let slot = key.and_then(|k| k.clip(&self.song)?.file.sample.as_deref().cloned());
-                let Some(slot) = slot else { return };
-                let Some(render) = self.audio.samples.slot(&slot) else {
+                let slot = key.and_then(|k| k.clip(&self.song)?.file.sample.as_deref());
+                let Some(slot) = slot.map(|s| s.solo(s.picked())) else {
+                    return;
+                };
+                let Some(render) = self.audio.samples.heard(&slot) else {
                     return;
                 };
                 let cut = part(&render, slot.file.reverse, place);
@@ -726,6 +734,13 @@ impl HoneydewApp {
                 }
                 (file, name)
             }
+            // A plan of `COMP`: what the clip would play by it.
+            Some(Pull::Comp(k)) => {
+                let Some(made) = key.and_then(|key| self.comp_take(key, k)) else {
+                    return;
+                };
+                made
+            }
             None => return,
         };
         match path {
@@ -742,13 +757,19 @@ impl HoneydewApp {
         let Some(place) = self.slots.audio_editor.editor.tools.audition else {
             return;
         };
-        let clip = key.filter(|&k| self.tool(k) == Some(Tool::Slice));
+        // On the lanes' page all that the clip plays, on the slices' the one that is worked on.
+        let comp = self.slots.audio_editor.editor.lane == audio_editor::COMP;
+        let clip = key.filter(|&k| comp || self.tool(k) == Some(Tool::Slice));
         let slot = clip.and_then(|k| k.clip(&self.song)?.file.sample.as_deref());
+        let slot = slot.map(|s| match comp {
+            true => s.clone(),
+            false => s.solo(s.picked()),
+        });
         let (Some(slot), false) = (slot, self.main_screen.playing) else {
             self.slots.audio_editor.editor.tools.audition = None;
             return;
         };
-        let Some(render) = self.audio.samples.slot(slot) else {
+        let Some(render) = self.audio.samples.slot(&slot) else {
             // One that never comes (it is over the memory budget) is not waited for.
             let tools = &mut self.slots.audio_editor.editor.tools;
             tools.waited += ctx.input(|i| i.stable_dt).min(0.1);
@@ -758,12 +779,13 @@ impl HoneydewApp {
             ctx.request_repaint();
             return;
         };
-        let slice = Arc::new(part(&render, slot.file.reverse, place));
+        let (_, reverse) = slot.outer();
+        let slice = Arc::new(part(&render, reverse, place));
         self.slots.audio_editor.editor.tools.waited = 0.0;
         let tools = &mut self.slots.audio_editor.editor.tools;
         tools.audition = None;
         // As it lies in the picture, and from when: its light runs along.
-        let seen = match slot.file.reverse {
+        let seen = match reverse {
             true => (1.0 - place.1, 1.0 - place.0),
             false => place,
         };

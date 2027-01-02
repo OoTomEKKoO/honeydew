@@ -75,6 +75,8 @@ mod flp;
 pub use flp::{LOCATE, LOCATE_TAG};
 mod archive;
 pub mod export;
+#[cfg(test)]
+pub(crate) use archive::relink;
 pub use archive::{
     ARCHIVE_FAILED, DECOMPRESS_FAILED, IMPORT_FAILED, IMPORT_TAG, NOTHING_KNOWN, UNZIPPED_FOLDER,
 };

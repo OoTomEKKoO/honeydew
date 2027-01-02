@@ -16,6 +16,7 @@ use super::chunk::{
     MAGIC_SM01, MAGIC_TMPL,
 };
 use super::read::{check_cstm, decode_events, writable};
+use crate::song::comp::Comp;
 use crate::song::flips::Flips;
 use crate::song::{
     AutomationTarget, CHANNEL_ID_LIMIT, Channel, ChannelKind, Clip, DrumKit, Event, Lane, LaneKind,
@@ -973,6 +974,28 @@ fn write_flips(writer: &mut ChunkWriter, flips: &Flips) -> Result<(), FlmError> 
     Ok(())
 }
 
+/// An `HDCm`, who plays when in an audio clip with more lanes (each an `HDLa` after it, laid out as the slot itself): u8
+/// version 1, u8 the lane worked on, u8 next well, u8 the take that plays (255: none); then records of u8 well (255: what
+/// plays), u8 whether it is held, a u32 count of parts and for each an f64 end and a u8 lane.
+fn write_comp(writer: &mut ChunkWriter, comp: &Comp) -> Result<(), FlmError> {
+    writer.u8(1)?;
+    writer.u8(comp.picked as u8)?;
+    writer.u8(comp.next as u8)?;
+    writer.u8(comp.now.map_or(255, |k| k as u8))?;
+    let takes = (comp.takes.iter().enumerate())
+        .filter_map(|(k, t)| t.as_ref().map(|t| (k as u8, t.held, &t.plan)));
+    for (well, held, plan) in std::iter::once((255, false, &comp.plan)).chain(takes) {
+        writer.u8(well)?;
+        writer.u8(held.into())?;
+        writer.u32(plan.len() as u32)?;
+        for part in plan {
+            writer.f64(part.end)?;
+            writer.u8(part.lane as u8)?;
+        }
+    }
+    Ok(())
+}
+
 /// A slot on pad `pad_index` (−1 for an audio clip's).
 fn write_slot(
     writer: &mut ChunkWriter,
@@ -1037,6 +1060,12 @@ fn write_slot(
     }
     if let Some(flips) = file.flips.as_deref() {
         writer.chunk(*b"HDFl", |writer| write_flips(writer, flips))?;
+    }
+    if let Some(comp) = file.comp.as_deref() {
+        writer.chunk(*b"HDCm", |writer| write_comp(writer, comp))?;
+        for lane in &comp.lanes {
+            writer.chunk(*b"HDLa", |writer| write_slot(writer, lane, -1.0))?;
+        }
     }
     // A drum lane's own colour: an `HDCl` of red, green and blue, only for a lane that was given one.
     if let Some(color) = file.lane_color {

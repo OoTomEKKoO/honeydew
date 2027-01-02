@@ -646,6 +646,8 @@ pub struct SlotFileState {
     pub edit: Option<Box<ClipEdit>>,
     /// The takes of its `FLIP` page (Honeydew's own, an `HDFl` in the slot).
     pub flips: Option<Box<super::flips::Flips>>,
+    /// An audio clip's other lanes and who plays when (Honeydew's own, an `HDCm` and an `HDLa` a lane in the slot).
+    pub comp: Option<Box<super::comp::Comp>>,
     /// `STRC` / `STR1` as read, with the (mode, ratio, semitones) they gave; written back while that is unchanged.
     pub raw_strc: Raw<Vec<u8>>,
     pub raw_str1: Raw<Vec<u8>>,
@@ -681,6 +683,7 @@ impl Default for SlotFileState {
             lane_color: None,
             curves: [honeydew_audio::drums::CURVE; 3],
             flips: None,
+            comp: None,
             edit: None,
             raw_strc: Raw::default(),
             raw_str1: Raw::default(),

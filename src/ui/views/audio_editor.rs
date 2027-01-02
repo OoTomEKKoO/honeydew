@@ -10,7 +10,7 @@ use eframe::egui::{self, UiBuilder};
 
 use super::{AppCtx, Nav, View, held_clip};
 use crate::sample_cache;
-use crate::song::{LaneKind, Song};
+use crate::song::{LaneKind, SamplerSlot, Song};
 use crate::ui::audio_editor::{self, Action, At, AudioEditor, Transport};
 use crate::ui::preview::ClipKey;
 use crate::ui::sample_row::{Row, RowAction};
@@ -60,8 +60,14 @@ pub fn show(state: &mut State, ui: &mut egui::Ui, app: &mut AppCtx, channel: usi
     let at = (key.channel, key.lane, key.id);
     let clip = &app.song.channels[at.0].lanes[at.1].clips;
     let slot = (clip.iter().find(|c| c.id == at.2)).and_then(|c| c.file.sample.as_deref());
-    let sample =
-        slot.and_then(|s| (app.audio.samples).waveform(s, &sample_cache::reader(app.files)));
+    let files = &*app.files;
+    let samples = &mut app.audio.samples;
+    let mut wave = |s: &SamplerSlot| samples.waveform(s, &sample_cache::reader(files));
+    let sample = slot.and_then(|s| wave(s.worked()));
+    state.editor.waves = match slot {
+        Some(s) if s.lanes() > 1 => (0..s.lanes()).map(|k| wave(s.lane(k))).collect(),
+        _ => Vec::new(),
+    };
     let transport = Transport {
         tick: app.snapshot.map_or(0, |s| s.transport_tick),
         lead: app.audio.playhead_lead(),
@@ -78,7 +84,7 @@ pub fn show(state: &mut State, ui: &mut egui::Ui, app: &mut AppCtx, channel: usi
     // The grid size is an app setting (#53): the snap menu's pick is saved with the settings.
     state.editor.snap.size = app.settings.grid_size;
     // The app's look has the clip's panel in the editor's own block.
-    let name = slot.map_or(String::new(), |s| s.name.clone());
+    let name = slot.map_or(String::new(), |s| s.worked().name.clone());
     let page = crate::app::slicing::page(
         app.song,
         &app.audio.samples,
@@ -91,7 +97,7 @@ pub fn show(state: &mut State, ui: &mut egui::Ui, app: &mut AppCtx, channel: usi
     let desk = &mut state.editor.desk;
     desk.muted = muted;
     desk.side = state.side;
-    desk.row = Some((Row::of(slot, "", page), name));
+    desk.row = Some((Row::of(slot.map(SamplerSlot::worked), "", page), name));
     desk.looped = looped.is_some() && app.song.play_loop == looped;
     let actions = (state.editor).show(&mut ui, &app.cx, app.song, at, sample.as_ref(), transport);
     app.settings.grid_size = state.editor.snap.size;
@@ -120,7 +126,7 @@ pub fn show(state: &mut State, ui: &mut egui::Ui, app: &mut AppCtx, channel: usi
             Action::Region { .. } => state.request = Some((at, action)),
             action => {
                 // A plan is another sound under a clip that may be playing: it starts over with it.
-                let plan = matches!(action, Action::Plan(_));
+                let plan = matches!(action, Action::Plan(_) | Action::Plays(_));
                 if audio_editor::apply(app.song, at, &action) {
                     match plan {
                         true => app.resync_edited(),

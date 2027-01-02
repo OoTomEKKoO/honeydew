@@ -23,7 +23,7 @@ fn roll(page: usize) -> Rig {
     rig
 }
 
-fn frames(rig: &mut Rig, n: usize) {
+pub(super) fn frames(rig: &mut Rig, n: usize) {
     (0..n).for_each(|_| rig.frame(vec![]));
 }
 
@@ -36,7 +36,7 @@ fn notes(rig: &Rig) -> Vec<Event> {
 }
 
 /// A finger turns knob `id` up by `by` points and lets go.
-fn turn(rig: &mut Rig, id: egui::Id, by: f32) {
+pub(super) fn turn(rig: &mut Rig, id: egui::Id, by: f32) {
     let at = rig.ctx.read_response(id).expect("drawn").rect.center();
     rig.press(at);
     for k in 1..=5 {
@@ -46,7 +46,7 @@ fn turn(rig: &mut Rig, id: egui::Id, by: f32) {
     frames(rig, 3);
 }
 
-fn undo(rig: &mut Rig) {
+pub(super) fn undo(rig: &mut Rig) {
     let ctx = rig.ctx.clone();
     rig.app.step(&ctx, Step::Undo, 0);
     frames(rig, 2);
@@ -232,7 +232,7 @@ pub(super) fn audio(lane: usize, name: &str) -> Rig {
     let tabs = rig.ctx.read_response(desk("block", "tabs"));
     let tabs = tabs.expect("the tabs").rect;
     let tab = lane.saturating_sub(2) as f32;
-    rig.click(tabs.left_center() + vec2(tabs.width() * (2.0 * tab + 1.0) / 8.0, 0.0));
+    rig.click(tabs.left_center() + vec2(tabs.width() * (2.0 * tab + 1.0) / 10.0, 0.0));
     frames(&mut rig, 30);
     picture(&mut rig, name);
     frames(&mut rig, 3);
@@ -271,11 +271,11 @@ fn a_clip_shows_whole_whenever_its_editor_comes_back() {
     }
 }
 
-fn desk(row: &str, name: &str) -> egui::Id {
+pub(super) fn desk(row: &str, name: &str) -> egui::Id {
     egui::Id::new("audio_editor").with(row).with(name)
 }
 
-fn press(pos: egui::Pos2, pressed: bool) -> egui::Event {
+pub(super) fn press(pos: egui::Pos2, pressed: bool) -> egui::Event {
     egui::Event::PointerButton {
         pos,
         button: egui::PointerButton::Primary,
@@ -284,7 +284,7 @@ fn press(pos: egui::Pos2, pressed: bool) -> egui::Event {
     }
 }
 
-fn slot(rig: &Rig) -> &crate::song::SamplerSlot {
+pub(super) fn slot(rig: &Rig) -> &crate::song::SamplerSlot {
     (rig.app.song.channels[1].lanes[0].clips[0]
         .file
         .sample
@@ -384,7 +384,7 @@ fn the_audio_editor_is_written_as_pictures() {
 }
 
 /// The middle of the row over the sound, and the grid's left and right edge there.
-fn row_of(rig: &Rig) -> (f32, [f32; 2]) {
+pub(super) fn row_of(rig: &Rig) -> (f32, [f32; 2]) {
     let grid = egui::Id::new("audio_editor").with("grid");
     let r = rig.ctx.read_response(grid).expect("the grid").rect;
     (
@@ -894,7 +894,7 @@ fn a_tapped_slice_comes_into_focus_and_is_flipped_alone() {
 }
 
 /// How many pages the block has.
-const TABS: usize = 4;
+const TABS: usize = 5;
 
 /// The field over the heads: LOOP takes the loop away and brings it back, the position opens a list of places, and a menu
 /// goes with the view it was opened in.

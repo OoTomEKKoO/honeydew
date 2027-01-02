@@ -88,6 +88,7 @@ use crate::ui::widgets::{self, Bar, ItemList, SnapTouch, item_list_index};
 use crate::ui::{UiCtx, gesture, pinch_press, primary_down_live};
 use honeydew_audio::clip_edit::{ClipEdit, WarpMode};
 
+pub(crate) mod comp;
 pub(crate) mod deck;
 mod fine;
 mod flip;
@@ -101,9 +102,11 @@ pub const SLICE_FADE_TICKS: u32 = 2;
 
 /// The lane list, top to bottom: lane i of the first [`ENVELOPES`] edits the clip's envelope key ±(i + 1), the last two are
 /// the pages of [`tools`].
-pub const LANES: [&str; 6] = ["VOL", "PAN", "SPEED", "WARP", "SLICE", "FLIP"];
+pub const LANES: [&str; 7] = ["VOL", "PAN", "SPEED", "WARP", "SLICE", "FLIP", "COMP"];
 /// The last of them: `FLIP` ([`flip`]), on the slices too, which only the app's look has.
 pub(crate) const FLIP: usize = 5;
+/// And the one that says which of a clip's sounds plays when.
+pub(crate) const COMP: usize = 6;
 const ENVELOPES: usize = 3;
 /// Beat marks are never closer than this, in U.
 pub const MARK_GAP: f32 = 2.4;
@@ -157,6 +160,10 @@ pub enum Action {
     Stretch { len_beats: f64, ratio: f64 },
     /// The clip's plan as a page's gesture left it (one undo step).
     Plan(ClipEdit),
+    /// Which of the clip's lanes plays when, as a swipe left it (one undo step).
+    Plays(Vec<crate::song::comp::Part>),
+    /// The lane the pages work on: no edit.
+    Lane(usize),
     /// The fades' lengths in ticks and their curves ([`Clip::fade_curves`]), as a handle's release left them (one undo
     /// step).
     Fades((u32, u32), [u8; 2]),
@@ -400,11 +407,18 @@ pub fn apply(song: &mut Song, at: At, action: &Action) -> bool {
             let Some(slot) = clip.file.sample.as_deref_mut() else {
                 return false;
             };
-            let speed = speed_ratio(slot.params[2]);
-            let old_ratio = std::mem::replace(&mut slot.file.stretch_ratio, ratio);
-            // A set length plays stretched: SYNC goes on.
-            let synced = slot.file.stretch_mode != 0;
-            slot.file.stretch_mode = slot.file.stretch_mode.max(1);
+            let first = slot.picked() == 0;
+            let (speed, old_ratio, synced) = slot.work(|slot| {
+                let old_ratio = std::mem::replace(&mut slot.file.stretch_ratio, ratio);
+                // A set length plays stretched: SYNC goes on.
+                let synced = slot.file.stretch_mode != 0;
+                slot.file.stretch_mode = slot.file.stretch_mode.max(1);
+                (speed_ratio(slot.params[2]), old_ratio, synced)
+            });
+            if !first {
+                // The clip lasts as long as its first lane, whatever the others do.
+                return old_ratio != ratio || !synced;
+            }
             let lengths = |c: &Clip| {
                 (
                     c.file.source_len_beats,
@@ -420,6 +434,18 @@ pub fn apply(song: &mut Song, at: At, action: &Action) -> bool {
             old_ratio != ratio || !synced || lengths(clip) != before
         }
         Action::Plan(edit) => set_plan(clip, edit.clone()),
+        Action::Plays(plan) => {
+            let slot = clip.file.sample.as_deref_mut();
+            let comp = slot.and_then(|s| s.file.comp.as_deref_mut());
+            comp.is_some_and(|c| c.give(plan.clone(), false))
+        }
+        &Action::Lane(k) => {
+            let slot = clip.file.sample.as_deref_mut();
+            if let Some(comp) = slot.and_then(|s| s.file.comp.as_deref_mut()) {
+                comp.picked = k.min(comp.lanes.len());
+            }
+            false
+        }
         &Action::Fades(lengths, curves) => {
             let level = clip.file.sample.as_deref().map(|s| s.params[0]);
             let before = (clip.events.clone(), clip.file.shapes.clone());
@@ -434,9 +460,11 @@ pub fn apply(song: &mut Song, at: At, action: &Action) -> bool {
 /// Gives `clip`'s slot the plan `edit`; whether it changed. A clip that plays unstretched goes on SYNC with its first
 /// marker, at the length it has: markers on the beat stay there when the tempo changes.
 pub fn set_plan(clip: &mut Clip, edit: ClipEdit) -> bool {
-    let Some(slot) = clip.file.sample.as_deref_mut() else {
-        return false;
-    };
+    let slot = clip.file.sample.as_deref_mut();
+    slot.is_some_and(|slot| slot.work(|lane| set_slot_plan(lane, edit)))
+}
+
+fn set_slot_plan(slot: &mut SamplerSlot, edit: ClipEdit) -> bool {
     let edit = tools::kept(edit);
     if slot.file.edit == edit {
         return false;
@@ -660,6 +688,9 @@ pub struct AudioEditor {
     head: housing::Head,
     snap_menu: bool,
     peaks: Peaks,
+    /// The sounds of all lanes of a clip that has more than one, as the view gives them, and what the lanes' page knows.
+    pub(crate) waves: Vec<Option<Waveform>>,
+    comping: comp::Comping,
     stretch: Stretch,
     /// The stretch handle's touch box as last drawn.
     handle: Option<Rect>,
@@ -764,6 +795,7 @@ impl AudioEditor {
         self.paste = None;
         self.fade = None;
         self.tools.end_touch();
+        self.comping.end_touch();
         (self.stretch.len, self.stretch.origin, self.stretch.pressed) = (None, None, None);
     }
 
@@ -778,7 +810,6 @@ impl AudioEditor {
         source: Option<&Waveform>,
         t: Transport,
     ) -> Vec<Action> {
-        let sample = source.map(|w| &w.data);
         let mut out = Vec::new();
         self.handle = None;
         let Some((ch, clip)) = find(song, at) else {
@@ -794,7 +825,10 @@ impl AudioEditor {
         let gear = split.is_some();
         let mut f = Frame::new(rect, m);
         // The row of the page's handles, over the sound.
-        let row_h = if gear { m.u(rows::ROW) } else { 0.0 };
+        let row_h = match gear && self.lane != COMP {
+            true => m.u(rows::ROW),
+            false => 0.0,
+        };
         // The slices' cuts have a row of their own over the fades: no grip lies on another.
         // It opens over the fades' row, which slides down with the sound, and closes so.
         let on = gear && Tools::of(self.lane) == Some(Tool::Slice);
@@ -820,13 +854,27 @@ impl AudioEditor {
         // 1: the background (the ruler's rect too), and the lane list on `menuFill`.
         let painter = ui.painter_at(rect);
         painter.rect_filled(rect, 0.0, c.background.to_color32());
-        let most = if split.is_some() { FLIP } else { FLIP - 1 };
+        let most = if split.is_some() { COMP } else { FLIP - 1 };
+        // A clip with more sounds: each has a strip of its own, and the pages work on the one that is picked.
+        let whole = clip.file.sample.as_deref();
+        let before = self.comping.picked;
+        (self.comping).follow(whole.filter(|_| gear).and_then(|s| s.file.comp.as_deref()));
+        let lanes = self.comping.count;
+        if before != self.comping.picked {
+            self.tools.leave();
+            self.tools.end_touch();
+            (self.tools.audition, self.tools.lit) = (None, None);
+        }
         let mut lane = self.lane.min(most);
         if let Some(split) = split {
             painter.rect_filled(rect, 0.0, widgets::gear::shade(cx, -0.42));
             self.lane = lane;
-            deck::scale(&painter, cx, &f, lane);
-            let ink = crate::ui::drums::calm(ink);
+            deck::scale(&painter, cx, &f, if lanes > 1 { usize::MAX } else { lane });
+            let ink = match lanes {
+                1 => crate::ui::drums::calm(ink),
+                _ if lane == COMP => comp::COLORS[0],
+                _ => comp::COLORS[self.comping.picked],
+            };
             self.deck(ui, cx, id, split, ink);
         } else {
             painter.rect_filled(f.column, 0.0, c.menu_fill.to_color32());
@@ -834,19 +882,48 @@ impl AudioEditor {
             item_list_index(ui, cx, &list, &mut lane);
             self.lane = lane;
         }
-        let ink = if gear {
-            crate::ui::drums::calm(ink)
-        } else {
-            ink
+        let ink = match gear {
+            true if lanes > 1 => comp::COLORS[self.comping.picked],
+            true => crate::ui::drums::calm(ink),
+            false => ink,
         };
+        let comp = gear && self.lane == COMP;
+        let waves = std::mem::take(&mut self.waves);
+        // On the lanes' page the clip is its first one, which says how long it lasts.
+        let (slot, source) = match gear && lanes > 1 {
+            true if comp => (whole, waves.first().and_then(Option::as_ref)),
+            true => (whole.map(SamplerSlot::worked), source),
+            false => (whole, source),
+        };
+        let sample = source.map(|w| &w.data);
+        let under = f.grid.with_min_y(f.grid.top() + cuts_h + row_h);
+        let (lanes_room, plays_row) = match comp {
+            true => comp::rooms(under, m),
+            false => (under, Rect::NOTHING),
+        };
+        let strips = match lanes > 1 {
+            true => comp::strips(lanes_room, lanes),
+            false => Vec::new(),
+        };
+        // The strip of the lane that is worked on.
+        let strip = strips.get(self.comping.picked).copied().filter(|_| !comp);
+        let band = Frame {
+            value: strip.unwrap_or(f.value),
+            ..f
+        };
+        if lanes > 1
+            && let Some(k) = self.lane_keys(ui, cx, id, (f.column, &strips), comp)
+        {
+            out.push(Action::Lane(k));
+        }
 
         // The selection follows the clip, the lane and their points.
         // A page has no envelope of its own: a region op takes the volume's along.
         let tool = Tools::of(self.lane);
-        let key = PointKey::Envelope(tool.map_or(self.lane, |_| 0) as i16);
+        let key = PointKey::Envelope(if tool.is_some() || comp { 0 } else { self.lane } as i16);
         let max = key.max();
         // In the app's look the sound is alone in its window, until a curve is asked for.
-        let plain = gear && tool.is_none() && !self.curve;
+        let plain = gear && tool.is_none() && (!self.curve || comp);
         let mut pts = match tool.is_some() || plain {
             true => Vec::new(),
             false => points::points(clip, key),
@@ -899,7 +976,12 @@ impl AudioEditor {
         let view = match self.views.get(&at) {
             Some(&view) if self.fitting.is_none() => view,
             _ => {
-                let length = (clip.file.sample.as_deref().zip(sample)).map_or(0.0, |(slot, s)| {
+                let first = waves.first().and_then(Option::as_ref).map(|w| &w.data);
+                let shown = match lanes > 1 {
+                    true => whole.zip(first),
+                    false => slot.zip(sample),
+                };
+                let length = shown.map_or(0.0, |(slot, s)| {
                     let stretch = self.preview_stretch(s, song.tempo_bpm, slot);
                     let wave = Wave::new(
                         s.frames(),
@@ -959,7 +1041,6 @@ impl AudioEditor {
         }
         self.views.insert(at, view);
         let origin = region::clip_origin(Some(clip));
-        let slot = clip.file.sample.as_deref();
         let tempo = song.tempo_bpm;
         let wave_of = |stretch: f64| {
             let (slot, s) = slot.zip(sample)?;
@@ -973,13 +1054,20 @@ impl AudioEditor {
             );
             (w.per_beat > 0.0 && w.per_beat.is_finite()).then_some(w)
         };
+        // A tap on another lane picks it; the pages get nothing of that touch.
+        let (tapped, elsewhere) = match comp {
+            true => (None, false),
+            false => (self.comping).other_lane(ui, &grid, &strips, m),
+        };
+        out.extend(tapped.map(Action::Lane));
         if let Some((slot, s)) = slot.zip(sample)
             && let Some(w) = wave_of(self.preview_stretch(s, tempo, slot))
             && tool != Some(Tool::Slice)
+            && !comp
         {
             let end_x = axis.x(w.end() * f64::from(PPQ));
             let src = s.frames() as f64 * tempo / (60.0 * f64::from(s.sample_rate));
-            let ctx = (&f, axis, origin, snap, src, end_x);
+            let ctx = (&band, axis, origin, snap, src, end_x);
             if let Some(stretch) = self.stretch_input(ui, id, ctx, m, now) {
                 let ratio = stretch_ratio(stretch, s.sample_rate, tempo, s.frames());
                 if ratio != stretch_of(slot) {
@@ -1001,10 +1089,14 @@ impl AudioEditor {
         // A clip that is cut shows the fades of its slices in the row, on its own page too.
         let cut = gear
             && tool.is_none()
+            && !comp
             && (slot.and_then(|s| s.file.edit.as_ref())).is_some_and(|e| e.slices.len() > 1);
         self.tools.row_only = cut;
         let mut sliced = None;
-        if gear && let (Some(source), Some(slot), Some(wave)) = (source, slot, wave) {
+        if gear
+            && !comp
+            && let (Some(source), Some(slot), Some(wave)) = (source, slot, wave)
+        {
             if tool.is_none() {
                 let page = if cut { Tool::Slice } else { Tool::Warp };
                 self.tools.follow(at, page, &source.data, ui.ctx());
@@ -1028,11 +1120,12 @@ impl AudioEditor {
                     self.tools.astray = cut && flips.now.is_none() && flips.base != edit.slices;
                 }
                 let scale = Scale::new(axis, wave).with(row_h, tempo);
-                let place = (scale.with_cuts(cuts_h), &f);
+                let place = (scale.with_cuts(cuts_h).in_lane(f.grid, strip), &f);
                 let scroller = &mut self.scroller;
                 let waits = self.fine.moving();
-                if let Some(new) =
-                    (self.tools).input(ui, &grid, scroller, tool, &edit, place, snap, waits, m)
+                if !elsewhere
+                    && let Some(new) =
+                        (self.tools).input(ui, &grid, scroller, tool, &edit, place, snap, waits, m)
                 {
                     edit = new.clone();
                     out.push(Action::Plan(new));
@@ -1047,23 +1140,44 @@ impl AudioEditor {
                 }
                 plan = Some(shown);
             }
+        } else if comp {
+            self.finger = fine::Finger::default();
+            if lanes > 1
+                && let Some(w) = wave
+            {
+                // The grid that is set, else the one that is seen; free of it a swipe goes as far as the finger does.
+                let ticks = snap.unwrap_or_else(|| auto_grid(view.beat_w, u, sig));
+                let grid_of = (ticks / f64::from(PPQ), snap.is_some());
+                let scroller = &mut self.scroller;
+                let plan = (self.comping).swiping(
+                    ui,
+                    &grid,
+                    scroller,
+                    &strips,
+                    (axis, w.end()),
+                    grid_of,
+                    m,
+                );
+                out.extend(plan.map(Action::Plays));
+            }
         } else {
             let ramps = clip.fades();
             let ramps = 2 * (usize::from(ramps.0 > 0) + usize::from(ramps.1 > 0));
             self.bare = gear && self.lane == 0 && ramps > 0 && pts.len() <= ramps;
             let slices = cut && self.tools.touching();
-            let mut taken = !slices
-                && (gear || self.lane == 0)
-                && self.fade_input(
-                    ui,
-                    &grid,
-                    (&f, row_h),
-                    axis,
-                    clip,
-                    (snap, tempo),
-                    m,
-                    &mut out,
-                );
+            let mut taken = elsewhere
+                || !slices
+                    && (gear || self.lane == 0)
+                    && self.fade_input(
+                        ui,
+                        &grid,
+                        (&f, row_h),
+                        axis,
+                        clip,
+                        (snap, tempo),
+                        m,
+                        &mut out,
+                    );
             self.finger = fine::Finger {
                 down: self.fade.is_some(),
                 still: self.fade.filter(|d| !d.armed).and_then(|d| {
@@ -1158,17 +1272,30 @@ impl AudioEditor {
                     ui.ctx().request_repaint();
                 }
             }
-            deck::bars(
-                &gp,
-                m,
-                &mut self.peaks,
-                (&f, axis),
-                (s, w, edit.as_ref()),
-                (&level, vol.max()),
-                ink,
-                played,
-                tempo,
-            );
+            if lanes > 1 {
+                let whole = whole.expect("lanes are a slot's");
+                self.paint_lanes(
+                    (&gp, cx),
+                    (&f, axis, &strips),
+                    (whole, &waves),
+                    (w, edit.as_ref()),
+                    (&level, vol.max()),
+                    (ink, comp, played),
+                    tempo,
+                );
+            } else {
+                deck::bars(
+                    &gp,
+                    m,
+                    &mut self.peaks,
+                    (&f, axis),
+                    (s, w, edit.as_ref()),
+                    (&level, vol.max(), 0.0),
+                    &|_| ink,
+                    played,
+                    tempo,
+                );
+            }
         } else if let (Some(s), Some(w)) = (source, wave) {
             let tint = mix(c.text, color, 1.0 - WAVE_TEXT).to_color32();
             let fill = tint.gamma_multiply(WAVE_ALPHA);
@@ -1201,7 +1328,7 @@ impl AudioEditor {
                 |_| menu,
             );
         }
-        if self.lane > 0 && tool.is_none() {
+        if self.lane > 0 && tool.is_none() && !comp {
             let y = m.floor_px(f.value.center().y);
             let r = Rect::from_x_y_ranges(f.grid.x_range(), y..=y + px);
             gp.rect_filled(r, 0.0, control);
@@ -1242,7 +1369,7 @@ impl AudioEditor {
                 marker(axis.x((i64::from(edge) - origin) as f64), line);
             }
         }
-        if gear {
+        if gear && !comp {
             let name = if tool == Some(Tool::Warp) {
                 "HITS"
             } else {
@@ -1259,7 +1386,7 @@ impl AudioEditor {
         let mut display = None;
         if let (Some(tool), Some(plan), Some(s), Some(w)) = (tool, &plan, source, wave) {
             let scale = Scale::new(axis, w).with(row_h, tempo);
-            let place = (scale.with_cuts(cuts_h), &f);
+            let place = (scale.with_cuts(cuts_h).in_lane(f.grid, strip), &f);
             (self.tools).paint(&gp, cx, tool, plan, place, (s, w), snap, ink);
             // The neighbours of the slice in focus step back.
             if let Some((aim, beats)) = self.aim.filter(|_| self.near.dark() > 0.0) {
@@ -1277,7 +1404,16 @@ impl AudioEditor {
             }
             display = self.tools.says(plan, place.0, snap, m).filter(|_| gear);
         }
-        if gear && tool.is_none() && slot.is_some() {
+        if comp {
+            if lanes > 1
+                && let Some(w) = wave
+            {
+                let x = |t: f64| axis.x(t * w.end() * f64::from(PPQ));
+                let row = (plays_row, f.column);
+                let painter = ui.painter_at(f.grid.union(f.column));
+                comp::plays(&painter, cx, row, self.comping.shown(), &x);
+            }
+        } else if gear && tool.is_none() && slot.is_some() {
             if let (Some(plan), Some(w)) = (&sliced, wave) {
                 let scale = Scale::new(axis, w).with(row_h, tempo);
                 let place = (scale.with_cuts(cuts_h), &f);
@@ -1316,8 +1452,8 @@ impl AudioEditor {
         } else {
             false
         };
-        if let Some(w) = wave.filter(|_| tool != Some(Tool::Slice)) {
-            self.paint_stretch(ui, cx, &f, axis.x(w.end() * f64::from(PPQ)), now);
+        if let Some(w) = wave.filter(|_| tool != Some(Tool::Slice) && !comp) {
+            self.paint_stretch(ui, cx, &band, axis.x(w.end() * f64::from(PPQ)), now);
         }
         #[cfg(any(target_arch = "wasm32", test))]
         crate::app::live::points(
@@ -1479,6 +1615,103 @@ impl AudioEditor {
             ui.ctx().request_repaint();
         }
         out
+    }
+
+    /// The sounds of a clip with more lanes, each in its strip: on the lanes' page (`comp`) what plays is lit in its lane's
+    /// colour, on the others the picked one is, whose wave and edit are `worked`, and the rest stands back.
+    #[allow(clippy::too_many_arguments)]
+    fn paint_lanes(
+        &mut self,
+        (gp, cx): (&egui::Painter, &UiCtx),
+        (f, axis, strips): (&Frame, TimeAxis, &[Rect]),
+        (slot, waves): (&SamplerSlot, &[Option<Waveform>]),
+        worked: (Wave, Option<&ClipEdit>),
+        level: (&[Point], u16),
+        (ink, comp, played): (Color32, bool, Option<deck::Played>),
+        tempo: f64,
+    ) {
+        let m = cx.m;
+        let wave_at = |k: usize| {
+            let (slot, s) = (slot.lane(k), &waves.get(k)?.as_ref()?.data);
+            let stretch = stretch_of(slot);
+            let reverse = slot.file.reverse;
+            let frames = s.frames();
+            let w = Wave::new(
+                frames,
+                s.sample_rate,
+                tempo,
+                slot.params[2],
+                stretch,
+                reverse,
+            );
+            (w.per_beat > 0.0 && w.per_beat.is_finite()).then_some(w)
+        };
+        // All last as long as the first, also while that is being stretched.
+        let (picked, free) = (self.comping.picked, !comp);
+        let first = match free && picked == 0 {
+            true => Some(worked.0),
+            false => wave_at(0),
+        };
+        let Some(end) = first.map(Wave::end) else {
+            return;
+        };
+        let ppq = f64::from(PPQ);
+        let mut peaks = std::mem::take(&mut self.comping.peaks);
+        for (k, strip) in strips.iter().enumerate() {
+            if comp {
+                let x = |t: f64| axis.x(t * end * ppq);
+                comp::parts(gp, cx, *strip, self.comping.shown(), k, &x);
+            }
+            let own = free && k == picked;
+            let Some(source) = waves.get(k).and_then(Option::as_ref) else {
+                continue;
+            };
+            let Some(wave) = (if own { Some(worked.0) } else { wave_at(k) }) else {
+                continue;
+            };
+            let edit = match own {
+                true => worked.1,
+                false => slot.lane(k).file.edit.as_deref(),
+            };
+            let tone = |beat: f64| match (comp, own) {
+                (true, _) => self.comping.tone(k, beat / end),
+                (_, true) => ink,
+                _ => comp::COLORS[k].gamma_multiply(0.4),
+            };
+            let rounds = comp::rounds(wave.end(), end);
+            peaks[k].resize_with(rounds, Peaks::default);
+            // What is longer than the clip is not heard, but where it is worked on its end is seen.
+            let last = if own { wave.end().max(end) } else { end };
+            let clip = gp.clip_rect();
+            let painter = gp.with_clip_rect(clip.with_max_x(axis.x(last * ppq).min(clip.right())));
+            let frame = Frame {
+                value: *strip,
+                ..*f
+            };
+            for (n, peaks) in peaks[k].iter_mut().enumerate() {
+                let from = n as f64 * wave.end();
+                let axis = TimeAxis {
+                    origin: axis.x(from * ppq),
+                    ..axis
+                };
+                let sound = axis.origin..=axis.x(wave.end() * ppq);
+                if *sound.start() > f.grid.right() || *sound.end() < f.grid.left() {
+                    continue;
+                }
+                deck::bars(
+                    &painter,
+                    m,
+                    peaks,
+                    (&frame, axis),
+                    (source, wave, edit),
+                    (level.0, level.1, from),
+                    &tone,
+                    played.filter(|_| comp || own),
+                    tempo,
+                );
+            }
+        }
+        self.comping.peaks = peaks;
     }
 
     /// A gesture's final points: they and their selection become the editor's, and the edit goes out.

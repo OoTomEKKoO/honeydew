@@ -100,6 +100,8 @@ pub enum Pull {
     Pad(usize),
     /// Take `k` of the audio editor's `FLIP` page.
     Take(usize),
+    /// The plan in well `k` of its `COMP` page, played by the clip's sounds.
+    Comp(usize),
 }
 
 /// Asks the app for the drag of `what`.

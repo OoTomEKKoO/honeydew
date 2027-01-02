@@ -42,6 +42,7 @@ pub(crate) mod auto_record;
 pub(crate) mod automation;
 mod bounce;
 mod capture;
+mod comp;
 #[cfg(all(not(target_arch = "wasm32"), not(mobile)))]
 mod control;
 mod demo_restore;
@@ -309,6 +310,8 @@ pub struct HoneydewApp {
     gated: Vec<(f64, usize, u8)>,
     /// Audio files dropped on the app, decoding (`app/file_drop.rs`).
     importing: Option<file_drop::Importing>,
+    /// A second sound was dropped into the audio editor: what becomes of it is asked ([`comp`]).
+    dropped: Option<comp::Dropped>,
     /// The rack lies behind the open view ([`Self::stack`]).
     #[cfg(all(not(target_arch = "wasm32"), not(mobile)))]
     control: Option<control::Bridge>,
@@ -403,6 +406,7 @@ impl Default for HoneydewApp {
             fresh: Vec::new(),
             gated: Vec::new(),
             importing: None,
+            dropped: None,
             #[cfg(all(not(target_arch = "wasm32"), not(mobile)))]
             control: None,
             #[cfg(all(not(target_arch = "wasm32"), not(mobile)))]
@@ -3427,7 +3431,8 @@ impl HoneydewApp {
                 row_clip =
                     sample_row::current(app.song, *app.selected, &self.slots.audio_editor, show);
                 let row_slot = row_clip
-                    .and_then(|k: ClipKey| k.clip(app.song)?.file.sample.as_deref().cloned());
+                    .and_then(|k: ClipKey| k.clip(app.song)?.file.sample.as_deref())
+                    .map(|s| s.worked().clone());
                 let row_name = row_slot.as_ref().map_or("", |s| s.name.as_str());
                 let row_page = row_clip.map(|key| {
                     let editor = &self.slots.audio_editor.editor;
@@ -3936,6 +3941,7 @@ impl HoneydewApp {
         self.capture(ctx, &metrics);
         self.mods_asked(tick);
         self.file_drop(ctx, &metrics, tick);
+        self.drop_sheet(ctx, &metrics, tick);
         self.quit(ctx);
         self.flash(ctx, &metrics);
         if self.current_channel() != was_current {
@@ -4097,7 +4103,7 @@ mod tests {
     mod blocks;
     mod calm;
     mod chrome;
-    mod comp_draft;
+    mod comp;
     mod demo_songs;
     mod drumsets;
     mod editor_follow;

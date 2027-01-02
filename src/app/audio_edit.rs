@@ -170,6 +170,10 @@ fn plain(slot: &SamplerSlot) -> SamplerSlot {
     let mut slot = slot.clone();
     slot.file.edit = None;
     slot.file.flips = None;
+    if slot.file.comp.take().is_some() {
+        slot.file.reverse = false;
+        slot.params[..3].copy_from_slice(&honeydew_audio::drums::DEFAULTS[..3]);
+    }
     (slot.file.stretch_ratio, slot.file.pitch_semitones) = (1.0, 0.0);
     slot
 }
@@ -224,7 +228,7 @@ impl HoneydewApp {
         // The source the editor draws, not the engine's stretch or pitch render: the file gets no `STR1` baked in.
         // A warped or sliced clip is edited as it sounds, though: its render is saved, as a file of its own.
         let baked = slot
-            .filter(|s| s.file.edit.is_some())
+            .filter(|s| s.file.edit.is_some() || s.file.comp.is_some())
             .and_then(|s| Some((plain(s), self.audio.samples.slot(s)?)));
         let raw = || {
             let slot = slot?;
