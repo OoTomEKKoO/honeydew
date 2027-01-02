@@ -61,6 +61,7 @@ Besitzer: „als nächstes“ eigener Name, eigenes App-Symbol, eigene Credits f
 - **Bezel ist verworfen (2.1.)**, weil andere Apps so heißen. Neue Namen gewünscht: erst auf Apps und Marken prüfen, dann zeigen.
 - Vorgeschlagen nach grober Prüfung (Websuche, GitHub, keine Markenprüfung): Kupferton (Empfehlung), Fadenza, Tonblech, Rackett, Knobhaus, Copperdeck. Vergeben: Faderhaus (Plugin-Firma), Klangpult, Pultwerk. Wartet auf seine Wahl, dann Logo und Farben.
 - **Alle sechs verworfen („komplett Kacke“, 2.1.).** Er will eine Marke wie Serum: ein aufgeladenes Wort mit eigener Bildwelt, kein Wort, das das Gerät beschreibt, keine flachen 08/15-Symbole. Gezeigt (2.1.): Ichor, Marrow (Empfehlung), Pulp, Molt als Bildwelten, `tools/fork/identity/README.md`; wartet auf seine Wahl. Keine Musik-Software dieser Namen gefunden, Markenprüfung offen; Molt und Marrow heißen auch Programmier-Projekte. Im Audiobereich vergeben: Cinnabar, Feral.
+- **Bildwelten Ichor/Marrow/Pulp/Molt verworfen („Griff ins Klo“, 2.1.): „Die ersten waren noch die besten Ideen.“** Nicht weiter in diese Richtung zeichnen; erst klären, welche ersten gemeint sind (Melonen-Namen oder Knurl/Detent/Bezel/Chassis).
 
 ## 1. Für später (nicht bauen, erst abstimmen)
 
