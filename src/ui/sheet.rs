@@ -443,8 +443,8 @@ fn rows<T: Copy>(
         close: false,
     };
     let mut child = ui.new_child(egui::UiBuilder::new().max_rect(room));
-    // The troughs reach a little past the keys.
-    let clip = room.expand2(vec2(m.u(SEAT), 0.0));
+    // The troughs reach a little past the keys, and never past what the sheet goes down behind (owner, 2.1.).
+    let clip = room.expand2(vec2(m.u(SEAT), 0.0)).intersect(ui.clip_rect());
     let mut area = ScrollArea::vertical()
         .id_salt(id.with("rows"))
         .max_height(room.height())
@@ -459,7 +459,7 @@ fn rows<T: Copy>(
     area.show(&mut child, |ui| {
         let (all, _) = ui.allocate_exact_size(vec2(room.width(), height), Sense::hover());
         if let Some((troughs, free)) = sunk {
-            ui.set_clip_rect(ui.clip_rect().union(clip).intersect(clip));
+            ui.set_clip_rect(clip);
             for r in troughs {
                 gear::glass(ui.painter(), cx, r.translate(all.min.to_vec2()), m.u(0.24));
             }

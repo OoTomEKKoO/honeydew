@@ -255,3 +255,45 @@ fn the_analyzer_goes_on_while_a_finger_turns_its_knobs() {
         "{sent:?}"
     );
 }
+
+/// Its ≡ menu is pushed down behind what it stands on, and covers neither the transport nor the keys (owner, 2.1.).
+#[test]
+fn the_menu_goes_down_behind_the_transport_and_the_keys() {
+    for keys in [false, true] {
+        let mut rig = rig();
+        song(&mut rig);
+        rig.app.settings.rack_half_open = false;
+        if keys {
+            tap(&mut rig, "KEYS");
+        }
+        let rack = &mut rig.app.song.channels[TRACK].rack;
+        rack.modules.truncate(1);
+        let instance_id = rack.add(a::ANALYZER);
+        rig.app.song_edited(SongEdit::Final, 0);
+        rig.app.navigate(Nav::Toggle(Overlay::Rack(TRACK)));
+        (0..40).for_each(|_| rig.frame(vec![]));
+        tap(&mut rig, "Analyzer");
+        rig.click_id(super::rack_wiring::menu_button(TRACK, instance_id));
+        (0..40).for_each(|_| rig.frame(vec![]));
+        let from = at(&rig, "Analyzer");
+        let foot = |rig: &Rig, text: &str| {
+            let drawn = rig.out.shapes.iter().filter(|s| match &s.shape {
+                egui::Shape::Text(t) => t.galley.text() == text,
+                _ => false,
+            });
+            drawn.last().map(|s| s.clip_rect.bottom())
+        };
+        let stands_on = foot(&rig, "Delete").expect("the last key");
+        rig.frame(vec![egui::Event::PointerMoved(from)]);
+        rig.frame(vec![press(from, true)]);
+        for k in 1..=10 {
+            let to = from + egui::vec2(0.0, 40.0 * k as f32);
+            rig.frame(vec![egui::Event::PointerMoved(to)]);
+        }
+        for text in ["Save preset", "Move up", "Delete"] {
+            let foot = foot(&rig, text).unwrap_or(0.0);
+            assert!(foot <= stands_on + 20.0, "{text}: {foot} {stands_on}");
+        }
+        picture_held(&mut rig, &format!("app_analyzer_menu_down_{keys}"));
+    }
+}
