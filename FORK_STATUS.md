@@ -63,6 +63,7 @@ Besitzer: „als nächstes“ eigener Name, eigenes App-Symbol, eigene Credits f
 - **Alle sechs verworfen („komplett Kacke“, 2.1.).** Er will eine Marke wie Serum: ein aufgeladenes Wort mit eigener Bildwelt, kein Wort, das das Gerät beschreibt, keine flachen 08/15-Symbole. Gezeigt (2.1.): Ichor, Marrow (Empfehlung), Pulp, Molt als Bildwelten, `tools/fork/identity/README.md`; wartet auf seine Wahl. Keine Musik-Software dieser Namen gefunden, Markenprüfung offen; Molt und Marrow heißen auch Programmier-Projekte. Im Audiobereich vergeben: Cinnabar, Feral.
 - **Bildwelten Ichor/Marrow/Pulp/Molt verworfen („Griff ins Klo“, 2.1.): „Die ersten waren noch die besten Ideen.“** Nicht weiter in diese Richtung zeichnen; erst klären, welche ersten gemeint sind (Melonen-Namen oder Knurl/Detent/Bezel/Chassis).
 - **Geklärt (2.1.): Namen Knurl und Detent, flache klare Logos, die ersten Farben** (Knurl Kupfer/Graphit, Detent Petrol/Glut). Je drei Logos gezeigt (`tools/fork/identity/two.js`), wartet auf seine Wahl. Namensprüfung: Knurl ist auch ein elektronisches Cello von Rafaele Andrade (Musik!); Detent heißen die Firma Detent Software (Notiz-App für Apple) und ein Android-Startbildschirm auf GitHub. Keine Marke geprüft.
+- **Gewählt (2.1.): Knurl mit dem K** (geriffelter Stamm). Acht Farben gezeigt (`tools/fork/identity/farben.js`): 1 Kupfer, 2 Graphit, 3 Blech, 4 Petrol, 5 Ocker, 6 Stahlblau, 7 Flaschengrün, 8 Ziegelrot; wartet auf die Farbe.
 
 ## 1. Für später (nicht bauen, erst abstimmen)
 
