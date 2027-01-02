@@ -98,6 +98,9 @@ pub fn fx_sampler_height() -> f32 {
     fx::sampler::HEIGHT
 }
 
+pub(crate) use fx::analyzer::{
+    SHEET as ANALYZER_SHEET, Screen as AnalyzerScreen, tempo as analyzer_tempo,
+};
 pub(crate) use fx::eq_one::{lend_tracks, small as small_eq};
 #[cfg(test)]
 pub(crate) use fx::sampler::PAGE as SAMPLER_PAGE;
@@ -689,6 +692,7 @@ pub fn panel_for(type_id: u16) -> Option<&'static Panel> {
                 fx::distortion_one::panel(),
             ),
             (honeydew_audio::room_one::ROOM_ONE, fx::room_one::panel()),
+            (honeydew_audio::analyzer::ANALYZER, fx::analyzer::panel()),
             (honeydew_audio::eq_one::EQ_ONE, fx::eq_one::panel()),
             (
                 honeydew_audio::limiter_one::LIMITER,

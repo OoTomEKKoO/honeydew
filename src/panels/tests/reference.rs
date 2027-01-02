@@ -12,8 +12,9 @@ use eframe::egui::{Rect, pos2, vec2};
 /// Every effect of the registry has a file, and the instrument files are the eight supported types.
 #[test]
 fn every_module_has_a_file() {
-    // Trance Delay (16) has its own panel file now, as the newer modules have.
-    let effects: Vec<u16> = modules().map(|m| m.id).filter(|&id| id != 16).collect();
+    // Trance Delay (16) and the Analyzer (26) have their own panel files now, as the newer modules have.
+    let own = |id: &u16| [16, 26].contains(id);
+    let effects: Vec<u16> = modules().map(|m| m.id).filter(|id| !own(id)).collect();
     assert_eq!(fx::IDS, effects);
     let instruments: Vec<u16> = crate::params::instruments().map(|m| m.id).collect();
     assert_eq!(inst::IDS, [0, 1, 2, 19, 23, 33, 39, 52]);

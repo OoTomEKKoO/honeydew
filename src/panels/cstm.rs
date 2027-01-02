@@ -1541,10 +1541,11 @@ mod tests {
         assert_eq!(settings_from_cstm(33, stored).unwrap()[&3100], 0.9);
     }
 
-    /// A module's unbound controls (and, for the Analyzer, its tab strip) start where its new blob reads.
+    /// A module's unbound controls start where its new blob reads.
     #[test]
     fn default_blobs_read_as_the_panels_defaults() {
-        for (type_id, fields) in OWNED {
+        // The Analyzer's are params now; its blob is only read.
+        for (type_id, fields) in OWNED.into_iter().filter(|o| o.0 != ANALYZER_ID) {
             let Some(panel) = panel_for(type_id) else {
                 continue;
             };

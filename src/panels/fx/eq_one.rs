@@ -86,7 +86,7 @@ pub(crate) fn lend_tracks(ctx: &Context, tracks: Vec<(i32, String)>) {
     ctx.data_mut(|d| d.insert_temp(Id::new("eq one tracks"), Arc::new(tracks)));
 }
 
-fn tracks(ctx: &Context) -> Arc<Vec<(i32, String)>> {
+pub(super) fn tracks(ctx: &Context) -> Arc<Vec<(i32, String)>> {
     ctx.data(|d| d.get_temp(Id::new("eq one tracks")))
         .unwrap_or_default()
 }

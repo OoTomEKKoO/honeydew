@@ -4,6 +4,7 @@
 //! Pure data and formatting; no UI. Parameter values are normalised `f32` in [0, 1] and the indices are
 //! The stored param numbers (param 0 is always `Enable`), shared with the audio side.
 
+mod analyzer;
 mod channel;
 mod de_esser;
 mod denoise;

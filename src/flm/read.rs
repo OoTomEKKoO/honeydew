@@ -23,6 +23,7 @@ use super::chunk::{
     MAGIC_CH02, MAGIC_CL01, MAGIC_CL02, MAGIC_DW01, MAGIC_RK01, MAGIC_SL01, MAGIC_SL02, MAGIC_SM01,
     MAGIC_TMPL, MAX_FILE_SIZE, Prefix, PrefixKind, file_chunks, text,
 };
+use crate::panels::cstm::settings_from_cstm;
 use crate::params;
 use crate::song::Section;
 use crate::song::flips::{Flips, TAKES, Take};
@@ -824,6 +825,7 @@ impl Reader {
         let cost = 2 * size_of::<ModuleInstance>() + 4 * module.params.len() + 64;
         self.charge(cost, &chunk.path)?;
         let mut legacy_reverb = false;
+        let mut saved_params = 0;
         for child in children.by_ref() {
             let child = child?;
             match &child.id {
@@ -878,6 +880,7 @@ impl Reader {
                     let values: Vec<f32> = (0..child.payload.len() / 4)
                         .map_while(|_| reader.f32().ok())
                         .collect();
+                    saved_params = values.len();
                     if legacy_reverb {
                         legacy_reverb_params(&mut module.params, &values);
                     } else if plugin::is_plugin(type_id) && !values.is_empty() {
@@ -952,6 +955,14 @@ impl Reader {
                     plugin.state = child.payload.into();
                 }
                 _ => self.unknown(&child, &mut module.file.unknown_chunks)?,
+            }
+        }
+        // An Analyzer that had only its switch kept the rest in its blob.
+        if type_id == honeydew_audio::analyzer::ANALYZER && saved_params <= 1 {
+            let blob = module.file.custom_data.as_deref();
+            let old = blob.and_then(|b| settings_from_cstm(type_id, b));
+            if let Some(old) = old {
+                honeydew_audio::analyzer::upgrade(&mut module.params, |n| old.get(&n).copied());
             }
         }
         // A DW Sampler's `PATh` floats are its Attack and Release init values, applied (with the params) once
@@ -2012,6 +2023,34 @@ mod table_tests {
         p.extend(name.as_bytes());
         values.iter().for_each(|v| p.extend(v.to_le_bytes()));
         p
+    }
+
+    /// An Analyzer of a song from before it had params takes its page and its settings along from its blob.
+    #[test]
+    fn an_old_analyzer_reads_with_its_settings() {
+        use crate::panels::cstm::cstm_from_settings;
+        use honeydew_audio::analyzer as a;
+        let mut song = Song::default();
+        let id = song.channels[0].rack.add(a::ANALYZER);
+        let module = song.channels[0].rack.get_mut(id).unwrap();
+        let old = [(19, 3.0), (14, 0.0), (17, 0.75)].into_iter().collect();
+        module.file.custom_data = cstm_from_settings(a::ANALYZER, &old, None);
+        let read_back = |song: &Song| {
+            let read = read(&crate::flm::write(song).unwrap()).unwrap();
+            read.channels[0].rack.modules.last().unwrap().params.clone()
+        };
+        // With its params it keeps those, whatever the blob says.
+        assert_eq!(read_back(&song), a::DEFAULTS);
+        song.channels[0]
+            .rack
+            .get_mut(id)
+            .unwrap()
+            .params
+            .truncate(1);
+        let params = read_back(&song);
+        assert_eq!(a::item(params[a::PAGE], a::PAGES.len()), a::STEREO);
+        assert_eq!((params[a::CHANNEL], params[a::GAIN]), (0.0, 0.75));
+        assert_eq!(params[a::TILT], a::DEFAULTS[a::TILT]);
     }
 
     /// A module of ours that keeps a blob never keeps its song from being written.

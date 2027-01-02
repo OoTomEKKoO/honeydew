@@ -7,9 +7,8 @@
 use std::collections::HashMap;
 
 use honeydew_audio::AudioEffect;
-use honeydew_audio::analysis::analyzer::Setting;
 use honeydew_audio::gmsynth;
-use honeydew_audio::{eq_one, limiter_one};
+use honeydew_audio::{analyzer, eq_one, limiter_one};
 
 use crate::panels::cstm::{
     DIRECTWAVE, Field, MULTIBAND_SOLO_BAND, PITCHER, SLICER, cstm_from_settings, settings_from_cstm,
@@ -68,6 +67,7 @@ pub fn screen_only(type_id: u16, key: u32) -> bool {
     (type_id == 36 && key == MULTIBAND_SOLO_BAND)
         || (type_id == eq_one::EQ_ONE && key == eq_one::LISTEN)
         || (type_id == limiter_one::LIMITER && key == limiter_one::BEFORE)
+        || (type_id == analyzer::ANALYZER && analyzer::screen_only(key))
         || key == honeydew_audio::instrument::KEY_LEARN
 }
 
@@ -114,9 +114,8 @@ pub(super) fn saved(song: &Song) -> Vec<(usize, i32, u32, f32)> {
 /// - Pitcher (25): a note button C…B (#5–#16, on from 0.5) sets that note enable. Scale (#20) and Key (#21) only set
 ///   The panel's spinners; the buttons they rewrite arrive as their own keys.
 /// - Multiband (36): [`MULTIBAND_SOLO_BAND`] solos band k − 1 for k = 1…3, none for 0.
-/// - Analyzer (26): `Channel` (#14), `Reactivity` (#15) and `DC Block` (#16, On is item 0) by item, `Input Gain` (#17)
-///   as ×10^(2v − 1), LOUDNESS `Mode` (#8) by item, which resets the meter when it changes. Its other settings are the
-///   panel's alone.
+/// - Analyzer (26): what is on its screen only ([`analyzer::screen_only`]). What an old one kept in its blob became
+///   params as its song was read.
 pub(super) fn apply(effect: &mut AudioEffect, key: u32, value: f32) {
     match effect.type_id() {
         25 => {
@@ -126,19 +125,7 @@ pub(super) fn apply(effect: &mut AudioEffect, key: u32, value: f32) {
                 let _ = effect.set_pitcher_notes(notes);
             }
         }
-        26 => {
-            // The item a spinner's setting holds.
-            let item = value.max(0.0).round() as usize;
-            let setting = match key {
-                14 => Setting::Channel(item),
-                15 => Setting::Reactivity(item),
-                16 => Setting::DcBlock(item == 0),
-                17 => Setting::InputGain(10f32.powf(2.0 * value.clamp(0.0, 1.0) - 1.0)),
-                8 => Setting::LoudnessMode(item),
-                _ => return,
-            };
-            let _ = effect.set_analyzer(setting);
-        }
+        analyzer::ANALYZER => effect.set_screen(key, value),
         // The band that is heard alone, 1 … 6, or 0.
         eq_one::EQ_ONE if key == eq_one::LISTEN => {
             effect.set_eq_listen((value.round() as usize).checked_sub(1));
@@ -246,84 +233,35 @@ mod tests {
         crossings.count() as f32 * RATE / tail.len() as f32
     }
 
-    /// The Analyzer's instance in [`analyzer_engine`]'s song: channel 1's second module.
-    const SLOT: i32 = 3;
-
-    /// Channel 1: a MiniSynth, then an Analyzer ([`SLOT`]) holding `cstm`.
-    fn analyzer_engine(cstm: Option<Vec<u8>>) -> SongAudioEngine {
+    #[test]
+    fn the_analyzers_screen_reaches_the_audio() {
+        use honeydew_audio::analysis::analyzer::seen;
+        use honeydew_audio::analyzer as a;
         let mut song = Song::default();
         song.add_channel(ChannelKind::Synth(SynthKind::MiniSynth));
-        let rack = &mut song.channels[1].rack;
-        assert_eq!(rack.add(26), SLOT);
-        rack.get_mut(SLOT).unwrap().file.custom_data = cstm;
-        SongAudioEngine::new(&song, RATE).unwrap()
-    }
-
-    /// The engine's Analyzer view after `seconds` of `signal(i) -> (L, R)`.
-    fn analysed(
-        engine: &mut SongAudioEngine,
-        seconds: usize,
-        signal: impl Fn(usize) -> (f32, f32),
-    ) -> honeydew_audio::analysis::AnalyzerView {
-        let effect = engine.audio.effect_mut(1, SLOT).unwrap();
-        let (mut left, mut right): (Vec<f32>, Vec<f32>) =
-            (0..seconds * RATE as usize).map(signal).unzip();
+        let slot = song.channels[1].rack.add(a::ANALYZER);
+        let mut engine = SongAudioEngine::new(&song, RATE).unwrap();
+        let page = |engine: &SongAudioEngine| {
+            let effect = engine.audio.effect(1, slot).unwrap();
+            seen(effect.analysis()).unwrap().page()
+        };
+        assert_eq!(page(&engine), a::SPECTRUM);
+        engine.set_setting(1, slot, a::PAGE_NOW, a::item_value(a::STEREO, 5));
+        assert_eq!(page(&engine), a::STEREO);
+        // Both sides as one.
+        engine.set_setting(1, slot, a::HEAR_MONO, 1.0);
         let context = ProcessContext {
             sample_rate: RATE,
             tempo_bpm: 120.0,
             start_beat: 0.0,
             playing: true,
         };
+        let mut left: Vec<f32> = (0..9600).map(|i| (i as f32 * 0.1).sin()).collect();
+        let mut right = vec![0.0; left.len()];
+        let effect = engine.audio.effect_mut(1, slot).unwrap();
         effect.process(&mut left, &mut right, context).unwrap();
-        honeydew_audio::analysis::analyzer(effect.analysis()).unwrap()
-    }
-
-    /// The spectrum's peak (dB) and the loudness Peak maximum after 4 s of a −6 dBFS 1 kHz tone on the left only (the
-    /// rising smoothing settles).
-    fn left_tone(engine: &mut SongAudioEngine) -> (f32, f32) {
-        let view = analysed(engine, 4, |i| {
-            ((TAU * 1000.0 * i as f32 / RATE).sin() * 0.5, 0.0)
-        });
-        let peak = view.spectrum.iter().copied().fold(f32::MIN, f32::max);
-        (peak, view.maxima[0])
-    }
-
-    #[test]
-    fn the_analyzer_settings_reach_its_analysis() {
-        let near = |a: f32, b: f32| (a - b).abs() < 1.5;
-        // A new Analyzer takes L + R ((L + R)/2): −12 dB.
-        let (peak, _) = left_tone(&mut analyzer_engine(None));
-        assert!(near(peak, -12.0), "{peak}");
-        // A saved `Channel` Left (#14, item 0) reads −6 dB.
-        let left = cstm_from_settings(26, &HashMap::from([(14, 0.0)]), None);
-        let mut engine = analyzer_engine(left);
-        let (peak, _) = left_tone(&mut engine);
-        assert!(near(peak, -6.0), "{peak}");
-        // Live: Right (item 1) hears nothing, so the spectrum falls away; L + R with `Input Gain` at its top (#17, ×10)
-        // reads +8 dB.
-        engine.set_setting(1, SLOT, 14, 1.0);
-        let (peak, _) = left_tone(&mut engine);
-        assert!(peak < -80.0, "{peak}");
-        engine.set_setting(1, SLOT, 14, 2.0);
-        engine.set_setting(1, SLOT, 17, 1.0);
-        let (peak, loudest) = left_tone(&mut engine);
-        assert!(near(peak, 8.0) && near(loudest, 8.0), "{peak} {loudest}");
-        // LOUDNESS `Mode` (#8) Peak (item 4) resets the meter.
-        engine.set_setting(1, SLOT, 8, 4.0);
-        let effect = engine.audio.effect(1, SLOT).unwrap();
-        let view = honeydew_audio::analysis::analyzer(effect.analysis()).unwrap();
-        assert_eq!(view.maxima[0], honeydew_audio::analysis::analyzer::FLOOR);
-        // `Reactivity` (#15) Fast (item 2): a second of silence takes the +8 dB peak far down (Medium holds about −30).
-        engine.set_setting(1, SLOT, 15, 2.0);
-        let view = analysed(&mut engine, 1, |_| (0.0, 0.0));
-        let peak = view.spectrum.iter().copied().fold(f32::MIN, f32::max);
-        assert!(peak < -80.0, "{peak}");
-        // A DC offset (×10: 0.5) fills bin 0 until `DC Block` (#16) is On (item 0).
-        let offset = |_| (0.05, 0.05);
-        assert!(analysed(&mut engine, 2, offset).spectrum[0] > -10.0);
-        engine.set_setting(1, SLOT, 16, 0.0);
-        let bin0 = analysed(&mut engine, 2, offset).spectrum[0];
-        assert!(bin0 < -60.0, "{bin0}");
+        assert_eq!(left[9000..], right[9000..]);
+        assert!(left[9000..].iter().any(|v| v.abs() > 0.4));
     }
 
     #[test]

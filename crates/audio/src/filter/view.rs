@@ -25,6 +25,39 @@ const SELDOM: usize = 4;
 /// How fast a band falls (dB a second).
 const FALL: f32 = 60.0;
 
+/// Whether somebody looks at a window, for what works nothing out while nobody does.
+pub(crate) struct Look {
+    looks: u32,
+    left: usize,
+    since: usize,
+    long: usize,
+}
+
+impl Look {
+    pub(crate) fn new(sample_rate: f32) -> Self {
+        Self {
+            looks: LOOKS.load(Relaxed),
+            left: 0,
+            since: HOP,
+            long: (0.5 * sample_rate) as usize,
+        }
+    }
+
+    /// A frame went by.
+    pub(crate) fn frame(&mut self) -> bool {
+        self.since += 1;
+        if self.since >= HOP {
+            self.since = 0;
+            let looks = LOOKS.load(Relaxed);
+            if looks != self.looks {
+                (self.looks, self.left) = (looks, self.long);
+            }
+        }
+        self.left = self.left.saturating_sub(1);
+        self.left > 0
+    }
+}
+
 /// Goes up with every look.
 static LOOKS: AtomicU32 = AtomicU32::new(0);
 
@@ -62,6 +95,8 @@ pub(crate) struct Ear {
     window: Vec<f32>,
     turns: Vec<[f32; 2]>,
     levels: Vec<[f32; 2]>,
+    /// How fast a band falls, dB a second.
+    pub(crate) fall: f32,
 }
 
 impl Ear {
@@ -85,6 +120,7 @@ impl Ear {
                 .map(|(s, c)| [c, -s])
                 .collect(),
             levels: vec![[QUIET; 2]; BANDS],
+            fall: FALL,
         }
     }
 
@@ -152,7 +188,7 @@ impl Ear {
             let w = self.window[i];
             self.work[i.reverse_bits() >> (usize::BITS - bits)] = [a * w, b * w];
         }
-        let fall = FALL * (hops * HOP) as f32 / self.sample_rate;
+        let fall = self.fall * (hops * HOP) as f32 / self.sample_rate;
         if heard < 1e-5 {
             for level in self.levels.as_flattened_mut() {
                 *level = (*level - fall).max(QUIET);

@@ -120,7 +120,7 @@ const PITCHER: &[P] = &[
 
 // ---- 26 Analyzer ----
 
-const ANALYZER: &[P] = &[P::ENABLE];
+const ANALYZER: &[P] = &super::analyzer::PARAM_SPECS;
 
 // ---- 27 Gate ----
 
@@ -1065,16 +1065,7 @@ pub static MODULES: &[ModuleSpec] = &[
         PITCHER,
         &["Basic", "Advanced"],
     ),
-    ModuleSpec::effect(
-        26,
-        "Analyzer",
-        "Analyzer",
-        false,
-        ANALYZER,
-        &[
-            "SPECTRUM", "SCOPE", "LOUDNESS", "STEREO", "PITCH", "SETTINGS",
-        ],
-    ),
+    ModuleSpec::effect(26, "Analyzer", "Analyzer", false, ANALYZER, &[]),
     ModuleSpec::effect(27, "Gate", "Gate", false, GATE, &["LEVEL", "ENVELOPE"]),
     ModuleSpec::effect(28, "Limiter", "Limiter", false, LIMITER, &[]),
     ModuleSpec::effect(29, "Autoduck", "Autoduck", false, AUTODUCK, &[]),

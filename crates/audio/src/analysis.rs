@@ -145,14 +145,24 @@ impl Probe {
         probe
     }
 
-    /// Gives the Analyzer `setting`; `false` for another effect.
-    pub(crate) fn set_analyzer(&mut self, setting: analyzer::Setting) -> bool {
-        match &mut self.kind {
-            Kind::Analyzer(analyzer) => {
-                analyzer.set(&mut self.slab, setting);
-                true
-            }
-            _ => false,
+    /// Gives the Analyzer its module's params.
+    pub(crate) fn params(&mut self, params: &[f32]) {
+        if let Kind::Analyzer(analyzer) = &mut self.kind {
+            analyzer.params(&mut self.slab, params);
+        }
+    }
+
+    /// The Analyzer's meters begin anew.
+    pub(crate) fn reset_levels(&mut self) {
+        if let Kind::Analyzer(analyzer) = &mut self.kind {
+            analyzer.reset_levels(&mut self.slab);
+        }
+    }
+
+    /// A block begins.
+    pub(crate) fn begin(&mut self, context: &crate::ProcessContext) {
+        if let Kind::Analyzer(analyzer) = &mut self.kind {
+            analyzer.begin(context);
         }
     }
 
@@ -233,7 +243,7 @@ impl Probe {
             (Kind::TapeStop(theta), Processor::TapeStop(state)) if playing => {
                 *theta = (*theta - 0.005 * f64::from(state.playback_speed())).rem_euclid(360.0);
             }
-            (Kind::Analyzer(analyzer), _) => analyzer.frame(slab, input),
+            (Kind::Analyzer(analyzer), _) => analyzer.frame(slab, output),
             (Kind::Filter(ear), _) => ear.frame(slab, input, output),
             (Kind::Ott(ear), _) => ear.frame(&mut slab[6..], input, output),
             (Kind::LimiterOne(eye), Processor::LimiterOne(state)) => eye.frame(slab, output, state),
@@ -254,6 +264,9 @@ impl Probe {
 
     /// A frame of the other track that reached a keyed effect.
     pub(crate) fn keyed(&mut self, key: (f32, f32)) {
+        if let Kind::Analyzer(analyzer) = &mut self.kind {
+            analyzer.keyed(key);
+        }
         if let Kind::Eq(ears) = &mut self.kind {
             ears[1].frame(
                 &mut self.slab[crate::eq_one::view::OTHER..],
@@ -923,69 +936,6 @@ pub fn note_echo(slab: &[f32]) -> Option<bool> {
     }
 }
 
-/// The Analyzer's data ([`analyzer`]), each history oldest first.
-#[derive(Clone, Debug, PartialEq)]
-pub struct AnalyzerView {
-    /// The smoothed spectrum, dB per bin k at k·rate/2048 Hz ([`analyzer::BINS`]).
-    pub spectrum: Vec<f32>,
-    /// The last second as (min, max, last sample) per quarter millisecond ([`analyzer::SCOPE_PER_MS`]).
-    pub scope: Vec<(f32, f32, f32)>,
-    /// Per meter (Peak, True Peak, RMS, LUFS 0.4 s, LUFS 3 s), dB or LUFS per 50 ms entry ([`analyzer::FLOOR`]: none).
-    pub loudness: [Vec<f32>; analyzer::METERS],
-    /// Each meter's running maximum.
-    pub maxima: [f32; analyzer::METERS],
-    /// Integrated loudness (LUFS) and loudness range (LU), once there is any.
-    pub integrated: Option<f32>,
-    pub range: Option<f32>,
-    pub petal: PetalView,
-    /// The interferometer: one L/R correlation per 2048 samples.
-    pub correlations: Vec<f32>,
-    /// The pitch track: Hz per 50 ms entry, 0 for none.
-    pub pitch: Vec<f32>,
-}
-
-/// Analyzer: its views' data.
-pub fn analyzer(slab: &[f32]) -> Option<AnalyzerView> {
-    use analyzer::*;
-    if slab.len() != LEN {
-        return None;
-    }
-    let ring = |at: usize, len: usize| -> Vec<f32> {
-        let next = (slab[at] as usize) % len;
-        (0..len).map(|i| slab[at + 1 + (next + i) % len]).collect()
-    };
-    let next = (slab[SCOPE_AT] as usize) % SCOPE;
-    let scope = (0..SCOPE)
-        .map(|i| {
-            let k = (next + i) % SCOPE;
-            let at = SCOPE_AT + 1 + 3 * k;
-            (slab[at], slab[at + 1], slab[at + 2])
-        })
-        .collect();
-    let next = (slab[LOUDNESS_AT] as usize) % LOUDNESS;
-    let loudness = std::array::from_fn(|m| {
-        let at = LOUDNESS_AT + 1 + m * LOUDNESS;
-        (0..LOUDNESS)
-            .map(|i| slab[at + (next + i) % LOUDNESS])
-            .collect()
-    });
-    let summary = |i: usize| Some(slab[SUMMARY_AT + METERS + i]).filter(|v| v.is_finite());
-    Some(AnalyzerView {
-        spectrum: slab[SPECTRUM_AT..SPECTRUM_AT + BINS].to_vec(),
-        scope,
-        loudness,
-        maxima: std::array::from_fn(|m| slab[SUMMARY_AT + m]),
-        integrated: summary(0),
-        range: summary(1),
-        petal: PetalView {
-            balance: slab[PETAL_AT],
-            bins: std::array::from_fn(|i| slab[PETAL_AT + 1 + i]),
-        },
-        correlations: ring(CORRELATION_AT, CORRELATIONS),
-        pitch: ring(PITCH_AT, PITCH),
-    })
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -1304,194 +1254,6 @@ mod tests {
         assert_eq!(hz, 0.0);
     }
 
-    #[test]
-    fn the_analyzer_measures_its_input_for_every_view() {
-        // A 1 kHz sine at −6 dBFS on both channels, for 4 s (the short-term window is 3 s).
-        let mut analyzer = effect(26, &[]);
-        let rest = super::analyzer(analyzer.analysis()).unwrap();
-        assert!(rest.spectrum.iter().all(|&v| v == analyzer::FLOOR));
-        assert_eq!((rest.integrated, rest.range), (None, None));
-        run(&mut analyzer, 4 * 48_000, true, sine(1000.0, 0.5));
-        let view = super::analyzer(analyzer.analysis()).unwrap();
-        // Spectrum: its peak on bin 42 or 43 (1 kHz is 42.67 bins), about −6 dB; far bins down below −60.
-        let (bin, level) =
-            (view.spectrum.iter().enumerate()).fold((0, f32::MIN), |best, (k, &v)| {
-                if v > best.1 { (k, v) } else { best }
-            });
-        assert!((42..=43).contains(&bin), "{bin}");
-        assert!((-8.0..=-5.5).contains(&level), "{level}");
-        assert!(view.spectrum[400] < -60.0, "{}", view.spectrum[400]);
-        // Oscilloscope: the last 10 ms swing ±0.5.
-        let recent = &view.scope[analyzer::SCOPE - 10 * analyzer::SCOPE_PER_MS..];
-        let low = recent.iter().map(|b| b.0).fold(f32::MAX, f32::min);
-        let high = recent.iter().map(|b| b.1).fold(f32::MIN, f32::max);
-        assert!(
-            near(low, -0.5, 0.01) && near(high, 0.5, 0.01),
-            "{low} {high}"
-        );
-        // Loudness, the newest entry: Peak −6.02 dB, True Peak at least that, RMS −9.03 dB, and both LUFS about −6.
-        let newest = view.loudness.each_ref().map(|m| m[analyzer::LOUDNESS - 1]);
-        assert!(near(newest[0], -6.02, 0.05), "{newest:?}");
-        assert!(
-            newest[1] >= newest[0] - 1e-3 && newest[1] < newest[0] + 0.5,
-            "{newest:?}"
-        );
-        assert!(near(newest[2], -9.03, 0.05), "{newest:?}");
-        assert!(
-            (-7.0..=-5.0).contains(&newest[3]) && near(newest[4], newest[3], 0.1),
-            "{newest:?}"
-        );
-        assert!(near(view.maxima[0], -6.02, 0.05));
-        let integrated = view.integrated.expect("integrated");
-        assert!(near(integrated, newest[3], 0.2), "{integrated}");
-        // The range counts the short-term window's ramp in from silence over the first 3 s.
-        assert!((0.0..20.0).contains(&view.range.expect("range")));
-        // Vectorscope: mono, the 90° bin; the interferometer's newest +1.
-        let loudest =
-            (0..PETAL_BINS).max_by(|&a, &b| view.petal.bins[a].total_cmp(&view.petal.bins[b]));
-        assert_eq!(loudest, Some(5));
-        assert!(near(*view.correlations.last().unwrap(), 1.0, 1e-3));
-        // A transport reset rests it.
-        analyzer.reset();
-        assert_eq!(
-            super::analyzer(analyzer.analysis()).unwrap().integrated,
-            None
-        );
-    }
-
-    /// The Analyzer's spectrum peak near 1 kHz (bins 41–44), dB.
-    fn peak_1k(analyzer: &AudioEffect) -> f32 {
-        let view = super::analyzer(analyzer.analysis()).unwrap();
-        view.spectrum[41..=44]
-            .iter()
-            .copied()
-            .fold(f32::MIN, f32::max)
-    }
-
-    #[test]
-    fn the_analyzer_channel_picks_the_source_and_input_gain_scales_it() {
-        use analyzer::Setting;
-        // A −6 dBFS 1 kHz tone on the left only. L + R ((L + R)/2) reads −12 dB, Left −6 dB, Right nothing; the
-        // loudness Peak follows the source too.
-        let left_only = |i| (sine(1000.0, 0.5)(i).0, 0.0);
-        for (channel, want) in [(2, -12.04), (0, -6.02), (1, analyzer::FLOOR)] {
-            let mut analyzer = effect(26, &[]);
-            analyzer.set_analyzer(Setting::Channel(channel)).unwrap();
-            run(&mut analyzer, 48_000, true, left_only);
-            let peak = peak_1k(&analyzer);
-            assert!(
-                near(peak, want, 1.5) || peak < -100.0 && want < -100.0,
-                "{channel}: {peak}"
-            );
-            let loudness = super::analyzer(analyzer.analysis()).unwrap().loudness;
-            let newest = loudness[0][analyzer::LOUDNESS - 1];
-            assert!(near(newest, want, 0.05), "{channel}: Peak {newest}");
-        }
-        // The vectorscope keeps both channels: pure left lands on the 135° bin whatever the source.
-        let mut analyzer = effect(26, &[]);
-        analyzer.set_analyzer(Setting::Channel(1)).unwrap();
-        run(&mut analyzer, 8 * BLOCK, true, left_only);
-        let petal = super::analyzer(analyzer.analysis()).unwrap().petal;
-        let loudest = (0..PETAL_BINS).max_by(|&a, &b| petal.bins[a].total_cmp(&petal.bins[b]));
-        assert_eq!(loudest, Some(8), "{petal:?}");
-        // Input Gain ×10 lifts every view by 20 dB.
-        let mut analyzer = effect(26, &[]);
-        analyzer.set_analyzer(Setting::InputGain(10.0)).unwrap();
-        run(&mut analyzer, 48_000, true, sine(1000.0, 0.05));
-        assert!(
-            near(peak_1k(&analyzer), -6.02, 1.5),
-            "{}",
-            peak_1k(&analyzer)
-        );
-        let view = super::analyzer(analyzer.analysis()).unwrap();
-        assert!(near(view.loudness[0][analyzer::LOUDNESS - 1], -6.02, 0.05));
-        // Not an Analyzer: an error.
-        assert!(
-            effect(44, &[])
-                .set_analyzer(Setting::DcBlock(true))
-                .is_err()
-        );
-    }
-
-    #[test]
-    fn the_analyzer_dc_block_takes_the_offset_out() {
-        use analyzer::Setting;
-        // A 0.5 offset under a quiet 1 kHz tone: without the block bin 0 holds it; with it, bin 0 is far down while the
-        // tone stays.
-        let offset = |i| {
-            let v = 0.5 + sine(1000.0, 0.05)(i).0;
-            (v, v)
-        };
-        let dc = |on: bool| {
-            let mut analyzer = effect(26, &[]);
-            analyzer.set_analyzer(Setting::DcBlock(on)).unwrap();
-            run(&mut analyzer, 48_000, true, offset);
-            let view = super::analyzer(analyzer.analysis()).unwrap();
-            (view.spectrum[0], peak_1k(&analyzer))
-        };
-        let ((off, tone_off), (on, tone_on)) = (dc(false), dc(true));
-        assert!(off > -10.0, "{off}");
-        assert!(on < off - 40.0, "{on}");
-        assert!(near(tone_on, tone_off, 0.5), "{tone_on} {tone_off}");
-    }
-
-    #[test]
-    fn a_spectrum_bin_decays_after_the_tone_stops_at_the_reactivity() {
-        use analyzer::Setting;
-        // Falling, a bin keeps `weight` of its old value per hop (1024 samples): Slow 0.999, Medium 0.95, Fast 0.7. Two
-        // hops after the tone the window is all silence, which reads the −120 dB floor.
-        for (reactivity, weight) in [(0, 0.999f32), (1, 0.95), (2, 0.7)] {
-            let mut analyzer = effect(26, &[]);
-            analyzer
-                .set_analyzer(Setting::Reactivity(reactivity))
-                .unwrap();
-            run(&mut analyzer, 40 * 1024, true, sine(1000.0, 0.5));
-            let on = peak_1k(&analyzer);
-            run(&mut analyzer, 1024, true, |_| (0.0, 0.0));
-            let half = super::analyzer(analyzer.analysis()).unwrap().spectrum;
-            run(&mut analyzer, 1024, true, |_| (0.0, 0.0));
-            let after = super::analyzer(analyzer.analysis()).unwrap().spectrum;
-            for bin in 41..=44 {
-                let want = weight * half[bin] + (1.0 - weight) * analyzer::FLOOR;
-                assert!(
-                    near(after[bin], want, 1e-3),
-                    "{reactivity} bin {bin}: {} {want}",
-                    after[bin]
-                );
-            }
-            assert!(peak_1k(&analyzer) < on, "{reactivity}");
-        }
-    }
-
-    #[test]
-    fn the_loudness_mode_resets_the_meter() {
-        use analyzer::Setting;
-        let mut analyzer = effect(26, &[]);
-        run(&mut analyzer, 48_000, true, sine(1000.0, 0.5));
-        let view = super::analyzer(analyzer.analysis()).unwrap();
-        assert!(view.maxima[0] > -7.0 && view.integrated.is_some());
-        // The same mode again changes nothing; another clears the histories, maxima and summary.
-        analyzer.set_analyzer(Setting::LoudnessMode(0)).unwrap();
-        assert_eq!(super::analyzer(analyzer.analysis()).unwrap(), view);
-        analyzer.set_analyzer(Setting::LoudnessMode(4)).unwrap();
-        let reset = super::analyzer(analyzer.analysis()).unwrap();
-        assert_eq!(reset.maxima, [analyzer::FLOOR; analyzer::METERS]);
-        assert_eq!((reset.integrated, reset.range), (None, None));
-        assert!(
-            reset
-                .loudness
-                .iter()
-                .flatten()
-                .all(|&v| v == analyzer::FLOOR)
-        );
-        // The other views keep theirs.
-        assert_eq!((reset.spectrum, reset.pitch), (view.spectrum, view.pitch));
-        // And it measures again.
-        run(&mut analyzer, 4800, true, sine(1000.0, 0.5));
-        let again = super::analyzer(analyzer.analysis()).unwrap();
-        assert!(near(again.maxima[0], -6.02, 0.05), "{:?}", again.maxima);
-    }
-
     /// Σ term(i) for i < n as [`correlate`] adds: eight partial sums, term i into sum i % 8.
     fn lanes(n: usize, term: impl Fn(usize) -> f32) -> f32 {
         let mut sums = [0.0_f32; 8];
@@ -1568,30 +1330,6 @@ mod tests {
             }
             assert!(readings > 100 && voiced > 50, "{readings} {voiced}");
         }
-    }
-
-    #[test]
-    fn the_interferometer_holds_2_s_at_192_khz() {
-        let blocks = (2.0 * 192_000.0 / BLOCK as f32).ceil() as usize;
-        assert!(
-            analyzer::CORRELATIONS >= blocks,
-            "{}",
-            analyzer::CORRELATIONS
-        );
-    }
-
-    #[test]
-    fn the_analyzer_tracks_pitch_every_50_ms() {
-        let mut analyzer = effect(26, &[]);
-        run(&mut analyzer, 48_000, true, sine(220.0, 0.5));
-        let pitch = super::analyzer(analyzer.analysis()).unwrap().pitch;
-        assert!(
-            near(pitch[analyzer::PITCH - 1], 220.0, 1.0),
-            "{:?}",
-            &pitch[analyzer::PITCH - 5..]
-        );
-        // Before the detector's first reading, none.
-        assert_eq!(pitch[0], 0.0);
     }
 
     #[test]

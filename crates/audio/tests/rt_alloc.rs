@@ -4,7 +4,7 @@
 use std::alloc::{GlobalAlloc, Layout, System};
 use std::cell::Cell;
 
-use honeydew_audio::analysis::analyzer::Setting;
+use honeydew_audio::analyzer;
 use honeydew_audio::{AudioEffect, ProcessContext, effect_info};
 
 struct Counting;
@@ -165,18 +165,15 @@ fn sweep_the_rest(rig: &mut Rig) {
             rig.render(120.0, SETTLE);
         }
     }
-    // Analyzer settings: a source, the reactivities, the DC blocker on and off, a gain, a loudness mode (a reset).
-    for setting in [
-        Setting::Channel(0),
-        Setting::Reactivity(0),
-        Setting::DcBlock(true),
-        Setting::InputGain(10.0),
-        Setting::LoudnessMode(3),
-        Setting::Reactivity(2),
-        Setting::DcBlock(false),
-        Setting::Channel(2),
-    ] {
-        if rig.effect.set_analyzer(setting).is_ok() {
+    // The Analyzer's pages while somebody looks, its meters anew, and both sides as one.
+    let pages = (0..analyzer::PAGES.len()).map(|k| {
+        let v = analyzer::item_value(k, analyzer::PAGES.len());
+        (analyzer::PAGE_NOW, v)
+    });
+    for (key, value) in pages.chain([(analyzer::RESET, 1.0), (analyzer::HEAR_MONO, 1.0)]) {
+        honeydew_audio::filter::view::look();
+        rig.effect.set_screen(key, value);
+        if rig.effect.type_id() == analyzer::ANALYZER {
             rig.render(120.0, SETTLE);
         }
     }

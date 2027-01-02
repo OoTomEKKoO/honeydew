@@ -7,8 +7,6 @@
 //!
 //! The look values of a card (size, colours) are the constants below, apart from the panel's own code.
 
-mod analyzer_draft;
-
 use std::collections::HashMap;
 use std::path::PathBuf;
 
@@ -200,6 +198,7 @@ fn render_card_w(
                     Color32::BLACK,
                 );
             }
+            panels::lend_tracks(ui.ctx(), vec![(7, "Kick".to_owned())]);
             if let Some(slab) = feed.get(frame) {
                 panels::post_feed(ui, module.instance_id, Some((Default::default(), slab)));
             }
@@ -471,6 +470,81 @@ fn the_ott_card_is_written_as_a_picture() {
         }
         let name = format!("ott_{name}");
         render_card(&name, &mut module, "OTT", panels::BLOCK, held, None);
+        PREVIEW_FEED.with(|p| p.borrow_mut().clear());
+    }
+}
+
+/// The Analyzer's five pages, with a bass held against a kick, and the cloud.
+#[test]
+fn the_analyzer_is_written_as_pictures() {
+    use honeydew_audio::analyzer as a;
+    use std::f32::consts::TAU;
+    let rate = 48_000.0;
+    for (name, page, set) in [
+        ("spectrum", a::SPECTRUM, vec![(a::HOLD, 0.5)]),
+        ("phase", a::PHASE, vec![]),
+        ("scope", a::SCOPE, vec![(a::SPAN, 2.0 / 3.0)]),
+        ("zoom", a::SCOPE, vec![(a::ZOOM, 0.7), (a::PLACE, 0.25)]),
+        ("level", a::LEVEL, vec![]),
+        ("stereo", a::STEREO, vec![(a::MONO_TO, 0.5)]),
+        ("cloud", a::STEREO, vec![(a::CLOUD, 1.0)]),
+    ] {
+        let mut module = ModuleInstance::new(a::ANALYZER, 1);
+        module.params[a::PAGE] = a::item_value(page, a::PAGES.len());
+        for (p, v) in set {
+            module.params[p] = v;
+        }
+        module.sidechain = Some(7);
+        let mut effect = honeydew_audio::AudioEffect::new(a::ANALYZER, rate).unwrap();
+        for (i, v) in module.params.iter().enumerate() {
+            effect.set_parameter(i, *v).unwrap();
+        }
+        let mut feed = Vec::new();
+        let blocks = if page == a::LEVEL { 3000 } else { 400 };
+        for block in 0..blocks {
+            honeydew_audio::filter::view::look();
+            let at = |k: usize| (block * 512 + k) as f32 / rate;
+            let kick: Vec<f32> = (0..512)
+                .map(|k| {
+                    let t = (at(k) * 2.0).fract() * 0.5;
+                    let turns = 47.0 * t + 150.0 / 38.0 * (1.0 - (-38.0 * t).exp());
+                    0.9 * (TAU * turns).sin() * (-t / 0.11).exp()
+                })
+                .collect();
+            let bass = |t: f32, side: f32| {
+                let (step, here) = ((t * 8.0) as usize % 4, (t * 8.0).fract() / 8.0);
+                if step == 0 {
+                    return 0.0;
+                }
+                let saw: f32 = (1..40)
+                    .map(|n| {
+                        let n = n as f32;
+                        let cut = 1.0
+                            / (1.0 + (52.0 * n / (300.0 + 2600.0 * (-here / 0.03).exp())).powi(2));
+                        cut * (TAU * 52.0 * n * here).sin() / n
+                    })
+                    .sum();
+                let air = (TAU * (620.0 * t + 0.2 * side * (TAU * 3.0 * t).sin())).sin();
+                let wide = 0.1 * side * (TAU * 2400.0 * t).sin();
+                let song = 1.0 - 0.6 * f32::from(u8::from((9.0..14.0).contains(&t)));
+                song * ((-here / 0.09).exp() * 0.5 * saw + 0.06 * air + wide)
+            };
+            let mut left: Vec<f32> = (0..512).map(|k| bass(at(k), 1.0)).collect();
+            let mut right: Vec<f32> = (0..512).map(|k| bass(at(k), -1.0)).collect();
+            let context = honeydew_audio::ProcessContext {
+                sample_rate: rate,
+                tempo_bpm: 120.0,
+                start_beat: f64::from(at(0)) * 2.0,
+                playing: true,
+            };
+            (effect.process_keyed(&mut left, &mut right, Some((&kick, &kick)), context)).unwrap();
+            if block + 30 >= blocks {
+                feed.push(effect.analysis().to_vec());
+            }
+        }
+        PREVIEW_FEED.with(|p| *p.borrow_mut() = feed.split_off(20));
+        let name = format!("analyzer_{name}");
+        render_card(&name, &mut module, "Analyzer", panels::BLOCK, None, None);
         PREVIEW_FEED.with(|p| p.borrow_mut().clear());
     }
 }

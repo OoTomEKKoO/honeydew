@@ -98,3 +98,16 @@ Der Song und die ersten acht Spuren, die klingen, werden 2 Minuten behalten (je 
 
 **Was.** AUTO misst beim Spielen die lauten Stellen und stellt LOUD selbst (`limiter_one.rs`, `Ear`). Was es gefunden hat, steht im Song (LOUD und ein unsichtbarer Wert HEARD), sobald die Karte beim Spielen zu sehen war.
 **Folgen.** Ein Export fängt mit dem Gefundenen an. Lief der Song nie mit offener Karte, sucht AUTO im Export die ersten Sekunden. Der Ton kommt rund 5 ms später; diese Verzögerung gleicht die App (wie bei jedem Limiter bisher) zwischen den Spuren nicht aus.
+
+## Analyzer: nur die sichtbare Seite rechnet
+
+Gerechnet wird nur die Seite, die offen ist, und nur, solange sie jemand sieht (Karte oder schwebendes Fenster). Ausnahme ist die
+Lautstärke: Sie läuft immer mit, damit LEVEL auch zeigt, was vorher war; das kostet fast nichts. Steht der Song und ist es 5 s still,
+bleibt das Bild stehen und die App zeichnet nicht weiter.
+
+- SHIFT, FLIP, MONO TO und HEAR MONO ändern den Klang der Spur. In Ruhestellung geht der Klang Bit für Bit unverändert durch.
+  HEAR MONO wird nicht gespeichert.
+- Die 3D-Ansicht gibt es nicht mehr (Besitzer, 2.1.). Alte Songs öffnen mit ihren Einstellungen: Aus PITCH und SETTINGS wird SPECTRUM,
+  aus LOUDNESS wird LEVEL.
+- Das schwebende Fenster gehört zur laufenden App, nicht zum Song: Nach einem Neustart ist es zu.
+- Highest (zwischen den Samples) ist auf etwa 0,1 dB genau.

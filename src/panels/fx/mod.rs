@@ -10,7 +10,7 @@ use std::sync::Arc;
 use eframe::egui::{Id, Ui};
 use honeydew_audio::MeterSnapshot;
 
-mod analyzer;
+pub(super) mod analyzer;
 mod arpeggiator;
 mod autoduck;
 mod autoduck_legacy;
@@ -92,7 +92,6 @@ modules! {
     20 => leveller,
     24 => tuner,
     25 => pitcher,
-    26 => analyzer,
     27 => gate,
     28 => limiter,
     29 => autoduck,

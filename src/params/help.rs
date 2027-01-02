@@ -3,6 +3,7 @@
 //! most modules share: Mix, Attack, Cutoff …). A control with no entry shows no help. The sentences are German, like
 //! the owner's talk with the app; the names stay as the specs have them.
 
+use honeydew_audio::analyzer::ANALYZER;
 use honeydew_audio::distortion::DISTORTION;
 use honeydew_audio::eq_one::EQ_ONE;
 use honeydew_audio::filter::FILTER;
@@ -60,6 +61,15 @@ fn own(type_id: u16, name: &str) -> Option<&'static str> {
         (EQ_ONE, n) if n.ends_with("Mid - Side") => {
             "Links wirkt das Band nur auf die Mitte, rechts nur auf die Seiten."
         }
+        (ANALYZER, "Shift") => "Spielt diese Spur etwas später, damit sie zur anderen passt.",
+        (ANALYZER, "Up To") => "Bis zu welcher Tonhöhe PHASE hinhört.",
+        (ANALYZER, "Mono To") => "Legt alles unter dieser Tonhöhe in die Mitte.",
+        (ANALYZER, "Speed") => "Wie schnell das Bild dem Klang folgt.",
+        (ANALYZER, "Tilt") => "Kippt das Bild, damit Höhen und Tiefen gleich hoch stehen.",
+        (ANALYZER, "Zoom") => "Zeigt ein kleineres Stück der Welle. Im Bild ziehen verschiebt es.",
+        (ANALYZER, "Height") => "Zeichnet die Welle höher. Am Klang ändert sich nichts.",
+        (ANALYZER, "Target") => "Wie laut es werden soll: das grüne Band im Bild.",
+        (ANALYZER, "Time") => "Wie weit das Bild zurückreicht.",
         (LIMITER, "Loud") => "Wie laut es wird. Mit AUTO findet er es selbst.",
         (LIMITER, "Body") => "Holt leise Stellen hoch: voller und dichter.",
         (LIMITER, "Bite") => "Links sauber und weich, rechts hart und mit Biss.",

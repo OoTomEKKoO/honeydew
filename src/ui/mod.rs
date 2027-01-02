@@ -28,6 +28,7 @@ mod mod_window;
 pub mod modules_browser;
 pub mod navigator;
 pub mod piano_roll;
+pub(crate) mod pinned;
 pub mod popup;
 pub mod preset_picker;
 pub mod preview;

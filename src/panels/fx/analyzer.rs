@@ -1,2610 +1,1440 @@
-//! Analyzer (ID 26), UIHeight 10 U. Pages `SPECTRUM` (0) … `SETTINGS` (5), with the tab strip at the bottom. Its only
-//! param is `Enable`: every control is a module setting.
+//! The Analyzer (`honeydew_audio::analyzer`), one block high: five pages, all built alike (the owner's choice from pictures,
+//! 1.1. and 2.1.). Over everything the window; under it the pages, two knobs beside three answers in words and numbers, and
+//! a foot with what the page is held against, what it spans and what can be done. What is set once and then left alone is in
+//! the card's ≡ menu ([`sheet`]).
 //!
-//! The views draw the engine's analysis of the module's input (`honeydew_audio::analysis::analyzer`) in graph frames:
-//! The axes with their ticks and labels, the view's curves, the marker, then the Freeze and Zoom buttons and the
-//! selection overlay. Without a feed a view shows its frame alone.
-//!
-//! What the frames hold (Freeze, Zoom mode, the selections, the marker, the spectrogram's history) is the card's, in
-//! egui temp data ([`Graphs`]), and none of it is saved: a load re-applies each display's own default selection, and
-//! writers emit the new-module view state, which the blob keeps. A loaded module's scope trigger, which a load keeps,
-//! is read from its blob.
-//!
-//! Details:
-//! - Freeze and Zoom: a `controlFill` tile with the icon in G, the colours swapped while on.
-//! - Any change of the page or of a setting is a control update (so is a load or an undo that changes them). Releasing
-//!   the Spectrum's zoom (turning it off) copies its selection onto the Spectrogram; a control update with the Spectrum
-//!   out of zoom mode copies nothing.
-//! - The Spectrogram's dB range is its selection's y part of the Spectrum's full −90…+12 dB (its default is the whole
-//!   range), as is its frequency range of the x part.
-//! - The scope's X labels stay relative to the trigger in zoom mode too, where the trigger sits at the selection's
-//!   width × the trigger fraction. Its overlay cycles on a double tap like the generic one.
-//! - Contributor feature (PR #87): `Tilt` on the SETTINGS page is the Spectrum's tilt around 1 kHz, in
-//!   dB/octave: White (0), Pink (+3), Default (+4.5, the default), Brown (+6), or `Custom`, which
-//!   reads the `dB/oct` knob beside it continuously from −12 to +12. The Spectrogram's columns and the marker read with
-//!   the same tilt. It takes the place of the two SETTINGS spacers: DC Block and Tilt (and the knob)
-//!   share the first row, Channel, Reactivity and Input Gain the second.
-//! - The marker's value is the drawn curve's at its x (the scope's a column's last sample); without a curve point there
-//!   (no pitch, no feed) neither dot nor readout shows.
-//! - The scope reads the engine's min, max and last sample of each quarter millisecond: a column takes the buckets
-//!   since the previous point's (#108).
+//! The window is drawn by [`Screen`], which a card and the window pulled out of it ([`crate::ui::pinned`]) share. Only the
+//! page in sight is worked out, by the audio as here.
 
-use std::ops::Range;
-use std::sync::Arc;
+use std::sync::{Arc, Mutex};
 
 use eframe::egui::{
-    Color32, Id, Mesh, Painter, Pos2, Rect, Sense, Shape, Stroke, StrokeKind, Ui, Vec2, pos2, vec2,
+    Align2, Color32, Context, Id, Mesh, Painter, Pos2, Rect, Sense, Ui, pos2, vec2,
 };
-use honeydew_audio::analysis::{self, AnalyzerView, analyzer as engine};
+use honeydew_audio::analysis::analyzer::{self as heard, Seen};
+use honeydew_audio::analyzer as a;
+use honeydew_audio::eq_one::find::{Clash, clash, overlap};
+use honeydew_audio::filter::view as ear;
 
-use super::live_analysis;
-use super::spreader::{balance_dot, draw_petal, half_arc, polar, scope};
+use super::display as shown;
+use super::live_analysis_fast;
+use crate::metrics::FontSize;
 use crate::panels::build::*;
-use crate::panels::setting_item;
-use crate::ui::{UiCtx, widgets};
+use crate::panels::{Ink, PanelState, text_env};
+use crate::song::ModuleInstance;
+use crate::ui::UiCtx;
+use crate::ui::widgets::gear::{self, Key};
+use crate::ui::widgets::{pick, picture};
 
-/// The Spectrogram shows in 3D (`Mode` #3), unless its zoom is being done on the Spectrum.
-const SPECTROGRAM: Show = Show::All(&[Show::Setting(3, 1), Show::Flag(SPECTRUM_ZOOM, 0)]);
+/// The page, for the knobs that are its own (screen only).
+const PAGE: &str = "analyzer page";
+/// The engine's own page, sent whenever the song's is another: to look at another page is no edit.
+pub(crate) const PAGE_NOW: u32 = a::PAGE_NOW;
 
-pub fn panel() -> Option<Panel> {
-    // Every view is a graph frame.
-    let graph = |n: u32| display(n).margins(0.3, 0.0, 0.3, 0.7);
-    let side = |page: usize, top: Part, bottom: Part| {
-        vstack([top, bottom])
-            .w(Size::U(2.0))
-            .mb(0.6)
-            .show(Show::Tab(page))
-    };
-    let slider = |n: u32, label: &'static str, value: fn(f32) -> String| {
-        v_slider(n, label)
+/// The window of the spectrum, dB, and its bars.
+const TOP: f32 = 20.0;
+const BOTTOM: f32 = -48.0;
+const BARS: usize = 170;
+/// The window of the loudness, and how far a level may be off and still be right.
+const LOUD: f32 = 3.0;
+const SOFT: f32 = -30.0;
+const ABOUT: f32 = 1.25;
+/// What is well and what wants a hand. The red is its own, so that it stands apart from an orange track too.
+const GOOD: Color32 = Color32::from_rgb(84, 178, 128);
+const BAD: Color32 = Color32::from_rgb(214, 74, 74);
+/// Under this a sound is none, dB.
+const SILENT: f32 = -72.0;
+
+/// What a level can be for, and where that is, LUFS.
+const FOR: [(&str, f32); 3] = [("STREAM", -14.0), ("CLUB", -8.0), ("MAX", -5.5)];
+
+pub(in crate::panels) fn panel() -> Panel {
+    let row = |id, draw: Draw, h: Size| display(id).draw(draw).h(h).margins(0.0, 0.0, 0.1, 0.0);
+    let small = |id, label, p: usize| {
+        knob(id, label)
+            .label_ink(Ink::TextMuted)
+            .font(FontSize::Pt8)
+            .ink(Ink::Channel)
             .value_text()
-            .w(Size::U(2.0))
-            .mb(0.6)
-            .default(0.5)
-            .value_fn(value)
+            .margins(0.05, 0.05, 0.0, 0.05)
+            .w(Size::U(2.75))
+            .p(p)
     };
-    Some(Panel::new(vstack([
+    let knobs = [
+        [("SPEED", a::SPEED), ("TILT", a::TILT)],
+        [("SHIFT", a::SHIFT), ("UP TO", a::UP_TO)],
+        [("ZOOM", a::ZOOM), ("HEIGHT", a::HEIGHT)],
+        [("TARGET", a::TARGET), ("TIME", a::TIME)],
+        [("SPEED", a::SPEED), ("MONO TO", a::MONO_TO)],
+    ];
+    let pages = (0u32..).zip(knobs).map(|(p, [one, two])| {
         hstack([
-            // `Mode` 2D shows the spectrum, 3D the spectrogram.
-            graph(1).show(Show::Not(&SPECTROGRAM)).draw(spectrum),
-            graph(2).show(SPECTROGRAM).draw(spectrogram),
-            side(
-                0,
-                spinner(3, "Mode").items(&["2D", "3D"]),
-                spinner(4, "Scale").items(&["Log", "Lin"]),
-            ),
+            small(100 + 10 * p, one.0, one.1),
+            small(101 + 10 * p, two.0, two.1),
+            display(50 + p).draw(says),
         ])
-        .show(Show::Tab(0)),
-        hstack([graph(5).draw(oscilloscope), slider(6, "Threshold", level)]).show(Show::Tab(1)),
-        hstack([
-            graph(7).draw(loudness),
-            side(
-                2,
-                spinner(8, "Mode").items(&["LUFS 0.4s", "LUFS 3s", "True Peak", "RMS", "Peak"]),
-                knob(9, "Target").default(1.0).value_fn(target),
-            ),
-        ])
-        .show(Show::Tab(2)),
-        hstack([graph(10).mr(0.7).draw(vectorscope)]).show(Show::Tab(3)),
-        hstack([
-            graph(11).draw(pitch_track),
-            slider(12, "Reference", reference),
-        ])
-        .show(Show::Tab(4)),
-        vstack([
-            // The Spectrum's tilt. `Custom` shows its own value knob beside it; the other presets hide it.
-            // Both rows share the width evenly and are equally tall, so the knobs line up.
-            hstack([
-                spinner(16, "DC Block").items(&["On", "Off"]).default(1.0),
-                spinner(TILT, "Tilt").items(&TILT_TEXT).default(2.0),
-                knob(TILT_STEP, "dB/oct")
-                    .default(TILT_STEP_DEFAULT)
-                    .value_fn(tilt_text)
-                    .show(Show::Setting(TILT, 4)),
-            ])
-            .h(Size::U(3.37))
-            .show(Show::Tab(5)),
-            hstack([
-                spinner(14, "Channel")
-                    .items(&["Left", "Right", "L + R"])
-                    .default(2.0),
-                spinner(15, "Reactivity")
-                    .items(&["Slow", "Medium", "Fast"])
-                    .default(1.0),
-                knob(17, "Input Gain").default(0.5).value_fn(gain),
-            ])
-            .h(Size::U(3.37))
-            .show(Show::Tab(5)),
-        ])
-        .show(Show::Tab(5)),
-        tabs(
-            19,
-            "SPECTRUM · SCOPE · LOUDNESS · STEREO · PITCH · SETTINGS",
-        )
-        .h(Size::U(1.25)),
-    ])))
+        .show(Show::Flag(PAGE, p as usize))
+    });
+    Panel::new(vstack([vstack([
+        row(1, window, Size::Flex(1.0)),
+        row(2, tabs_row, Size::U(1.35)),
+        layer(pages).h(Size::U(3.1)).margins(0.0, 0.0, 0.1, 0.0),
+        display(3).draw(foot).h(Size::U(1.45)),
+    ])
+    .margins(0.08, 0.12, -0.32, 0.12)]))
 }
 
-// The value texts, in each control's units.
+/// What the ≡ menu has of the Analyzer: sliders, and keys where there are items.
+pub(crate) const SHEET: [(usize, &str, &[&str]); 6] = [
+    (a::GAIN, "INPUT", &[]),
+    (a::TUNING, "TUNING", &[]),
+    (a::CHANNEL, "HEARS", &a::CHANNEL_ITEMS),
+    (a::METER, "METER", &a::METER_ITEMS),
+    (a::LINEAR, "SCALE", &a::SCALE_ITEMS),
+    (a::DC_BLOCK, "DC BLOCK", &["OFF", "ON"]),
+];
 
-/// `Threshold`: the trigger level 10^(2v − 2), 0.01…1.
-fn level(v: f32) -> String {
-    format!("{:.2}", 10f32.powf(2.0 * v - 2.0))
+fn page(module: &ModuleInstance) -> usize {
+    a::item(module.params[a::PAGE], a::PAGES.len())
 }
 
-/// `Target`: 102v − 90 dB, with `+` above 0 as the loudness view's labels.
-fn target(v: f32) -> String {
-    let db = 102.0 * v - 90.0;
-    if db > 0.0 {
-        format!("+{db:.1} dB")
-    } else {
-        format!("{db:.1} dB")
+fn item(module: &ModuleInstance, p: usize, items: &[&str]) -> usize {
+    a::item(module.params[p], items.len())
+}
+
+/// Writes `v` to param `p`, which is reported where that changed it.
+fn write(module: &mut ModuleInstance, p: usize, v: f32, changed: &mut Vec<usize>) {
+    if module.params[p] != v {
+        module.params[p] = v;
+        changed.push(p);
     }
 }
 
-/// `Reference`: A4 = 400 + 80v Hz, as the Tuner's.
-fn reference(v: f32) -> String {
-    format!("{:.0} Hz", 400.0 + 80.0 * v)
+fn db(energy: f32) -> f32 {
+    10.0 * energy.max(1e-12).log10()
 }
 
-/// `Input Gain`: ×10^(2v − 1), ×0.10…×10.00.
-fn gain(v: f32) -> String {
-    format!("×{:.2}", 10f32.powf(2.0 * v - 1.0))
+/// What a window keeps of what it heard.
+#[derive(Default)]
+struct Memory {
+    page: usize,
+    last: Option<Arc<[f32]>>,
+    time: f64,
+    /// It stands still on this.
+    frozen: Option<Arc<[f32]>>,
+    /// The two spectra as they are shown, their means (as energies), and how both were lately, for where they clash.
+    levels: [Vec<f32>; 2],
+    means: [Vec<f32>; 2],
+    lately: [Vec<f32>; 2],
+    hold: usize,
+    overlap: Vec<f32>,
+    clash: Option<Clash>,
+    /// The spectrum as it was when BEFORE was tapped.
+    before: Option<Vec<f32>>,
+    meet: Option<Meet>,
 }
 
-// ---- Graph frames ----
-
-/// A graph axis over its visible range `lo`…`hi`: linear, or the Spectrum's squared log of the full range
-/// `fmin`…`fmax`, x = (ln(f + 1 − fmin)/ln(fmax − fmin + 1))².
-#[derive(Clone, Copy, Debug)]
-struct Axis {
-    lo: f32,
-    hi: f32,
-    log: Option<(f32, f32)>,
-}
-
-impl Axis {
-    const fn linear(lo: f32, hi: f32) -> Axis {
-        Axis { lo, hi, log: None }
-    }
-
-    /// The full-range position of `v` (the squared log), or `v` itself.
-    fn full(&self, v: f32) -> f32 {
-        match self.log {
-            Some((fmin, fmax)) => {
-                ((v + 1.0 - fmin).max(1.0).ln() / (fmax - fmin + 1.0).ln()).powi(2)
-            }
-            None => v,
-        }
-    }
-
-    fn unfull(&self, p: f32) -> f32 {
-        match self.log {
-            Some((fmin, fmax)) => (p.max(0.0).sqrt() * (fmax - fmin + 1.0).ln()).exp() - 1.0 + fmin,
-            None => p,
-        }
-    }
-
-    /// `v`'s place along the visible range, 0…1.
-    fn pos(&self, v: f32) -> f32 {
-        let (lo, hi) = (self.full(self.lo), self.full(self.hi));
-        (self.full(v) - lo) / (hi - lo)
-    }
-
-    /// The value at place `p` along the visible range.
-    fn value(&self, p: f32) -> f32 {
-        let (lo, hi) = (self.full(self.lo), self.full(self.hi));
-        self.unfull(lo + p * (hi - lo))
-    }
-
-    /// The part from place `from` to place `to`.
-    fn part(self, from: f32, to: f32) -> Axis {
-        Axis {
-            lo: self.value(from),
-            hi: self.value(to),
-            ..self
-        }
-    }
-}
-
-/// Tick generation: the candidates inside the visible range, then the value at each of `n` even places unless a tick
-/// lies within 0.8/(n − 1) of it; sorted by place. Returns (place, value).
-fn ticks(axis: &Axis, candidates: &[f32], n: usize) -> Vec<(f32, f32)> {
-    let mut ticks: Vec<(f32, f32)> = (candidates.iter())
-        .map(|&v| (axis.pos(v), v))
-        .filter(|&(p, _)| (-1e-4..=1.0 + 1e-4).contains(&p))
-        .collect();
-    let gap = 0.8 / (n - 1) as f32;
-    for k in 0..n {
-        let p = k as f32 / (n - 1) as f32;
-        if !ticks.iter().any(|&(q, _)| (q - p).abs() < gap) {
-            ticks.push((p, axis.value(p)));
-        }
-    }
-    ticks.sort_by(|a, b| a.0.total_cmp(&b.0));
-    ticks
-}
-
-/// The tick labels by `format` (value, decimals), with a decimal more while two neighbours read the same, up to 3.
-fn labels(ticks: &[(f32, f32)], format: impl Fn(f32, usize) -> String) -> Vec<String> {
-    let mut decimals = 0;
-    loop {
-        let texts: Vec<String> = ticks.iter().map(|&(_, v)| format(v, decimals)).collect();
-        if decimals == 3 || texts.windows(2).all(|w| w[0] != w[1]) {
-            return texts;
-        }
-        decimals += 1;
-    }
-}
-
-/// `{+}%.{p}f dB`: `+` only above 0.
-fn db_label(v: f32, p: usize) -> String {
-    let text = format!("{v:.p$} dB");
-    if v > 0.0 && !text.starts_with('0') {
-        format!("+{text}")
-    } else {
-        text
-    }
-}
-
-/// `%.{p}f {k}Hz`: over 999 in kHz.
-fn hz_label(v: f32, p: usize) -> String {
-    if v > 999.0 {
-        format!("{:.p$} kHz", v / 1000.0)
-    } else {
-        format!("{v:.p$} Hz")
-    }
-}
-
-/// An axis's labels: its candidates and the format of a value at some decimals.
-type Labels<'a> = Option<(&'a [f32], fn(f32, usize) -> String)>;
-
-/// A view's frame: its options, axes and label formats.
-struct Frame<'a> {
-    x: Axis,
-    y: Axis,
-    x_labels: Labels<'a>,
-    y_labels: Labels<'a>,
-    /// The grid lines drawn: horizontal (per Y tick) and vertical (per X tick).
-    grid: (bool, bool),
-}
-
-impl Frame<'_> {
-    /// The plot rect P in the control rect `r`: 0.5 U less at the bottom with X labels, 0.6 U less at the left with Y
-    /// labels.
-    fn plot(&self, r: Rect, u: f32) -> Rect {
-        let mut p = r;
-        if self.x_labels.is_some() {
-            p.max.y -= 0.5 * u;
-        }
-        if self.y_labels.is_some() {
-            p.min.x += 0.6 * u;
-        }
-        p
-    }
-
-    /// The axes, steps 1–5 in `r`: P filled `controlFill`, the horizontal grid and Y labels, the vertical grid and X
-    /// labels; 9 X ticks and 7 Y ticks. Returns P.
-    fn draw(&self, ui: &Ui, cx: &UiCtx, r: Rect, ink: Color32) -> Rect {
-        let (u, px) = (cx.m.u(1.0), 1.0 / cx.m.ppp());
-        let p = self.plot(r, u);
-        let colors = &cx.theme.colors;
-        ui.painter()
-            .rect_filled(p, 0.0, colors.control_fill.to_color32());
-        let line = Stroke::new(px, colors.background.to_color32());
-        let y_ticks = self
-            .y_labels
-            .map(|(c, _)| ticks(&self.y, c, 7))
-            .unwrap_or_else(|| ticks(&self.y, &[], 7));
-        let y_texts = self.y_labels.map(|(_, f)| labels(&y_ticks, f));
-        for (k, &(place, _)) in y_ticks.iter().enumerate() {
-            let y = p.bottom() - place * p.height();
-            if self.grid.0 {
-                ui.painter().hline(p.x_range(), y, line);
-            }
-            if let Some(texts) = &y_texts {
-                let at = Rect::from_min_size(
-                    pos2(p.left() - 0.5 * u, y - 0.2 * u),
-                    vec2(0.3 * u, 0.4 * u),
-                );
-                widgets::text_label(
-                    ui,
-                    cx,
-                    at,
-                    &texts[k],
-                    FontSize::Pt8,
-                    Align2::RIGHT_CENTER,
-                    ink,
-                );
-            }
-        }
-        let x_ticks = self
-            .x_labels
-            .map(|(c, _)| ticks(&self.x, c, 9))
-            .unwrap_or_else(|| ticks(&self.x, &[], 9));
-        let x_texts = self.x_labels.map(|(_, f)| labels(&x_ticks, f));
-        for (k, &(place, _)) in x_ticks.iter().enumerate() {
-            let x = p.left() + place * p.width();
-            if self.grid.1 {
-                ui.painter().vline(x, p.y_range(), line);
-            }
-            if let Some(texts) = &x_texts {
-                let at = Rect::from_min_size(pos2(x, p.bottom() + 0.2 * u), vec2(0.5 * u, 0.4 * u));
-                widgets::text_label(
-                    ui,
-                    cx,
-                    at,
-                    &texts[k],
-                    FontSize::Pt8,
-                    Align2::CENTER_CENTER,
-                    ink,
-                );
-            }
-        }
-        p
-    }
-}
-
-// ---- Freeze, Zoom and the marker ----
-
-/// The panel flag ([`PanelState::flags`]) that is on while the Spectrogram's zoom is done on the Spectrum, which then
-/// shows in 3D.
-const SPECTRUM_ZOOM: &str = "analyzer spectrum zoom";
-
-/// A selection: fractions of a view's full range, x and w from the left, y and h from the bottom.
+/// What PHASE says: how much louder both are together than each for itself, the same with the one turned over, how much of
+/// the span they sound at once, and the best SHIFT (ms) with what it gives.
 #[derive(Clone, Copy, Debug, PartialEq)]
-struct Sel {
-    x: f32,
-    w: f32,
-    y: f32,
-    h: f32,
+struct Meet {
+    now: f32,
+    flipped: f32,
+    share: f32,
+    best: Option<(f32, f32)>,
 }
 
-impl Sel {
-    const WHOLE: Sel = Sel {
-        x: 0.0,
-        w: 1.0,
-        y: 0.0,
-        h: 1.0,
-    };
+type Shared = Arc<Mutex<Memory>>;
 
-    /// The part of the full ranges `(x, y)` it covers.
-    fn of(self, (x, y): (Axis, Axis)) -> (Axis, Axis) {
-        (
-            x.part(self.x, self.x + self.w),
-            y.part(self.y, self.y + self.h),
-        )
-    }
-
-    /// Its rect in P.
-    fn rect(self, p: Rect) -> Rect {
-        Rect::from_min_max(
-            pos2(
-                p.left() + self.x * p.width(),
-                p.bottom() - (self.y + self.h) * p.height(),
-            ),
-            pos2(
-                p.left() + (self.x + self.w) * p.width(),
-                p.bottom() - self.y * p.height(),
-            ),
-        )
-    }
+fn memory(ctx: &Context, id: Id) -> Shared {
+    ctx.data_mut(|d| d.get_temp_mut_or_default::<Shared>(id).clone())
 }
 
-/// The graph frames, in [`Graphs::graphs`] order.
-#[derive(Clone, Copy, Debug, PartialEq)]
-enum View {
-    Spectrum,
-    Spectrogram,
-    Scope,
-    Loudness,
-    Stereo,
-    Pitch,
+/// What the window shows, and what it needs to know for it.
+pub(crate) struct Screen<'a> {
+    pub params: &'a [f32],
+    /// The other track's name.
+    pub other: Option<String>,
+    pub slab: Option<Arc<[f32]>>,
+    /// A window of its own keeps its own memory.
+    pub id: Id,
+    pub ink: Color32,
+    pub tempo: f32,
 }
 
-const VIEWS: [View; 6] = [
-    View::Spectrum,
-    View::Spectrogram,
-    View::Scope,
-    View::Loudness,
-    View::Stereo,
-    View::Pitch,
-];
-
-/// −60…+6 dB of −90…+12 dB as a selection's y and h.
-const DB_Y: f32 = 0.294_117_7;
-const DB_H: f32 = 66.0 / 102.0;
-
-impl View {
-    /// Its new-module selection, which every re-application shows.
-    fn fresh(self) -> Sel {
-        match self {
-            View::Spectrum => Sel {
-                y: DB_Y,
-                h: DB_H,
-                ..Sel::WHOLE
-            },
-            View::Spectrogram | View::Stereo => Sel::WHOLE,
-            // 0.5 s, ±1.0 of ±1.5.
-            View::Scope => Sel {
-                x: 0.0,
-                w: 0.5,
-                y: 0.166_666_69,
-                h: 2.0 / 3.0,
-            },
-            // The last 10 s.
-            View::Loudness => Sel {
-                x: 0.5,
-                w: 0.5,
-                y: DB_Y,
-                h: DB_H,
-            },
-            // The last 5 s, notes 48–90 of 24–108.
-            View::Pitch => Sel {
-                x: 0.5,
-                w: 0.5,
-                y: 0.285_714_27,
-                h: 0.5,
-            },
-        }
+impl Screen<'_> {
+    fn page(&self) -> usize {
+        a::item(self.params[a::PAGE], a::PAGES.len())
     }
 
-    /// What it shows until a selection is first applied: the new-module one, but the scope's 0.1 s and the pitch track's
-    /// notes 48–72.
-    fn initial(self) -> Sel {
-        match self {
-            View::Scope => Sel {
-                w: 0.1,
-                ..self.fresh()
-            },
-            View::Pitch => Sel {
-                h: 24.0 / 84.0,
-                ..self.fresh()
-            },
-            _ => self.fresh(),
-        }
-    }
-
-    /// The smallest selection (w, h).
-    fn min(self) -> (f32, f32) {
-        match self {
-            View::Spectrum | View::Spectrogram => (0.2, 0.5),
-            View::Scope => (0.05, 0.1),
-            View::Loudness => (0.05, 0.5),
-            View::Pitch => (0.1, 0.1),
-            View::Stereo => (1.0, 1.0),
-        }
-    }
-}
-
-/// What a press on the selection overlay holds.
-#[derive(Clone, Copy, Debug, PartialEq)]
-enum Grab {
-    /// Corner k: 0 top left, 1 top right, 2 bottom right, 3 bottom left.
-    Corner(usize),
-    /// The whole selection.
-    Move,
-    /// The scope's trigger handle.
-    Trigger,
-}
-
-/// One graph frame's state.
-#[derive(Clone, Debug)]
-struct Graph {
-    /// Freeze is on: the view holds [`Self::held`].
-    frozen: bool,
-    /// The analysis it draws, and the input time it came at.
-    held: Option<Arc<[f32]>>,
-    at: f64,
-    /// Zoom mode: the full range shows, with the selection overlay on top.
-    zoom: bool,
-    /// The selection the overlay edits, and the one the view shows outside zoom mode.
-    sel: Sel,
-    view: Sel,
-    /// The last selection the user dragged: the double tap's third stop.
-    user: Option<Sel>,
-    /// The overlay's press: what it holds, the selection then and where it began.
-    grab: Option<(Grab, Sel, Pos2)>,
-    /// The marker's point as fractions of P from its top left (a drag may take it out of P).
-    marker: Option<Vec2>,
-}
-
-/// The spectrogram's history: spectra by input time, one per 0.1 s, kept for 5 s.
-type History = Vec<(f64, Arc<Vec<f32>>)>;
-
-/// An Analyzer card's graph frames, kept in egui temp data between frames ([`Self::load`], [`Self::store`]).
-#[derive(Clone, Debug)]
-struct Graphs {
-    graphs: [Graph; 6],
-    /// The scope's trigger, a fraction of its view's width.
-    trigger: f32,
-    /// The page and the settings as the views last saw them: any change is a control update.
-    seen: Option<(usize, Vec<(u32, u32)>)>,
-    history: History,
-}
-
-impl Graphs {
-    /// A new card's, the trigger as `module`'s blob holds it (0.25 without one). A module with a blob came from a song,
-    /// whose load ends by re-applying each view's default selection, so it shows its new-module selection; a new module
-    /// shows its initial one.
-    fn new(module: &ModuleInstance) -> Graphs {
-        let blob = module.file.custom_data.as_deref();
-        let trigger = blob
-            .and_then(|b| Some(f32::from_le_bytes(b.get(76..80)?.try_into().ok()?)))
-            .filter(|v| !v.is_nan())
-            .map_or(0.25, |v| v.clamp(0.0, 1.0));
-        Graphs {
-            graphs: VIEWS.map(|view| Graph {
-                frozen: false,
-                held: None,
-                at: 0.0,
-                zoom: false,
-                sel: view.fresh(),
-                view: if blob.is_some() {
-                    view.fresh()
-                } else {
-                    view.initial()
-                },
-                user: None,
-                grab: None,
-                marker: None,
-            }),
-            trigger,
-            seen: None,
-            history: History::new(),
-        }
-    }
-
-    fn id(ui: &Ui, module: &ModuleInstance) -> Id {
-        ui.id().with(("analyzer graphs", module.instance_id))
-    }
-
-    /// The card's graphs, after the control update since the last frame if there was one: every zoom mode off and
-    /// each stored selection shown, and when it chose 3D (`Mode` #3) the spectrogram history emptied.
-    fn load(ui: &Ui, module: &ModuleInstance, state: &mut PanelState) -> Graphs {
-        let mut graphs: Graphs = ui
-            .data(|d| d.get_temp(Self::id(ui, module)))
-            .unwrap_or_else(|| Graphs::new(module));
-        let mut settings: Vec<(u32, u32)> = (state.settings.iter())
-            .map(|(&k, &v)| (k, v.to_bits()))
-            .collect();
-        settings.sort_unstable();
-        let seen = Some((state.tab, settings));
-        if let Some((_, before)) = &graphs.seen
-            && graphs.seen != seen
-        {
-            let mode = |s: &[(u32, u32)]| {
-                let v = s
-                    .iter()
-                    .find(|&&(k, _)| k == 3)
-                    .map(|&(_, v)| f32::from_bits(v));
-                v.map(setting_item)
-            };
-            if mode(before) != Some(1) && setting_item(setting(state, 3, 0.0)) == 1 {
-                graphs.history.clear();
-            }
-            for view in VIEWS {
-                graphs.zoom_off(view, state);
-            }
-        }
-        graphs.seen = seen;
-        graphs
-    }
-
-    fn store(self, ui: &Ui, module: &ModuleInstance) {
-        ui.data_mut(|d| d.insert_temp(Self::id(ui, module), self));
-    }
-
-    /// Turns `view`'s zoom mode off, and shows its stored selection. Releasing the Spectrum's zoom copies its
-    /// selection onto the Spectrogram, which shows again in 3D.
-    fn zoom_off(&mut self, view: View, state: &mut PanelState) {
-        let graph = &mut self.graphs[view as usize];
-        let released = std::mem::take(&mut graph.zoom);
-        (graph.view, graph.grab) = (graph.sel, None);
-        if view == View::Spectrum && released {
-            let sel = graph.sel;
-            let spectrogram = &mut self.graphs[View::Spectrogram as usize];
-            (spectrogram.sel, spectrogram.view) = (sel, sel);
-            state.flags.remove(SPECTRUM_ZOOM);
-        }
-    }
-
-    /// The analysis `view` draws: the rack's latest, or while frozen what it held.
-    fn data(&mut self, view: View, ui: &Ui, module: &ModuleInstance) -> Option<AnalyzerView> {
-        let graph = &mut self.graphs[view as usize];
-        if !graph.frozen {
-            graph.held = live_analysis(ui, module.instance_id);
-            graph.at = ui.input(|i| i.time);
-        }
-        graph.held.as_deref().and_then(analysis::analyzer)
-    }
-
-    /// The axes `view` draws on, from its full ranges `full`: those in zoom mode, else the part its selection shows.
-    fn axes(&self, view: View, full: (Axis, Axis)) -> (Axis, Axis) {
-        let graph = &self.graphs[view as usize];
-        if graph.zoom {
-            full
-        } else {
-            graph.view.of(full)
-        }
-    }
-
-    /// The overlay's handles in P: each corner, or the scope's right-hand corners and its trigger handle on P's top.
-    fn handles(&self, view: View, p: Rect) -> Vec<(Grab, Pos2)> {
-        let sel = self.graphs[view as usize].sel;
-        let r = sel.rect(p);
-        if view == View::Scope {
-            let trigger = pos2(p.left() + sel.w * self.trigger * p.width(), p.top());
-            vec![
-                (Grab::Corner(1), r.right_top()),
-                (Grab::Corner(2), r.right_bottom()),
-                (Grab::Trigger, trigger),
-            ]
-        } else {
-            let corners = [
-                r.left_top(),
-                r.right_top(),
-                r.right_bottom(),
-                r.left_bottom(),
-            ];
-            (0..4).map(|k| (Grab::Corner(k), corners[k])).collect()
-        }
-    }
-
-    /// The rest of `view`'s frame over its curve, in P, with its input: the marker (when `marker` formats its readout
-    /// from an (x, y) value pair; `curve` is the drawn curve in P, on `axes`), the Freeze and Zoom buttons, and in
-    /// zoom mode the selection overlay.
-    #[allow(clippy::too_many_arguments)]
-    fn finish(
-        &mut self,
-        ui: &mut Ui,
-        cx: &UiCtx,
-        id: Id,
-        p: Rect,
-        view: View,
-        state: &mut PanelState,
-        ink: Color32,
-        axes: (Axis, Axis),
-        curve: &[Pos2],
-        marker: Option<fn(f32, f32) -> String>,
-    ) {
-        let (u, px) = (cx.m.u(1.0), 1.0 / cx.m.ppp());
-        let colors = &cx.theme.colors;
-        let (text, fill) = (colors.text.to_color32(), colors.control_fill.to_color32());
-        let zoom = self.graphs[view as usize].zoom;
-        // The plot takes the touches the buttons (on top of it) do not; the overlay's handles reach 0.6 U beyond P.
-        let area = if zoom { p.expand(0.6 * u) } else { p };
-        let plot = ui.interact(area, id.with("plot"), Sense::click_and_drag());
-        // The marker.
-        let graph = &self.graphs[view as usize];
-        if let (Some(format), false, Some(m)) = (marker, zoom, graph.marker)
-            && (0.0..=1.0).contains(&m.x)
-            && (0.0..=1.0).contains(&m.y)
-        {
-            let x = p.left() + m.x * p.width();
-            let near = curve.iter().filter(|q| (q.x - x).abs() <= 2.0 * px);
-            if let Some(q) = near.min_by(|a, b| (a.x - x).abs().total_cmp(&(b.x - x).abs())) {
-                ui.painter().circle_filled(pos2(x, q.y), 5.0 * px, text);
-                let value = (
-                    axes.0.value(m.x),
-                    axes.1.value((p.bottom() - q.y) / p.height()),
-                );
-                let at = Rect::from_min_size(p.min + vec2(0.4 * u, 0.1 * u), vec2(3.0 * u, u));
-                let readout = format(value.0, value.1);
-                widgets::text_label(
-                    ui,
-                    cx,
-                    at,
-                    &readout,
-                    FontSize::Pt10,
-                    Align2::LEFT_CENTER,
-                    ink,
-                );
-            }
-        }
-        // The buttons: Freeze at P.right − 1.4 U, Zoom 1.4 U further left, 0.4 U below P's top.
-        let tile =
-            |k: f32| Rect::from_min_size(pos2(p.right() - k * u, p.top() + 0.4 * u), vec2(u, u));
-        let button = |ui: &mut Ui, k: f32, name: &str, icon: IconId, on: bool| {
-            let rect = tile(k);
-            let b = widgets::Button {
-                icon: Some(icon),
-                fill_on: ink,
-                fill_off: fill,
-                text_on: fill,
-                text_off: Some(ink),
-                ..widgets::Button::new(id.with(name), rect, "", false, colors)
-            };
-            widgets::button(ui, cx, &b, on).clicked()
-        };
-        let frozen = button(ui, 1.4, "freeze", IconId::Freeze, graph.frozen);
-        let zoomed = view != View::Stereo && button(ui, 2.8, "zoom", IconId::Search, zoom);
-        // The overlay.
-        if zoom {
-            let painter = ui.painter();
-            let r = graph.sel.rect(p);
-            if view == View::Scope {
-                let x = p.left() + graph.sel.w * self.trigger * p.width();
-                painter.vline(x, p.y_range(), Stroke::new(px, text.gamma_multiply(0.5)));
-            }
-            painter.rect_stroke(r, 0.0, Stroke::new(cx.m.t(), text), StrokeKind::Middle);
-            painter.rect_filled(r, 0.0, text.gamma_multiply(0.1));
-            for (_, at) in self.handles(view, p) {
-                painter.circle_filled(at, 0.2 * u, text);
-            }
-        }
-        // The input. A press on a button is the button's: the plot, which also takes drags, ignores it.
-        let origin = ui.input(|i| i.pointer.press_origin());
-        let tiles = if view == View::Stereo { 1 } else { 2 };
-        let on_button =
-            origin.is_some_and(|o| (1..=tiles).any(|k| tile(1.4 * k as f32).contains(o)));
-        let graph = &mut self.graphs[view as usize];
-        if frozen {
-            graph.frozen = !graph.frozen;
-        }
-        if zoomed {
-            match view {
-                // Zooming in 3D is done on the 2D view.
-                View::Spectrogram => {
-                    self.graphs[View::Spectrum as usize].zoom = true;
-                    state.flags.insert(SPECTRUM_ZOOM, 1);
-                }
-                _ if zoom => self.zoom_off(view, state),
-                _ => graph.zoom = true,
-            }
-        } else if !on_button {
-            if zoom {
-                self.overlay_input(&plot, view, p, u);
-            } else if marker.is_some()
-                && plot.is_pointer_button_down_on()
-                && let Some(at) = plot.interact_pointer_pos()
-            {
-                graph.marker = Some((at - p.min) / p.size());
-            }
-        }
-        // What the input changed shows on the next frame.
-        let touched = plot.is_pointer_button_down_on() || plot.clicked() || plot.double_clicked();
-        if frozen || zoomed || touched {
-            ui.ctx().request_repaint();
-        }
-    }
-
-    /// The selection overlay's input: a double tap cycles the default selection, the whole area and the last user
-    /// rectangle; a press within 0.6 U of a handle drags it, one inside the selection moves it, within the view's
-    /// minimum size and the full range. The scope's keeps its left edge at 0 and its amplitude symmetric, and its
-    /// trigger handle moves the trigger.
-    fn overlay_input(&mut self, plot: &eframe::egui::Response, view: View, p: Rect, u: f32) {
-        let handles = self.handles(view, p);
-        let graph = &mut self.graphs[view as usize];
-        if plot.double_clicked() {
-            graph.grab = None;
-            graph.sel = if graph.sel == view.fresh() {
-                Sel::WHOLE
-            } else if graph.sel == Sel::WHOLE {
-                graph.user.unwrap_or(view.fresh())
-            } else {
-                view.fresh()
-            };
-            return;
-        }
-        let down = plot.is_pointer_button_down_on();
-        let pointer = plot.interact_pointer_pos();
-        if !down {
-            if let Some((_, start, _)) = graph.grab.take()
-                && graph.sel != start
-            {
-                graph.user = Some(graph.sel);
-            }
-            return;
-        }
-        let Some(at) = pointer else { return };
-        if graph.grab.is_none() {
-            let origin = plot.ctx.input(|i| i.pointer.press_origin()).unwrap_or(at);
-            let nearest = (handles.iter())
-                .map(|&(grab, h)| (grab, h.distance(origin)))
-                .filter(|&(_, d)| d <= 0.6 * u)
-                .min_by(|a, b| a.1.total_cmp(&b.1));
-            let inside = view != View::Scope && graph.sel.rect(p).contains(origin);
-            let grab = nearest.map(|(g, _)| g).or(inside.then_some(Grab::Move));
-            graph.grab = grab.map(|g| (g, graph.sel, origin));
-        }
-        let Some((grab, start, origin)) = graph.grab else {
-            return;
-        };
-        let (dx, dy) = (
-            (at.x - origin.x) / p.width(),
-            (origin.y - at.y) / p.height(),
-        );
-        let (min_w, min_h) = view.min();
-        let s = &mut graph.sel;
-        match (view, grab) {
-            (View::Scope, Grab::Trigger) => {
-                self.trigger = ((at.x - p.left()) / (s.w * p.width())).clamp(0.0, 1.0);
-            }
-            (View::Scope, Grab::Corner(k)) => {
-                // Top right: up grows it; bottom right: down grows it; both ends move.
-                let dh = if k == 1 { 2.0 * dy } else { -2.0 * dy };
-                s.w = (start.w + dx).clamp(min_w, 1.0);
-                s.h = (start.h + dh).clamp(min_h, 1.0);
-                s.y = 0.5 - s.h / 2.0;
-            }
-            (_, Grab::Move) => {
-                s.x = (start.x + dx).clamp(0.0, 1.0 - s.w);
-                s.y = (start.y + dy).clamp(0.0, 1.0 - s.h);
-            }
-            (_, Grab::Corner(k)) => {
-                let (mut l, mut r) = (start.x, start.x + start.w);
-                let (mut b, mut t) = (start.y, start.y + start.h);
-                if k == 0 || k == 3 {
-                    l = (l + dx).clamp(0.0, r - min_w);
-                } else {
-                    r = (r + dx).clamp(l + min_w, 1.0);
-                }
-                if k < 2 {
-                    t = (t + dy).clamp(b + min_h, 1.0);
-                } else {
-                    b = (b + dy).clamp(0.0, t - min_h);
-                }
-                *s = Sel {
-                    x: l,
-                    w: r - l,
-                    y: b,
-                    h: t - b,
-                };
-            }
-            (_, Grab::Trigger) => {}
-        }
-    }
-}
-
-/// Setting `n`, or `default`.
-fn setting(state: &PanelState, n: u32, default: f32) -> f32 {
-    state.settings.get(&n).copied().unwrap_or(default)
-}
-
-/// The `Tilt` setting: which tilt preset the Spectrum reads with.
-const TILT: u32 = 18;
-/// The `dB/oct` setting, the `Tilt`'s value while it is `Custom`.
-const TILT_STEP: u32 = 20;
-/// The `Tilt` presets, dB/octave around 1 kHz: white noise reads flat at 0, pink at +3, the default display at +4.5,
-/// brown at +6.
-const TILTS: [f32; 4] = [0.0, 3.0, 4.5, 6.0];
-/// `Tilt`'s items, in its order.
-const TILT_TEXT: [&str; 5] = ["White", "Pink", "Default", "Brown", "Custom"];
-/// `Custom` spans −12…+12 dB/octave; the normalized knob position for the default +4.5.
-const TILT_STEP_DEFAULT: f32 = (4.5 + 12.0) / 24.0;
-
-/// The Spectrum's tilt around 1 kHz in dB/octave: its `Tilt` preset, [`TILTS`]`[2]` (+4.5, the default
-/// display) when unset, or with `Custom` the continuous `dB/oct` value beside it.
-fn custom_tilt(v: f32) -> f32 {
-    let normalized = if v.is_finite() {
-        v.clamp(0.0, 1.0)
-    } else {
-        TILT_STEP_DEFAULT
-    };
-    -12.0 + 24.0 * normalized
-}
-
-fn tilt_text(v: f32) -> String {
-    format!("{:+.1} dB/oct", custom_tilt(v))
-}
-
-fn tilt(state: &PanelState) -> f32 {
-    match setting_item(setting(state, TILT, 2.0)) {
-        4 => custom_tilt(setting(state, TILT_STEP, TILT_STEP_DEFAULT)),
-        i => TILTS[i.min(TILTS.len() - 1)],
-    }
-}
-
-/// The audio's sample rate, 48 kHz without audio.
-fn rate(ui: &Ui) -> f32 {
-    match crate::panels::sample_rate(ui) {
-        r if r > 0.0 => r,
-        _ => 48_000.0,
-    }
-}
-
-/// Each step of the device-pixel columns across P, `step` px apart, as (left, right) x.
-fn columns(p: Rect, ppp: f32, step: f32) -> Vec<(f32, f32)> {
-    let n = ((p.width() * ppp / step).floor() as usize).max(1);
-    (0..=n)
-        .map(|i| {
-            let x = p.left() + (i as f32 * step / ppp).min(p.width());
-            (x - step / ppp, x)
-        })
-        .collect()
-}
-
-/// The area under `points` down to `bottom`, filled `fill` (two triangles per segment), then a 1 px line in `ink`;
-/// only the segments `keep` takes.
-fn fill_and_line(
-    painter: &Painter,
-    points: &[Pos2],
-    bottom: f32,
-    (fill, ink, px): (Color32, Color32, f32),
-    keep: impl Fn(Pos2, Pos2) -> bool,
-) {
-    let mut mesh = Mesh::default();
-    let mut runs: Vec<Vec<Pos2>> = vec![Vec::new()];
-    for w in points.windows(2) {
-        if !keep(w[0], w[1]) {
-            runs.push(Vec::new());
-            continue;
-        }
-        let i = mesh.vertices.len() as u32;
-        for v in [w[0], w[1], pos2(w[1].x, bottom), pos2(w[0].x, bottom)] {
-            mesh.colored_vertex(v, fill);
-        }
-        mesh.add_triangle(i, i + 1, i + 2);
-        mesh.add_triangle(i, i + 2, i + 3);
-        let run = runs.last_mut().expect("a run");
-        if run.is_empty() {
-            run.push(w[0]);
-        }
-        run.push(w[1]);
-    }
-    if mesh.is_empty() {
-        return;
-    }
-    painter.add(Shape::mesh(mesh));
-    for run in runs.into_iter().filter(|r| r.len() > 1) {
-        painter.add(Shape::line(run, Stroke::new(px, ink)));
-    }
-}
-
-/// Note names, C = 0.
-const NAMES: [&str; 12] = [
-    "C", "C#", "D", "D#", "E", "F", "F#", "G", "G#", "A", "A#", "B",
-];
-
-/// `%s%d`: MIDI note `n`'s name and octave, int(n/12) less the app octave offset `O`: middle C is C5 at 0, C4 at 1
-/// (`Set middle C to C4`, the card's [`flag::OCTAVE_OFFSET`]).
-fn note_name<const O: i32>(n: i32) -> String {
-    let n = n - 12 * O;
-    format!("{}{}", NAMES[n.rem_euclid(12) as usize], n.div_euclid(12))
-}
-
-/// Of `[offset 0, offset 1]`, the one for the card's app octave offset ([`flag::OCTAVE_OFFSET`]).
-fn octave<T>(state: &PanelState, [off, on]: [T; 2]) -> T {
-    if state.flags.get(flag::OCTAVE_OFFSET) == Some(&1) {
-        on
-    } else {
-        off
-    }
-}
-
-// ---- SPECTRUM ----
-
-/// The Spectrum's and Spectrogram's full frequency axis: 20–20 000 Hz, `Scale` (#4) Log (the squared log) or Lin.
-fn freq_axis(state: &PanelState) -> Axis {
-    let log = setting_item(setting(state, 4, 0.0)) == 0;
-    Axis {
-        lo: 20.0,
-        hi: 20_000.0,
-        log: log.then_some((20.0, 20_000.0)),
-    }
-}
-
-/// The Spectrum's full ranges: 20–20 000 Hz and −90…+12 dB.
-fn spectrum_full(state: &PanelState) -> (Axis, Axis) {
-    (freq_axis(state), Axis::linear(-90.0, 12.0))
-}
-
-/// The spectrum's level at `f` Hz: its bins (k·rate/2048 Hz) read at a fractional bin, Catmull-Rom with the Log scale
-/// and linearly with Lin, plus `tilt` dB/octave around 1 kHz ([`tilt`]).
-fn level_at(bins: &[f32], f: f32, rate: f32, smooth: bool, tilt: f32) -> f32 {
-    let x = f * engine::FFT as f32 / rate;
-    let i = (x.floor() as isize).clamp(0, bins.len() as isize - 2);
-    let t = x - i as f32;
-    let b = |k: isize| bins[k.clamp(0, bins.len() as isize - 1) as usize];
-    let v = if smooth {
-        let (p0, p1, p2, p3) = (b(i - 1), b(i), b(i + 1), b(i + 2));
-        0.5 * (2.0 * p1
-            + (p2 - p0) * t
-            + (2.0 * p0 - 5.0 * p1 + 4.0 * p2 - p3) * t * t
-            + (3.0 * p1 - p0 - 3.0 * p2 + p3) * t * t * t)
-    } else {
-        b(i) + (b(i + 1) - b(i)) * t
-    };
-    v + tilt * (f / 1000.0).log2()
-}
-
-/// The Spectrum's curve in P: one point every 2 px, the highest level over the column (narrow peaks survive), held
-/// down to P's bottom and, with `clamp_top`, to its top.
-#[allow(clippy::too_many_arguments)]
-fn spectrum_points(
-    p: Rect,
-    ppp: f32,
-    x: &Axis,
-    y: &Axis,
-    bins: &[f32],
-    rate: f32,
-    smooth: bool,
-    clamp_top: bool,
-    tilt: f32,
-) -> Vec<Pos2> {
-    columns(p, ppp, 2.0)
-        .into_iter()
-        .map(|(from, to)| {
-            let (f0, f1) = (
-                x.value((from - p.left()) / p.width()),
-                x.value((to - p.left()) / p.width()),
-            );
-            let mut level = level_at(bins, f1, rate, smooth, tilt);
-            let (k0, k1) = (
-                (f0 * engine::FFT as f32 / rate).ceil() as usize,
-                (f1 * engine::FFT as f32 / rate) as usize,
-            );
-            for (k, &bin) in bins.iter().enumerate().take(k1 + 1).skip(k0) {
-                let f = k as f32 * rate / engine::FFT as f32;
-                if f >= f0.max(1.0) {
-                    level = level.max(bin + tilt * (f / 1000.0).log2());
-                }
-            }
-            let q = y.pos(level).max(0.0);
-            let q = if clamp_top { q.min(1.0) } else { q };
-            pos2(to, p.bottom() - q * p.height())
-        })
-        .collect()
-}
-
-const SPECTRUM_Y: [f32; 11] = [
-    12.0, 6.0, 0.0, -6.0, -12.0, -20.0, -30.0, -40.0, -50.0, -60.0, -75.0,
-];
-const SPECTRUM_X: [f32; 8] = [50.0, 150.0, 450.0, 1000.0, 2000.0, 4000.0, 7000.0, 12000.0];
-const SPECTROGRAM_X: [f32; 8] = [50.0, 200.0, 500.0, 1000.0, 2000.0, 4000.0, 7000.0, 12000.0];
-
-/// The Spectrum's marker readout: `%.0f Hz (%s%d) : %.1f dB`, the note round(12·log2(f/440) + 69).
-fn spectrum_marker<const O: i32>(f: f32, db: f32) -> String {
-    let note = (12.0 * (f / 440.0).log2() + 69.0).round() as i32;
-    format!("{f:.0} Hz ({}) : {db:.1} dB", note_name::<O>(note))
-}
-
-/// #1, the Spectrum: its selection of 20–20 000 Hz and −90…+12 dB (−60…+6 dB at first), filled G at 20 % under a 1 px
-/// G line.
-fn spectrum(
-    ui: &mut Ui,
-    cx: &UiCtx,
-    id: Id,
-    r: Rect,
-    module: &mut ModuleInstance,
-    state: &mut PanelState,
-    ink: Color32,
-) -> Vec<usize> {
-    let mut graphs = Graphs::load(ui, module, state);
-    let (x, y) = graphs.axes(View::Spectrum, spectrum_full(state));
-    let log = x.log.is_some();
-    let frame = Frame {
-        x,
-        y,
-        x_labels: Some((if log { &SPECTRUM_X } else { &[] }, hz_label)),
-        y_labels: Some((&SPECTRUM_Y, db_label)),
-        grid: (true, true),
-    };
-    let p = frame.draw(ui, cx, r, ink);
-    let mut curve = Vec::new();
-    if let Some(view) = graphs.data(View::Spectrum, ui, module) {
-        let (ppp, rate) = (cx.m.ppp(), rate(ui));
-        curve = spectrum_points(p, ppp, &x, &y, &view.spectrum, rate, log, true, tilt(state));
-        let look = (ink.gamma_multiply(0.2), ink, 1.0 / ppp);
-        fill_and_line(ui.painter(), &curve, p.bottom(), look, |_, _| true);
-    }
-    let marker = Some(octave(
-        state,
-        [
-            spectrum_marker::<0> as fn(f32, f32) -> String,
-            spectrum_marker::<1>,
-        ],
-    ));
-    graphs.finish(
-        ui,
-        cx,
-        id,
-        p,
-        View::Spectrum,
-        state,
-        ink,
-        (x, y),
-        &curve,
-        marker,
-    );
-    graphs.store(ui, module);
-    Vec::new()
-}
-
-/// #2, the Spectrogram (`Mode` 3D): 12 rows over 5 s, the newest at the front. Row i (d = i/11) has its baseline
-/// Ph·i/12 up, Pw·(1 − 0.4d) wide and centred, its selection's dB range in 5·Ph/12·(1 − 0.8d), and shows the spectrum
-/// of 5 s·d ago (the panel keeps them; a row older than what it kept is left out). Drawn back to front, one point every
-/// 8 px: filled down to its baseline in opaque `controlFill`, then a 1 px G line at alpha 1 − 0.66d, each segment only
-/// where both ends are below P's top.
-fn spectrogram(
-    ui: &mut Ui,
-    cx: &UiCtx,
-    id: Id,
-    r: Rect,
-    module: &mut ModuleInstance,
-    state: &mut PanelState,
-    ink: Color32,
-) -> Vec<usize> {
-    let mut graphs = Graphs::load(ui, module, state);
-    // Its zoom is done on the Spectrum (and copied here): the x part is the frequency range, the y part the dB range.
-    let (x, level) = graphs.graphs[View::Spectrogram as usize]
-        .view
-        .of(spectrum_full(state));
-    let log = x.log.is_some();
-    let frame = Frame {
-        x,
-        y: Axis::linear(0.0, 5.0),
-        x_labels: Some((if log { &SPECTROGRAM_X } else { &[] }, hz_label)),
-        y_labels: Some((&[], |v, _| format!("{v:.1} s"))),
-        grid: (false, false),
-    };
-    let p = frame.draw(ui, cx, r, ink);
-    let feed = graphs.data(View::Spectrogram, ui, module);
-    let graph = &graphs.graphs[View::Spectrogram as usize];
-    let (now, frozen) = (graph.at, graph.frozen);
-    let history = &mut graphs.history;
-    if !frozen {
-        if let Some(view) = &feed
-            && history.last().is_none_or(|(t, _)| now - t >= 0.1)
-        {
-            history.push((now, Arc::new(view.spectrum.clone())));
-        }
-        history.retain(|(t, _)| now - t <= 5.2);
-    }
-    let (ppp, px, rate) = (cx.m.ppp(), 1.0 / cx.m.ppp(), rate(ui));
-    let control = cx.theme.colors.control_fill.to_color32();
-    for i in (0..12).rev() {
-        let d = i as f32 / 11.0;
-        let back = 5.0 * f64::from(d);
-        let age = |t: f64| (now - t - back).abs();
-        let Some((_, spectrum)) = (history.iter())
-            .filter(|(t, _)| age(*t) <= 0.1)
-            .min_by(|a, b| age(a.0).total_cmp(&age(b.0)))
-        else {
-            continue;
-        };
-        let w = p.width() * (1.0 - 0.4 * d);
-        let row = Rect::from_min_max(
-            pos2(
-                p.center().x - w / 2.0,
-                p.bottom()
-                    - p.height() * i as f32 / 12.0
-                    - 5.0 * p.height() / 12.0 * (1.0 - 0.8 * d),
-            ),
-            pos2(
-                p.center().x + w / 2.0,
-                p.bottom() - p.height() * i as f32 / 12.0,
-            ),
-        );
-        let points = spectrum_points(
-            row,
-            ppp / 4.0,
-            &x,
-            &level,
-            spectrum,
-            rate,
-            log,
-            false,
-            tilt(state),
-        );
-        let look = (control, ink.gamma_multiply(1.0 - 0.66 * d), px);
-        let below = |a: Pos2, b: Pos2| a.y >= p.top() && b.y >= p.top();
-        fill_and_line(ui.painter(), &points, row.bottom(), look, below);
-    }
-    let axes = (x, frame.y);
-    graphs.finish(
-        ui,
-        cx,
-        id,
-        p,
-        View::Spectrogram,
-        state,
-        ink,
-        axes,
-        &[],
-        None,
-    );
-    graphs.store(ui, module);
-    Vec::new()
-}
-
-// ---- SCOPE ----
-
-/// The trigger level from `Threshold` (#6): 10^(2v − 2).
-fn trigger_level(state: &PanelState) -> f32 {
-    10f32.powf(2.0 * setting(state, 6, 0.5) - 2.0)
-}
-
-/// The buckets of the scope's last second (oldest first) a view shows, `pre` before its trigger and `post` from it: the
-/// latest trigger (a rising edge that arms below 0.99·level and fires at ≥ level) with `post` after it, or once that is
-/// `free` buckets late (0.2 s) the latest `pre` + `post` (free-running).
-fn scope_window(
-    scope: &[(f32, f32, f32)],
-    level: f32,
-    pre: usize,
-    post: usize,
-    free: usize,
-) -> Range<usize> {
-    let n = scope.len();
-    let (pre, post) = (pre.min(n), post.min(n - pre.min(n)));
-    let mut armed = false;
-    let mut trigger = None;
-    for (k, &(low, high, _)) in scope.iter().enumerate().take(n - post) {
-        if armed && high >= level {
-            trigger = Some(k);
-            armed = false;
-        }
-        if low < 0.99 * level {
-            armed = true;
-        }
-    }
-    match trigger.filter(|&k| k >= pre && n - k <= post + free) {
-        Some(k) => k - pre..k + post,
-        None => n - (pre + post)..n,
-    }
-}
-
-/// #5, the Oscilloscope: its selection of 1 s and ±1.5 (0.1 s and ±1.0 at first, then 0.5 s), the trigger at the
-/// trigger fraction of the width (25 %: −25…+75 ms). One point every 2 px, at the column's last sample: where the min
-/// and max of the samples since the previous point reach past the two points (by more than a pixel), a G rect from the
-/// previous x to this one over all of them, else a 1 px G line between the points (#108).
-fn oscilloscope(
-    ui: &mut Ui,
-    cx: &UiCtx,
-    id: Id,
-    r: Rect,
-    module: &mut ModuleInstance,
-    state: &mut PanelState,
-    ink: Color32,
-) -> Vec<usize> {
-    let mut graphs = Graphs::load(ui, module, state);
-    let graph = &graphs.graphs[View::Scope as usize];
-    // The seconds shown and those before the trigger: the view's, or in zoom mode the whole second with the trigger at
-    // the selection's place.
-    let (span, pre) = if graph.zoom {
-        (1.0, graph.sel.w * graphs.trigger)
-    } else {
-        (graph.view.w, graph.view.w * graphs.trigger)
-    };
-    let (_, y) = graphs.axes(
-        View::Scope,
-        (Axis::linear(0.0, 1.0), Axis::linear(-1.5, 1.5)),
-    );
-    let x = Axis::linear(-1000.0 * pre, 1000.0 * (span - pre));
-    let frame = Frame {
-        x,
-        y,
-        x_labels: Some((&[0.0], |v, p| format!("{v:.p$} ms"))),
-        y_labels: Some((&[], |v, p| format!("{v:.p$}"))),
-        grid: (true, true),
-    };
-    let p = frame.draw(ui, cx, r, ink);
-    let mut curve = Vec::new();
-    if let Some(view) = graphs.data(View::Scope, ui, module) {
-        let buckets = |s: f32| (s * 1000.0 * engine::SCOPE_PER_MS as f32).round() as usize;
-        let free = buckets(0.2);
-        let level = trigger_level(state);
-        let range = scope_window(&view.scope, level, buckets(pre), buckets(span - pre), free);
-        let window = &view.scope[range];
-        let (px, painter) = (1.0 / cx.m.ppp(), ui.painter());
-        let at = |v: f32| p.bottom() - y.pos(v).clamp(0.0, 1.0) * p.height();
-        // The last point and the last bucket it read.
-        let mut last: Option<(Pos2, usize)> = None;
-        let end = window.len().saturating_sub(1);
-        for (from, to) in columns(p, cx.m.ppp(), 2.0) {
-            let span =
-                |x: f32| (((x - p.left()) / p.width() * window.len() as f32) as usize).min(end);
-            // The buckets since the previous point.
-            let first = last.map_or(span(from.max(p.left())), |(_, b)| b + 1);
-            if window.is_empty() || first > span(to) {
-                continue;
-            }
-            let buckets = &window[first..=span(to)];
-            let low = buckets.iter().map(|b| b.0).fold(f32::INFINITY, f32::min);
-            let high = buckets
-                .iter()
-                .map(|b| b.1)
-                .fold(f32::NEG_INFINITY, f32::max);
-            if !low.is_finite() || !high.is_finite() {
-                continue;
-            }
-            // This point: the column's last sample.
-            let point = pos2(to, at(buckets[buckets.len() - 1].2));
-            if let Some((l, _)) = last {
-                let (top, bottom) = (l.y.min(point.y), l.y.max(point.y));
-                if at(high) < top - px || at(low) > bottom + px {
-                    // The samples reach past the line's ends: a rect over them and the ends.
-                    let ys = at(high).min(top)..=at(low).max(bottom);
-                    let rect = Rect::from_x_y_ranges(l.x..=to.max(l.x + px), ys);
-                    painter.rect_filled(rect, 0.0, ink);
-                } else {
-                    painter.line_segment([l, point], Stroke::new(px, ink));
-                }
-            }
-            curve.push(point);
-            last = Some((point, first + buckets.len() - 1));
-        }
-    }
-    let marker = Some((|ms, v| format!("{ms:.0} ms : {v:.2}")) as fn(f32, f32) -> String);
-    graphs.finish(
-        ui,
-        cx,
-        id,
-        p,
-        View::Scope,
-        state,
-        ink,
-        (x, y),
-        &curve,
-        marker,
-    );
-    graphs.store(ui, module);
-    Vec::new()
-}
-
-// ---- LOUDNESS ----
-
-const LOUDNESS_Y: [f32; 12] = [
-    12.0, 6.0, 0.0, -6.0, -12.0, -20.0, -30.0, -40.0, -50.0, -60.0, -75.0, -90.0,
-];
-
-/// The engine meter (Peak, True Peak, RMS, LUFS 0.4 s, LUFS 3 s) of `Mode` (#8) item `item` (`LUFS 0.4s`, `LUFS 3s`,
-/// `True Peak`, `RMS`, `Peak`), and whether it is in LUFS.
-fn meter_of(item: usize) -> (usize, bool) {
-    match item {
-        0 => (3, true),
-        1 => (4, true),
-        2 => (1, false),
-        3 => (2, false),
-        _ => (0, false),
-    }
-}
-
-/// #7, Loudness: its selection of the last 20 s and −90…+12 dB (−60…+6 dB over the last 10 s at first), now at the
-/// right; one point every 2 px, each the mean of its column's 50 ms entries; G at 20 % between the curve and the target
-/// line where it is above, and the 1 px G line; the target line (`Target` #9, 102v − 90 dB) in `text` while in view;
-/// the readouts.
-fn loudness(
-    ui: &mut Ui,
-    cx: &UiCtx,
-    id: Id,
-    r: Rect,
-    module: &mut ModuleInstance,
-    state: &mut PanelState,
-    ink: Color32,
-) -> Vec<usize> {
-    let mut graphs = Graphs::load(ui, module, state);
-    let full = (Axis::linear(20.0, 0.0), Axis::linear(-90.0, 12.0));
-    let (x, y) = graphs.axes(View::Loudness, full);
-    let frame = Frame {
-        x,
-        y,
-        x_labels: Some((&[], |v, p| format!("{v:.p$} s"))),
-        y_labels: Some((&LOUDNESS_Y, db_label)),
-        grid: (true, true),
-    };
-    let p = frame.draw(ui, cx, r, ink);
-    let (u, px) = (cx.m.u(1.0), 1.0 / cx.m.ppp());
-    let target = 102.0 * setting(state, 9, 1.0) - 90.0;
-    let target_y = p.bottom() - y.pos(target) * p.height();
-    let text = cx.theme.colors.text.to_color32();
-    let feed = graphs.data(View::Loudness, ui, module);
-    let painter = ui.painter();
-    let (meter, lufs) = meter_of(setting_item(setting(state, 8, 0.0)));
-    let mut points = Vec::new();
-    if let Some(view) = &feed {
-        let entries = &view.loudness[meter];
-        // Seconds back from now to each column's edges.
-        let back = |at: f32| x.value((at - p.left()) / p.width());
-        points = columns(p, cx.m.ppp(), 2.0)
-            .into_iter()
-            .filter_map(|(from, to)| {
-                let (newer, older) = (back(to), back(from.max(p.left())));
-                let index = |s: f32| entries.len() as isize - 1 - (s / 0.05) as isize;
-                let (a, b) = (index(older).max(0), index(newer).max(0));
-                let column: Vec<f32> = (a..=b)
-                    .map(|i| entries[i as usize])
-                    .filter(|&v| v > engine::FLOOR)
-                    .collect();
-                (!column.is_empty()).then(|| {
-                    let mean = column.iter().sum::<f32>() / column.len() as f32;
-                    pos2(to, p.bottom() - y.pos(mean).clamp(0.0, 1.0) * p.height())
-                })
-            })
-            .collect();
-        let above: Vec<Pos2> = points
-            .iter()
-            .map(|q| pos2(q.x, q.y.min(target_y)))
-            .collect();
-        let mut mesh = Mesh::default();
-        for w in above.windows(2) {
-            let i = mesh.vertices.len() as u32;
-            for v in [w[0], w[1], pos2(w[1].x, target_y), pos2(w[0].x, target_y)] {
-                mesh.colored_vertex(v, ink.gamma_multiply(0.2));
-            }
-            mesh.add_triangle(i, i + 1, i + 2);
-            mesh.add_triangle(i, i + 2, i + 3);
-        }
-        painter.add(Shape::mesh(mesh));
-        painter.add(Shape::line(points.clone(), Stroke::new(px, ink)));
-    }
-    if (0.0..=1.0).contains(&y.pos(target)) {
-        painter.hline(p.x_range(), target_y, Stroke::new(px, text));
-    }
-    // The readouts: A, then B and C each 0.8 U after the one before, Pw/3 − 0.8 U wide, 1 U high at Pb − 1.1 U.
-    let w = p.width() / 3.0 - 0.8 * u;
-    let a = Rect::from_min_size(pos2(p.left() + 0.4 * u, p.bottom() - 1.1 * u), vec2(w, u));
-    let boxes = [0.0, 1.0, 2.0].map(|k| a.translate(vec2(k * (w + 0.8 * u), 0.0)));
-    let mut texts: Vec<(usize, String, Align2)> = Vec::new();
-    if let Some(view) = &feed {
-        let max = view.maxima[meter];
-        if max > engine::FLOOR {
-            let unit = if lufs { "LUFS" } else { "db" };
-            texts.push((0, format!("Peak: {max:.1} {unit}"), Align2::LEFT_CENTER));
-        }
-        if lufs && let (Some(integrated), Some(range)) = (view.integrated, view.range) {
-            texts.push((
-                1,
-                format!("Integrated: {integrated:.1} LUFS"),
-                Align2::CENTER_CENTER,
-            ));
-            texts.push((2, format!("Range: {range:.1} LU"), Align2::RIGHT_CENTER));
-        }
-    }
-    for (k, text, align) in texts {
-        let b = boxes[k];
-        ui.painter().rect_filled(
-            b,
-            0.0,
-            cx.theme
-                .colors
-                .control_fill
-                .to_color32()
-                .gamma_multiply(0.5),
-        );
-        widgets::text_label(ui, cx, b, &text, FontSize::Pt8, align, ink);
-    }
-    let marker = Some((|s, db| format!("{s:.2} s : {db:.1} dB")) as fn(f32, f32) -> String);
-    graphs.finish(
-        ui,
-        cx,
-        id,
-        p,
-        View::Loudness,
-        state,
-        ink,
-        (x, y),
-        &points,
-        marker,
-    );
-    graphs.store(ui, module);
-    Vec::new()
-}
-
-// ---- STEREO ----
-
-/// #10, the Vectorscope (no labels, no ticks, no zoom) on a `controlFill` frame: the guides, the `L` and `R` labels,
-/// the petal, the balance dots, then the interferometer child: 2 s of correlations, newest at the right, mirrored about
-/// its middle; then its Freeze button.
-fn vectorscope(
-    ui: &mut Ui,
-    cx: &UiCtx,
-    id: Id,
-    p: Rect,
-    module: &mut ModuleInstance,
-    state: &mut PanelState,
-    ink: Color32,
-) -> Vec<usize> {
-    let mut graphs = Graphs::load(ui, module, state);
-    let (u, px) = (cx.m.u(1.0), 1.0 / cx.m.ppp());
-    let colors = &cx.theme.colors;
-    let (fill, bg) = (
-        colors.control_fill.to_color32(),
-        colors.background.to_color32(),
-    );
-    let feed = graphs.data(View::Stereo, ui, module);
-    let painter = ui.painter();
-    painter.rect_filled(p, 0.0, fill);
-    let (c, r) = scope(p);
-    let hairline = Stroke::new(px, bg);
-    for deg in [45.0, 135.0] {
-        painter.line_segment([c, polar(c, 0.9 * r, deg)], hairline);
-    }
-    for k in [0.9, 0.6, 0.3] {
-        painter.add(Shape::line(half_arc(c, k * r), hairline));
-    }
-    let d = 0.9 * r * std::f32::consts::FRAC_1_SQRT_2;
-    let label = |x: f32, text: &str| {
-        let at = Rect::from_min_size(pos2(x, p.bottom() - (0.8 * u + d)), vec2(0.4 * u, 0.4 * u));
-        widgets::text_label(ui, cx, at, text, FontSize::Pt10, Align2::CENTER_CENTER, bg);
-    };
-    label(c.x - (0.8 * u + d), "L");
-    label(c.x + d + 0.4 * u, "R");
-    let painter = ui.painter();
-    if let Some(view) = &feed {
-        draw_petal(painter, c, r, &view.petal.bins, ink, px);
-    }
-    painter.circle_filled(balance_dot(p, 0.0), 5.0 * px, bg);
-    let balance = feed
-        .as_ref()
-        .map_or(0.0, |v| v.petal.balance.clamp(-1.0, 1.0));
-    painter.circle_filled(balance_dot(p, balance), 5.0 * px, ink);
-    // The interferometer.
-    let child = Rect::from_min_size(
-        p.min + vec2(0.4 * u, 0.4 * u),
-        vec2(0.125 * p.width(), p.height() / 6.0),
-    );
-    painter.rect_filled(child, 0.0, fill);
-    if let Some(view) = &feed {
-        let shown = ((2.0 * rate(ui) / analysis::BLOCK as f32).ceil() as usize)
-            .min(view.correlations.len());
-        let values = &view.correlations[view.correlations.len() - shown..];
-        let cols = columns(child, cx.m.ppp(), 2.0);
-        let v = |x: f32| {
-            let i =
-                (((x - child.left()) / child.width()) * (values.len() - 1) as f32).round() as usize;
-            0.5 + 0.5 * values[i.min(values.len() - 1)].clamp(-1.0, 1.0)
-        };
-        let upper: Vec<Pos2> = cols
-            .iter()
-            .map(|&(_, x)| pos2(x, child.bottom() - v(x) * child.height()))
-            .collect();
-        let lower: Vec<Pos2> = cols
-            .iter()
-            .map(|&(_, x)| pos2(x, child.top() + v(x) * child.height()))
-            .collect();
-        let mut mesh = Mesh::default();
-        for (w, l) in upper.windows(2).zip(lower.windows(2)) {
-            if v(w[1].x) < 0.5 {
-                let i = mesh.vertices.len() as u32;
-                for q in [w[0], w[1], l[1], l[0]] {
-                    mesh.colored_vertex(q, ink.gamma_multiply(0.2));
-                }
-                mesh.add_triangle(i, i + 1, i + 2);
-                mesh.add_triangle(i, i + 2, i + 3);
-            }
-        }
-        painter.add(Shape::mesh(mesh));
-        painter.add(Shape::line(upper, Stroke::new(px, ink)));
-        painter.add(Shape::line(lower, Stroke::new(px, ink)));
-    }
-    let axes = (Axis::linear(0.0, 1.0), Axis::linear(0.0, 1.0));
-    graphs.finish(ui, cx, id, p, View::Stereo, state, ink, axes, &[], None);
-    graphs.store(ui, module);
-    Vec::new()
-}
-
-// ---- PITCH ----
-
-/// `%s%d`: the note name and octave of MIDI note `v`.
-fn note_label<const O: i32>(v: f32, _: usize) -> String {
-    note_name::<O>(v.round() as i32)
-}
-
-/// The pitch track's marker readout: `%s%d %+d%%`, the note, its octave and the cents off it.
-fn pitch_marker<const O: i32>(_: f32, note: f32) -> String {
-    let n = note.round();
-    let cents = ((note - n) * 100.0).round() as i32;
-    format!("{} {cents:+}%", note_name::<O>(n as i32))
-}
-
-/// #11, the Pitch track: its selection of notes 24–108 over the last 10 s (notes 48–72 over 5 s at first), newest at
-/// the right, on `Reference` (#12, A4 = 400 + 80v Hz). Black keys get a `background` band at 50 %, E–F and B–C a 1 px
-/// line; the 1 px G curve, one point every 2 px, skips a jump of 7 semitones or more and an end at P's top or bottom.
-fn pitch_track(
-    ui: &mut Ui,
-    cx: &UiCtx,
-    id: Id,
-    r: Rect,
-    module: &mut ModuleInstance,
-    state: &mut PanelState,
-    ink: Color32,
-) -> Vec<usize> {
-    let mut graphs = Graphs::load(ui, module, state);
-    let full = (Axis::linear(10.0, 0.0), Axis::linear(24.0, 108.0));
-    let (x, y) = graphs.axes(View::Pitch, full);
-    let frame = Frame {
-        x,
-        y,
-        x_labels: Some((&[], |v, _| format!("{v:.1} s"))),
-        y_labels: Some((
-            &[],
-            octave(
-                state,
-                [note_label::<0> as fn(f32, usize) -> String, note_label::<1>],
-            ),
-        )),
-        grid: (false, true),
-    };
-    let p = frame.draw(ui, cx, r, ink);
-    let (px, band) = (
-        1.0 / cx.m.ppp(),
-        cx.theme.colors.background.to_color32().gamma_multiply(0.5),
-    );
-    let painter = ui.painter();
-    let at = |n: f32| p.bottom() - y.pos(n) * p.height();
-    for n in (y.lo.floor() as i32)..=(y.hi.ceil() as i32) {
-        match n.rem_euclid(12) {
-            1 | 3 | 6 | 8 | 10 => {
-                let (top, bottom) = (
-                    at(n as f32 + 0.5).max(p.top()),
-                    at(n as f32 - 0.5).min(p.bottom()),
-                );
-                if top < bottom {
-                    painter.rect_filled(
-                        Rect::from_x_y_ranges(p.x_range(), top..=bottom),
-                        0.0,
-                        band,
-                    );
-                }
-            }
-            4 | 11 if (p.top()..p.bottom()).contains(&at(n as f32 + 0.5)) => {
-                painter.hline(p.x_range(), at(n as f32 + 0.5), Stroke::new(px, band));
-            }
-            _ => {}
-        }
-    }
-    let mut curve = Vec::new();
-    if let Some(view) = graphs.data(View::Pitch, ui, module) {
-        let reference = 400.0 + 80.0 * setting(state, 12, 0.5);
-        let entries = &view.pitch;
-        let mut last: Option<(Pos2, f32)> = None;
-        for (_, column) in columns(p, cx.m.ppp(), 2.0) {
-            let back = x.value((column - p.left()) / p.width());
-            let i = entries.len() as isize - 1 - (back / 0.05) as isize;
-            let hz = if i >= 0 { entries[i as usize] } else { 0.0 };
-            let note = 69.0 + 12.0 * (hz / reference).log2();
-            let point = (hz > 0.0 && note.is_finite())
-                .then(|| (pos2(column, at(note).clamp(p.top(), p.bottom())), note));
-            if let (Some((a, na)), Some((b, nb))) = (last, point) {
-                let edge = |q: Pos2| q.y <= p.top() || q.y >= p.bottom();
-                if (na - nb).abs() < 7.0 && !edge(a) && !edge(b) {
-                    painter.line_segment([a, b], Stroke::new(px, ink));
-                }
-            }
-            curve.extend(point.map(|(q, _)| q));
-            last = point;
-        }
-    }
-    let marker = Some(octave(
-        state,
-        [
-            pitch_marker::<0> as fn(f32, f32) -> String,
-            pitch_marker::<1>,
-        ],
-    ));
-    graphs.finish(
-        ui,
-        cx,
-        id,
-        p,
-        View::Pitch,
-        state,
-        ink,
-        (x, y),
-        &curve,
-        marker,
-    );
-    graphs.store(ui, module);
-    Vec::new()
-}
-
-#[cfg(test)]
-const TABS: Row = row(
-    19,
-    Widget::Tabs,
-    "SPECTRUM · SCOPE · LOUDNESS · STEREO · PITCH · SETTINGS",
-    [0.0, 6.74, 14.0, 1.25],
-)
-.h(Size::U(1.25));
-
-/// A graph of the five views with a side column.
-#[cfg(test)]
-const fn graph(id: u32) -> Row {
-    row(id, Widget::Display, "", [0.7, 0.3, 11.3, 6.14]).margins(0.3, 0.0, 0.3, 0.7)
-}
-
-#[cfg(test)]
-const fn side(id: u32, widget: Widget, label: &'static str, top: bool) -> Row {
-    let y = if top { 0.0 } else { 3.07 };
-    row(id, widget, label, [12.0, y, 2.0, 3.07])
-}
-
-#[cfg(test)]
-const fn slider(id: u32, label: &'static str) -> Row {
-    row(id, Widget::VSlider, label, [12.0, 0.0, 2.0, 6.14])
-        .value_text()
-        .w(Size::U(2.0))
-        .margins(0.0, 0.0, 0.6, 0.0)
-}
-
-#[cfg(test)]
-pub const REFERENCE: Reference = Reference {
-    size: [14.0, 7.99],
-    // The controls' defaults; lists and spinners hold the item index.
-    settings: &[
-        (3, 0.0),
-        (4, 0.0),
-        (6, 0.5),
-        (8, 0.0),
-        (9, 1.0),
-        (12, 0.5),
-        (14, 2.0),
-        (15, 1.0),
-        (16, 1.0),
-        (17, 0.5),
-        // The Spectrum's tilt: the default, and the continuous `dB/oct` value used by `Custom`.
-        (TILT, 2.0),
-        (TILT_STEP, TILT_STEP_DEFAULT),
-    ],
-    cases: &[
-        Case {
-            name: "SPECTRUM",
-            rows: &[
-                graph(1),
-                side(3, Widget::Spinner, "Mode", true).items("2D · 3D"),
-                side(4, Widget::Spinner, "Scale", false).items("Log · Lin"),
-                TABS,
-            ],
-            ..Case::DEFAULT
-        },
-        // `Mode` 3D: the spectrogram takes the spectrum's slot.
-        Case {
-            name: "SPECTRUM 3D",
-            settings: &[(3, 1.0)],
-            rows: &[
-                graph(2),
-                side(3, Widget::Spinner, "Mode", true).items("2D · 3D"),
-                side(4, Widget::Spinner, "Scale", false).items("Log · Lin"),
-                TABS,
-            ],
-            ..Case::DEFAULT
-        },
-        Case {
-            name: "SCOPE",
-            tab: 1,
-            rows: &[graph(5), slider(6, "Threshold").value("0.10"), TABS],
-            ..Case::DEFAULT
-        },
-        Case {
-            name: "LOUDNESS",
-            tab: 2,
-            rows: &[
-                graph(7),
-                side(8, Widget::Spinner, "Mode", true)
-                    .items("LUFS 0.4s · LUFS 3s · True Peak · RMS · Peak"),
-                side(9, Widget::Knob, "Target", false).value("+12.0 dB"),
-                TABS,
-            ],
-            ..Case::DEFAULT
-        },
-        Case {
-            name: "STEREO",
-            tab: 3,
-            rows: &[
-                row(10, Widget::Display, "", [0.7, 0.3, 12.6, 6.14]).margins(0.3, 0.7, 0.3, 0.7),
-                TABS,
-            ],
-            ..Case::DEFAULT
-        },
-        Case {
-            name: "PITCH",
-            tab: 4,
-            rows: &[graph(11), slider(12, "Reference").value("440 Hz"), TABS],
-            ..Case::DEFAULT
-        },
-        Case {
-            name: "SETTINGS · CUSTOM",
-            tab: 5,
-            settings: &[(TILT, 4.0)],
-            rows: &[
-                row(16, Widget::Spinner, "DC Block", [0.0, 0.0, 4.66, 3.37]).items("On · Off"),
-                row(TILT, Widget::Spinner, "Tilt", [4.66, 0.0, 4.67, 3.37])
-                    .items("White · Pink · Default · Brown · Custom"),
-                row(TILT_STEP, Widget::Knob, "dB/oct", [9.33, 0.0, 4.67, 3.37])
-                    .value("+4.5 dB/oct"),
-                row(14, Widget::Spinner, "Channel", [0.0, 3.37, 4.66, 3.37])
-                    .items("Left · Right · L + R"),
-                row(15, Widget::Spinner, "Reactivity", [4.66, 3.37, 4.67, 3.37])
-                    .items("Slow · Medium · Fast"),
-                row(17, Widget::Knob, "Input Gain", [9.33, 3.37, 4.67, 3.37]).value("×1.00"),
-                TABS,
-            ],
-            ..Case::DEFAULT
-        },
-        Case {
-            name: "SETTINGS",
-            tab: 5,
-            rows: &[
-                row(16, Widget::Spinner, "DC Block", [0.0, 0.0, 7.0, 3.37]).items("On · Off"),
-                row(TILT, Widget::Spinner, "Tilt", [7.0, 0.0, 7.0, 3.37])
-                    .items("White · Pink · Default · Brown · Custom"),
-                row(14, Widget::Spinner, "Channel", [0.0, 3.37, 4.66, 3.37])
-                    .items("Left · Right · L + R"),
-                row(15, Widget::Spinner, "Reactivity", [4.66, 3.37, 4.67, 3.37])
-                    .items("Slow · Medium · Fast"),
-                row(17, Widget::Knob, "Input Gain", [9.33, 3.37, 4.67, 3.37]).value("×1.00"),
-                TABS,
-            ],
-            ..Case::DEFAULT
-        },
-    ],
-};
-
-#[cfg(test)]
-mod live {
-    use eframe::egui::Shape;
-    use honeydew_audio::{AudioEffect, MeterSnapshot, ProcessContext};
-
-    use super::*;
-    use crate::panels::tests::{U, display_shapes_fed};
-
-    /// The Analyzer's slab after `seconds` of `signal(t) -> (L, R)` at 48 kHz.
-    fn slab(seconds: f32, signal: impl Fn(f32) -> (f32, f32)) -> Vec<f32> {
-        let mut effect = AudioEffect::new(26, 48_000.0).unwrap();
-        let frames = (seconds * 48_000.0) as usize;
-        let (mut l, mut r): (Vec<f32>, Vec<f32>) =
-            (0..frames).map(|i| signal(i as f32 / 48_000.0)).unzip();
-        let context = ProcessContext {
-            sample_rate: 48_000.0,
-            tempo_bpm: 120.0,
-            start_beat: 0.0,
-            playing: true,
-        };
-        for (l, r) in l.chunks_mut(512).zip(r.chunks_mut(512)) {
-            effect.process(l, r, context).unwrap();
-        }
-        effect.analysis().to_vec()
-    }
-
-    fn tone(hz: f32, amplitude: f32) -> impl Fn(f32) -> (f32, f32) {
-        move |t| {
-            let v = amplitude * (std::f32::consts::TAU * hz * t).sin();
-            (v, v)
-        }
-    }
-
-    fn content() -> Rect {
-        Rect::from_min_size(pos2(0.0, 0.0), vec2(14.0 * U, 7.99 * U))
-    }
-
-    #[test]
-    fn the_tilt_presets_are_db_per_octave_and_custom_reads_the_step_beside_it() {
-        let state = |settings: &[(u32, f32)]| PanelState {
-            settings: settings.iter().copied().collect(),
-            ..PanelState::default()
-        };
-        // Unset, the card reads with the default +4.5 dB/octave.
-        assert_eq!(tilt(&state(&[])), 4.5);
-        for (item, want) in [(0.0, 0.0), (1.0, 3.0), (2.0, 4.5), (3.0, 6.0)] {
-            assert_eq!(tilt(&state(&[(TILT, item)])), want, "{item}");
-        }
-        // Custom is continuous over the full range, with the default +4.5 as its starting value.
-        assert_eq!(tilt(&state(&[(TILT, 4.0)])), 4.5);
-        for (step, want) in [
-            (0.0, -12.0),
-            (0.25, -6.0),
-            (0.5, 0.0),
-            (0.625, 3.0),
-            (1.0, 12.0),
-        ] {
-            let s = state(&[(TILT, 4.0), (TILT_STEP, step)]);
-            assert_eq!(tilt(&s), want, "{step}");
-        }
-        assert_eq!(tilt_text(0.0), "-12.0 dB/oct");
-        assert_eq!(tilt_text(0.625), "+3.0 dB/oct");
-        assert_eq!(tilt_text(1.0), "+12.0 dB/oct");
-    }
-
-    /// What view `leaf` on page `tab` draws with `slab` posted, at `ppp`, with `settings`.
-    fn drawn(leaf: u32, tab: usize, settings: &[(u32, f32)], slab: &[f32], ppp: f32) -> Vec<Shape> {
-        let mut state = PanelState {
-            tab,
-            ..PanelState::default()
-        };
-        state.settings.extend(settings.iter().copied());
-        display_shapes_fed(
-            26,
-            leaf,
-            &[],
-            &state,
-            content(),
-            ppp,
-            (MeterSnapshot::default(), slab),
-        )
-    }
-
-    fn texts(shapes: &[Shape]) -> Vec<String> {
-        (shapes.iter())
-            .filter_map(|s| match s {
-                Shape::Text(t) => Some(t.galley.text().to_owned()),
-                _ => None,
-            })
-            .collect()
-    }
-
-    #[test]
-    fn the_spectrum_frame_labels_follow_the_tick_rule() {
-        // The default Log labels are 20 Hz … 20 kHz through the candidates; Y −60 … +6 dB by the candidates.
-        let x = Axis {
-            lo: 20.0,
-            hi: 20_000.0,
-            log: Some((20.0, 20_000.0)),
-        };
-        let xs = labels(&ticks(&x, &SPECTRUM_X, 9), hz_label);
-        assert_eq!(
-            xs,
-            [
-                "20 Hz", "50 Hz", "150 Hz", "450 Hz", "1 kHz", "2 kHz", "4 kHz", "7 kHz", "12 kHz",
-                "20 kHz"
-            ]
-        );
-        let ys = labels(&ticks(&Axis::linear(-60.0, 6.0), &SPECTRUM_Y, 7), db_label);
-        assert_eq!(
-            ys,
-            [
-                "-60 dB", "-50 dB", "-40 dB", "-30 dB", "-20 dB", "-12 dB", "-6 dB", "0 dB",
-                "+6 dB"
-            ]
-        );
-        // The oscilloscope's Y has no candidates: 7 even ticks, −1.0 … 1.0 once a decimal tells them apart.
-        let scope = labels(&ticks(&Axis::linear(-1.0, 1.0), &[], 7), |v, p| {
-            format!("{v:.p$}")
-        });
-        assert_eq!(scope, ["-1.0", "-0.7", "-0.3", "0.0", "0.3", "0.7", "1.0"]);
-        // The log map: 1 kHz is (ln 981 / ln 19981)² of the way.
-        let want = (981f32.ln() / 19_981f32.ln()).powi(2);
-        assert!((x.pos(1000.0) - want).abs() < 1e-5 && (x.value(want) - 1000.0).abs() < 0.1);
-    }
-
-    #[test]
-    fn the_scope_triggers_on_a_rising_edge_or_runs_free() {
-        let level = 0.1;
-        // Silence, then a step up at bucket 850 (150 ms ago): the window is 825…925.
-        let mut scope = vec![(0.0, 0.0, 0.0); 1000];
-        for b in &mut scope[850..] {
-            *b = (0.5, 0.5, 0.5);
-        }
-        assert_eq!(scope_window(&scope, level, 25, 75, 200), 825..925);
-        // The same edge 400 ms ago is more than 0.2 s without a trigger: free-running.
-        scope.rotate_left(250);
-        assert_eq!(scope_window(&scope, level, 25, 75, 200), 900..1000);
-        // No trigger: the latest 100.
-        assert_eq!(
-            scope_window(&[(0.0, 0.0, 0.0); 1000], level, 25, 75, 200),
-            900..1000
-        );
-        // That edge (now 400 buckets back) in a 0.5 s view with the trigger at half: 250 before it and 250 after.
-        assert_eq!(scope_window(&scope, level, 250, 250, 200), 350..850);
-    }
-
-    #[test]
-    fn the_views_draw_the_engines_analysis() {
-        let data = slab(4.0, tone(1000.0, 0.5));
-        for ppp in [1.0, 2.0] {
-            // Spectrum: the frame, then a fill mesh and the curve, whose highest point is at 1 kHz.
-            let shapes = drawn(1, 0, &[], &data, ppp);
-            let curve = longest_path(&shapes);
-            assert!(shapes.iter().any(|s| matches!(s, Shape::Mesh(_))));
-            let Shape::Rect(fill) = &shapes[0] else {
-                panic!()
-            };
-            let p = fill.rect;
-            let top = curve
-                .points
-                .iter()
-                .fold(curve.points[0], |a, &b| if b.y < a.y { b } else { a });
-            let x = freq_axis(&PanelState::default());
-            let at = p.left() + x.pos(1000.0) * p.width();
-            assert!(
-                (top.x - at).abs() <= 4.0 / ppp,
-                "ppp {ppp}: {top:?}, 1 kHz at {at}"
-            );
-            // −6 dB of a sine, no tilt at 1 kHz: 54/66 up P.
-            let want = p.bottom() - 54.0 / 66.0 * p.height();
-            assert!(
-                (top.y - want).abs() < 0.03 * p.height(),
-                "ppp {ppp}: {top:?}, want {want}"
-            );
-            // Loudness, LUFS 0.4 s: the readouts.
-            let shapes = drawn(7, 2, &[], &data, ppp);
-            let texts = texts(&shapes);
-            assert!(
-                texts
-                    .iter()
-                    .any(|t| t.starts_with("Peak: ") && t.ends_with(" LUFS")),
-                "{texts:?}"
-            );
-            assert!(
-                texts.iter().any(|t| t.starts_with("Integrated: ")),
-                "{texts:?}"
-            );
-            assert!(texts.iter().any(|t| t.starts_with("Range: ")), "{texts:?}");
-            // Peak mode (item 4): `db`, no integrated.
-            let texts = texts_of(drawn(7, 2, &[(8, 4.0)], &data, ppp));
-            assert!(texts.iter().any(|t| t == "Peak: -6.0 db"), "{texts:?}");
-            assert!(!texts.iter().any(|t| t.starts_with("Integrated")));
-            // Vectorscope: a mono petal, and the interferometer's two lines.
-            let shapes = drawn(10, 3, &[], &data, ppp);
-            assert_eq!(
-                shapes
-                    .iter()
-                    .filter(|s| matches!(s, Shape::Mesh(_)))
-                    .count(),
-                2
-            );
-            // Scope: a trace inside P.
-            let shapes = drawn(5, 1, &[], &data, ppp);
-            assert!(
-                shapes
-                    .iter()
-                    .filter(|s| matches!(s, Shape::Rect(r) if r.fill == Color32::RED))
-                    .count()
-                    > 20
-            );
-        }
-    }
-
-    /// #108: a slow sine is a 1 px line, not a ribbon of 2 px rects: a column fills only where its samples reach past
-    /// the line's two ends.
-    #[test]
-    fn the_scope_draws_a_line_where_the_samples_stay_between_its_ends() {
-        let data = slab(1.0, tone(20.0, 0.5));
-        for ppp in [1.0, 2.0] {
-            let shapes = drawn(5, 1, &[], &data, ppp);
-            let count = |f: fn(&Shape) -> bool| shapes.iter().filter(|s| f(s)).count();
-            let rects = count(|s| matches!(s, Shape::Rect(r) if r.fill == Color32::RED));
-            let lines = count(
-                |s| matches!(s, Shape::LineSegment { stroke, .. } if stroke.color == Color32::RED),
-            );
-            assert!(
-                lines > 100 && rects < 5,
-                "ppp {ppp}: {lines} lines, {rects} rects"
-            );
-        }
-    }
-
-    fn texts_of(shapes: Vec<Shape>) -> Vec<String> {
-        texts(&shapes)
-    }
-
-    /// The longest path drawn: a view's curve (the buttons' icons are short).
-    fn longest_path(shapes: &[Shape]) -> eframe::egui::epaint::PathShape {
-        (shapes.iter())
-            .filter_map(|s| match s {
-                Shape::Path(p) => Some(p.clone()),
-                _ => None,
-            })
-            .max_by_key(|p| p.points.len())
-            .expect("a curve")
-    }
-
-    #[test]
-    fn the_pitch_track_follows_the_tone_on_its_reference() {
-        // 220 Hz is A3 = MIDI 57 on A4 = 440 Hz.
-        let data = slab(3.0, tone(220.0, 0.5));
-        for ppp in [1.0, 2.0] {
-            let shapes = drawn(11, 4, &[], &data, ppp);
-            let Shape::Rect(fill) = &shapes[0] else {
-                panic!()
-            };
-            let p = fill.rect;
-            let y = p.bottom() - (57.0 - 48.0) / 24.0 * p.height();
-            let curve: Vec<_> = (shapes.iter())
-                .filter_map(|s| match s {
-                    Shape::LineSegment { points, stroke } if stroke.color == Color32::RED => {
-                        Some(points)
-                    }
-                    _ => None,
-                })
-                .collect();
-            assert!(curve.len() > 50, "ppp {ppp}: {}", curve.len());
-            assert!(
-                curve
-                    .iter()
-                    .all(|s| (s[0].y - y).abs() < 1.0 && (s[1].y - y).abs() < 1.0)
-            );
-        }
-    }
-
-    #[test]
-    fn without_a_feed_each_view_is_its_frame() {
-        for (leaf, tab) in [(1, 0), (5, 1), (7, 2), (10, 3), (11, 4)] {
-            let mut state = PanelState {
-                tab,
-                ..PanelState::default()
-            };
-            state.seed(crate::panels::panel_for(26).unwrap());
-            let shapes =
-                crate::panels::tests::display_shapes(26, leaf, &[], &state, content(), 1.0);
-            assert!(
-                !shapes.iter().any(|s| matches!(s, Shape::Mesh(_))),
-                "#{leaf}"
-            );
-        }
-    }
-
-    // ---- Freeze, Zoom and the marker, through the panel with synthetic input ----
-
-    /// An Analyzer card in an offscreen context at U = 32 (ppp 1), the rack posting `slab` each frame (`None`: none).
-    struct Card {
-        ctx: eframe::egui::Context,
-        module: ModuleInstance,
-        state: PanelState,
-        time: f64,
-        slab: Option<Vec<f32>>,
-        shapes: Vec<Shape>,
-        /// The id of the `Ui` the panel draws in.
-        ui: Id,
-    }
-
-    const CARD: Rect = Rect {
-        min: pos2(20.0, 60.0),
-        max: pos2(20.0 + 14.0 * U, 60.0 + 7.99 * U),
-    };
-
-    impl Card {
-        fn new(tab: usize, settings: &[(u32, f32)], slab: Option<Vec<f32>>) -> Card {
-            let mut card = Card {
-                ctx: eframe::egui::Context::default(),
-                module: ModuleInstance::new(26, 2),
-                state: PanelState {
-                    tab,
-                    ..PanelState::default()
-                },
-                time: 0.0,
-                slab,
-                shapes: Vec::new(),
-                ui: Id::NULL,
-            };
-            card.state.settings.extend(settings.iter().copied());
-            card.frame(vec![]);
-            card
-        }
-
-        fn frame(&mut self, events: Vec<eframe::egui::Event>) {
-            use crate::metrics::{DEFAULT_UI_SCALE, Metrics};
-            self.time += 1.0 / 60.0;
-            let raw = eframe::egui::RawInput {
-                screen_rect: Some(Rect::from_min_size(Pos2::ZERO, vec2(800.0, 600.0))),
-                time: Some(self.time),
-                events,
+    /// Takes in what is heard, if it is new, and gives what is to be shown.
+    fn hear(&self, now: f64, memory: &mut Memory) -> Option<Arc<[f32]>> {
+        let page = self.page();
+        if memory.page != page {
+            *memory = Memory {
+                page,
+                before: memory.before.take(),
                 ..Default::default()
             };
-            let theme = crate::theme::theme_by_id(0);
-            let m = Metrics::from_pixels_per_point(1.0, DEFAULT_UI_SCALE);
-            let cx = UiCtx {
-                theme: &theme,
-                m: &m,
-            };
-            let panel = crate::panels::panel_for(26).unwrap();
-            let (module, state, slab, ui_id) =
-                (&mut self.module, &mut self.state, &self.slab, &mut self.ui);
-            let output = self.ctx.run(raw, |ctx| {
-                eframe::egui::CentralPanel::default().show(ctx, |ui| {
-                    crate::panels::set_text_env(ctx, 120.0, 48_000.0);
-                    let feed = slab.as_deref().map(|s| (MeterSnapshot::default(), s));
-                    crate::panels::post_feed(ui, module.instance_id, feed);
-                    crate::panels::show(ui, &cx, panel, module, state, CARD, Color32::RED);
-                    *ui_id = ui.id();
-                });
-            });
-            self.shapes = output.shapes.into_iter().map(|c| c.shape).collect();
         }
-
-        fn button(&mut self, at: Pos2, pressed: bool) {
-            self.frame(vec![eframe::egui::Event::PointerButton {
-                pos: at,
-                button: eframe::egui::PointerButton::Primary,
-                pressed,
-                modifiers: Default::default(),
-            }]);
+        if let Some(frozen) = &memory.frozen {
+            return Some(frozen.clone());
         }
-
-        fn move_to(&mut self, at: Pos2) {
-            self.frame(vec![eframe::egui::Event::PointerMoved(at)]);
+        let slab = self.slab.clone()?;
+        let seen = heard::seen(&slab).filter(|s| s.page() == page)?;
+        if memory.last.as_ref().is_some_and(|last| *last == slab) {
+            return Some(slab);
         }
-
-        fn click(&mut self, at: Pos2) {
-            self.move_to(at);
-            self.button(at, true);
-            self.button(at, false);
-            self.frame(vec![]);
+        let dt = ((now - memory.time) as f32).clamp(0.0, 0.25);
+        memory.time = now;
+        match page {
+            a::SPECTRUM | a::STEREO => self.hear_levels(&seen, dt, memory),
+            a::PHASE => memory.meet = meet(&seen, self.params, self.tempo),
+            _ => {}
         }
-
-        /// A double tap: two clicks well within 0.3 s, 0.65 s after any click before (egui counts a third click within
-        /// 0.6 s as a triple).
-        fn double_tap(&mut self, at: Pos2) {
-            for _ in 0..40 {
-                self.frame(vec![]);
-            }
-            self.move_to(at);
-            for _ in 0..2 {
-                self.button(at, true);
-                self.button(at, false);
-            }
-            self.frame(vec![]);
-        }
-
-        fn drag(&mut self, from: Pos2, to: Pos2) {
-            self.move_to(from);
-            self.button(from, true);
-            for k in 1..=4 {
-                self.move_to(from + (to - from) * k as f32 / 4.0);
-            }
-            self.button(to, false);
-            self.frame(vec![]);
-        }
-
-        fn texts(&self) -> Vec<String> {
-            texts(&self.shapes)
-        }
-
-        fn graphs(&self) -> Graphs {
-            let id = self.ui.with(("analyzer graphs", self.module.instance_id));
-            self.ctx.data(|d| d.get_temp(id)).expect("the graphs")
-        }
-
-        fn shown(&self, n: u32) -> bool {
-            let placed = crate::panels::place(
-                crate::panels::panel_for(26).unwrap(),
-                &self.module,
-                &self.state,
-                CARD,
-                U,
-            );
-            placed.iter().any(|(l, _)| l.id == n)
-        }
-
-        /// P of graph `n`: its control rect less the label margins (none on the vectorscope).
-        fn plot(&self, n: u32) -> Rect {
-            let placed = crate::panels::place(
-                crate::panels::panel_for(26).unwrap(),
-                &self.module,
-                &self.state,
-                CARD,
-                U,
-            );
-            let r = placed
-                .into_iter()
-                .find(|(l, _)| l.id == n)
-                .expect("shown")
-                .1;
-            if n == 10 {
-                r
-            } else {
-                Rect::from_min_max(
-                    pos2(r.left() + 0.6 * U, r.top()),
-                    pos2(r.right(), r.bottom() - 0.5 * U),
-                )
-            }
-        }
-
-        /// The centre of graph `n`'s Freeze (k 1.4) or Zoom (k 2.8) button.
-        fn tile(&self, n: u32, k: f32) -> Pos2 {
-            let p = self.plot(n);
-            pos2(p.right() - k * U + 0.5 * U, p.top() + 0.9 * U)
-        }
-
-        /// The x where the Spectrum's curve peaks.
-        fn peak_x(&self) -> f32 {
-            let curve = longest_path(&self.shapes);
-            (curve.points.iter())
-                .min_by(|a, b| a.y.total_cmp(&b.y))
-                .unwrap()
-                .x
-        }
+        memory.last = Some(slab.clone());
+        Some(slab)
     }
 
-    /// x of `f` Hz in the default Spectrum's P.
-    fn hz_x(p: Rect, f: f32) -> f32 {
-        p.left() + freq_axis(&PanelState::default()).pos(f) * p.width()
-    }
-
-    #[test]
-    fn freeze_holds_the_view_until_it_is_turned_off() {
-        let mut card = Card::new(0, &[], Some(slab(4.0, tone(1000.0, 0.5))));
-        let p = card.plot(1);
-        assert!((card.peak_x() - hz_x(p, 1000.0)).abs() < 4.0);
-        card.click(card.tile(1, 1.4));
-        assert!(card.graphs().graphs[View::Spectrum as usize].frozen);
-        card.slab = Some(slab(4.0, tone(4000.0, 0.5)));
-        card.frame(vec![]);
-        assert!((card.peak_x() - hz_x(p, 1000.0)).abs() < 4.0, "held");
-        card.click(card.tile(1, 1.4));
-        assert!((card.peak_x() - hz_x(p, 4000.0)).abs() < 4.0, "live again");
-        // The vectorscope has Freeze too, and no Zoom.
-        let mut card = Card::new(3, &[], Some(slab(1.0, tone(1000.0, 0.5))));
-        card.click(card.tile(10, 1.4));
-        card.click(card.tile(10, 2.8));
-        let stereo = &card.graphs().graphs[View::Stereo as usize];
-        assert!(stereo.frozen && !stereo.zoom);
-    }
-
-    #[test]
-    fn the_marker_reads_the_curve_where_touched() {
-        let mut card = Card::new(0, &[], Some(slab(4.0, tone(1000.0, 0.5))));
-        let p = card.plot(1);
-        let at = pos2(hz_x(p, 1000.0), p.center().y);
-        card.click(at);
-        // `%.0f Hz (%s%d) : %.1f dB`: about 1 kHz, B6 (note 83), about −6 dB.
-        let readout = (card.texts().into_iter())
-            .find(|t| t.contains(" Hz (") && t.ends_with(" dB"))
-            .expect("a readout");
-        let (hz, rest) = readout.split_once(" Hz (B6) : ").expect(&readout);
-        let hz: f32 = hz.parse().unwrap();
-        let db: f32 = rest.trim_end_matches(" dB").parse().unwrap();
-        assert!(
-            (hz - 1000.0).abs() < 30.0 && (-9.0..-5.0).contains(&db),
-            "{readout}"
-        );
-        let text = crate::theme::theme_by_id(0).colors.text.to_color32();
-        let dot = card.shapes.iter().any(
-            |s| matches!(s, Shape::Circle(c) if c.fill == text && (c.center.x - at.x).abs() < 1.0),
-        );
-        assert!(dot);
-        // Zoom mode hides it.
-        card.click(card.tile(1, 2.8));
-        assert!(!card.texts().iter().any(|t| t.contains(" Hz (")));
-        // The pitch track's readout: note, octave, cents.
-        let mut card = Card::new(4, &[], Some(slab(6.0, tone(220.0, 0.5))));
-        let p = card.plot(11);
-        card.click(pos2(p.right() - 0.5 * U, p.center().y));
-        assert!(
-            card.texts().iter().any(|t| t == "A4 +0%"),
-            "{:?}",
-            card.texts()
-        );
-    }
-
-    #[test]
-    fn note_names_take_the_app_octave_offset_of_set_middle_c_to_c4() {
-        let off = ["C4", "E4", "G#4", "C5", "E5", "G#5", "C6"];
-        let on = ["C3", "E3", "G#3", "C4", "E4", "G#4", "C5"];
-        for (offset, labels, b, a) in [(0, off, "B6", "A4"), (1, on, "B5", "A3")] {
-            let flagged = |mut card: Card| {
-                card.state.flags.insert(flag::OCTAVE_OFFSET, offset);
-                card.frame(vec![]);
-                card
-            };
-            // The pitch track's axis (notes 48–72 at first) labels notes 48, 52 … 72: MIDI 60 is the fourth.
-            let card = flagged(Card::new(4, &[], None));
-            assert_eq!(card.texts()[..7], labels, "{offset}");
-            // The spectrum marker on 1 kHz: note 83.
-            let mut card = flagged(Card::new(0, &[], Some(slab(4.0, tone(1000.0, 0.5)))));
-            let p = card.plot(1);
-            card.click(pos2(hz_x(p, 1000.0), p.center().y));
-            let note = format!(" Hz ({b}) : ");
-            assert!(
-                card.texts().iter().any(|t| t.contains(&note)),
-                "{offset}: {:?}",
-                card.texts()
-            );
-            // The pitch track's marker on 220 Hz: note 57.
-            let mut card = flagged(Card::new(4, &[], Some(slab(6.0, tone(220.0, 0.5)))));
-            let p = card.plot(11);
-            card.click(pos2(p.right() - 0.5 * U, p.center().y));
-            let note = format!("{a} +0%");
-            assert!(card.texts().contains(&note), "{offset}: {:?}", card.texts());
-        }
-    }
-
-    #[test]
-    fn zoom_shows_the_full_range_and_its_selection_becomes_the_view() {
-        let mut card = Card::new(0, &[], Some(slab(1.0, tone(1000.0, 0.5))));
-        let has = |card: &Card, label: &str| card.texts().iter().any(|t| t == label);
-        assert!(has(&card, "+6 dB") && has(&card, "-60 dB") && !has(&card, "-90 dB"));
-        card.click(card.tile(1, 2.8));
-        assert!(card.graphs().graphs[View::Spectrum as usize].zoom);
-        assert!(has(&card, "+12 dB") && has(&card, "-90 dB"));
-        // The overlay over the default selection: its outline in `text`, and four handles.
-        let text = crate::theme::theme_by_id(0).colors.text.to_color32();
-        let handles = (card.shapes.iter())
-            .filter(|s| matches!(s, Shape::Circle(c) if c.fill == text && c.radius == 0.2 * U))
-            .count();
-        assert_eq!(handles, 4);
-        // Its top left corner dragged to P's top left: −60…+12 dB, then the view once zoom is off.
-        let p = card.plot(1);
-        let corner = pos2(p.left(), p.bottom() - (DB_Y + DB_H) * p.height());
-        card.drag(corner, p.left_top());
-        let graph = &card.graphs().graphs[View::Spectrum as usize];
-        assert!(
-            (graph.sel.y + graph.sel.h - 1.0).abs() < 1e-4,
-            "{:?}",
-            graph.sel
-        );
-        assert_eq!(graph.user, Some(graph.sel));
-        card.click(card.tile(1, 2.8));
-        assert!(has(&card, "+12 dB") && has(&card, "-60 dB") && !has(&card, "-90 dB"));
-        // The button presses never reached the plot: no marker, the selection where the drag left it.
-        let graph = &card.graphs().graphs[View::Spectrum as usize];
-        assert_eq!((graph.marker, graph.user), (None, Some(graph.sel)));
-        // Releasing the Spectrum's zoom copies its selection onto the Spectrogram.
-        let graphs = card.graphs();
-        let spectrogram = &graphs.graphs[View::Spectrogram as usize];
-        assert_eq!(spectrogram.view, graphs.graphs[View::Spectrum as usize].sel);
-    }
-
-    #[test]
-    fn the_selection_keeps_its_minimum_and_a_double_tap_cycles_it() {
-        let mut card = Card::new(0, &[], None);
-        card.click(card.tile(1, 2.8));
-        let p = card.plot(1);
-        // The bottom right corner dragged far up and left stops at 0.2 × 0.5.
-        let sel = card.graphs().graphs[View::Spectrum as usize].sel;
-        card.drag(sel.rect(p).right_bottom(), p.left_top());
-        let user = card.graphs().graphs[View::Spectrum as usize].sel;
-        assert!(
-            (user.w - 0.2).abs() < 1e-4 && (user.h - 0.5).abs() < 1e-4,
-            "{user:?}"
-        );
-        // Dragging inside moves it, inside the full range.
-        card.drag(
-            user.rect(p).center(),
-            user.rect(p).center() + vec2(-3.0 * p.width(), 0.0),
-        );
-        let moved = card.graphs().graphs[View::Spectrum as usize].sel;
-        assert_eq!((moved.x, moved.w), (0.0, user.w));
-        // Default → whole → the last user rectangle → default.
-        let tap = p.center() + vec2(0.0, 0.3 * p.height());
-        let mut stops = Vec::new();
-        for _ in 0..4 {
-            card.double_tap(tap);
-            stops.push(card.graphs().graphs[View::Spectrum as usize].sel);
-        }
-        assert_eq!(
-            stops,
-            [
-                View::Spectrum.fresh(),
-                Sel::WHOLE,
-                moved,
-                View::Spectrum.fresh()
-            ]
-        );
-    }
-
-    #[test]
-    fn a_control_update_turns_zoom_off_and_shows_each_stored_selection() {
-        let mut card = Card::new(0, &[], None);
-        card.click(card.tile(1, 2.8));
-        assert!(card.graphs().graphs[View::Spectrum as usize].zoom);
-        // `Scale` Lin.
-        card.state.settings.insert(4, 1.0);
-        card.frame(vec![]);
-        let graphs = card.graphs();
-        assert!(graphs.graphs.iter().all(|g| !g.zoom && g.view == g.sel));
-        // The scope shows 0.1 s until then, and its stored 0.5 s after.
-        let mut card = Card::new(1, &[], None);
-        let has = |card: &Card, label: &str| card.texts().iter().any(|t| t == label);
-        assert!(has(&card, "-25 ms") && has(&card, "75 ms"));
-        card.state.settings.insert(6, 0.6);
-        card.frame(vec![]);
-        assert!(
-            has(&card, "-125 ms") && has(&card, "375 ms"),
-            "{:?}",
-            card.texts()
-        );
-    }
-
-    #[test]
-    fn the_spectrograms_zoom_is_done_on_the_spectrum() {
-        let mut card = Card::new(0, &[(3, 1.0)], None);
-        assert!(card.shown(2) && !card.shown(1));
-        card.click(card.tile(2, 2.8));
-        assert!(card.shown(1) && !card.shown(2));
-        assert!(card.graphs().graphs[View::Spectrum as usize].zoom);
-        // Narrowed to 0.2 × 0.5 there, then released: the Spectrogram shows it.
-        let p = card.plot(1);
-        let sel = card.graphs().graphs[View::Spectrum as usize].sel;
-        card.drag(sel.rect(p).right_bottom(), p.left_top());
-        card.click(card.tile(1, 2.8));
-        assert!(card.shown(2) && !card.shown(1));
-        let graphs = card.graphs();
-        let spectrogram = &graphs.graphs[View::Spectrogram as usize];
-        assert_eq!(spectrogram.view, graphs.graphs[View::Spectrum as usize].sel);
-        assert!((spectrogram.view.w - 0.2).abs() < 1e-4);
-    }
-
-    #[test]
-    fn choosing_3d_empties_the_spectrogram_history() {
-        let mut card = Card::new(0, &[(3, 1.0)], Some(slab(1.0, tone(1000.0, 0.5))));
-        for _ in 0..30 {
-            card.frame(vec![]);
-        }
-        assert!(card.graphs().history.len() >= 4);
-        card.state.settings.insert(3, 0.0);
-        card.frame(vec![]);
-        card.state.settings.insert(3, 1.0);
-        card.frame(vec![]);
-        assert_eq!(card.graphs().history.len(), 1);
-    }
-
-    #[test]
-    fn spectrogram_rows_need_history_and_stay_below_ps_top() {
-        let fill = crate::theme::theme_by_id(0)
-            .colors
-            .control_fill
-            .to_color32();
-        let rows = |card: &Card| {
-            (card.shapes.iter())
-                .filter(|s| matches!(s, Shape::Mesh(m) if m.vertices.first().is_some_and(|v| v.color == fill)))
-                .count()
+    fn hear_levels(&self, seen: &Seen, dt: f32, memory: &mut Memory) {
+        let Some(levels) = seen.levels() else {
+            return;
         };
-        // One spectrum kept: only the front row. 0.6 s later: rows 0 and 1 (0.45 s back), not row 2 (0.9 s back).
-        let mut card = Card::new(0, &[(3, 1.0)], Some(slab(1.0, tone(1000.0, 0.5))));
-        assert_eq!(rows(&card), 1);
-        for _ in 0..36 {
-            card.frame(vec![]);
+        let hold = match self.page() {
+            a::SPECTRUM => a::item(self.params[a::HOLD], a::HOLD_ITEMS.len()),
+            _ => 0,
+        };
+        if memory.hold != hold || memory.levels[0].len() != levels.len() {
+            memory.hold = hold;
+            memory.levels = std::array::from_fn(|c| levels.iter().map(|l| l[c]).collect());
+            memory.means =
+                std::array::from_fn(|c| (levels.iter().map(|l| 10f32.powf(0.1 * l[c]))).collect());
         }
-        assert_eq!(rows(&card), 2);
-        // A spectrum far above the dB range: every row's segments would leave P's top, so none is drawn.
-        let mut loud = slab(1.0, tone(1000.0, 0.5));
-        loud[engine::SPECTRUM_AT..engine::SPECTRUM_AT + engine::BINS].fill(200.0);
-        let card = Card::new(0, &[(3, 1.0)], Some(loud));
-        assert_eq!(rows(&card), 0);
-        assert!(
-            !card
-                .shapes
-                .iter()
-                .any(|s| matches!(s, Shape::Path(p) if p.points.len() > 20))
+        // A mean over some seconds; silence does not wear it away.
+        let sounds = levels.iter().any(|l| l[0].max(l[1]) > SILENT);
+        let way = 1.0 - (-dt / 3.0).exp();
+        for c in 0..2 {
+            for (k, l) in levels.iter().enumerate() {
+                let shown = &mut memory.levels[c][k];
+                *shown = match hold {
+                    0 => l[c],
+                    1 => {
+                        let mean = &mut memory.means[c][k];
+                        if sounds {
+                            *mean += (10f32.powf(0.1 * l[c]) - *mean) * way;
+                        }
+                        db(*mean)
+                    }
+                    _ => shown.max(l[c]),
+                };
+            }
+            // Up at once, down slowly: two that take turns are in each other's way too.
+            let lately = &mut memory.lately[c];
+            lately.resize(levels.len(), ear::QUIET);
+            for (k, l) in lately.iter_mut().zip(&levels) {
+                *k = l[c].max(*k - 12.0 * dt);
+            }
+        }
+        if self.page() == a::SPECTRUM && self.other.is_some() {
+            memory.overlap = overlap(&memory.lately[0], &memory.lately[1]);
+            memory.clash = clash(&memory.overlap);
+        } else {
+            memory.overlap.clear();
+            memory.clash = None;
+        }
+    }
+
+    /// The window and the groove under it.
+    pub(crate) fn show(&self, ui: &Ui, cx: &UiCtx, r: Rect) -> Rect {
+        let (hole, groove) = shown::display(ui, cx, r);
+        let f = shown::field(cx, hole);
+        let shared = memory(ui.ctx(), self.id);
+        let mut memory = shared.lock().unwrap();
+        let slab = self.hear(ui.input(|i| i.time), &mut memory);
+        let seen = slab.as_deref().and_then(heard::seen);
+        let pen = Pen {
+            p: ui.painter().with_clip_rect(hole),
+            cx,
+            f,
+            groove,
+            ink: self.ink,
+            good: GOOD,
+            bad: BAD,
+            px: 1.0 / cx.m.ppp(),
+            groove_p: ui.painter(),
+        };
+        match self.page() {
+            a::SPECTRUM => self.spectrum(&pen, &memory),
+            a::PHASE => self.phase(&pen, seen),
+            a::SCOPE => self.scope(&pen, seen),
+            a::LEVEL => self.level(&pen, seen),
+            _ if a::item(self.params[a::CLOUD], 2) == 1 => cloud(&pen, seen),
+            _ => self.stereo(&pen, &memory),
+        }
+        f
+    }
+
+    /// The bars' places, and the pitches each covers.
+    fn bars(&self, f: Rect) -> impl Iterator<Item = (f32, f32, f32, f32)> + use<> {
+        let linear = self.params[a::LINEAR] >= 0.5 && self.page() == a::SPECTRUM;
+        let w = f.width() / BARS as f32;
+        let hz = move |t: f32| match linear {
+            true => 20.0 + 19_980.0 * t,
+            false => 20.0 * 1000f32.powf(t),
+        };
+        (0..BARS).map(move |k| {
+            let t = |k: usize| k as f32 / BARS as f32;
+            (f.left() + k as f32 * w, w, hz(t(k)), hz(t(k + 1)))
+        })
+    }
+
+    fn pitches(&self, pen: &Pen) {
+        let linear = self.params[a::LINEAR] >= 0.5 && self.page() == a::SPECTRUM;
+        let marks: &[(f32, &str)] = match linear {
+            false => &shown::MARKS,
+            true => &[
+                (2500.0, "2.5K"),
+                (5000.0, "5K"),
+                (7500.0, "7.5K"),
+                (10_000.0, "10K"),
+                (12_500.0, "12.5K"),
+                (15_000.0, "15K"),
+                (17_500.0, "17.5K"),
+            ],
+        };
+        for &(hz, text) in marks {
+            let t = match linear {
+                true => (hz - 20.0) / 19_980.0,
+                false => shown::place(hz),
+            };
+            let x = pen.f.left() + t * pen.f.width();
+            pen.bar(x, pen.px, pen.f.top(), pen.f.bottom(), pen.pale(0.08));
+            pen.mark(x, text);
+        }
+    }
+
+    fn spectrum(&self, pen: &Pen, memory: &Memory) {
+        let f = pen.f;
+        let tilt = a::tilt_db(self.params[a::TILT]);
+        let y = |v: f32| f.bottom() - ((v - BOTTOM) / (TOP - BOTTOM)).clamp(0.0, 1.0) * f.height();
+        self.pitches(pen);
+        for v in [-36.0, -24.0, -12.0, 0.0, 12.0] {
+            pen.bar(f.left(), f.width(), y(v), y(v) + pen.px, pen.pale(0.05));
+        }
+        let [own, other] = &memory.levels;
+        if own.is_empty() {
+            pen.words(f.center().x, f.center().y, "PLAY TO SEE", pen.pale(0.7));
+            return;
+        }
+        let at = |x: &[f32], lo: f32, hi: f32| {
+            loudest(x, lo, hi) + tilt * ((lo * hi).sqrt() / 55.0).log2() + 6.0
+        };
+        let dark = gear::mix(pen.ink, Color32::BLACK, 0.25);
+        let mut line = Vec::new();
+        for (x, w, lo, hi) in self.bars(f) {
+            let mine = at(own, lo, hi);
+            if self.other.is_some() {
+                let its = at(other, lo, hi);
+                pen.bar(x, 0.72 * w, y(its), f.bottom(), pen.pale(0.26));
+                pen.bar(x, 0.72 * w, y(mine), f.bottom(), dark);
+                if !memory.overlap.is_empty() && loudest(&memory.overlap, lo, hi) > 0.25 {
+                    pen.bar(x, 0.72 * w, y(mine.min(its)), f.bottom(), pen.bad);
+                }
+            } else {
+                pen.bar(x, 0.72 * w, y(mine), f.bottom(), dark);
+            }
+            if let Some(before) = &memory.before {
+                line.push(pos2(x + 0.36 * w, y(at(before, lo, hi))));
+            }
+        }
+        if line.len() > 1 {
+            pen.p
+                .add(gear::wire(line, 0.8 * pen.cx.m.t(), pen.pale(0.85)));
+            let x = f.right() - pen.cx.m.u(3.0);
+            pen.words(x, pen.head(), "LINE: BEFORE", pen.pale(0.85));
+        }
+        if let Some(name) = &self.other {
+            pen.words(f.left(), pen.head(), name, pen.pale(0.7));
+        }
+    }
+
+    /// The lines of the beats across what is shown, with their names.
+    fn beats(&self, pen: &Pen) {
+        let f = pen.f;
+        let span = a::beats(self.params, self.page());
+        let zoom = match self.page() {
+            a::SCOPE => a::zoom(self.params[a::ZOOM]),
+            _ => 1.0,
+        };
+        let from = self.params[a::PLACE] * (1.0 - 1.0 / zoom);
+        for k in 0..4 {
+            let t = k as f32 / 4.0;
+            let x = f.left() + t * f.width();
+            let strong = if k == 0 { 0.16 } else { 0.08 };
+            pen.bar(x, pen.px, f.top(), f.bottom(), pen.pale(strong));
+            let beat = span * if zoom > 1.0 { from + t / zoom } else { t };
+            // Beats where whole ones are seen, else the time since the beat.
+            let text = match span > 1.0 && zoom < 1.01 {
+                true => format!("BEAT {}", k + 1),
+                false => format!("{:.0} ms", beat * 60_000.0 / self.tempo),
+            };
+            pen.mark(x + pen.cx.m.u(0.7), &text);
+        }
+    }
+
+    fn phase(&self, pen: &Pen, seen: Option<Seen>) {
+        let (m, f) = (pen.cx.m, pen.f);
+        self.beats(pen);
+        let Some(name) = &self.other else {
+            pen.words(
+                f.center().x,
+                f.center().y,
+                "CHOOSE A TRACK: AGAINST",
+                pen.pale(0.8),
+            );
+            return;
+        };
+        let strip = Rect::from_min_max(pos2(f.left(), f.bottom() - m.u(0.42)), f.max);
+        let waves = Rect::from_min_max(f.min, pos2(f.right(), strip.top() - m.u(0.12)));
+        let (c, half) = (waves.center().y, 0.5 * waves.height());
+        let bright = picture::bright(pen.ink);
+        if let Some(seen) = seen {
+            let [own, other] = seen.waves();
+            let top = (own.iter().chain(other)).fold(0.01f32, |m, v| m.max(v.abs()));
+            let y = |v: f32| c - half * 0.96 * (v / top);
+            let w = f.width() / heard::COLUMNS as f32;
+            let x = |k: usize| f.left() + (k as f32 + 0.5) * w;
+            let line = |v: &[f32]| -> Vec<Pos2> {
+                v.iter()
+                    .enumerate()
+                    .map(|(k, v)| pos2(x(k), y(*v)))
+                    .collect()
+            };
+            let (own_line, other_line) = (line(own), line(other));
+            pen.body(&other_line, c, half, pen.pale(0.4));
+            pen.body(&own_line, c, half, pen.ink);
+            let both = both(&seen, self.params, self.tempo);
+            let wide = f.width() / heard::STRIPS as f32;
+            for (k, both) in both.iter().enumerate() {
+                let x = f.left() + k as f32 * wide;
+                let (a, z) = (strip.top(), strip.bottom());
+                let Some(q) = both else {
+                    pen.bar(x, wide, a, z, pen.pale(0.06));
+                    continue;
+                };
+                let tone = if *q < 0.0 { pen.bad } else { pen.good };
+                let strength = (0.25 + 1.2 * q.abs()).min(1.0);
+                pen.bar(x, wide, a, z, tone.gamma_multiply(strength));
+                // What they take from each other, between the two.
+                if *q < -0.1 {
+                    let per = heard::COLUMNS / heard::STRIPS;
+                    for i in k * per..(k + 1) * per {
+                        if own[i] * other[i] < 0.0 {
+                            let s = own[i].abs().min(other[i].abs());
+                            pen.bar(f.left() + i as f32 * w, w, y(s), y(-s), {
+                                pen.bad.gamma_multiply(0.45)
+                            });
+                        }
+                    }
+                }
+            }
+            pen.p
+                .add(gear::wire(other_line, 1.0 * m.t(), pen.pale(0.75)));
+            pen.p.add(gear::wire(own_line, 1.2 * m.t(), bright));
+            pen.now(seen.way());
+        }
+        pen.words(f.left(), pen.head(), name, pen.pale(0.8));
+        let wide = gear::width(&pen.p, pen.cx, name, 7.0) + m.u(0.7);
+        pen.words_from(f.left() + wide, pen.head(), "THIS TRACK", bright);
+    }
+
+    fn scope(&self, pen: &Pen, seen: Option<Seen>) {
+        let (m, f) = (pen.cx.m, pen.f);
+        self.beats(pen);
+        let (c, half) = (f.center().y, 0.48 * f.height());
+        let by = 10f32.powf(a::height_db(self.params[a::HEIGHT]) / 20.0);
+        for v in [1.0f32, 0.5, 0.25, 0.125] {
+            let y = half * v * by;
+            // Lines too near to each other say nothing.
+            if y > half * 1.01 || y < half * 0.2 {
+                continue;
+            }
+            for s in [-1.0, 1.0] {
+                pen.bar(
+                    f.left(),
+                    f.width(),
+                    c + s * y,
+                    c + s * y + pen.px,
+                    pen.pale(0.08),
+                );
+            }
+            let room =
+                Rect::from_min_size(pos2(f.right() - m.u(1.2), c - y), vec2(m.u(1.1), m.u(0.4)));
+            let text = match v {
+                1.0 => "0 dB".to_owned(),
+                v => format!("{:.0}", 20.0 * v.log10()),
+            };
+            gear::label(
+                &pen.p,
+                pen.cx,
+                room,
+                Align2::RIGHT_CENTER,
+                &text,
+                6,
+                pen.pale(0.4),
+            );
+        }
+        pen.bar(f.left(), f.width(), c, c + pen.px, pen.pale(0.14));
+        let Some(seen) = seen else {
+            return;
+        };
+        let w = f.width() / heard::COLUMNS as f32;
+        let trace = |which: usize| -> Vec<Pos2> {
+            let [low, high] = seen.reach(which);
+            let mut line = Vec::with_capacity(2 * heard::COLUMNS);
+            let mut last = 0.0;
+            for k in 0..heard::COLUMNS {
+                let x = f.left() + (k as f32 + 0.5) * w;
+                let y = |v: f32| c - half * (by * v).clamp(-1.0, 1.0);
+                // From where the line is, first to the nearer end.
+                let (one, two) = match (last - low[k]).abs() <= (last - high[k]).abs() {
+                    true => (low[k], high[k]),
+                    false => (high[k], low[k]),
+                };
+                line.push(pos2(x, y(one)));
+                if half * by * (high[k] - low[k]) > 0.5 * pen.px {
+                    line.push(pos2(x, y(two)));
+                }
+                last = two;
+            }
+            line
+        };
+        if self.other.is_some() {
+            let line = trace(1);
+            pen.body(&line, c, half, pen.pale(0.5));
+            pen.p.add(gear::wire(line, 0.7 * m.t(), pen.pale(0.4)));
+        }
+        let line = trace(0);
+        pen.body(&line, c, half, pen.ink);
+        pen.line(line, 0.8);
+        let zoom = a::zoom(self.params[a::ZOOM]);
+        let from = self.params[a::PLACE] * (1.0 - 1.0 / zoom);
+        pen.now((seen.way() - from) * zoom);
+        if let Some(name) = &self.other {
+            pen.words(f.left(), pen.head(), name, pen.pale(0.7));
+        }
+    }
+
+    fn level(&self, pen: &Pen, seen: Option<Seen>) {
+        let (m, f) = (pen.cx.m, pen.f);
+        let y = |v: f32| f.bottom() - ((v - SOFT) / (LOUD - SOFT)).clamp(0.0, 1.0) * f.height();
+        let time = a::time_s(self.params[a::TIME]);
+        for k in 0..3 {
+            let x = f.left() + m.u(0.7) + k as f32 * f.width() / 3.0;
+            pen.mark(x, &format!("-{:.0} s", time * (3 - k) as f32 / 3.0));
+        }
+        pen.mark(f.right() - m.u(0.6), "NOW");
+        let target = a::target_lufs(self.params[a::TARGET]);
+        let (top, low) = (y(target + ABOUT), y(target - ABOUT));
+        pen.bar(f.left(), f.width(), top, low, pen.good.gamma_multiply(0.22));
+        for y in [top, low] {
+            pen.bar(
+                f.left(),
+                f.width(),
+                y,
+                y + pen.px,
+                pen.good.gamma_multiply(0.7),
+            );
+        }
+        let mut over = false;
+        if let Some(seen) = seen {
+            let meter = a::item(self.params[a::METER], a::METERS);
+            let n = ((time / heard::ENTRY) as usize).clamp(2, heard::ENTRIES);
+            let w = f.width() / n as f32;
+            let mut line = Vec::new();
+            for k in 0..n {
+                let v = seen.entry(n - 1 - k)[meter];
+                let x = f.left() + k as f32 * w;
+                if v <= SOFT {
+                    pen.line(std::mem::take(&mut line), 1.0);
+                    continue;
+                }
+                pen.bar(x, w, y(v), f.bottom(), pen.ink.gamma_multiply(0.34));
+                if v > target + ABOUT {
+                    over = true;
+                    pen.bar(x, w, y(v), y(target + ABOUT), pen.bad);
+                }
+                line.push(pos2(x + 0.5 * w, y(v)));
+            }
+            pen.line(line, 1.0);
+        }
+        for v in [-24.0, -18.0, -12.0, -6.0, 0.0] {
+            pen.bar(f.left(), f.width(), y(v), y(v) + pen.px, pen.pale(0.06));
+            let room =
+                Rect::from_min_size(pos2(f.right() - m.u(1.0), y(v)), vec2(m.u(0.9), m.u(0.4)));
+            gear::label(
+                &pen.p,
+                pen.cx,
+                room,
+                Align2::RIGHT_CENTER,
+                &format!("{v:.0}"),
+                6,
+                pen.pale(0.4),
+            );
+        }
+        let name = match which(target) {
+            Some(k) => format!("{} LEVEL", FOR[k].0),
+            None => "YOUR LEVEL".to_owned(),
+        };
+        let c = gear::mix(pen.good, Color32::WHITE, 0.4);
+        pen.words(f.left(), 0.5 * (top + low), &name, c);
+        if over {
+            let c = gear::mix(pen.bad, Color32::WHITE, 0.3);
+            pen.words(f.left(), pen.head(), "TOO LOUD", c);
+        }
+    }
+
+    /// How wide the sound is at each pitch, mirrored about the line that is mono: past the two lines it is lost there.
+    fn stereo(&self, pen: &Pen, memory: &Memory) {
+        let (m, f) = (pen.cx.m, pen.f);
+        let (c, half) = (f.center().y, 0.48 * f.height());
+        self.pitches(pen);
+        let [mid, side] = &memory.levels;
+        if let Some(hz) = a::mono_hz(self.params[a::MONO_TO]) {
+            let x = f.left() + shown::place(hz) * f.width();
+            pen.bar(
+                f.left(),
+                x - f.left(),
+                f.top(),
+                f.bottom(),
+                pen.ink.gamma_multiply(0.1),
+            );
+            pen.bar(
+                x,
+                pen.px * 2.0,
+                f.top(),
+                f.bottom(),
+                pen.ink.gamma_multiply(0.6),
+            );
+        }
+        if !mid.is_empty() {
+            // As loud as it is shown counts, as the ear weighs pitches.
+            let weigh = |lo: f32, hi: f32| 4.5 * ((lo * hi).sqrt() / 55.0).log2();
+            let all: Vec<_> = (self.bars(f))
+                .map(|(x, w, lo, hi)| {
+                    let (a, b) = (loudest(mid, lo, hi), loudest(side, lo, hi));
+                    (x, w, a, b, a.max(b) + weigh(lo, hi))
+                })
+                .collect();
+            let top = all.iter().fold(-40.0f32, |m, a| m.max(a.4));
+            for (x, w, a, b, loud) in all {
+                let there = ((loud - top) / 42.0 + 1.0).clamp(0.0, 1.0);
+                if there <= 0.0 {
+                    continue;
+                }
+                let wide = (1.0 / (1.0 + 10f32.powf((a - b) / 20.0))).clamp(0.02, 1.0);
+                // Past the line it turns to red, little by little.
+                let t = ((wide - 0.46) / 0.12).clamp(0.0, 1.0);
+                let tone = gear::mix(pen.ink, pen.bad, t).gamma_multiply(0.15 + 0.85 * there);
+                pen.bar(x, 0.74 * w, c - half * wide, c + half * wide, tone);
+            }
+        }
+        pen.bar(f.left(), f.width(), c, c + pen.px, pen.pale(0.3));
+        for s in [-0.5, 0.5] {
+            let y = c + s * half;
+            pen.bar(f.left(), f.width(), y, y + pen.px, pen.pale(0.25));
+        }
+        let c1 = gear::mix(pen.bad, Color32::WHITE, 0.25);
+        pen.words(f.left(), c - 0.5 * half - m.u(0.36), "LOST IN MONO", c1);
+        pen.words(f.left(), c, "MONO", pen.pale(0.75));
+    }
+}
+
+/// The last moment's sound as points: up and down is mono, to the sides is wide.
+fn cloud(pen: &Pen, seen: Option<Seen>) {
+    let (m, f) = (pen.cx.m, pen.f);
+    let (c, half) = (f.center(), 0.48 * f.height());
+    for s in [-1.0, 1.0] {
+        let far = vec2(s * half, half);
+        for v in [far, -far] {
+            pen.p.line_segment([c, c + v], (pen.px, pen.pale(0.1)));
+        }
+    }
+    pen.bar(c.x, pen.px, f.top(), f.bottom(), pen.pale(0.2));
+    for (x, text) in [(c.x - half, "LEFT"), (c.x, "CENTRE"), (c.x + half, "RIGHT")] {
+        pen.mark(x, text);
+    }
+    let Some(seen) = seen else {
+        return;
+    };
+    let points: Vec<[f32; 2]> = seen.points().collect();
+    let top = (points.as_flattened().iter()).fold(0.02f32, |m, v| m.max(v.abs()));
+    let n = points.len() as f32;
+    for (k, [l, r]) in points.into_iter().enumerate() {
+        let (x, y) = (0.5 * (r - l) / top, 0.5 * (l + r) / top);
+        let at = c + vec2(x * 2.0 * half, -y * half);
+        // To the sides and against each other: lost in mono.
+        let tone = match x.abs() > y.abs() {
+            true => pen.bad,
+            false => pen.ink,
+        };
+        let tone = tone.gamma_multiply(0.25 + 0.75 * k as f32 / n);
+        let dot = Rect::from_center_size(at, vec2(1.0, 1.0) * 1.3 * m.t());
+        pen.p.rect_filled(dot, 0.0, tone);
+    }
+    let c1 = gear::mix(pen.bad, Color32::WHITE, 0.25);
+    pen.words(f.left(), c.y, "LOST IN MONO", c1);
+}
+
+/// What draws in the window.
+struct Pen<'a> {
+    p: Painter,
+    groove_p: &'a Painter,
+    cx: &'a UiCtx<'a>,
+    f: Rect,
+    groove: Rect,
+    ink: Color32,
+    good: Color32,
+    bad: Color32,
+    px: f32,
+}
+
+impl Pen<'_> {
+    fn pale(&self, t: f32) -> Color32 {
+        gear::ink(self.cx, t)
+    }
+
+    fn bar(&self, x: f32, w: f32, a: f32, b: f32, c: Color32) {
+        let r = Rect::from_min_max(pos2(x, a.min(b)), pos2(x + w, a.max(b)));
+        self.p.rect_filled(r, 0.0, c);
+    }
+
+    fn line(&self, line: Vec<Pos2>, w: f32) {
+        if line.len() > 1 {
+            self.p.add(gear::wire(line, w * self.cx.m.t(), self.ink));
+        }
+    }
+
+    fn mark(&self, x: f32, text: &str) {
+        let at = pos2(x, self.groove.center().y);
+        let room = Rect::from_center_size(at, vec2(self.cx.m.u(1.6), self.groove.height()));
+        let center = Align2::CENTER_CENTER;
+        gear::label(
+            self.groove_p,
+            self.cx,
+            room,
+            center,
+            text,
+            7,
+            self.pale(0.6),
         );
     }
 
-    #[test]
-    fn the_scope_selection_stays_symmetric_down_to_its_minimum() {
-        // The stored 0.5 s × ±1.0: its top right handle dragged past the centre to P's bottom stops at 0.1 high,
-        // centred, its width and left edge kept.
-        let mut card = Card::new(1, &[], None);
-        card.click(card.tile(5, 2.8));
-        let p = card.plot(5);
-        let sel = card.graphs().graphs[View::Scope as usize].sel;
-        card.drag(
-            sel.rect(p).right_top(),
-            pos2(sel.rect(p).right(), p.bottom()),
-        );
-        let sel = card.graphs().graphs[View::Scope as usize].sel;
-        assert!(
-            (sel.h - 0.1).abs() < 1e-6 && (sel.y - 0.45).abs() < 1e-6,
-            "{sel:?}"
-        );
-        assert_eq!((sel.x, sel.w), (0.0, 0.5));
+    /// Where words at the window's top stand.
+    fn head(&self) -> f32 {
+        self.f.top() + self.cx.m.u(0.36)
     }
 
-    #[test]
-    fn the_scope_trigger_handle_moves_the_trigger() {
-        let mut card = Card::new(1, &[], None);
-        card.click(card.tile(5, 2.8));
-        let p = card.plot(5);
-        // The stored 0.5 s with the trigger at 25 %: its handle at 0.125 of P on P's top; dragged to 0.25 of P, the
-        // trigger is at half the selection.
-        let handle = pos2(p.left() + 0.125 * p.width(), p.top());
-        card.drag(handle, pos2(p.left() + 0.25 * p.width(), p.top() + 3.0));
-        assert!(
-            (card.graphs().trigger - 0.5).abs() < 0.01,
-            "{}",
-            card.graphs().trigger
+    /// Words on a dark ground of their own about `x`, or from there on if it is the left edge.
+    fn words(&self, x: f32, y: f32, text: &str, c: Color32) {
+        let w = gear::width(&self.p, self.cx, text, 7.0) + self.cx.m.u(0.4);
+        let left = (x - 0.5 * w).clamp(self.f.left(), (self.f.right() - w).max(self.f.left()));
+        self.words_from(left, y, text, c);
+    }
+
+    fn words_from(&self, left: f32, y: f32, text: &str, c: Color32) {
+        let m = self.cx.m;
+        let w = gear::width(&self.p, self.cx, text, 7.0) + m.u(0.4);
+        let r = Rect::from_min_size(pos2(left, y - m.u(0.26)), vec2(w, m.u(0.52)));
+        self.p
+            .rect_filled(r, m.u(0.1), Color32::from_black_alpha(190));
+        gear::label(&self.p, self.cx, r, Align2::CENTER_CENTER, text, 7, c);
+    }
+
+    /// The body of a wave: denser the further out it is.
+    fn body(&self, line: &[Pos2], c: f32, half: f32, tone: Color32) {
+        let mut mesh = Mesh::default();
+        for q in line {
+            let far = ((q.y - c).abs() / half).min(1.0);
+            mesh.colored_vertex(*q, tone.gamma_multiply(0.22 + 0.55 * far));
+            mesh.colored_vertex(pos2(q.x, c), tone.gamma_multiply(0.05));
+        }
+        for k in 1..line.len() as u32 {
+            mesh.add_triangle(2 * k - 2, 2 * k - 1, 2 * k);
+            mesh.add_triangle(2 * k - 1, 2 * k, 2 * k + 1);
+        }
+        self.p.add(mesh);
+    }
+
+    /// Where the sound is now.
+    fn now(&self, t: f32) {
+        if (0.0..=1.0).contains(&t) {
+            let x = self.f.left() + t * self.f.width();
+            self.bar(
+                x,
+                0.6 * self.cx.m.t(),
+                self.f.top(),
+                self.f.bottom(),
+                self.pale(0.35),
+            );
+        }
+    }
+}
+
+/// The loudest of `levels`, one a band of the ear, between two pitches.
+fn loudest(levels: &[f32], lo: f32, hi: f32) -> f32 {
+    let band = |hz: f32| shown::place(hz) * levels.len() as f32 - 0.5;
+    let (lo, hi) = (band(lo), band(hi));
+    let read = |i: f32| {
+        let i = i.clamp(0.0, (levels.len() - 1) as f32);
+        let (k, t) = (i as usize, i.fract());
+        let next = (k + 1).min(levels.len() - 1);
+        levels[k] + t * (levels[next] - levels[k])
+    };
+    let inner = (lo.ceil() as i32..=hi.floor() as i32).map(|k| read(k as f32));
+    inner.fold(read(0.5 * (lo + hi)), f32::max)
+}
+
+/// In each strip of PHASE how far the two help each other (1) or take from each other (-1), over the 20 ms about it, a turn
+/// of the lowest notes; `None` where not both sound.
+fn both(seen: &Seen, params: &[f32], tempo: f32) -> Vec<Option<f32>> {
+    let strips: Vec<[f32; 3]> = (0..heard::STRIPS).map(|k| seen.strip(k)).collect();
+    let ms = 60_000.0 / tempo * a::beats(params, a::PHASE) / heard::STRIPS as f32;
+    let about = (10.0 / ms).round() as usize;
+    let around: Vec<[f32; 3]> = (0..strips.len())
+        .map(|k| {
+            let near = &strips[k.saturating_sub(about)..(k + about + 1).min(strips.len())];
+            near.iter().fold([0.0; 3], |sum, s| {
+                std::array::from_fn(|i| sum[i] + s[i] / near.len() as f32)
+            })
+        })
+        .collect();
+    let top = (around.iter()).fold([1e-7f32; 2], |m, s| [m[0].max(s[0]), m[1].max(s[1])]);
+    (around.iter())
+        .map(|s| {
+            let sound = s[0] > 0.01 * top[0] && s[1] > 0.01 * top[1];
+            sound.then(|| 2.0 * s[2] / (s[0] + s[1]))
+        })
+        .collect()
+}
+
+fn meet(seen: &Seen, params: &[f32], tempo: f32) -> Option<Meet> {
+    let both = both(seen, params, tempo);
+    let (mut each, mut cross, mut count) = (0.0, 0.0, 0);
+    for (k, _) in both.iter().enumerate().filter(|(_, b)| b.is_some()) {
+        let s = seen.strip(k);
+        each += s[0] + s[1];
+        cross += 2.0 * s[2];
+        count += 1;
+    }
+    if count < 2 {
+        return None;
+    }
+    // The track, moved by whole and half columns against the other one.
+    let [own, other] = seen.waves();
+    let n = heard::COLUMNS;
+    let column = 60_000.0 / tempo * a::beats(params, a::PHASE) / n as f32;
+    let per = heard::COLUMNS / heard::STRIPS;
+    let gain = |by: f32| {
+        let (whole, part) = (by.floor(), by - by.floor());
+        let (mut sum, mut each) = (0.0, 1e-12);
+        for k in (0..n).filter(|k| both[k / per].is_some()) {
+            let at = |d: f32| own[(k as i64 - d as i64).rem_euclid(n as i64) as usize];
+            let x = at(whole) + (at(whole + 1.0) - at(whole)) * part;
+            sum += 2.0 * x * other[k];
+            each += x * x + other[k] * other[k];
+        }
+        db(1.0 + sum / each)
+    };
+    // The knob takes it later; what it takes already it can give back.
+    let shift = a::shift_ms(params[a::SHIFT]);
+    let step = (0.25 * column).max(0.1);
+    let best = (0..=(a::MOST_MS / step) as i32)
+        .map(|k| k as f32 * step)
+        .map(|ms| (ms, gain((ms - shift) / column)))
+        .max_by(|a, b| a.1.total_cmp(&b.1));
+    Some(Meet {
+        now: db(1.0 + cross / each.max(1e-12)),
+        flipped: db(1.0 - cross / each.max(1e-12)),
+        share: count as f32 / heard::STRIPS as f32,
+        best,
+    })
+}
+
+/// Which of [`FOR`] a target is.
+fn which(target: f32) -> Option<usize> {
+    FOR.iter().position(|f| (f.1 - target).abs() < 0.06)
+}
+
+/// The place of a card's memory.
+fn key(ui: &Ui, module: &ModuleInstance) -> Id {
+    ui.id().with(("analyzer", module.instance_id))
+}
+
+/// The song's tempo, or a usual one where there is none yet.
+pub(crate) fn tempo(ui: &Ui) -> f32 {
+    match text_env(ui).tempo_bpm as f32 {
+        bpm if bpm > 0.0 => bpm,
+        _ => 120.0,
+    }
+}
+
+fn other(ui: &Ui, module: &ModuleInstance) -> Option<String> {
+    let id = module.sidechain?;
+    let tracks = super::eq_one::tracks(ui.ctx());
+    (tracks.iter().find(|t| t.0 == id)).map(|t| t.1.to_uppercase())
+}
+
+fn on(module: &ModuleInstance) -> bool {
+    module.params.len() >= a::PARAMS && module.params[0] >= 0.5
+}
+
+fn window(
+    ui: &mut Ui,
+    cx: &UiCtx,
+    id: Id,
+    r: Rect,
+    module: &mut ModuleInstance,
+    state: &mut PanelState,
+    ink: Color32,
+) -> Vec<usize> {
+    let mut changed = Vec::new();
+    if module.params.len() < a::PARAMS {
+        return changed;
+    }
+    let page = page(module);
+    state.flags.insert(PAGE, page);
+    state.settings.insert(PAGE_NOW, module.params[a::PAGE]);
+    let id_memory = key(ui, module);
+    let frozen = memory(ui.ctx(), id_memory).lock().unwrap().frozen.is_some();
+    if on(module) && !frozen {
+        ear::look();
+    }
+    let slab = live_analysis_fast(ui, module.instance_id).filter(|_| on(module));
+    let screen = Screen {
+        params: &module.params,
+        other: other(ui, module),
+        slab,
+        id: id_memory,
+        ink,
+        tempo: tempo(ui),
+    };
+    let f = screen.show(ui, cx, r);
+
+    // A finger moves a part that is drawn nearer.
+    let zoom = a::zoom(module.params[a::ZOOM]);
+    if page == a::SCOPE && zoom > 1.01 {
+        let drag = ui.interact(f, id.with("move"), Sense::drag());
+        let by = -drag.drag_delta().x / f.width() / (zoom - 1.0);
+        let to = (module.params[a::PLACE] + by).clamp(0.0, 1.0);
+        write(module, a::PLACE, to, &mut changed);
+    }
+    let at = pos2(f.right() - cx.m.u(0.42), f.top() + cx.m.u(0.38));
+    let hit = Rect::from_center_size(at, vec2(1.0, 1.0) * cx.m.u(1.3));
+    let pin = ui.interact(hit, id.with("pin"), Sense::click());
+    #[cfg(test)]
+    ui.data_mut(|d| d.insert_temp(crate::ui::pinned::pin_id(), at));
+    let face = Rect::from_center_size(at, vec2(1.0, 1.0) * cx.m.u(0.84));
+    gear::raised(
+        ui.painter(),
+        cx,
+        face,
+        pin.is_pointer_button_down_on().then_some(ink),
+    );
+    pin_sign(ui.painter(), cx, at, gear::ink(cx, 0.9));
+    if pin.clicked() {
+        crate::ui::pinned::ask(ui.ctx(), module.instance_id);
+    }
+    changed
+}
+
+/// A drawing pin: its head, its neck and its needle, a little aslant.
+fn pin_sign(p: &Painter, cx: &UiCtx, c: Pos2, ink: Color32) {
+    let u = cx.m.u(0.1);
+    let turn = |x: f32, y: f32| c + vec2(0.82 * x - 0.57 * y, 0.57 * x + 0.82 * y) * u;
+    let (wide, thin) = (1.1 * cx.m.t(), 0.9 * cx.m.t());
+    p.line_segment([turn(-1.6, -2.2), turn(1.6, -2.2)], (wide, ink));
+    for s in [-1.0, 1.0] {
+        p.line_segment([turn(0.9 * s, -2.2), turn(0.9 * s, -0.4)], (thin, ink));
+        p.line_segment([turn(0.9 * s, -0.4), turn(1.9 * s, 0.7)], (thin, ink));
+    }
+    p.line_segment([turn(-1.9, 0.7), turn(1.9, 0.7)], (wide, ink));
+    p.line_segment([turn(0.0, 0.7), turn(0.0, 3.0)], (thin, ink));
+}
+
+fn tabs_row(
+    ui: &mut Ui,
+    cx: &UiCtx,
+    id: Id,
+    r: Rect,
+    module: &mut ModuleInstance,
+    _: &mut PanelState,
+    ink: Color32,
+) -> Vec<usize> {
+    let now = page(module);
+    let keys: Vec<Key> = (a::PAGES.iter().enumerate())
+        .map(|(k, t)| Key::new(t, (k == now).then_some(ink)))
+        .collect();
+    if let Some(k) = gear::rail(ui, cx, id, r, &keys).tapped {
+        // To look at another page is no edit: the song keeps it, and the audio hears of it by [`PAGE_NOW`].
+        module.params[a::PAGE] = a::item_value(k, a::PAGES.len());
+    }
+    Vec::new()
+}
+
+/// An answer: what it is called, what it is, a word to it, and whether it is good (green) or wants a hand (red).
+struct Answer {
+    name: String,
+    value: String,
+    note: String,
+    good: Option<bool>,
+}
+
+fn answer(name: &str, value: String, note: &str, good: Option<bool>) -> Answer {
+    Answer {
+        name: name.to_owned(),
+        value,
+        note: note.to_owned(),
+        good,
+    }
+}
+
+fn none(name: &str, note: &str) -> Answer {
+    answer(name, "-".into(), note, None)
+}
+
+fn note(hz: f32, tuning: f32) -> String {
+    const NAMES: [&str; 12] = [
+        "C", "C#", "D", "D#", "E", "F", "F#", "G", "G#", "A", "A#", "B",
+    ];
+    let at = 69.0 + 12.0 * (hz / tuning).log2();
+    let n = at.round();
+    let cents = (100.0 * (at - n)).round();
+    let name = NAMES[(n as i32).rem_euclid(12) as usize];
+    let octave = (n as i32).div_euclid(12) - 1;
+    match cents.abs() < 4.0 {
+        true => format!("NOTE {name}{octave}"),
+        false => format!("NOTE {name}{octave} {cents:+.0} CT"),
+    }
+}
+
+fn hertz(hz: f32) -> String {
+    match hz < 1000.0 {
+        true => format!("{hz:.0} Hz"),
+        false => format!("{:.1} kHz", hz / 1000.0),
+    }
+}
+
+fn answers(
+    module: &ModuleInstance,
+    memory: &Memory,
+    other: Option<&str>,
+    tempo: f32,
+) -> [Answer; 3] {
+    let slab = memory.frozen.as_deref().or(memory.last.as_deref());
+    let seen = slab.and_then(heard::seen);
+    match page(module) {
+        a::SPECTRUM => spectrum_answers(module, memory, seen, other),
+        a::PHASE => {
+            let Some(other) = other else {
+                let choose = || "CHOOSE AGAINST";
+                return [
+                    none("TOGETHER", choose()),
+                    none("BOTH SOUND", choose()),
+                    none("BEST SHIFT", choose()),
+                ];
+            };
+            let Some(meet) = memory.meet else {
+                let apart = "NEVER BOTH AT ONCE";
+                return [
+                    none("TOGETHER", apart),
+                    answer("BOTH SOUND", "0 ms".into(), other, None),
+                    none("BEST SHIFT", apart),
+                ];
+            };
+            let beats = a::beats(&module.params, a::PHASE);
+            let of = if beats > 1.0 {
+                "OF EACH BAR"
+            } else {
+                "OF EACH BEAT"
+            };
+            let ms = meet.share * beats * 60_000.0 / tempo;
+            let best = meet.best.map(|(ms, gives)| {
+                let better = gives > meet.now + 0.5;
+                let note = match better {
+                    true => format!("GIVES {gives:+.1} dB"),
+                    false => "FINE AS IT IS".to_owned(),
+                };
+                answer(
+                    "BEST SHIFT",
+                    format!("{ms:.1} ms"),
+                    &note,
+                    better.then_some(true),
+                )
+            });
+            [
+                answer(
+                    "TOGETHER",
+                    format!("{:+.1} dB", meet.now),
+                    &format!("FLIPPED {:+.1} dB", meet.flipped),
+                    Some(meet.now > -0.5),
+                ),
+                answer("BOTH SOUND", format!("{ms:.0} ms"), of, None),
+                best.unwrap_or_else(|| none("BEST SHIFT", "")),
+            ]
+        }
+        a::SCOPE => {
+            let turn = seen.map(|s| s.turn()).filter(|t| t[0] > 1e-4);
+            let Some([top, rms, dc]) = turn else {
+                let wait = "PLAY TO SEE";
+                return [
+                    none("PEAK", wait),
+                    none("PUNCH", wait),
+                    none("OFF CENTRE", wait),
+                ];
+            };
+            let level = |v: f32| 20.0 * v.max(1e-6).log10();
+            let off = 100.0 * dc.abs() / top;
+            let over = level(top) > 0.0;
+            [
+                answer(
+                    "PEAK",
+                    format!("{:.1} dB", level(top)),
+                    if over { "TOO LOUD" } else { "HIGHEST" },
+                    over.then_some(false),
+                ),
+                answer(
+                    "PUNCH",
+                    format!("{:.1} dB", level(top / rms.max(1e-6))),
+                    "PEAK OVER AVERAGE",
+                    None,
+                ),
+                answer(
+                    "OFF CENTRE",
+                    format!("{off:.1} %"),
+                    "FINE BELOW 2 %",
+                    Some(off < 2.0),
+                ),
+            ]
+        }
+        a::LEVEL => level_answers(module, seen),
+        _ => {
+            let [low, loss, lean] = seen.map_or([None; 3], |s| s.sides());
+            let wait = "PLAY TO SEE";
+            [
+                low.map_or_else(
+                    || none("LOW END", "NOTHING THERE"),
+                    |v| {
+                        let v = 100.0 * v.max(0.0);
+                        let text = format!("{v:.0} % MONO");
+                        answer("LOW END", text, "BELOW 150 Hz", Some(v >= 80.0))
+                    },
+                ),
+                loss.map_or_else(
+                    || none("LOST IN MONO", wait),
+                    |v| {
+                        let text = format!("{:.1} dB", v.clamp(-60.0, 0.0));
+                        answer(
+                            "LOST IN MONO",
+                            text,
+                            "WHOLE SOUND",
+                            (v < -3.0).then_some(false),
+                        )
+                    },
+                ),
+                lean.map_or_else(
+                    || none("LEFT - RIGHT", wait),
+                    |v| {
+                        let note = match v {
+                            v if v > 0.5 => "TO THE LEFT",
+                            v if v < -0.5 => "TO THE RIGHT",
+                            _ => "IN THE MIDDLE",
+                        };
+                        answer("LEFT - RIGHT", format!("{:.1} dB", v.abs()), note, None)
+                    },
+                ),
+            ]
+        }
+    }
+}
+
+fn spectrum_answers(
+    module: &ModuleInstance,
+    memory: &Memory,
+    seen: Option<Seen>,
+    other: Option<&str>,
+) -> [Answer; 3] {
+    let own = &memory.lately[0];
+    let top = (0..own.len()).max_by(|&a, &b| own[a].total_cmp(&own[b]));
+    let clash_name = other.map_or("CLASH".to_owned(), |n| format!("CLASH WITH {n}"));
+    let Some(top) = top.filter(|k| own[*k] > SILENT) else {
+        let wait = "PLAY TO SEE";
+        return [
+            none("LOUDEST", wait),
+            none(&clash_name, wait),
+            none("LOW TO MID", wait),
+        ];
+    };
+    let mut hz = ear::band_hz(top as f32);
+    // The pitch that is heard is finer than the bands.
+    if let Some(pitch) = seen
+        .and_then(|s| s.pitch())
+        .filter(|p| (p / hz - 1.0).abs() < 0.03)
+    {
+        hz = pitch;
+    }
+    let tuning = a::tuning_hz(module.params[a::TUNING]);
+    let clash = match (other, memory.clash) {
+        (None, _) => none("CLASH", "CHOOSE AGAINST"),
+        (_, Some(c)) => {
+            let note = format!("{} - {}", hertz(c.low), hertz(c.high));
+            answer(&clash_name, hertz(c.middle().0), &note, Some(false))
+        }
+        (_, None) => answer(&clash_name, "NONE".into(), "EACH HAS ROOM", Some(true)),
+    };
+    // A band has as much as it is wide.
+    let part = |lo: f32, hi: f32| {
+        let bands = (0..own.len()).map(|k| (ear::band_hz(k as f32), own[k]));
+        let inside = bands.filter(|(hz, _)| (lo..hi).contains(hz));
+        db(inside.map(|(hz, l)| hz * 10f32.powf(0.1 * l)).sum())
+    };
+    let low = part(20.0, 150.0) - part(150.0, 2000.0);
+    let leads = match low {
+        v if v > 3.0 => "BASS LEADS",
+        v if v < -3.0 => "MIDS LEAD",
+        _ => "EVEN",
+    };
+    [
+        answer("LOUDEST", hertz(hz), &note(hz, tuning), None),
+        clash,
+        answer("LOW TO MID", format!("{low:+.1} dB"), leads, None),
+    ]
+}
+
+fn level_answers(module: &ModuleInstance, seen: Option<Seen>) -> [Answer; 3] {
+    let Some(seen) = seen.filter(|s| s.whole() > -70.0) else {
+        let wait = "PLAY TO SEE";
+        return [
+            none("LOUDNESS", wait),
+            none("CLIPPING", wait),
+            none("DYNAMICS", wait),
+        ];
+    };
+    let whole = seen.whole();
+    let far = whole - a::target_lufs(module.params[a::TARGET]);
+    let (note, good) = match far {
+        v if v > ABOUT => (format!("{v:.1} ABOVE TARGET"), Some(false)),
+        v if v < -ABOUT => (format!("{:.1} BELOW TARGET", -v), None),
+        _ => ("ON TARGET".to_owned(), Some(true)),
+    };
+    let (clips, over) = seen.clips();
+    let clipping = match clips {
+        0 => answer("CLIPPING", "NEVER".into(), "NOTHING IS LOST", Some(true)),
+        n => {
+            let times = match n {
+                1 => "ONCE".to_owned(),
+                n => format!("{n} TIMES"),
+            };
+            let note = format!("BY UP TO {over:.1} dB");
+            answer("CLIPPING", times, &note, Some(false))
+        }
+    };
+    let top = (0..heard::ENTRIES).fold(heard::FLOOR, |m, k| m.max(seen.entry(k)[4]));
+    [
+        answer("LOUDNESS", format!("{whole:.1} LUFS"), &note, good),
+        clipping,
+        answer(
+            "DYNAMICS",
+            format!("{:.1} dB", top - whole),
+            "PEAK TO LOUDNESS",
+            None,
+        ),
+    ]
+}
+
+fn says(
+    ui: &mut Ui,
+    cx: &UiCtx,
+    _: Id,
+    r: Rect,
+    module: &mut ModuleInstance,
+    _: &mut PanelState,
+    _: Color32,
+) -> Vec<usize> {
+    if module.params.len() < a::PARAMS {
+        return Vec::new();
+    }
+    let m = cx.m;
+    let shared = memory(ui.ctx(), key(ui, module));
+    let other = other(ui, module);
+    let three = answers(module, &shared.lock().unwrap(), other.as_deref(), tempo(ui));
+    let p = ui.painter();
+    let w = r.width() / 3.0;
+    for (k, one) in three.iter().enumerate() {
+        let cell = Rect::from_min_size(pos2(r.left() + k as f32 * w, r.top()), vec2(w, r.height()))
+            .shrink2(vec2(m.u(0.08), m.u(0.3)));
+        gear::glass(p, cx, cell, m.u(0.2));
+        let line = |y: f32, h: f32| {
+            let at = pos2(cell.left() + m.u(0.1), cell.top() + y * cell.height());
+            Rect::from_min_size(at, vec2(cell.width() - m.u(0.2), h * cell.height()))
+        };
+        let c = match one.good {
+            Some(true) => gear::mix(GOOD, Color32::WHITE, 0.2),
+            Some(false) => gear::mix(BAD, Color32::WHITE, 0.2),
+            None => gear::ink(cx, 1.0),
+        };
+        let center = Align2::CENTER_CENTER;
+        gear::label(
+            p,
+            cx,
+            line(0.08, 0.24),
+            center,
+            &one.name,
+            7,
+            gear::ink(cx, 0.55),
         );
-        card.click(card.tile(5, 2.8));
-        let has = |card: &Card, label: &str| card.texts().iter().any(|t| t == label);
-        assert!(
-            has(&card, "-250 ms") && has(&card, "250 ms"),
-            "{:?}",
-            card.texts()
-        );
-        // A loaded module's trigger comes from its blob (byte 76), on its re-applied 0.5 s.
-        let mut blob =
-            crate::panels::cstm::cstm_from_settings(26, &Default::default(), None).unwrap();
-        blob[76..80].copy_from_slice(&0.75f32.to_le_bytes());
-        let mut card = Card::new(1, &[], None);
-        card.ctx = eframe::egui::Context::default();
-        card.module.file.custom_data = Some(blob);
-        card.frame(vec![]);
-        assert_eq!(card.graphs().trigger, 0.75);
-        assert!(
-            has(&card, "-375 ms") && has(&card, "125 ms"),
-            "{:?}",
-            card.texts()
+        gear::label(p, cx, line(0.34, 0.34), center, &one.value, 12, c);
+        gear::label(
+            p,
+            cx,
+            line(0.7, 0.22),
+            center,
+            &one.note,
+            6,
+            gear::ink(cx, 0.45),
         );
     }
+    Vec::new()
+}
+
+fn foot(
+    ui: &mut Ui,
+    cx: &UiCtx,
+    id: Id,
+    r: Rect,
+    module: &mut ModuleInstance,
+    state: &mut PanelState,
+    ink: Color32,
+) -> Vec<usize> {
+    let mut changed = Vec::new();
+    if module.params.len() < a::PARAMS {
+        return changed;
+    }
+    let gap = cx.m.u(0.1);
+    let mut left = r.left();
+    let [field, middle, act] = [0.27, 0.42, 0.31].map(|s| {
+        let part = Rect::from_x_y_ranges(left..=left + s * (r.width() - 2.0 * gap), r.y_range());
+        left = part.right() + gap;
+        part
+    });
+    let page = page(module);
+    let shared = memory(ui.ctx(), key(ui, module));
+    let lit = |on: bool| on.then_some(ink);
+
+    // On the left what it is held against.
+    match page {
+        a::LEVEL => {
+            let now = which(a::target_lufs(module.params[a::TARGET]));
+            let names: Vec<&str> = (FOR.iter().map(|f| f.0))
+                .chain(now.is_none().then_some("OWN"))
+                .collect();
+            let at = (id.with("for"), field);
+            let picked = pick::pick(ui, cx, at, "FOR", &names, now.unwrap_or(FOR.len()), ink);
+            if let Some(f) = picked.and_then(|k| FOR.get(k)) {
+                write(module, a::TARGET, a::target_value(f.1), &mut changed);
+            }
+        }
+        a::STEREO => {}
+        _ => {
+            let tracks = super::eq_one::tracks(ui.ctx());
+            let names: Vec<String> = std::iter::once("OFF".to_owned())
+                .chain(tracks.iter().map(|t| t.1.to_uppercase()))
+                .collect();
+            let names: Vec<&str> = names.iter().map(String::as_str).collect();
+            let now = (module.sidechain)
+                .and_then(|id| tracks.iter().position(|t| t.0 == id))
+                .map_or(0, |k| k + 1);
+            let at = (id.with("against"), field);
+            if let Some(k) = pick::pick(ui, cx, at, "AGAINST", &names, now, ink) {
+                module.sidechain = k.checked_sub(1).map(|k| tracks[k].0);
+            }
+        }
+    }
+
+    // In the middle what it spans.
+    let (p, items, shown, room): (usize, &[&str], usize, Rect) = match page {
+        a::SPECTRUM => (a::HOLD, &a::HOLD_ITEMS, 3, middle),
+        a::PHASE => (a::BEATS, &a::BEAT_ITEMS, 2, middle),
+        a::SCOPE => (a::SPAN, &a::SPAN_ITEMS, 4, middle),
+        a::LEVEL => (a::METER, &a::METER_ITEMS, 2, middle),
+        _ => (
+            a::CLOUD,
+            &a::CLOUD_ITEMS,
+            2,
+            Rect::from_min_max(field.min, middle.max),
+        ),
+    };
+    let now = item(module, p, items);
+    let keys: Vec<Key> = (items[..shown].iter().enumerate())
+        .map(|(k, t)| Key::new(t, lit(k == now)))
+        .collect();
+    if let Some(k) = gear::rail(ui, cx, id.with("span"), room, &keys).tapped {
+        write(module, p, a::item_value(k, items.len()), &mut changed);
+    }
+
+    // On the right what can be done.
+    let mut memory = shared.lock().unwrap();
+    let frozen = memory.frozen.is_some();
+    let mono = state.settings.get(&a::HEAR_MONO).is_some_and(|v| *v > 0.0);
+    let flipped = module.params[a::FLIP] >= 0.5;
+    let better = (memory.meet.as_ref())
+        .filter(|_| module.sidechain.is_some())
+        .and_then(|m| m.best.filter(|b| b.1 > m.now + 0.1));
+    let keys: Vec<Key> = match page {
+        a::SPECTRUM => vec![
+            Key::new("BEFORE", lit(memory.before.is_some())),
+            Key::new("FREEZE", lit(frozen)),
+        ],
+        a::PHASE => vec![Key::new("FLIP", lit(flipped)), Key::new("BEST", None)],
+        a::SCOPE => vec![Key::new("FREEZE", lit(frozen))],
+        a::LEVEL => vec![Key::new("RESET", None)],
+        _ => vec![Key::new("HEAR MONO", lit(mono))],
+    };
+    let tapped = gear::rail(ui, cx, id.with("act"), act, &keys).tapped;
+    match (page, tapped) {
+        (a::SPECTRUM, Some(0)) => {
+            let now = Some(memory.levels[0].clone()).filter(|l| !l.is_empty());
+            memory.before = match memory.before.take() {
+                Some(_) => None,
+                None => now,
+            };
+        }
+        (a::SPECTRUM, Some(_)) | (a::SCOPE, Some(_)) => {
+            memory.frozen = match frozen {
+                true => None,
+                false => memory.last.clone(),
+            };
+        }
+        (a::PHASE, Some(0)) => {
+            let to = if flipped { 0.0 } else { 1.0 };
+            write(module, a::FLIP, to, &mut changed);
+        }
+        (a::PHASE, Some(_)) => {
+            if let Some((ms, _)) = better {
+                write(module, a::SHIFT, ms / a::MOST_MS, &mut changed);
+            }
+        }
+        (a::LEVEL, Some(_)) => {
+            // Each other value is another time.
+            let last = state.settings.get(&a::RESET).copied().unwrap_or(0.0);
+            state.settings.insert(a::RESET, 1.0 - last);
+        }
+        (_, Some(_)) => {
+            state
+                .settings
+                .insert(a::HEAR_MONO, if mono { 0.0 } else { 1.0 });
+        }
+        _ => {}
+    }
+    changed
 }

@@ -118,6 +118,11 @@ const SELECTORS: &[(u16, &[usize], u32, Law)] = &[
     (40, &[5], 4, |v| {
         (4f32.mul_add(v, -2.0).round() + 2.0) as usize
     }),
+    // The Analyzer's own (`honeydew_audio::analyzer::item`).
+    (26, &[1, 22], 4, round::<4>),
+    (26, &[6, 14, 21], 1, round::<1>),
+    (26, &[7], 3, round::<3>),
+    (26, &[11, 17], 2, round::<2>),
     (40, &[8], 3, trunc::<3>),
     (40, &[11], 11, round::<11>),
     (41, &[1], 6, round::<6>),

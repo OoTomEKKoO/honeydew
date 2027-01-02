@@ -1,4 +1,5 @@
 pub mod analysis;
+pub mod analyzer;
 pub mod automation;
 mod biquad;
 pub mod builtin_drums;
@@ -118,7 +119,7 @@ pub fn effect_info(id: u16) -> Option<EffectInfo> {
         20 => ("Leveller", 3),
         24 => ("Tuner", 1),
         25 => ("Pitcher", 23),
-        26 => ("Analyzer", 1),
+        analyzer::ANALYZER => ("Analyzer", analyzer::PARAMS),
         27 => ("Gate", 9),
         28 => ("Limiter", 5),
         29 => ("Autoduck", 8),
@@ -169,6 +170,7 @@ pub fn takes_key(id: u16) -> bool {
             | 28
             | 36
             | lemon::LIMITER
+            | analyzer::ANALYZER
             | dynamic_eq::DYNAMIC_EQ
             | eq_one::EQ_ONE
             | modulator::MODULATOR
@@ -223,7 +225,6 @@ pub enum EffectError {
     UnsupportedNoteInput(u16),
     UnsupportedBandSelection(u16),
     UnsupportedPitcherNotes(u16),
-    UnsupportedAnalyzerSetting(u16),
 }
 
 /// The rack wrapper around every module, effects and instruments alike:
@@ -452,7 +453,12 @@ impl AudioEffect {
                 vec![1.0, 0.738, 0.5],
                 Processor::Leveller(LevellerState::new(0.738)),
             ),
-            24 | 26 => (vec![1.0], Processor::Monitor),
+            24 => (vec![1.0], Processor::Monitor),
+            analyzer::ANALYZER => {
+                let params = analyzer::DEFAULTS.to_vec();
+                let state = analyzer::AnalyzerState::new(&params, sample_rate);
+                (params, Processor::Analyzer(Box::new(state)))
+            }
             25 => {
                 let params = pitcher::DEFAULT_PARAMS.to_vec();
                 let state = PitcherState::new(&params, sample_rate)
@@ -861,15 +867,15 @@ impl AudioEffect {
         }
     }
 
-    /// One of the Analyzer's panel settings; real-time safe.
-    pub fn set_analyzer(
-        &mut self,
-        setting: analysis::analyzer::Setting,
-    ) -> Result<(), EffectError> {
-        if self.probe.set_analyzer(setting) {
-            Ok(())
-        } else {
-            Err(EffectError::UnsupportedAnalyzerSetting(self.id))
+    /// A setting of the Analyzer that is on the screen and not in the song ([`analyzer::HEAR_MONO`], [`analyzer::RESET`]).
+    pub fn set_screen(&mut self, key: u32, value: f32) {
+        match (key, &mut self.processor) {
+            (analyzer::HEAR_MONO, Processor::Analyzer(state)) => state.set_mono(value >= 0.5),
+            (analyzer::RESET, _) => self.probe.reset_levels(),
+            (analyzer::PAGE_NOW, Processor::Analyzer(_)) => {
+                let _ = self.set_parameter(analyzer::PAGE, value);
+            }
+            _ => {}
         }
     }
 
@@ -1032,6 +1038,7 @@ impl AudioEffect {
         if let Processor::EqOne(state) = &mut self.processor {
             state.watched(self.probe.watched());
         }
+        self.probe.begin(&context);
         let mut peak = MeterSnapshot::default();
         for (frame, (l, r)) in left.iter_mut().zip(right.iter_mut()).enumerate() {
             let input = (*l, *r);
@@ -1043,11 +1050,11 @@ impl AudioEffect {
             peak.peak_left = peak.peak_left.max(l.abs());
             peak.peak_right = peak.peak_right.max(r.abs());
             peak.input_peak = peak.input_peak.max(input.0.abs()).max(input.1.abs());
-            self.probe
-                .frame(input, (*l, *r), &self.processor, context.playing);
             if let Some((key_l, key_r)) = key {
                 self.probe.keyed((key_l[frame], key_r[frame]));
             }
+            self.probe
+                .frame(input, (*l, *r), &self.processor, context.playing);
         }
         self.probe.block(&self.processor);
         // A bypassed processor reduces nothing, whatever it last measured.
@@ -1065,6 +1072,7 @@ impl AudioEffect {
         }
         self.processor
             .refresh_coefficients(&self.params, self.sample_rate);
+        self.probe.params(&self.params);
     }
 }
 
@@ -1158,6 +1166,7 @@ enum Processor {
     RoomOne(Box<room_one::RoomOneState>),
     EqOne(Box<eq_one::EqOneState>),
     LimiterOne(Box<limiter_one::LimiterOneState>),
+    Analyzer(Box<analyzer::AnalyzerState>),
     Denoise(Box<denoise::DenoiseState>),
     HalfTime(Box<half_time::HalfTimeState>),
     Ott(Box<ott::OttState>),
@@ -1213,6 +1222,7 @@ impl Processor {
             Self::RoomOne(state) => state.refresh(params, sample_rate),
             Self::EqOne(state) => state.refresh(params, sample_rate),
             Self::LimiterOne(state) => state.refresh(params, sample_rate),
+            Self::Analyzer(state) => state.refresh(params, sample_rate),
             Self::Denoise(state) => state.refresh(params, sample_rate),
             Self::HalfTime(state) => state.refresh(params, sample_rate),
             Self::Ott(state) => state.refresh(params, sample_rate),
@@ -1305,6 +1315,7 @@ impl Processor {
             Self::RoomOne(state) => state.process_frame(l, r),
             Self::EqOne(state) => state.process_frame(l, r, None),
             Self::LimiterOne(state) => state.process_frame(l, r),
+            Self::Analyzer(state) => state.process_frame(l, r),
             Self::Denoise(state) => state.process_frame(l, r),
             Self::HalfTime(state) => state.process_frame(l, r),
             Self::Ott(state) => state.process_frame(l, r),
@@ -1377,6 +1388,7 @@ impl Processor {
             Self::RoomOne(state) => state.reset(),
             Self::EqOne(state) => state.reset(),
             Self::LimiterOne(state) => state.reset(),
+            Self::Analyzer(state) => state.reset(),
             Self::Denoise(state) => state.reset(),
             Self::HalfTime(state) => state.reset(),
             Self::Ott(state) => state.reset(),

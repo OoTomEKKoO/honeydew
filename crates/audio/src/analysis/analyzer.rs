@@ -1,72 +1,51 @@
-//! The Analyzer's (ID 26) analysis: the spectrum, the oscilloscope's samples, the
-//! loudness history, the vectorscope with its interferometer, and the pitch track, all of the module's input.
+//! What the Analyzer's window shows ([`crate::analyzer`]): of its five pages only the one in sight is worked out, and only
+//! while somebody looks; the loudness alone goes on, which costs next to nothing, so that LEVEL knows what has been.
 //!
-//! The panel's `Channel`, `Reactivity`, `DC Block`, `Input Gain` and LOUDNESS `Mode` arrive as [`Setting`]s (the engine's
-//! `SetSetting`); a new module analyses `L + R` at ×1, DC Block off, `Medium`.
-//!
-//! Details:
-//! - DC Block and Input Gain condition both channels, so they reach the vectorscope too; `Channel` picks the source of the
-//!   other views.
-//! - The DC blocker is a one-pole high pass at 10 Hz, y = x − x₁ + p·y₁.
-//! - The loudness meters measure the source: LUFS takes it as both channels of BS.1770's sum (a mono `L + R` source
-//!   reads as the stereo sum of a mono signal did).
-//! - A LOUDNESS `Mode` change resets the meter: the five histories, their maxima, integrated loudness and range, and the
-//!   momentary and short-term windows. The spectrum, scope, vectorscope and pitch keep theirs.
-//! - The spectrum is a Hann-windowed 2048-point FFT every 1024 samples, its magnitude normalised so a full-scale sine
-//!   reads 0 dB.
-//! - The oscilloscope keeps the last second as the min, max and last sample of each quarter millisecond.
-//! - The loudness meters (one entry each 50 ms): Peak and RMS over the entry; True Peak 4× oversampled (Catmull-Rom);
-//!   LUFS momentary (0.4 s) and short-term (3 s) of BS.1770's K-weighted channel sum. Integrated loudness gates the
-//!   momentary values (−70 LUFS, then −10 LU) and the loudness range the short-term ones (−70, then −20 LU; 10th to 95th
-//!   percentile), each through a histogram of 0.1 LU bins from −70 to +10 LUFS, so they run in fixed memory.
-//! - The pitch track takes the Tuner's detector's last reading for each 50 ms entry.
+//! - SPECTRUM and STEREO are the ear of the other windows ([`crate::filter::view`]): the track and the one it is held
+//!   against, or its middle and its sides.
+//! - PHASE and SCOPE are written along the song's beats, each turn over the one before, so that the picture stands still:
+//!   [`COLUMNS`] of them over the span that is seen. Stopped, time goes on as if it played.
+//! - LEVEL: an entry each 0.1 s of the loudness of 0.4 s and of 3 s (BS.1770), the highest point, also between the samples,
+//!   the average and the peak.
 
-use super::{Correlation, Detector, PETAL_BINS, Petal};
+use super::Detector;
+use crate::analyzer as a;
 use crate::biquad::flush;
+use crate::filter::view::{Ear, Look};
+use crate::{ProcessContext, filter::view};
 
-/// FFT size and its bins.
-pub const FFT: usize = 2048;
-pub const BINS: usize = FFT / 2 + 1;
-/// Oscilloscope buckets: one per quarter millisecond over 1 s (finer than the default 0.1 s span's 2 px columns).
-pub const SCOPE: usize = 4000;
-/// Buckets per millisecond.
-pub const SCOPE_PER_MS: usize = SCOPE / 1000;
-/// Loudness and pitch history entries: 400 and 200 of 50 ms (20 s and 10 s).
-pub const LOUDNESS: usize = 400;
-pub const PITCH: usize = 200;
-/// The loudness meters, in the `Mode` spinner's order reversed to the meter law: Peak, True Peak, RMS, LUFS 0.4 s,
-/// LUFS 3 s.
-pub const METERS: usize = 5;
-/// Interferometer correlations kept: 2 s of 2048-sample blocks at up to 192 kHz.
-pub const CORRELATIONS: usize = 188;
+/// The columns of PHASE and SCOPE.
+pub const COLUMNS: usize = 1024;
+/// The strips PHASE adds its energies up in.
+pub const STRIPS: usize = 256;
+/// The entries LEVEL keeps, and how long each is, s.
+pub const ENTRIES: usize = 600;
+pub const ENTRY: f32 = 0.1;
+/// After so many seconds of nothing the picture of a song that stands still rests.
+const RESTS: f32 = 5.0;
+/// The points of the cloud.
+pub const POINTS: usize = 1024;
 /// The floor of every dB value: silence, or no data.
 pub const FLOOR: f32 = -120.0;
 
-/// The slab's layout: offsets of each part.
-pub const SPECTRUM_AT: usize = 0;
-pub const SCOPE_AT: usize = SPECTRUM_AT + BINS;
-pub const LOUDNESS_AT: usize = SCOPE_AT + 1 + 3 * SCOPE;
-/// After the loudness histories: the 5 running maxima, then integrated loudness and loudness range.
-pub const SUMMARY_AT: usize = LOUDNESS_AT + 1 + METERS * LOUDNESS;
-pub const PETAL_AT: usize = SUMMARY_AT + METERS + 2;
-pub const CORRELATION_AT: usize = PETAL_AT + 1 + PETAL_BINS;
-pub const PITCH_AT: usize = CORRELATION_AT + 1 + CORRELATIONS;
-pub const LEN: usize = PITCH_AT + 1 + PITCH;
+/// The numbers before the page's own.
+const HEAD: usize = 16;
+const BODY: usize = 4 * COLUMNS;
+pub const LEN: usize = HEAD + BODY;
 
-/// The panel's settings the analysis takes, as the engine's `SetSetting` brings them.
-#[derive(Clone, Copy, Debug, PartialEq)]
-pub enum Setting {
-    /// `Channel`, the source of every view but the vectorscope: 0 Left, 1 Right, 2 L + R ((L + R)/2).
-    Channel(usize),
-    /// `Reactivity`, the falling smoothing: 0 Slow, 1 Medium, 2 Fast.
-    Reactivity(usize),
-    /// `DC Block` on.
-    DcBlock(bool),
-    /// `Input Gain` as a factor, ×0.1…×10.
-    InputGain(f32),
-    /// LOUDNESS `Mode`, its item: choosing another resets the meter.
-    LoudnessMode(usize),
-}
+// The head: the page the body is of (from 1), where the writing is, the pitch, and the values of the boxes.
+const SEEN: usize = 0;
+const AT: usize = 1;
+const PITCH: usize = 2;
+const WHOLE: usize = 3;
+const CLIPS: usize = 4;
+const OVER: usize = 5;
+const LOW_MONO: usize = 6;
+const LOSS: usize = 7;
+const LEAN: usize = 8;
+const TOP: usize = 9;
+const RMS: usize = 10;
+const DC: usize = 11;
 
 /// Histogram bins of 0.1 LU from −70 to +10 LUFS.
 const HISTOGRAM: usize = 800;
@@ -163,27 +142,6 @@ impl Histogram {
         let gate = lufs(self.mean(0)?) - 10.0;
         self.mean(Self::bin(gate)).map(lufs)
     }
-
-    /// Loudness range: the 10th to 95th percentile of the blocks above 20 LU under the gated mean.
-    fn range(&self) -> Option<f64> {
-        let from = Self::bin(lufs(self.mean(0)?) - 20.0);
-        let n: u64 = self.count[from..].iter().map(|&c| u64::from(c)).sum();
-        if n == 0 {
-            return None;
-        }
-        let percentile = |p: f64| {
-            let want = (p * n as f64).ceil().max(1.0) as u64;
-            let mut seen = 0;
-            for (i, &c) in self.count[from..].iter().enumerate() {
-                seen += u64::from(c);
-                if seen >= want {
-                    return (from + i) as f64 / 10.0 - 70.0;
-                }
-            }
-            (HISTOGRAM - 1) as f64 / 10.0 - 70.0
-        };
-        Some(percentile(0.95) - percentile(0.1))
-    }
 }
 
 /// LUFS of a K-weighted channel-sum mean square.
@@ -204,172 +162,253 @@ fn db(level: f64) -> f32 {
     }
 }
 
+/// What PHASE compares is under [`a::UP_TO`]: the same gentle filter for both tracks, so that neither moves.
+#[derive(Clone, Copy, Default)]
+struct Below {
+    z: [f32; 2],
+}
+
+impl Below {
+    fn run(&mut self, x: f32, g: f32) -> f32 {
+        let k = std::f32::consts::SQRT_2;
+        let a = 1.0 / (1.0 + g * (g + k));
+        let v3 = x - self.z[1];
+        let v1 = a * (self.z[0] + g * v3);
+        let v2 = self.z[1] + g * v1;
+        self.z = [flush(2.0 * v1 - self.z[0]), flush(2.0 * v2 - self.z[1])];
+        v2
+    }
+}
+
 pub(super) struct Analyzer {
-    // Settings: the source (0 Left, 1 Right, 2 L + R), the spectrum's falling weight, the input gain, the DC blocker
-    // (its pole, and per channel its last input and output, while on) and the loudness mode.
-    source: usize,
-    falling: f32,
+    fs: f32,
+    page: usize,
+    channel: usize,
     gain: f32,
     dc_pole: f32,
     dc: Option<[[f32; 2]; 2]>,
-    mode: usize,
-    // Spectrum.
-    window: Vec<f32>,
-    ring: Vec<f32>,
-    /// The ring slot the next sample goes to, and whether the ring has been round once.
-    written: usize,
-    filled: bool,
-    since_fft: usize,
-    re: Vec<f32>,
-    im: Vec<f32>,
-    cos: Vec<f32>,
-    sin: Vec<f32>,
-    reversed: Vec<u16>,
-    norm: f32,
-    // Oscilloscope.
-    bucket: usize,
-    in_bucket: usize,
-    low: f32,
-    high: f32,
-    // Loudness.
+    look: Look,
+    // SPECTRUM and STEREO.
+    ear: Ear,
+    detector: Detector,
+    // PHASE and SCOPE: beats a frame, the beat now, the span in beats and the part of it that is shown.
+    per_frame: f64,
+    beat: f64,
+    span: f64,
+    part: (f64, f64),
+    /// Room for [`Self::move_part`].
+    old: Vec<f32>,
+    column: usize,
+    /// Of the column: the lowest and highest of both, or their sums and how many.
+    low: [f32; 2],
+    high: [f32; 2],
+    sums: [f32; 2],
+    count: f32,
+    strip: usize,
+    energies: [f32; 3],
+    below: [Below; 2],
+    g: f32,
+    /// Whether the song plays, and for how many frames there was nothing while it did not.
+    playing: bool,
+    idle: usize,
+    /// The turn so far: peak, squares, sum, frames.
+    turn: [f64; 4],
+    key: f32,
+    // LEVEL.
     entry: usize,
     in_entry: usize,
     peak: f64,
     true_peak: f64,
     squares: f64,
-    k: [Biquad; 2],
-    k_energy: f64,
-    /// The K-weighted energy of each of the last 60 entries (3 s), for the momentary and short-term windows.
-    energies: Vec<f64>,
-    energy_at: usize,
+    weigh: [Biquad; 2],
+    energy: f64,
+    /// The weighted energy of each of the last 30 entries (3 s).
+    last_energies: [f64; 30],
     last: [f64; 3],
-    momentary: Histogram,
-    short_term: Histogram,
-    // Vectorscope and interferometer.
-    petal: Petal,
-    correlation: Correlation,
-    // Pitch.
-    detector: Detector,
-    pitch: f32,
+    whole: Histogram,
+    levels: Vec<[f32; a::METERS]>,
+    at: usize,
+    clips: u32,
+    over: f32,
+    rest: u32,
+    // STEREO's boxes: means over about a second of ll, rr, lr, of all and of the lows.
+    means: [f32; 6],
+    lows: [Below; 2],
+    low_g: f32,
+    slow: f32,
+    point: usize,
 }
 
 impl Analyzer {
-    pub(super) fn new(sample_rate: f32) -> Self {
-        let n = FFT as f32;
-        let window: Vec<f32> = (0..FFT)
-            .map(|i| 0.5 - 0.5 * (std::f32::consts::TAU * i as f32 / n).cos())
-            .collect();
-        let norm = 2.0 / window.iter().sum::<f32>();
-        let bits = FFT.trailing_zeros();
-        Self {
-            source: 2,
-            falling: 0.95,
+    pub(super) fn new(fs: f32) -> Self {
+        let g = |hz: f32| (std::f32::consts::PI * (hz / fs).min(0.49)).tan();
+        let mut analyzer = Self {
+            fs,
+            page: 0,
+            channel: 2,
             gain: 1.0,
-            dc_pole: (-std::f32::consts::TAU * 10.0 / sample_rate).exp(),
+            dc_pole: (-std::f32::consts::TAU * 10.0 / fs).exp(),
             dc: None,
-            mode: 0,
-            window,
-            ring: vec![0.0; FFT],
-            written: 0,
-            filled: false,
-            since_fft: 0,
-            re: vec![0.0; FFT],
-            im: vec![0.0; FFT],
-            cos: (0..FFT / 2)
-                .map(|i| (std::f32::consts::TAU * i as f32 / n).cos())
-                .collect(),
-            sin: (0..FFT / 2)
-                .map(|i| (std::f32::consts::TAU * i as f32 / n).sin())
-                .collect(),
-            reversed: (0..FFT)
-                .map(|i| ((i as u32).reverse_bits() >> (32 - bits)) as u16)
-                .collect(),
-            norm,
-            bucket: ((sample_rate / SCOPE as f32).round() as usize).max(1),
-            in_bucket: 0,
-            low: f32::INFINITY,
-            high: f32::NEG_INFINITY,
-            entry: ((sample_rate * 0.05).round() as usize).max(1),
+            look: Look::new(fs),
+            ear: Ear::new(fs),
+            detector: Detector::new(fs),
+            per_frame: 0.0,
+            beat: 0.0,
+            span: 1.0,
+            part: (0.0, 1.0),
+            old: vec![0.0; BODY],
+            column: 0,
+            low: [f32::MAX; 2],
+            high: [f32::MIN; 2],
+            sums: [0.0; 2],
+            count: 0.0,
+            strip: 0,
+            energies: [0.0; 3],
+            below: Default::default(),
+            g: g(150.0),
+            playing: false,
+            idle: 0,
+            turn: [0.0; 4],
+            key: 0.0,
+            entry: ((fs * ENTRY).round() as usize).max(1),
             in_entry: 0,
             peak: 0.0,
             true_peak: 0.0,
             squares: 0.0,
-            k: k_weighting(f64::from(sample_rate)),
-            k_energy: 0.0,
-            energies: vec![0.0; 60],
-            energy_at: 0,
+            weigh: k_weighting(f64::from(fs)),
+            energy: 0.0,
+            last_energies: [0.0; 30],
             last: [0.0; 3],
-            momentary: Histogram::new(),
-            short_term: Histogram::new(),
-            petal: Petal::new(0.9),
-            correlation: Correlation::default(),
-            detector: Detector::new(sample_rate),
-            pitch: 0.0,
+            whole: Histogram::new(),
+            levels: vec![[FLOOR; a::METERS]; ENTRIES],
+            at: 0,
+            clips: 0,
+            over: 0.0,
+            rest: 0,
+            means: [0.0; 6],
+            lows: Default::default(),
+            low_g: g(150.0),
+            slow: 1.0 - (-1.0 / fs).exp(),
+            point: 0,
+        };
+        analyzer.params(&mut [0.0; LEN], &a::DEFAULTS);
+        analyzer
+    }
+
+    /// Takes the module's params.
+    pub(super) fn params(&mut self, slab: &mut [f32], params: &[f32]) {
+        let v = |k: usize| params.get(k).copied().unwrap_or(a::DEFAULTS[k]);
+        let page = a::item(v(a::PAGE), a::PAGES.len());
+        self.channel = a::item(v(a::CHANNEL), 3);
+        self.gain = a::gain(v(a::GAIN));
+        if (v(a::DC_BLOCK) >= 0.5) != self.dc.is_some() {
+            self.dc = self.dc.is_none().then_some([[0.0; 2]; 2]);
+        }
+        self.ear.fall = a::fall(v(a::SPEED));
+        let hz = a::up_to_hz(v(a::UP_TO)).min(0.45 * self.fs);
+        self.g = (std::f32::consts::PI * hz / self.fs).tan();
+        let span = f64::from(a::beats(params, page));
+        let zoom = f64::from(a::zoom(v(a::ZOOM)));
+        let part = match page {
+            a::SCOPE => (f64::from(v(a::PLACE)) * (1.0 - 1.0 / zoom), zoom),
+            _ => (0.0, 1.0),
+        };
+        if (page, span) != (self.page, self.span) || slab[SEEN] == 0.0 {
+            (self.page, self.span, self.part) = (page, span, part);
+            self.clean(slab);
+        } else if part != self.part {
+            self.move_part(slab, part);
         }
     }
 
-    /// Back to rest: nothing heard. The settings stay.
+    /// Shows another part of the span: what is known of it stays in the picture until it is heard anew.
+    fn move_part(&mut self, slab: &mut [f32], part: (f64, f64)) {
+        let body = &mut slab[HEAD..HEAD + BODY];
+        self.old.copy_from_slice(body);
+        let n = COLUMNS as f64;
+        for k in 0..COLUMNS {
+            let way = part.0 + k as f64 / n / part.1;
+            let from = (way - self.part.0) * self.part.1 * n;
+            for c in 0..4 {
+                body[c * COLUMNS + k] = match from >= 0.0 && from < n {
+                    true => self.old[c * COLUMNS + from as usize],
+                    false => 0.0,
+                };
+            }
+        }
+        self.part = part;
+        self.column = usize::MAX;
+        self.begin_column();
+    }
+
+    /// An empty page.
+    fn clean(&mut self, slab: &mut [f32]) {
+        slab[SEEN] = (self.page + 1) as f32;
+        slab[HEAD..].fill(0.0);
+        slab[AT] = 0.0;
+        self.ear.reset();
+        self.begin_column();
+        (self.column, self.strip) = (usize::MAX, usize::MAX);
+        self.energies = [0.0; 3];
+        self.turn = [0.0; 4];
+        if self.page == a::LEVEL {
+            self.show_levels(slab);
+        }
+    }
+
+    fn begin_column(&mut self) {
+        (self.low, self.high) = ([f32::MAX; 2], [f32::MIN; 2]);
+        (self.sums, self.count) = ([0.0; 2], 0.0);
+    }
+
+    /// Back to rest: nothing heard.
     pub(super) fn reset(&mut self, slab: &mut [f32]) {
-        self.ring.fill(0.0);
-        (self.written, self.filled, self.since_fft) = (0, false, 0);
-        (self.in_bucket, self.in_entry) = (0, 0);
-        (self.low, self.high) = (f32::INFINITY, f32::NEG_INFINITY);
-        (self.peak, self.true_peak, self.squares, self.k_energy) = (0.0, 0.0, 0.0, 0.0);
-        self.k = self.k.map(|b| Biquad {
-            x: [0.0; 2],
-            y: [0.0; 2],
-            ..b
-        });
-        self.dc = self.dc.map(|_| [[0.0; 2]; 2]);
-        self.last = [0.0; 3];
-        self.petal.reset();
-        self.correlation = Correlation::default();
-        self.detector.reset();
-        self.pitch = 0.0;
         slab.fill(0.0);
-        slab[SPECTRUM_AT..SPECTRUM_AT + BINS].fill(FLOOR);
-        self.reset_loudness(slab);
+        self.detector.reset();
+        self.dc = self.dc.map(|_| [[0.0; 2]; 2]);
+        (self.below, self.lows) = Default::default();
+        self.means = [0.0; 6];
+        self.reset_levels(slab);
+        self.clean(slab);
     }
 
-    /// The loudness meter back to rest: its histories, maxima, summary and windows.
-    fn reset_loudness(&mut self, slab: &mut [f32]) {
-        self.energies.fill(0.0);
-        self.energy_at = 0;
-        self.momentary.reset();
-        self.short_term.reset();
-        slab[LOUDNESS_AT + 1..SUMMARY_AT + METERS].fill(FLOOR);
-        slab[SUMMARY_AT + METERS..PETAL_AT].fill(f32::NAN);
-    }
-
-    /// Takes `setting`; an index past the last item is the last.
-    pub(super) fn set(&mut self, slab: &mut [f32], setting: Setting) {
-        match setting {
-            Setting::Channel(source) => self.source = source.min(2),
-            Setting::Reactivity(item) => {
-                let item = item.min(2);
-                self.falling = [0.999, 0.95, 0.7][item];
-                self.petal.falling = [0.99, 0.9, 0.5][item];
-            }
-            Setting::DcBlock(on) => {
-                if on != self.dc.is_some() {
-                    self.dc = on.then_some([[0.0; 2]; 2]);
-                }
-            }
-            Setting::InputGain(gain) => {
-                if gain.is_finite() && gain > 0.0 {
-                    self.gain = gain;
-                }
-            }
-            Setting::LoudnessMode(mode) => {
-                if mode.min(4) != self.mode {
-                    self.mode = mode.min(4);
-                    self.reset_loudness(slab);
-                }
-            }
+    /// LEVEL begins anew.
+    pub(super) fn reset_levels(&mut self, slab: &mut [f32]) {
+        self.levels.fill([FLOOR; a::METERS]);
+        (self.at, self.in_entry, self.clips, self.over) = (0, 0, 0, 0.0);
+        (self.peak, self.true_peak, self.squares, self.energy) = (0.0, 0.0, 0.0, 0.0);
+        self.last_energies = [0.0; 30];
+        self.last = [0.0; 3];
+        self.weigh = k_weighting(f64::from(self.fs));
+        self.whole.reset();
+        (slab[WHOLE], slab[CLIPS], slab[OVER]) = (FLOOR, 0.0, 0.0);
+        if self.page == a::LEVEL {
+            self.show_levels(slab);
         }
     }
 
-    /// Channel `channel`'s input after the DC blocker (while on) and the input gain.
+    fn show_levels(&self, slab: &mut [f32]) {
+        for (k, entry) in self.levels.iter().enumerate() {
+            slab[HEAD + a::METERS * k..][..a::METERS].copy_from_slice(entry);
+        }
+        slab[AT] = self.at as f32;
+    }
+
+    /// A block begins: where it is in the song.
+    pub(super) fn begin(&mut self, context: &ProcessContext) {
+        self.per_frame = f64::from(context.tempo_bpm) / 60.0 / f64::from(self.fs);
+        self.playing = context.playing;
+        if context.playing {
+            self.beat = context.start_beat;
+        }
+    }
+
+    /// The other track's frame, before its own.
+    pub(super) fn keyed(&mut self, (l, r): (f32, f32)) {
+        self.key = 0.5 * (l + r);
+    }
+
+    /// Input after the DC blocker (while on) and the gain.
     fn condition(&mut self, channel: usize, x: f32) -> f32 {
         let x = match &mut self.dc {
             Some(dc) => {
@@ -383,170 +422,498 @@ impl Analyzer {
         x * self.gain
     }
 
-    /// One input frame.
     pub(super) fn frame(&mut self, slab: &mut [f32], (l, r): (f32, f32)) {
+        let key = std::mem::take(&mut self.key);
+        // A song that stands still is soon silent: the picture then stays as it is, and nothing asks for another.
+        match !self.playing && l.abs().max(r.abs()).max(key.abs()) < 1e-6 {
+            true => self.idle = self.idle.saturating_add(1),
+            false => self.idle = 0,
+        }
+        if self.idle as f32 > RESTS * self.fs {
+            return;
+        }
         let (l, r) = (self.condition(0, l), self.condition(1, r));
-        let mono = match self.source {
+        let own = match self.channel {
             0 => l,
             1 => r,
             _ => 0.5 * (l + r),
         };
-        // Spectrum.
-        self.ring[self.written] = mono;
-        self.written = (self.written + 1) % FFT;
-        self.filled |= self.written == 0;
-        self.since_fft += 1;
-        if self.since_fft >= FFT / 2 && self.filled {
-            self.since_fft = 0;
-            self.spectrum(&mut slab[SPECTRUM_AT..SPECTRUM_AT + BINS]);
+        let beat = self.beat;
+        self.beat += self.per_frame;
+        self.level(slab, own);
+        if !self.look.frame() {
+            return;
         }
-        // Oscilloscope.
-        self.low = self.low.min(mono);
-        self.high = self.high.max(mono);
-        self.in_bucket += 1;
-        if self.in_bucket == self.bucket {
-            let next = slab[SCOPE_AT] as usize % SCOPE;
-            slab[SCOPE_AT + 1 + 3 * next] = self.low;
-            slab[SCOPE_AT + 2 + 3 * next] = self.high;
-            slab[SCOPE_AT + 3 + 3 * next] = mono;
-            slab[SCOPE_AT] = ((next + 1) % SCOPE) as f32;
-            (self.in_bucket, self.low, self.high) = (0, f32::INFINITY, f32::NEG_INFINITY);
+        match self.page {
+            a::SPECTRUM => {
+                let body = &mut slab[HEAD..HEAD + view::LEN];
+                self.ear.frame(body, (own, own), (key, key));
+                if let Some(hz) = self.detector.frame(own) {
+                    slab[PITCH] = hz;
+                }
+            }
+            a::STEREO => {
+                let (mid, side) = (0.5 * (l + r), 0.5 * (l - r));
+                let body = &mut slab[HEAD..HEAD + view::LEN];
+                self.ear.frame(body, (mid, mid), (side, side));
+                self.stereo(slab, l, r);
+            }
+            a::PHASE | a::SCOPE => self.along(slab, [own, key], beat),
+            _ => {}
         }
-        // Loudness.
-        let x = f64::from(mono);
-        let [a, b, c] = self.last;
-        self.true_peak = self.true_peak.max(x.abs());
-        for t in [0.25, 0.5, 0.75] {
-            // Catmull-Rom between b and c, with a and x around.
-            let v = 0.5
-                * (2.0 * b
-                    + (c - a) * t
-                    + (2.0 * a - 5.0 * b + 4.0 * c - x) * t * t
-                    + (3.0 * b - a - 3.0 * c + x) * t * t * t);
-            self.true_peak = self.true_peak.max(v.abs());
+    }
+
+    fn stereo(&mut self, slab: &mut [f32], l: f32, r: f32) {
+        let [a, b] = [(0, l), (1, r)].map(|(c, x)| self.lows[c].run(x, self.low_g));
+        let now = [l * l, r * r, l * r, a * a, b * b, a * b];
+        for (mean, now) in self.means.iter_mut().zip(now) {
+            *mean = flush(*mean + (now - *mean) * self.slow);
+        }
+        // Every fourth frame is a point: 85 ms of them at 48 kHz.
+        self.point = (self.point + 1) % (4 * POINTS);
+        if !self.point.is_multiple_of(4) {
+            return;
+        }
+        let k = self.point / 4;
+        let at = HEAD + view::LEN + 2 * k;
+        (slab[at], slab[at + 1]) = (l, r);
+        slab[AT] = k as f32;
+        if k.is_multiple_of(64) {
+            let [ll, rr, lr, a, b, ab] = self.means;
+            let db = |x: f32| 10.0 * x.max(1e-12).log10();
+            let sound = ll + rr > 1e-8;
+            slab[LOW_MONO] = if a + b > 1e-9 {
+                ab / (a * b).sqrt().max(1e-12)
+            } else {
+                f32::NAN
+            };
+            slab[LOSS] = if sound {
+                db(0.5 * (ll + rr) + lr) - db(ll + rr)
+            } else {
+                f32::NAN
+            };
+            slab[LEAN] = if sound { db(ll) - db(rr) } else { f32::NAN };
+        }
+    }
+
+    /// PHASE and SCOPE: `x` are the track and the other one.
+    fn along(&mut self, slab: &mut [f32], x: [f32; 2], beat: f64) {
+        let phase = self.page == a::PHASE;
+        let x = match phase {
+            true => [(0, x[0]), (1, x[1])].map(|(k, x)| self.below[k].run(x, self.g)),
+            false => x,
+        };
+        let way = (beat / self.span).rem_euclid(1.0);
+        slab[AT] = way as f32;
+        let t = f64::from(x[0]);
+        if phase {
+            let strip = ((way * STRIPS as f64) as usize).min(STRIPS - 1);
+            if strip != self.strip {
+                if self.strip < STRIPS {
+                    slab[HEAD + 2 * COLUMNS + 3 * self.strip..][..3]
+                        .copy_from_slice(&self.energies);
+                }
+                (self.strip, self.energies) = (strip, [0.0; 3]);
+            }
+            let now = [x[0] * x[0], x[1] * x[1], x[0] * x[1]];
+            self.energies.iter_mut().zip(now).for_each(|(e, n)| *e += n);
+        } else {
+            // A turn is over where the way begins again.
+            if way < self.turn[3] && self.turn[3] > 0.0 {
+                let [top, squares, sum, _] = self.turn;
+                let n = (self.span / self.per_frame.max(1e-12)).max(1.0);
+                slab[TOP] = top as f32;
+                slab[RMS] = (squares / n).sqrt() as f32;
+                slab[DC] = (sum / n) as f32;
+                self.turn = [0.0; 4];
+            }
+            let [top, squares, sum, _] = self.turn;
+            self.turn = [top.max(t.abs()), squares + t * t, sum + t, way];
+        }
+        let place = (way - self.part.0) * self.part.1 * COLUMNS as f64;
+        if !(0.0..COLUMNS as f64).contains(&place) {
+            return;
+        }
+        let column = place as usize;
+        if column != self.column {
+            if self.count > 0.0 && self.column < COLUMNS {
+                let at = HEAD + self.column;
+                if phase {
+                    slab[at] = self.sums[0] / self.count;
+                    slab[at + COLUMNS] = self.sums[1] / self.count;
+                } else {
+                    for c in 0..2 {
+                        slab[at + 2 * c * COLUMNS] = self.low[c];
+                        slab[at + (2 * c + 1) * COLUMNS] = self.high[c];
+                    }
+                }
+                // Zoomed in there are fewer samples than columns: each fills those up to the next.
+                let (from, to) = (self.column + 1, column);
+                if to > from && to - from < 64 {
+                    self.fill(slab, from, to, x, phase);
+                }
+            }
+            self.column = column;
+            self.begin_column();
+        }
+        for (c, x) in x.into_iter().enumerate() {
+            self.low[c] = self.low[c].min(x);
+            self.high[c] = self.high[c].max(x);
+            self.sums[c] += x;
+        }
+        self.count += 1.0;
+    }
+
+    /// The columns `from` to `to` between the last sample and `x`, on a straight line.
+    fn fill(&self, slab: &mut [f32], from: usize, to: usize, x: [f32; 2], phase: bool) {
+        for c in 0..2 {
+            let last = self.sums[c] / self.count;
+            for k in from..to {
+                let v = last + (x[c] - last) * (k + 1 - from) as f32 / (to + 1 - from) as f32;
+                let at = HEAD + k;
+                match phase {
+                    true => slab[at + c * COLUMNS] = v,
+                    false => {
+                        slab[at + 2 * c * COLUMNS] = v;
+                        slab[at + (2 * c + 1) * COLUMNS] = v;
+                    }
+                }
+            }
+        }
+    }
+
+    fn level(&mut self, slab: &mut [f32], own: f32) {
+        let x = f64::from(own);
+        let [a0, b, c] = self.last;
+        let mut top = x.abs();
+        // Only where it is loud can something between the samples be over.
+        if b.abs().max(c.abs()) > 0.25 {
+            for t in [0.25, 0.5, 0.75] {
+                // Catmull-Rom between b and c, with a0 and x around.
+                let v = 0.5
+                    * (2.0 * b
+                        + (c - a0) * t
+                        + (2.0 * a0 - 5.0 * b + 4.0 * c - x) * t * t
+                        + (3.0 * b - a0 - 3.0 * c + x) * t * t * t);
+                top = top.max(v.abs());
+            }
         }
         self.last = [b, c, x];
         self.peak = self.peak.max(x.abs());
+        self.true_peak = self.true_peak.max(top);
         self.squares += x * x;
+        if top > 1.0 {
+            if self.rest == 0 {
+                self.clips += 1;
+            }
+            // What follows within 50 ms is the same one.
+            self.rest = (0.05 * self.fs) as u32;
+            self.over = self.over.max(db(top));
+            (slab[CLIPS], slab[OVER]) = (self.clips as f32, self.over);
+        }
+        self.rest = self.rest.saturating_sub(1);
         // The source as both channels of the sum.
-        let [shelf, high_pass] = &mut self.k;
+        let [shelf, high_pass] = &mut self.weigh;
         let weighted = high_pass.run(shelf.run(x));
-        self.k_energy += 2.0 * weighted * weighted;
-        // Vectorscope, interferometer, pitch.
-        self.petal
-            .frame(&mut slab[PETAL_AT..CORRELATION_AT], (l, r));
-        if let Some(c) = self.correlation.frame((l, r)) {
-            let next = slab[CORRELATION_AT] as usize % CORRELATIONS;
-            slab[CORRELATION_AT + 1 + next] = c;
-            slab[CORRELATION_AT] = ((next + 1) % CORRELATIONS) as f32;
-        }
-        if let Some(hz) = self.detector.frame(mono) {
-            self.pitch = hz;
-        }
+        self.energy += 2.0 * weighted * weighted;
         self.in_entry += 1;
-        if self.in_entry == self.entry {
-            self.entry_done(slab);
+        if self.in_entry < self.entry {
+            return;
         }
-    }
-
-    /// A 50 ms entry of the loudness and pitch histories.
-    fn entry_done(&mut self, slab: &mut [f32]) {
         let n = self.entry as f64;
-        self.energies[self.energy_at] = self.k_energy / n;
-        self.energy_at = (self.energy_at + 1) % self.energies.len();
-        let window = |entries: usize| {
-            let len = self.energies.len();
-            (1..=entries)
-                .map(|back| self.energies[(self.energy_at + len - back) % len])
-                .sum::<f64>()
-                / entries as f64
-        };
-        let (momentary, short_term) = (window(8), window(60));
-        self.momentary.add(momentary);
-        self.short_term.add(short_term);
-        let values = [
-            db(self.peak),
+        self.last_energies.rotate_left(1);
+        self.last_energies[29] = self.energy / n;
+        let mean = |k: usize| self.last_energies[30 - k..].iter().sum::<f64>() / k as f64;
+        let short = mean(4);
+        self.whole.add(short);
+        let floor = |v: f64| v.max(f64::from(FLOOR)) as f32;
+        let entry = [
+            floor(lufs(short)),
+            floor(lufs(mean(30))),
             db(self.true_peak),
             db((self.squares / n).sqrt()),
-            lufs(momentary).max(f64::from(FLOOR)) as f32,
-            lufs(short_term).max(f64::from(FLOOR)) as f32,
+            db(self.peak),
         ];
-        let next = slab[LOUDNESS_AT] as usize % LOUDNESS;
-        for (meter, value) in values.into_iter().enumerate() {
-            slab[LOUDNESS_AT + 1 + meter * LOUDNESS + next] = value;
-            let max = &mut slab[SUMMARY_AT + meter];
-            *max = max.max(value);
+        self.levels[self.at] = entry;
+        if self.page == a::LEVEL {
+            slab[HEAD + a::METERS * self.at..][..a::METERS].copy_from_slice(&entry);
         }
-        slab[LOUDNESS_AT] = ((next + 1) % LOUDNESS) as f32;
-        let summary = [self.momentary.integrated(), self.short_term.range()];
-        for (i, value) in summary.into_iter().enumerate() {
-            slab[SUMMARY_AT + METERS + i] = value.map_or(f32::NAN, |v| v as f32);
+        self.at = (self.at + 1) % ENTRIES;
+        if self.page == a::LEVEL {
+            slab[AT] = self.at as f32;
         }
-        let next = slab[PITCH_AT] as usize % PITCH;
-        slab[PITCH_AT + 1 + next] = self.pitch;
-        slab[PITCH_AT] = ((next + 1) % PITCH) as f32;
-        (
-            self.in_entry,
-            self.peak,
-            self.true_peak,
-            self.squares,
-            self.k_energy,
-        ) = (0, 0.0, 0.0, 0.0, 0.0);
+        slab[WHOLE] = self.whole.integrated().map_or(FLOOR, |v| v as f32);
+        (self.in_entry, self.peak, self.true_peak) = (0, 0.0, 0.0);
+        (self.squares, self.energy) = (0.0, 0.0);
+    }
+}
+
+/// What the window reads of it.
+#[derive(Clone, Copy)]
+pub struct Seen<'a>(&'a [f32]);
+
+pub fn seen(slab: &[f32]) -> Option<Seen<'_>> {
+    (slab.len() == LEN && slab[SEEN] > 0.0).then_some(Seen(slab))
+}
+
+impl<'a> Seen<'a> {
+    /// The page its numbers are of.
+    pub fn page(&self) -> usize {
+        self.0[SEEN] as usize - 1
     }
 
-    /// The FFT of the last [`FFT`] samples into the smoothed spectrum `out` (dB): rising with old-value weight 0.7,
-    /// falling with `Reactivity`'s.
-    fn spectrum(&mut self, out: &mut [f32]) {
-        for i in 0..FFT {
-            let j = usize::from(self.reversed[i]);
-            self.re[j] = self.ring[(self.written + i) % FFT] * self.window[i];
-            self.im[j] = 0.0;
-        }
-        let mut size = 2;
-        while size <= FFT {
-            let (half, step) = (size / 2, FFT / size);
-            for start in (0..FFT).step_by(size) {
-                for k in 0..half {
-                    let (c, s) = (self.cos[k * step], -self.sin[k * step]);
-                    let (a, b) = (start + k, start + k + half);
-                    let (re, im) = (
-                        self.re[b] * c - self.im[b] * s,
-                        self.re[b] * s + self.im[b] * c,
-                    );
-                    (self.re[b], self.im[b]) = (self.re[a] - re, self.im[a] - im);
-                    (self.re[a], self.im[a]) = (self.re[a] + re, self.im[a] + im);
-                }
-            }
-            size *= 2;
-        }
-        for (bin, shown) in out.iter_mut().enumerate() {
-            let magnitude = (self.re[bin].hypot(self.im[bin]) * self.norm).max(1e-6);
-            let new = (20.0 * magnitude.log10()).max(FLOOR);
-            let weight = if new > *shown { 0.7 } else { self.falling };
-            *shown = flush(weight * *shown + (1.0 - weight) * new);
-        }
+    fn body(&self) -> &'a [f32] {
+        &self.0[HEAD..]
+    }
+
+    /// SPECTRUM: the track and the other one; STEREO: the middle and the sides.
+    pub fn levels(&self) -> Option<Vec<[f32; 2]>> {
+        view::heard(&self.body()[..view::LEN]).map(|h| h.levels)
+    }
+
+    /// Hz, where there is one clear pitch.
+    pub fn pitch(&self) -> Option<f32> {
+        Some(self.0[PITCH]).filter(|hz| *hz > 0.0)
+    }
+
+    /// PHASE and SCOPE: how far through the span it is, 0..1.
+    pub fn way(&self) -> f32 {
+        self.0[AT]
+    }
+
+    /// PHASE: the two waves.
+    pub fn waves(&self) -> [&'a [f32]; 2] {
+        [0, 1].map(|c| &self.body()[c * COLUMNS..][..COLUMNS])
+    }
+
+    /// PHASE: the energy of the one, of the other, and of both together less those, by halves, in strip `k`.
+    pub fn strip(&self, k: usize) -> [f32; 3] {
+        let at = 2 * COLUMNS + 3 * k;
+        std::array::from_fn(|i| self.body()[at + i])
+    }
+
+    /// SCOPE: the lowest and the highest of the track (0) or the other one (1).
+    pub fn reach(&self, c: usize) -> [&'a [f32]; 2] {
+        [0, 1].map(|k| &self.body()[(2 * c + k) * COLUMNS..][..COLUMNS])
+    }
+
+    /// SCOPE: peak, average and offset of the last whole turn.
+    pub fn turn(&self) -> [f32; 3] {
+        [self.0[TOP], self.0[RMS], self.0[DC]]
+    }
+
+    /// LEVEL: the entry `back` entries ago.
+    pub fn entry(&self, back: usize) -> [f32; a::METERS] {
+        let k = (self.0[AT] as usize + 2 * ENTRIES - 1 - back) % ENTRIES;
+        std::array::from_fn(|i| self.body()[a::METERS * k + i])
+    }
+
+    /// The loudness of all that was heard, LUFS.
+    pub fn whole(&self) -> f32 {
+        self.0[WHOLE]
+    }
+
+    /// How often it was over 0 dB, and by how much at most.
+    pub fn clips(&self) -> (u32, f32) {
+        (self.0[CLIPS] as u32, self.0[OVER])
+    }
+
+    /// STEREO: how mono the lows are (-1..1), what is lost in mono and how far it leans to the left, both dB.
+    pub fn sides(&self) -> [Option<f32>; 3] {
+        [LOW_MONO, LOSS, LEAN].map(|k| Some(self.0[k]).filter(|v| v.is_finite()))
+    }
+
+    /// STEREO: the last points, left and right, the oldest first.
+    pub fn points(&self) -> impl Iterator<Item = [f32; 2]> + 'a {
+        let (body, at) = (&self.0[HEAD + view::LEN..], self.0[AT] as usize);
+        (1..=POINTS).map(move |k| {
+            let k = (at + k) % POINTS;
+            [body[2 * k], body[2 * k + 1]]
+        })
     }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::AudioEffect;
+    use std::f32::consts::TAU;
+
+    const FS: f32 = 48_000.0;
+
+    /// An Analyzer on `page` that hears `own` and `key` from the song's first beat on, at 120.
+    fn hear(
+        set: &[(usize, f32)],
+        seconds: f32,
+        own: impl Fn(f32) -> [f32; 2],
+        key: impl Fn(f32) -> f32,
+    ) -> Vec<f32> {
+        let mut effect = AudioEffect::new(a::ANALYZER, FS).unwrap();
+        set.iter()
+            .for_each(|&(k, v)| effect.set_parameter(k, v).unwrap());
+        let frames = (seconds * FS) as usize;
+        for from in (0..frames).step_by(480) {
+            view::look();
+            let at = |k: usize| (from + k) as f32 / FS;
+            let (mut l, mut r): (Vec<f32>, Vec<f32>) =
+                (0..480).map(|k| own(at(k))).map(|[l, r]| (l, r)).unzip();
+            let keys: Vec<f32> = (0..480).map(|k| key(at(k))).collect();
+            let context = ProcessContext {
+                sample_rate: FS,
+                tempo_bpm: 120.0,
+                start_beat: from as f64 / FS as f64 * 2.0,
+                playing: true,
+            };
+            effect
+                .process_keyed(&mut l, &mut r, Some((&keys, &keys)), context)
+                .unwrap();
+        }
+        effect.analysis().to_vec()
+    }
+
+    fn page(k: usize) -> (usize, f32) {
+        (a::PAGE, a::item_value(k, 5))
+    }
+
+    fn sine(hz: f32, level: f32) -> impl Fn(f32) -> f32 {
+        move |t| level * (TAU * hz * t).sin()
+    }
 
     #[test]
-    fn the_ring_counters_stay_inside_their_rings() {
-        // A running count would overflow wasm32's usize after about a day of audio at 48 kHz.
-        let mut analyzer = Analyzer::new(48_000.0);
-        let mut slab = vec![0.0; LEN];
-        analyzer.reset(&mut slab);
-        for _ in 0..3 * FFT + 7 {
-            analyzer.frame(&mut slab, (0.1, 0.1));
-            assert!(analyzer.written < FFT, "{}", analyzer.written);
-            let detector = &analyzer.detector;
-            assert!(
-                detector.written < detector.ring.len(),
-                "{}",
-                detector.written
-            );
-        }
+    fn the_spectrum_hears_both_tracks_and_names_the_pitch() {
+        let (one, two) = (sine(220.0, 0.5), sine(2000.0, 0.25));
+        let slab = hear(&[page(a::SPECTRUM)], 1.0, |t| [one(t); 2], two);
+        let seen = seen(&slab).unwrap();
+        assert_eq!(seen.page(), a::SPECTRUM);
+        let levels = seen.levels().unwrap();
+        let top = |c: usize| {
+            (0..levels.len())
+                .max_by(|&x, &y| levels[x][c].total_cmp(&levels[y][c]))
+                .map(|k| (view::band_hz(k as f32), levels[k][c]))
+                .unwrap()
+        };
+        assert!((top(0).0 / 220.0 - 1.0).abs() < 0.03 && (top(0).1 + 6.0).abs() < 1.0);
+        assert!((top(1).0 / 2000.0 - 1.0).abs() < 0.03 && (top(1).1 + 12.0).abs() < 1.0);
+        assert!((seen.pitch().unwrap() - 220.0).abs() < 1.0);
+    }
+
+    #[test]
+    fn phase_sees_whether_two_tracks_help_each_other() {
+        // 2 Hz beats: 60 Hz turns whole in each.
+        let together = |turn: f32| {
+            let one = sine(60.0, 0.5);
+            let two = move |t: f32| 0.5 * (TAU * (60.0 * t + turn)).sin();
+            let slab = hear(&[page(a::PHASE)], 2.0, |t| [one(t); 2], two);
+            let seen = seen(&slab).unwrap();
+            let all = (0..STRIPS).fold([0.0; 3], |sum: [f32; 3], k| {
+                std::array::from_fn(|i| sum[i] + seen.strip(k)[i])
+            });
+            2.0 * all[2] / (all[0] + all[1])
+        };
+        assert!(together(0.0) > 0.98);
+        assert!(together(0.5) < -0.98);
+        assert!(together(0.25).abs() < 0.05);
+    }
+
+    #[test]
+    fn the_scope_stands_still_on_the_beat() {
+        // One strike on each beat, another sound on the other track.
+        let strike = |t: f32| if (t * 2.0).fract() < 0.02 { 0.8 } else { 0.0 };
+        let slab = hear(
+            &[page(a::SCOPE), (a::SPAN, 2.0 / 3.0)],
+            2.2,
+            |t| [strike(t); 2],
+            sine(50.0, 0.3),
+        );
+        let s = seen(&slab).unwrap();
+        let [low, high] = s.reach(0);
+        assert!(high[2..18].iter().all(|v| *v > 0.79) && low[2..18].iter().all(|v| *v > 0.79));
+        assert!(high[24..].iter().all(|v| *v == 0.0), "only there");
+        assert!((s.turn()[0] - 0.8).abs() < 1e-3);
+        assert!(s.reach(1)[1].iter().fold(0.0f32, |m, v| m.max(*v)) > 0.29);
+        // Zoomed in on the strike: every column has its sample.
+        let zoomed = [page(a::SCOPE), (a::SPAN, 0.0), (a::ZOOM, 1.0)];
+        let slab = hear(&zoomed, 2.2, |t| [sine(400.0, 0.5)(t); 2], |_| 0.0);
+        let [low, high] = seen(&slab).unwrap().reach(0);
+        let jump = high
+            .windows(2)
+            .fold(0.0f32, |m, w| m.max((w[1] - w[0]).abs()));
+        assert!(
+            jump < 0.03 && high.iter().zip(low).all(|(h, l)| h - l < 0.06),
+            "{jump}"
+        );
+    }
+
+    #[test]
+    fn the_level_goes_on_while_another_page_is_open() {
+        let mut effect = AudioEffect::new(a::ANALYZER, FS).unwrap();
+        let context = ProcessContext {
+            sample_rate: FS,
+            tempo_bpm: 120.0,
+            start_beat: 0.0,
+            playing: true,
+        };
+        // 4 s at -6 dB, over 0 dB for two moments of them.
+        let x: Vec<f32> = (0..4 * 48_000)
+            .map(|i| {
+                let t = i as f32 / FS;
+                let loud = (1.0..1.01).contains(&t) || (2.0..2.01).contains(&t);
+                sine(1000.0, if loud { 1.2 } else { 0.5 })(t)
+            })
+            .collect();
+        effect
+            .process(&mut x.clone(), &mut x.clone(), context)
+            .unwrap();
+        effect
+            .set_parameter(page(a::LEVEL).0, page(a::LEVEL).1)
+            .unwrap();
+        let s = seen(effect.analysis()).unwrap();
+        let [short, long, highest, average, peak] = s.entry(0);
+        assert!(
+            (short + 6.0).abs() < 0.5 && (long - short).abs() < 0.5,
+            "{short} {long}"
+        );
+        assert!((peak + 6.02).abs() < 0.05 && highest >= peak - 1e-3 && highest < peak + 0.1);
+        assert!((average + 9.03).abs() < 0.05);
+        assert!((s.whole() + 6.0).abs() < 0.6);
+        let (clips, over) = s.clips();
+        assert_eq!(clips, 2);
+        assert!((over - 1.58).abs() < 0.1);
+        effect.set_screen(a::RESET, 1.0);
+        let s = seen(effect.analysis()).unwrap();
+        assert_eq!((s.clips().0, s.entry(0)[0]), (0, FLOOR));
+    }
+
+    #[test]
+    fn stereo_knows_what_mono_loses() {
+        let (a1, b1) = (sine(60.0, 0.5), sine(3000.0, 0.3));
+        let slab = hear(
+            &[page(a::STEREO)],
+            4.0,
+            |t| [a1(t) + b1(t), a1(t) - b1(t)],
+            |_| 0.0,
+        );
+        let s = seen(&slab).unwrap();
+        let [low, loss, lean] = s.sides().map(Option::unwrap);
+        assert!(low > 0.98, "{low}");
+        // 0.09 of 0.34 is in the sides.
+        assert!((loss + 1.33).abs() < 0.2, "{loss}");
+        assert!(lean.abs() < 0.2);
+        let levels = s.levels().unwrap();
+        let at = |hz: f32| ((hz / 20.0).ln() / 1000f32.ln() * view::BANDS as f32) as usize;
+        assert!(levels[at(60.0)][0] > levels[at(60.0)][1] + 30.0);
+        assert!(levels[at(3000.0)][1] > levels[at(3000.0)][0] + 30.0);
+        assert!(s.points().any(|[l, r]| (l - r).abs() > 0.3));
+    }
+
+    #[test]
+    fn nobody_looks_nothing_is_worked_out() {
+        let mut effect = AudioEffect::new(a::ANALYZER, FS).unwrap();
+        effect
+            .set_parameter(a::PAGE, a::item_value(a::SCOPE, 5))
+            .unwrap();
+        let before = effect.analysis().to_vec();
+        assert!(before[HEAD..].iter().all(|v| *v == 0.0));
+        assert_eq!(seen(&before).unwrap().page(), a::SCOPE);
     }
 }

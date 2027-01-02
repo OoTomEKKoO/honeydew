@@ -1,5 +1,5 @@
 //! Reference effect parameters for registry tests, one row per parameter in UI order.
-//! Tuner and Analyzer have only their Enable row.
+//! Tuner has only its Enable row.
 //! Columns: module id, param #, automation name, default (normalised), default display text, "Steps / display range".
 
 pub type Row = (u16, usize, &'static str, f32, &'static str, &'static str);
@@ -176,8 +176,30 @@ pub const ROWS: &[Row] = &[
     (25, 20, r#"(none)"#, 0.0, r#"0"#, r#"0…100 (v×100)"#),
     (25, 21, r#"(none)"#, 0.0, r#"0"#, r#"0…100 (v×100)"#),
     (25, 22, r#"(none)"#, 0.0, r#"0"#, r#"0…100 (v×100)"#),
-    // Analyzer: no params but Enable.
+    // Analyzer: Enable, then Honeydew's own.
     (26, 0, r#"Enable"#, 1.0, r#"On"#, r#"options: Off, On"#),
+    (26, 1, r#"Page"#, 0.0, r#"SPECTRUM"#, r#"options: SPECTRUM, PHASE, SCOPE, LEVEL, STEREO"#),
+    (26, 2, r#"Shift"#, 0.0, r#"0.0 ms"#, r#"0.0 ms … 20.0 ms"#),
+    (26, 3, r#"Flip"#, 0.0, r#"Off"#, r#"options: Off, On"#),
+    (26, 4, r#"Mono To"#, 0.0, r#"OFF"#, r#"OFF … 500 Hz"#),
+    (26, 5, r#"Up To"#, 0.1577, r#"150 Hz"#, r#"60 Hz … 20 kHz"#),
+    (26, 6, r#"Beats"#, 0.0, r#"1 BEAT"#, r#"options: 1 BEAT, 1 BAR"#),
+    (26, 7, r#"Span"#, 0.333333, r#"1/2"#, r#"options: 1/4, 1/2, 1 BEAT, 1 BAR"#),
+    (26, 8, r#"Zoom"#, 0.0, r#"1.0x"#, r#"1.0x … 16.0x"#),
+    (26, 9, r#"Place"#, 0.0, r#"0 %"#, r#"0 % … 100 %"#),
+    (26, 10, r#"Height"#, 0.5, r#"+0 dB"#, r#"-24 dB … +24 dB"#),
+    (26, 11, r#"Hold"#, 0.0, r#"LIVE"#, r#"options: LIVE, AVERAGE, PEAKS"#),
+    (26, 12, r#"Target"#, 0.8, r#"-8.0 LUFS"#, r#"-24.0 LUFS … -4.0 LUFS"#),
+    (26, 13, r#"Time"#, 0.4, r#"30 s"#, r#"10 s … 60 s"#),
+    (26, 14, r#"Show"#, 0.0, r#"BY PITCH"#, r#"options: BY PITCH, CLOUD"#),
+    (26, 15, r#"Speed"#, 0.5, r#"MEDIUM"#, r#"SLOW … FAST"#),
+    (26, 16, r#"Tilt"#, 0.6875, r#"4.5 dB"#, r#"-12.0 dB … 12.0 dB"#),
+    (26, 17, r#"Channel"#, 1.0, r#"L + R"#, r#"options: LEFT, RIGHT, L + R"#),
+    (26, 18, r#"DC Block"#, 0.0, r#"Off"#, r#"options: Off, On"#),
+    (26, 19, r#"Input Gain"#, 0.5, r#"+0.0 dB"#, r#"-20.0 dB … +20.0 dB"#),
+    (26, 20, r#"Tuning"#, 0.5, r#"440 Hz"#, r#"400 Hz … 480 Hz"#),
+    (26, 21, r#"Scale"#, 0.0, r#"OCTAVES"#, r#"options: OCTAVES, HERTZ"#),
+    (26, 22, r#"Meter"#, 0.0, r#"SHORT"#, r#"options: SHORT, LONG, HIGHEST, AVERAGE, PEAK"#),
     (27, 0, r#"Enable"#, 1.0, r#"On"#, r#"options: Off, On"#),
     (27, 2, r#"Asymmetry"#, 0.0, r#"0 dB"#, r#"0 dB … 66 dB; 66·v² dB, `%.0f dB` (C). Continuous; "66 steps" only snaps recorded automation to trunc(65v)/65"#),
     (27, 1, r#"Threshold"#, 0.0, r#"-60 dB"#, r#"-60 dB … -30 dB … 0 dB; ≈ -60 + 60·v dB"#),

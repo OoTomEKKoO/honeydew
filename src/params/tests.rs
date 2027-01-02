@@ -21,7 +21,7 @@ const OVERVIEW: [(u16, &str, &str, usize, bool, Role); 39] = [
     (20, "Leveller", "Leveller", 3, false, Role::Effect),
     (24, "Tuner", "Tuner", 1, false, Role::Effect),
     (25, "Pitcher", "Pitcher", 23, false, Role::Effect),
-    (26, "Analyzer", "Analyzer", 1, false, Role::Effect),
+    (26, "Analyzer", "Analyzer", 23, false, Role::Effect),
     (27, "Gate", "Gate", 9, false, Role::Effect),
     (28, "Limiter", "Limiter", 5, false, Role::Effect),
     (29, "Autoduck", "Autoduck", 8, false, Role::Effect),
@@ -132,7 +132,7 @@ const KEYS: &[&str] = &[
 
 #[test]
 fn tab_strips_follow_the_pages_column() {
-    let expected: [(u16, &[&str]); 15] = [
+    let expected: [(u16, &[&str]); 14] = [
         (3, &["BAND 1", "BAND 2", "BAND 3", "BAND 4"]),
         (
             4,
@@ -150,12 +150,6 @@ fn tab_strips_follow_the_pages_column() {
         (12, &["MAIN", "TUNE", "MIXER"]),
         (16, &["1/4", "3/8", "1/2", "3/4", "1/1"]),
         (25, &["Basic", "Advanced"]),
-        (
-            26,
-            &[
-                "SPECTRUM", "SCOPE", "LOUDNESS", "STEREO", "PITCH", "SETTINGS",
-            ],
-        ),
         (27, &["LEVEL", "ENVELOPE"]),
         (30, KEYS),
         (32, &["MAIN", "TUNE", "MIXER"]),

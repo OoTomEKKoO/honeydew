@@ -1152,7 +1152,13 @@ fn card_sheet(
         true => &[],
         false => &LEVELS,
     };
-    let height = match levels.len() {
+    // What is set once and then left alone.
+    let own: &[(usize, &str, &[&str])] = match module.type_id {
+        honeydew_audio::analyzer::ANALYZER => &panels::ANALYZER_SHEET,
+        _ => &[],
+    };
+    let specs = crate::params::module_spec(module.type_id).map_or(&[][..], |s| s.params);
+    let height = match levels.len() + own.len() {
         0 => 0.0,
         n => ROW * n as f32 + 0.2 + UNDER,
     };
@@ -1163,13 +1169,38 @@ fn card_sheet(
         let trough = room.with_max_y(room.bottom() - m.u(UNDER));
         gear::glass(ui.painter(), cx, trough, m.u(0.24));
         let rows = trough.shrink2(vec2(m.u(0.3), m.u(0.1)));
-        for (k, &(index, name)) in levels.iter().enumerate() {
+        let rest = own.iter().map(|&(p, name, items)| (p as i32, name, items));
+        let all = levels
+            .iter()
+            .map(|&(i, name)| (i, name, &[][..]))
+            .chain(rest);
+        for (k, (index, name, items)) in all.enumerate() {
             let top = rows.top() + k as f32 * m.u(ROW);
             let row = Rect::from_x_y_ranges(rows.x_range(), top..=top + m.u(ROW));
-            let spec = COMMON.iter().find(|c| c.0 == index).expect("common").1;
-            let value = module.param_mut(index).expect("a common param");
+            let common = COMMON.iter().find(|c| c.0 == index).map(|c| c.1);
+            let Some(spec) = common.or_else(|| specs.get(index as usize).copied()) else {
+                continue;
+            };
+            let Some(value) = module.param_mut(index) else {
+                continue;
+            };
             let word = row.with_max_x(row.left() + m.u(2.6));
             let track = row.with_min_x(word.right());
+            let quiet = gear::ink(cx, 0.6);
+            gear::label(ui.painter(), cx, word, Align2::LEFT_CENTER, name, 8, quiet);
+            if !items.is_empty() {
+                let now = (*value * (items.len() - 1) as f32).round() as usize;
+                let keys: Vec<gear::Key> = (items.iter().enumerate())
+                    .map(|(k, t)| gear::Key::new(t, (k == now).then_some(gear::light(cx))))
+                    .collect();
+                let r = track.shrink2(vec2(0.0, m.u(0.12)));
+                let tapped = gear::rail(ui, cx, id.with(("own", index)), r, &keys).tapped;
+                if let Some(k) = tapped.filter(|k| *k != now) {
+                    *value = k as f32 / (items.len() - 1) as f32;
+                    changed.push(index);
+                }
+                continue;
+            }
             let c = Control {
                 menu: ParamMenu::bound(links::has(&linked, instance_id, index)),
                 fine_tune: crate::ui::fine_tune::module_param(&spec),
@@ -1184,8 +1215,6 @@ fn card_sheet(
                 param: index,
             };
             touch = Touch::new(target, widgets::signal(ui, c.id)).or(touch);
-            let quiet = gear::ink(cx, 0.6);
-            gear::label(ui.painter(), cx, word, Align2::LEFT_CENTER, name, 8, quiet);
         }
     };
     let items = sheet_groups(items);

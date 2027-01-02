@@ -3505,6 +3505,14 @@ impl HoneydewApp {
                 (actions, navs, overlay_navs, app.edit)
             })
             .inner;
+        // The window pulled out of an Analyzer floats over all of it.
+        let racked = (self.nav.overlays.iter()).find_map(|o| match o {
+            Overlay::Rack(c) => Some(*c),
+            _ => None,
+        });
+        let live = snapshot.as_ref().filter(|s| !s.stream_failed);
+        let heard = live.map(|s| &s.module_meters[..]);
+        crate::ui::pinned::show(ctx, &cx, &self.song, racked, heard);
         // Before anything else reads the song: its own values, for the edits, the undo steps and the engines.
         self.hide_automation(edit == Some(SongEdit::Replaced));
         if midi_rescan {
@@ -4148,6 +4156,7 @@ mod tests {
     mod drum_browser;
     mod pictures;
     // The surface resized between frames (a phone's rotation; PR #87).
+    mod analyzer;
     mod eq_one;
     mod limiter_one;
     mod room_one;

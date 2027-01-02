@@ -2541,6 +2541,12 @@ fn the_equalizer_at_the_end_of_a_track_does_not_allocate() {
     module.params[honeydew_audio::distortion::FEEDBACK] = 0.8;
     // A limiter that looks for its level on the master.
     let _ = (song.channels[0].rack).add(honeydew_audio::limiter_one::LIMITER);
+    // An Analyzer held against the other track, whose pages are turned through.
+    use honeydew_audio::analyzer as a;
+    let analyzer = song.channels[1].rack.add(a::ANALYZER);
+    let module = song.channels[1].rack.get_mut(analyzer).unwrap();
+    module.sidechain = Some(key);
+    (module.params[a::SHIFT], module.params[a::MONO_TO]) = (0.5, 0.5);
     let (id, _) = song.channels[1].rack.open_eq();
     let module = song.channels[1].rack.get_mut(id).unwrap();
     module.sidechain = Some(key);
@@ -2563,6 +2569,11 @@ fn the_equalizer_at_the_end_of_a_track_does_not_allocate() {
     let events = events_during(|| {
         for i in 0..150 {
             honeydew_audio::filter::view::look();
+            if i % 10 == 0 {
+                let page = a::item_value(i / 10 % 5, a::PAGES.len());
+                engine.set_setting(1, analyzer, a::PAGE_NOW, page);
+                engine.set_setting(1, analyzer, a::RESET, (i / 10 % 2) as f32);
+            }
             let frames = BLOCKS[i % BLOCKS.len()];
             engine.render(&mut output[..frames * 2], 2);
             match i % 30 {
