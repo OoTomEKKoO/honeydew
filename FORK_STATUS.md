@@ -8,7 +8,11 @@ Kurz halten: nur, was jetzt gilt. Ist ein Auftrag erledigt und vom Besitzer best
 
 **Ausgangspunkt:** Zweig `claude/exciting-johnson-fcsrtx`. Letzte APK: 2.1., Lauf 53259822570 auf `7551397`. ★ Klang-Referenz bleibt `2bc7d7e` (`STAENDE.md`). Alle Hörseiten und Umfragen sind beantwortet, nichts ist mehr offen.
 
-**Entschieden im Fragen-Panel (2.1.):** wird gerade gefragt.
+**Entschieden im Fragen-Panel (2.1.):**
+- **Aufteilung:** „Reparaturen noch hier … neue Funktionen sauber in neuer Sitzung mit ausführlicher Übergabe.“ Also A und B baut die Sitzung vom 2.1., **C und D (FLIP, COMP) baut die neue Sitzung**. Dafür fehlt noch der genaue Ablauf „Slice antippen, Zoom auf den Slice usw.“: sauber ausarbeiten und hier beschreiben.
+- **EQ-Zoom:** nur auf dem Lineal der Frequenzen: hoch/runter zoomt, seitlich verschiebt, Doppeltipp stellt zurück. Im Bild selbst zoomt nichts mehr.
+- **OTT:** C Voll ab Werk, B Dicht als Preset für den ganzen Beat.
+- **STAIRS:** eine Stufe je Rasterschritt, passt sich der Länge an.
 
 ### A. Fehler und Nachbesserungen
 
