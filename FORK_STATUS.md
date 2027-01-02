@@ -464,6 +464,13 @@ Gebaut (30.12.), wartet auf APK und Test:
 
 ## 1c. Gemerkt für später (nicht bauen, erst abstimmen)
 
+- **Automations-Build (Besitzer, 2.1., nach dem Build vom 2.1.):**
+  - Sehr viele der neuen Knobs und Buttons sind nicht automatisierbar. Einmal alles durchgehen und als Ziele führen, auch Buttons der Module und des Gehäuses, soweit es Sinn macht. Erst Liste zeigen, dann bauen.
+  - Automations in der Timeline übersichtlicher gestalten (erst PNG).
+- **DECAY ganz nach oben gekrümmt: ZUM ZWEITEN MAL gemeldet (2.1., zuerst 31.12.).** Die Linie läuft kurz vor dem Punkt senkrecht hinunter statt sauber bis zum Punkt.
+  Vermutete Ursache (im Code gelesen, noch nicht im Test nachgestellt): `over_time` in `src/ui/mod_window.rs` zeichnet `1 - fall(exp(-4.6 t), bend)`. Am Punkt (t = 1) ist der Rest 0,01; `fall` nimmt bei voller Krümmung die 4. Wurzel, also 0,32, und dort springt die Linie auf 0. `bent_stage` (`src/song/mods.rs`) für die MOD-Leiste ebenso prüfen.
+  Bild und Klang müssen zusammen stimmen: Ändert sich dafür die Kurve im Klang, erst Hörprobe. Test: Linie bei SUSTAIN 0 ohne Sprung bis zum Punkt.
+
 - **Zwei Modulatoren auf demselben Knob** (Besitzer, 29.12.): Der AMOUNT von jedem soll am Knob zu sehen sein. Beispiel: einer 50 %, der andere 100 % → die ersten 50 % in der Farbe des ersten, die übrigen 50 % in der Farbe des zweiten. Oder: die Farbe schaltet auf den Modulator um, den man unten zuletzt berührt hat.
 
 ## 1d. Room One, das Raum-Modul (Besitzer, 30.12.)
