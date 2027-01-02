@@ -1011,6 +1011,15 @@ impl ModBar {
                     did = self.source(ui, app, (c, key), &mut now, room);
                     did == Did::Deleted || self.armed.is_some_and(|a| a.source == key)
                 });
+                // Stairs keep to the grid, however long the curve is now (owner, 2.1.).
+                if matches!(did, Did::Live | Did::Built)
+                    && now.cells() != was.cells()
+                    && now.nodes == was.nodes
+                    && shapes::are_stairs(&now.nodes)
+                {
+                    now.nodes = shapes::stairs(now.cells());
+                    did = if did == Did::Live { Did::Shaped } else { did };
+                }
                 self.keep(&ctx, app, (c, k), &was, now, did);
                 close
             }
@@ -1463,8 +1472,9 @@ impl ModBar {
             List::Curve => {
                 self.draws = false;
                 s.pointed();
-                let cells = SNAPS[usize::from(s.picks[SNAP]).min(SNAPS.len() - 1)].1;
+                let cells = s.cells();
                 s.nodes = match picked.checked_sub(CHANGES) {
+                    None if shapes::NAMES[picked] == "STAIRS" => shapes::stairs(cells),
                     None => shapes::ready(picked),
                     Some(0) => {
                         // Never the same twice: the clock's last bits.

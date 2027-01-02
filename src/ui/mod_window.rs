@@ -9,8 +9,7 @@ use eframe::egui::{
 
 use super::mod_bar::{Did, LEFT, MID, text};
 use crate::song::mods::{
-    self, BEND, FM_AMOUNT, FM_RATIO, MAX_NODES, ModKind, ModSource, PLAYS, SMOOTH, SNAP, SNAPS,
-    SWINGS,
+    self, BEND, FM_AMOUNT, FM_RATIO, MAX_NODES, ModKind, ModSource, PLAYS, SMOOTH, SWINGS,
 };
 use crate::theme::Tint;
 use crate::ui::UiCtx;
@@ -306,7 +305,7 @@ pub(super) fn large(
         _ => {
             let parts = match s.kind {
                 ModKind::Steps => s.steps.len().max(1),
-                ModKind::Curve => snap(s).max(8),
+                ModKind::Curve => s.cells().max(4),
                 ModKind::Motion => (s.beats as usize).clamp(4, 64),
                 _ => 8,
             };
@@ -579,10 +578,6 @@ pub(super) fn fm(ui: &Ui, cx: &UiCtx, window: Rect, s: &ModSource, ink: Color32)
     painter.add(gear::wire(points, 1.8 * m.t(), ink));
 }
 
-fn snap(s: &ModSource) -> usize {
-    SNAPS[usize::from(s.picks[SNAP]).min(SNAPS.len() - 1)].1
-}
-
 /// The middle of the way from point `k` of an MSEG to the next, by which it is bent.
 fn bend_at(s: &ModSource, k: usize) -> [f32; 2] {
     let x = 0.5 * (s.nodes[k][0] + s.nodes[k + 1][0]);
@@ -617,7 +612,7 @@ pub(super) fn mseg(
     };
     let was = s.clone();
     let hand = (r.interact_pointer_pos()).filter(|_| r.is_pointer_button_down_on());
-    let cells = snap(s);
+    let cells = s.cells();
     let rounded = |x: f32| match cells {
         0 => x,
         n => (x * n as f32).round() / n as f32,
@@ -1016,7 +1011,7 @@ mod tests {
             s.nodes = mods::shapes::ready(k);
             stairs(&s).levels().count()
         };
-        assert_eq!((of(4), of(6), of(1), of(7)), (2, 4, 0, 0));
+        assert_eq!((of(4), of(6), of(1), of(7)), (2, 8, 0, 0));
     }
 
     /// What is drawn comes down to a few points that are far enough apart to be taken hold of, and sounds the same.

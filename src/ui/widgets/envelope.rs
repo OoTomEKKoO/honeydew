@@ -94,20 +94,26 @@ impl Axis {
     }
 }
 
-/// The way `of` a stage that falls as it is drawn: one that stays up to the last and then drops comes down to its point in a
-/// bow, where the true line would fall upon it like a wall (owner, 31.12.). No ear tells these last milliseconds apart.
+/// The way `of` a stage that falls as it is drawn: one that stays up to the last and then drops, or is not down yet when its
+/// time is over, comes down to its point in an even bow, where the true line would fall upon it like a wall (owner, 31.12.
+/// and 2.1.). The true line is left from its middle on, or later, where it is steep enough to get there by itself.
 fn landed(of: &dyn Fn(f32) -> f32, t: f32) -> f32 {
-    const FROM: f32 = 0.8;
-    if t <= FROM {
+    if t <= 0.5 {
         return of(t);
     }
-    // What is left there, and how quickly it goes at that place.
-    let left = 1.0 - of(FROM);
-    let falls = (of(FROM) - of(FROM - 0.01)) * (1.0 - FROM) / 0.01;
-    if falls >= left {
+    // What is left at `x`, and how far it would go from there as quickly as it goes there.
+    let at = |x: f32| (1.0 - of(x), (of(x) - of(x - 0.01)) * (1.0 - x) / 0.01);
+    let Some(from) = (50..100)
+        .map(|x| x as f32 / 100.0)
+        .find(|x| at(*x).1 < at(*x).0)
+    else {
+        return of(t);
+    };
+    if t <= from {
         return of(t);
     }
-    let u = (1.0 - t) / (1.0 - FROM);
+    let (left, falls) = at(from);
+    let u = (1.0 - t) / (1.0 - from);
     of(t).max(1.0 - u * (2.0 * left - falls + (falls - left) * u))
 }
 
@@ -557,5 +563,29 @@ mod tests {
             assert!((d.level(p.x) - p.y).abs() < 0.02, "{p:?}");
         }
         assert!(ends.is_sorted() && d.at(1.5) > ends[0] && d.at(4.5) > ends[3]);
+    }
+
+    /// However far DECAY and RELEASE are bent, the line comes to its point evenly and does not drop to it (owner, twice).
+    #[test]
+    fn a_bent_fall_is_drawn_without_a_wall() {
+        use honeydew_audio::wavetable_osc as w;
+        for k in 0..=20 {
+            let bend = k as f32 / 20.0;
+            let decay = |t: f32| 1.0 - w::fall((-4.6 * t).exp(), bend);
+            let release = |t: f32| 1.0 - w::fall(1.0 - t, bend);
+            let bar = |t: f32| crate::song::mods::bent_stage(1, bend, t);
+            for (name, of) in [
+                ("decay", &decay as &dyn Fn(f32) -> f32),
+                ("release", &release),
+                ("bar", &bar),
+            ] {
+                let line: Vec<f32> = (0..=200).map(|x| landed(of, x as f32 / 200.0)).collect();
+                assert!((line[200] - 1.0).abs() < 1e-3, "{name} {bend}");
+                for (x, d) in line.windows(2).enumerate().skip(100) {
+                    let step = d[1] - d[0];
+                    assert!((-1e-4..0.025).contains(&step), "{name} {bend} {x}: {step}");
+                }
+            }
+        }
     }
 }

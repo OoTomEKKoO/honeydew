@@ -520,6 +520,23 @@ impl ModSource {
         parts / f64::from(hertz(self.params[RATE]))
     }
 
+    /// How many cells a cycle's grid has, 0 without one: as many of SNAP's as its length holds (owner, 2.1.), but at least
+    /// four and no more than 64, each then so many times as short or long as it takes.
+    pub fn cells(&self) -> usize {
+        let snap = SNAPS[usize::from(self.picks[SNAP]).min(SNAPS.len() - 1)].1;
+        if snap == 0 || self.freerun() {
+            return snap;
+        }
+        let mut cells = self.cycle() * snap as f64 / 4.0;
+        while cells < 3.99 {
+            cells *= 2.0;
+        }
+        while cells > 64.0 {
+            cells *= 0.5;
+        }
+        cells.round() as usize
+    }
+
     /// How many beats a cycle takes.
     pub fn cycle(&self) -> f64 {
         let rate = chosen(&RATES, self.params[RATE]).1;
@@ -588,6 +605,22 @@ pub fn opens_at(v: f32) -> f32 {
     }
 }
 
+/// How much of the way a bend has gone in the middle of its time.
+pub fn middle(bend: f32) -> f32 {
+    0.5_f32.powf((6.0 * (0.5 - bend)).exp2())
+}
+
+/// A way after the part `t` of its time. It bends evenly from its one end to the other (owner, 2.1.): a power of `t`, as it
+/// was before, goes off upright where it is bent far. Backwards, or a part of it, is such a way too.
+fn way(bend: f32, t: f32) -> f32 {
+    let mid = middle(bend);
+    let k = 2.0 * (mid / (1.0 - mid)).ln();
+    match k.abs() < 1e-3 {
+        true => t,
+        false => (1.0 - (-k * t).exp()) / (1.0 - (-k).exp()),
+    }
+}
+
 /// The curve through `all` ([`ModSource::nodes`]) at `x`.
 pub fn nodes(all: &[[f32; 3]], x: f32) -> f32 {
     let k = all.partition_point(|n| n[0] <= x);
@@ -598,7 +631,7 @@ pub fn nodes(all: &[[f32; 3]], x: f32) -> f32 {
         return a[1];
     };
     let t = (x - a[0]) / (b[0] - a[0]).max(1e-6);
-    a[1] + (b[1] - a[1]) * t.powf((6.0 * (0.5 - a[2])).exp2())
+    a[1] + (b[1] - a[1]) * way(a[2], t.clamp(0.0, 1.0))
 }
 
 /// See [`ModSource::swing`].

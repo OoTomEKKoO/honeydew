@@ -1,7 +1,7 @@
 //! What the MSEG of the MOD bar has under SHAPE (owner, 31.12.): curves that are ready, and what is done to the one there
 //! is. A curve is the points of [`super::ModSource::nodes`]: place, height and the bend of the way to the next.
 
-use super::{MAX_NODES, nodes};
+use super::{MAX_NODES, middle, nodes};
 
 /// A point.
 type Node = [f32; 3];
@@ -33,10 +33,10 @@ pub fn ready(k: usize) -> Vec<Node> {
         // A quarter of a sine is this bend of a straight way, to within a twentieth: closer would take more points than one
         // wants to pull at.
         0 => vec![
-            [0.0, 0.5, 0.617],
-            [0.25, 1.0, 0.366],
-            [0.5, 0.5, 0.617],
-            [0.75, 0.0, 0.366],
+            [0.0, 0.5, 0.6595],
+            [0.25, 1.0, 0.3674],
+            [0.5, 0.5, 0.6595],
+            [0.75, 0.0, 0.3674],
             [1.0, 0.5, 0.5],
         ],
         1 => vec![[0.0, 0.0, 0.5], [0.5, 1.0, 0.5], [1.0, 0.0, 0.5]],
@@ -51,13 +51,7 @@ pub fn ready(k: usize) -> Vec<Node> {
                 [1.0, 0.0, 0.5],
             ]
         }
-        6 => (0..4)
-            .flat_map(|q| {
-                let (from, v) = (q as f32 / 4.0, q as f32 / 3.0);
-                let to = if q == 3 { 1.0 } else { from + 0.25 - EDGE };
-                [[from, v, 0.5], [to, v, 0.5]]
-            })
-            .collect(),
+        6 => stairs(8),
         7 => vec![[0.0, 1.0, QUICK], [1.0, 0.0, 0.5]],
         8 => vec![[0.0, 0.0, SLOW], [1.0, 1.0, 0.5]],
         9 => hits(&[0.0, 0.5]),
@@ -76,14 +70,41 @@ pub fn ready(k: usize) -> Vec<Node> {
     }
 }
 
+/// Stairs up, a step for each of `cells` (none: 8), or for two or four of them where they would be too many.
+pub fn stairs(cells: usize) -> Vec<Node> {
+    let mut n = if cells == 0 { 8 } else { cells.max(2) };
+    while 2 * n > MAX_NODES {
+        n = n.div_ceil(2);
+    }
+    (0..n)
+        .flat_map(|q| {
+            let (from, v) = (q as f32 / n as f32, q as f32 / (n - 1) as f32);
+            let to = match q + 1 == n {
+                true => 1.0,
+                false => (q + 1) as f32 / n as f32 - EDGE,
+            };
+            [[from, v, 0.5], [to, v, 0.5]]
+        })
+        .collect()
+}
+
+/// `all` are [`stairs`] as they came, which follow the grid.
+pub fn are_stairs(all: &[Node]) -> bool {
+    all.len() > 2 && all.len().is_multiple_of(2) && alike(all, &stairs(all.len() / 2))
+}
+
+fn alike(a: &[Node], b: &[Node]) -> bool {
+    let same = |a: &Node, b: &Node| a.iter().zip(b).all(|(a, b)| (a - b).abs() < 1e-4);
+    a.len() == b.len() && a.iter().zip(b).all(|(a, b)| same(a, b))
+}
+
 /// Which ready curve `all` is.
 pub fn name(all: &[Node]) -> Option<&'static str> {
-    let same = |a: &Node, b: &Node| a.iter().zip(b).all(|(a, b)| (a - b).abs() < 1e-4);
+    if are_stairs(all) {
+        return Some(NAMES[6]);
+    }
     (0..NAMES.len())
-        .find(|&k| {
-            let one = ready(k);
-            one.len() == all.len() && one.iter().zip(all).all(|(a, b)| same(a, b))
-        })
+        .find(|&k| alike(&ready(k), all))
         .map(|k| NAMES[k])
 }
 
@@ -91,11 +112,6 @@ pub fn name(all: &[Node]) -> Option<&'static str> {
 fn bend_for(v: f32) -> f32 {
     let power = v.clamp(1e-3, 1.0 - 1e-3).ln() / 0.5_f32.ln();
     (0.5 - power.log2() / 6.0).clamp(0.0, 1.0)
-}
-
-/// How high a way with the bend `by` is in its middle.
-fn middle(by: f32) -> f32 {
-    0.5_f32.powf((6.0 * (0.5 - by)).exp2())
 }
 
 /// `all` backwards.
@@ -247,9 +263,9 @@ mod tests {
         {
             let back = mirrored(&all);
             valid(&back);
-            // A bend backwards is not quite the same one; the middle of every way is.
+            // Only the farthest bends have none that is as far the other way.
             let far = apart(|x| nodes(&back, x), |x| nodes(&all, 1.0 - x));
-            assert!(far < 0.45, "{far} {all:?}");
+            assert!(far < 0.1, "{far} {all:?}");
             let down = turned(&all);
             assert!(apart(|x| nodes(&down, x), |x| 1.0 - nodes(&all, x)) < 1e-4);
             for by in [0.25, 0.0625, 0.4] {
@@ -262,6 +278,30 @@ mod tests {
                 assert!(far < 0.12, "{far} by {by} {all:?} {later:?}");
             }
         }
+    }
+
+    /// However far a way is bent, it goes from its one point to the other without a wall (owner, 2.1.).
+    #[test]
+    fn a_bent_way_has_no_wall() {
+        for k in 0..=20 {
+            let all = [[0.0, 1.0, k as f32 / 20.0], [1.0, 0.0, 0.5]];
+            let way: Vec<f32> = (0..=400).map(|x| nodes(&all, x as f32 / 400.0)).collect();
+            assert!(way[0] == 1.0 && way[400].abs() < 1e-5, "{way:?}");
+            for w in way.windows(2) {
+                assert!((0.0..0.03).contains(&(w[0] - w[1])), "{k}: {w:?}");
+            }
+        }
+    }
+
+    #[test]
+    fn stairs_have_a_step_for_each_cell() {
+        for (cells, steps) in [(0, 8), (4, 4), (16, 16), (32, 32), (64, 32), (6, 6)] {
+            let all = stairs(cells);
+            valid(&all);
+            assert!(are_stairs(&all));
+            assert_eq!(all.len(), 2 * steps);
+        }
+        assert!(!are_stairs(&ready(4)));
     }
 
     #[test]

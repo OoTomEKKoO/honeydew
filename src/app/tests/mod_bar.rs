@@ -320,7 +320,7 @@ fn the_plates_show_what_each_source_does_and_leave_the_rest_alone() {
     frames(&mut r, 3);
     assert_eq!((mods(&r)[1].nodes.len(), mods(&r)[1].nodes[0][2]), (3, 0.5));
     // A step is pulled whole, and two taps take it away.
-    r.app.song.channels[1].file.mods[1].nodes = crate::song::mods::shapes::ready(6);
+    r.app.song.channels[1].file.mods[1].nodes = crate::song::mods::shapes::stairs(4);
     frames(&mut r, 5);
     let u = crate::metrics::Metrics::from_pixels_per_point(1.0, crate::metrics::DEFAULT_UI_SCALE)
         .u(1.0);
@@ -352,6 +352,25 @@ fn the_plates_show_what_each_source_does_and_leave_the_rest_alone() {
     curve.params[crate::song::mods::SMOOTH] = 0.2;
     frames(&mut r, 5);
     picture(&mut r, "mod_plate_mseg_gallop");
+
+    // Stairs have a step for each cell of the grid, and keep to it as the length is turned (owner, 2.1.).
+    let curve = &mut r.app.song.channels[1].file.mods[1];
+    curve.nodes = crate::song::mods::shapes::stairs(16);
+    curve.picks[crate::song::mods::SNAP] = 3;
+    frames(&mut r, 5);
+    assert_eq!(mods(&r)[1].cells(), 16);
+    let word = (r.out.shapes.iter().rev()).find_map(|s| match &s.shape {
+        egui::Shape::Text(t) if t.galley.text() == "LENGTH" => Some(t.visual_bounding_rect()),
+        _ => None,
+    });
+    let knob = word.expect("LENGTH").center() + egui::vec2(0.0, 1.5 * u);
+    let steps = |r: &Rig| (mods(r)[1].cells(), mods(r)[1].nodes.len() / 2);
+    pull(&mut r, knob, 1.2 * u, 6);
+    let (cells, now) = steps(&r);
+    assert!(cells < 16 && now == cells, "{cells} {now}");
+    pull(&mut r, knob, -6.0 * u, 12);
+    let (cells, now) = steps(&r);
+    assert!(cells > 16 && now >= 16 && cells % now == 0, "{cells} {now}");
 }
 
 /// A knob tapped while a source's plate is open is moved by it; one that is turned is not (owner, 29.12.).
