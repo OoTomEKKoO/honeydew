@@ -240,4 +240,18 @@ fn the_analyzer_goes_on_while_a_finger_turns_its_knobs() {
             assert!((-30.0..-5.0).contains(&level), "{level}");
         }
     }
+    // RESET is a press, not a state: what it cleared is not cleared again by the next edit.
+    tap(&mut rig, "RESET");
+    rig.rec.take();
+    rig.app.song_edited(SongEdit::Final, 0);
+    live(&mut rig, vec![]);
+    let sent = rig.rec.take();
+    assert!(
+        sent.iter().any(|c| c.starts_with("ReplaceSong")),
+        "{sent:?}"
+    );
+    assert!(
+        !sent.iter().any(|c| c.starts_with("SetSetting 2")),
+        "{sent:?}"
+    );
 }

@@ -783,6 +783,11 @@ impl AudioLink {
         let ids = song.channels.iter().map(|c| c.id).collect();
         let before = std::mem::replace(&mut self.channel_ids, ids);
         for (channel, instance_id, key, value) in std::mem::take(&mut self.settings) {
+            // A press of RESET is over, and the page is a param the new engine has from the song.
+            use honeydew_audio::analyzer::{PAGE_NOW, RESET};
+            if [RESET, PAGE_NOW].contains(&key) {
+                continue;
+            }
             let channel = match before.get(channel) {
                 Some(id) => self.channel_ids.iter().position(|i| i == id),
                 // Before a first build the indices are the song's own.
