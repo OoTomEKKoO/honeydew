@@ -20,6 +20,8 @@ const NAMES: [&str; 3] = ["A", "B", "C"];
 /// The waves' room and the column of the lanes' keys, as the editor has them on the owner's phone.
 const X: (f32, f32) = (77.0, 853.0);
 const Y: (f32, f32) = (1018.0, 1462.0);
+/// How much of the width a slice in the focus has.
+const SHARE: f32 = 0.7;
 const CUTS: [f32; 9] = [
     173.0, 271.0, 363.0, 419.0, 471.0, 570.0, 667.0, 755.0, 802.0,
 ];
@@ -28,6 +30,8 @@ const CUTS: [f32; 9] = [
 enum Scene {
     Ask,
     Flip,
+    /// One slice of a take in the focus: the editor itself, its view on the slice.
+    Slice,
     Comp(usize),
 }
 
@@ -281,9 +285,9 @@ fn well(ui: &Ui, cx: &UiCtx, r: Rect, on: bool) -> Rect {
     r.shrink2(vec2(m.u(0.2), m.u(0.28)))
 }
 
-fn lower(ui: &mut Ui, cx: &UiCtx, comp: Option<usize>) {
+fn lower(ui: &mut Ui, cx: &UiCtx, comp: Option<usize>, slice: bool) {
     let m = cx.m;
-    let ink = LANES[1];
+    let ink = LANES[usize::from(!slice)];
     housing::block_at(ui.painter(), cx, PAGE);
     let bar = Rect::from_min_max(pos2(18.0, 1471.0), pos2(842.0, 1530.0));
     let names = ["CLIP", "WARP", "SLICE", "FLIP", "COMP"];
@@ -296,15 +300,27 @@ fn lower(ui: &mut Ui, cx: &UiCtx, comp: Option<usize>) {
     gear::rail(ui, cx, Id::new("draft tabs"), rail, &tabs);
     let says = if comp.is_some() { "swipe" } else { "lane B" };
     let seat = Rect::from_x_y_ranges(600.0..=690.0, bar.y_range());
-    gear::label(
-        ui.painter(),
-        cx,
-        seat,
-        Align2::CENTER_CENTER,
-        says,
-        10,
-        light,
-    );
+    if slice {
+        // Where MODE stands on the other pages: which one it is, and the way back to all of them.
+        let key = [gear::Key::new("SLICE 7", Some(ink))];
+        gear::rail(
+            ui,
+            cx,
+            Id::new("draft back"),
+            seat.expand2(vec2(2.0, 0.0)),
+            &key,
+        );
+    } else {
+        gear::label(
+            ui.painter(),
+            cx,
+            seat,
+            Align2::CENTER_CENTER,
+            says,
+            10,
+            light,
+        );
+    }
     let two = [gear::Key::new("S", None), gear::Key::new("v", None)];
     gear::rail(ui, cx, Id::new("draft tail"), bar.with_min_x(695.0), &two);
     let page = PAGE.with_min_y(1535.0);
@@ -480,6 +496,16 @@ fn lower(ui: &mut Ui, cx: &UiCtx, comp: Option<usize>) {
     );
 }
 
+/// The slice's neighbours step back; the slice itself stands where the editor's own view has it.
+fn focus(ui: &mut Ui, cx: &UiCtx) {
+    let part = 0.5 * (1.0 - SHARE) * (X.1 - X.0);
+    for side in [X.0 - 3.0..=X.0 + part - 3.0, X.1 - part + 3.0..=X.1] {
+        let r = Rect::from_x_y_ranges(side, Y.0..=Y.1);
+        ui.painter()
+            .rect_filled(r, cx.m.u(0.1), Color32::from_black_alpha(165));
+    }
+}
+
 fn ask(ui: &mut Ui, cx: &UiCtx) {
     let m = cx.m;
     let whole = Rect::from_min_max(pos2(0.0, 0.0), pos2(860.0, 1880.0));
@@ -630,11 +656,15 @@ fn draw(rig: &mut Rig, scene: Scene, name: &str) {
                         Scene::Ask => ask(ui, &cx),
                         Scene::Flip => {
                             lanes(ui, &cx, scene);
-                            lower(ui, &cx, None);
+                            lower(ui, &cx, None, false);
                         }
                         Scene::Comp(n) => {
                             lanes(ui, &cx, scene);
-                            lower(ui, &cx, Some(n));
+                            lower(ui, &cx, Some(n), false);
+                        }
+                        Scene::Slice => {
+                            focus(ui, &cx);
+                            lower(ui, &cx, None, true);
                         }
                     }
                 });
@@ -654,4 +684,18 @@ fn comp_is_drawn_for_the_owner() {
     draw(&mut rig, Scene::Flip, "draft_comp_flip");
     draw(&mut rig, Scene::Comp(2), "draft_comp_two");
     draw(&mut rig, Scene::Comp(3), "draft_comp_three");
+    // The seventh slice: from 2.54 to 3.04 of the bar's beats.
+    let (from, to) = (
+        (CUTS[5] - X.0) / (X.1 - X.0) * 4.0,
+        (CUTS[6] - X.0) / (X.1 - X.0) * 4.0,
+    );
+    let beat_w = SHARE * (X.1 - X.0) / (to - from);
+    let editor = &mut rig.app.slots.audio_editor.editor;
+    let view = crate::ui::automation::geom::View {
+        left: f64::from(from - 0.5 * (1.0 - SHARE) * (X.1 - X.0) / beat_w),
+        beat_w,
+        ..editor.view_of()
+    };
+    editor.set_view((1, 0, 1), view);
+    draw(&mut rig, Scene::Slice, "draft_flip_slice");
 }

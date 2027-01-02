@@ -946,7 +946,7 @@ mod tests {
                 (0.0, 0.0),
                 (0.8, 0.1),
             ];
-            let beats = f64::from([0.25, 0.5, 1.0, 4.0][span]);
+            let beats: f32 = [0.25, 0.5, 1.0, 4.0][span];
             let mut from = 0;
             for (n, (zoom, place)) in way.into_iter().enumerate() {
                 effect.set_parameter(a::ZOOM, zoom).unwrap();
@@ -980,9 +980,9 @@ mod tests {
                 }
                 for k in 2..COLUMNS - 2 {
                     let at = place * (1.0 - 1.0 / zoom) + (k as f32 + 0.5) / COLUMNS as f32 / zoom;
-                    let is = sound(at * beats as f32 / 2.0);
+                    let is = sound(at * beats / 2.0);
                     // A column of a whole bar is 2 ms wide.
-                    let slack = 0.02 + 0.6 * TAU * 50.0 * 2.0 * beats as f32 / 4.0 / 1000.0 / zoom;
+                    let slack = 0.02 + 0.6 * TAU * 50.0 * 2.0 * beats / 4.0 / 1000.0 / zoom;
                     assert!(
                         low[k] - slack <= is
                             && is <= high[k] + slack
