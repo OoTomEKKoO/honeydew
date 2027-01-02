@@ -26,6 +26,9 @@ const CUTS: [f32; 9] = [
     173.0, 271.0, 363.0, 419.0, 471.0, 570.0, 667.0, 755.0, 802.0,
 ];
 
+/// Who plays from where to where.
+type Parts = Vec<(f32, f32, usize)>;
+
 #[derive(Clone, Copy, PartialEq)]
 enum Scene {
     Ask,
@@ -100,7 +103,7 @@ fn wave(ui: &Ui, r: Rect, k: usize, ink: impl Fn(f32) -> Color32) {
 }
 
 /// The parts of a bar in sixteenths: where each ends, and whose it is.
-fn parts(list: &[(u8, usize)]) -> Vec<(f32, f32, usize)> {
+fn parts(list: &[(u8, usize)]) -> Parts {
     let mut from = 0.0;
     let all = list.iter().map(|&(to, k)| {
         let part = (from, f32::from(to) / 16.0, k);
@@ -327,7 +330,7 @@ fn lower(ui: &mut Ui, cx: &UiCtx, comp: Option<usize>, slice: bool) {
     let (turn, foot) = block::parts(block::area(page, m), m);
     if let Some(count) = comp {
         let more = count - 1;
-        let shapes: [(&str, Vec<(f32, f32, usize)>); 5] = [
+        let shapes: [(&str, Parts); 5] = [
             (
                 "TRADE",
                 parts(&[

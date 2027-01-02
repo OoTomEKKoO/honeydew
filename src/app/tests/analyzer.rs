@@ -277,11 +277,11 @@ fn the_menu_goes_down_behind_the_transport_and_the_keys() {
         (0..40).for_each(|_| rig.frame(vec![]));
         let from = at(&rig, "Analyzer");
         let foot = |rig: &Rig, text: &str| {
-            let drawn = rig.out.shapes.iter().filter(|s| match &s.shape {
+            let mut drawn = rig.out.shapes.iter().filter(|s| match &s.shape {
                 egui::Shape::Text(t) => t.galley.text() == text,
                 _ => false,
             });
-            drawn.last().map(|s| s.clip_rect.bottom())
+            drawn.next_back().map(|s| s.clip_rect.bottom())
         };
         let stands_on = foot(&rig, "Delete").expect("the last key");
         rig.frame(vec![egui::Event::PointerMoved(from)]);
