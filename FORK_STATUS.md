@@ -4,7 +4,7 @@ Kurz halten: nur, was jetzt gilt. Ist ein Auftrag erledigt und vom Besitzer best
 
 ## 0. Auftrag: der nächste Build, FLIP und COMP (Übergabe vom 2.1.)
 
-**Wer das liest, baut C und D.** A und B hat die Sitzung vom 2.1. gebaut (unten abgehakt; fmt, clippy 1.91, wasm, Audio, Integration und alle Unit-Tests grün; noch **nicht am Handy**, denn eine APK davon gibt es noch nicht). Ablauf wie in `CLAUDE.md`: durchziehen, kleine Commits, Zwischenstände mit `[skip ci]` sichern, alles in **eine** APK, danach Push-Nachricht, Link, Umfrage-Seite. Eine APK gibt es erst auf sein Wort.
+**Wer das liest, baut C und D.** A und B hat die Sitzung vom 2.1. gebaut (unten abgehakt; fmt, clippy 1.91, wasm, Audio, Integration und alle Unit-Tests grün; noch **nicht am Handy**, denn eine APK davon gibt es noch nicht). Ablauf wie in `CLAUDE.md`: durchziehen, kleine Commits, Zwischenstände mit `[skip ci]` sichern, alles in **eine** APK, danach Push-Nachricht, Link, Umfrage-Seite. Keine eigene APK nur für A und B (Besitzer, 2.1.): Reparaturen, FLIP und COMP kommen zusammen in eine. Sein „So bauen“ im Starttext ist das Wort dafür.
 
 **Ausgangspunkt:** Zweig `claude/exciting-johnson-fcsrtx`. Letzte APK: 2.1., Lauf 53259822570 auf `7551397` (ohne A und B). ★ Klang-Referenz bleibt `2bc7d7e` (`STAENDE.md`). Alle Hörseiten und Umfragen sind beantwortet.
 
