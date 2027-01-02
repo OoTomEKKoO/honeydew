@@ -50,6 +50,14 @@ Plan, Muster und Lanes `src/song/comp.rs`; Klang `crates/audio/src/comp.rs`; Sei
 
 Pin-Fenster, Knobs des Limiters, FLIP-Effekte, FLIP speichern und ziehen, Browser-Filter, Stufen greifen (bis auf STAIRS), GATE auf SOUND, Export-Menü. Der im Freitext angekündigte Screenshot kam nicht an.
 
+## 0b. Wunsch vom 2.1.: eigene Identität (abstimmen, noch nicht bauen)
+
+Besitzer: „als nächstes“ eigener Name, eigenes App-Symbol, eigene Credits für unseren Anteil, alles sauber mit GPL-3.0; Credits und Würdigung der Arbeit von daijro. Beschreibung der App, später ein ausführliches Manual mit Bildern und Erklärungen. Gefragt: Aufwand, Ideen für Identität und Namen, ob dabei Code oder Tests kaputtgehen. Rahmen: `ROADMAP.md` Abschnitt 4.
+
+- **Innen bleibt es `honeydew`** (Crate, `libhoneydew.so`, Datei-Chunks `HD…`, Speicherschlüssel): sonst brechen Songs, und Upstream-Änderungen passen nicht mehr. Sichtbar ändern: `APP_NAME` (`src/lib.rs`), Name und ID in `android/app/build.gradle`, Symbol (`src/icons/logo.rs`, `assets/branding/`), Credits (`src/ui/views/credits.rs`), Links im Menü (`src/ui/main_menu/mod.rs`), README.
+- Neue App-ID = neue App neben der alten: vorher Weg für Songs, Samples, Presets und Einstellungen bauen.
+- Namensideen an den Besitzer (2.1.): Cantaloupe (Empfehlung), Galia, Charentais, Faceplate, Copperbox, Nachtwerk. Nur grobe Websuche, keine Markenprüfung.
+
 ## 1. Für später (nicht bauen, erst abstimmen)
 
 - **Hörproben zuerst:** Limiter (siehe E), DROPS („Rest des Sounds überlagert den Klang des Drops“), Würfel im Wavetable Osc (mehr Überraschungen, hinten in der Tabelle „Müll“), Room One: kleiner Raum und kräftigerer Hall, Drums, Einzelstücke (gezupfte Saite, Sub, Flanger, AIR).
