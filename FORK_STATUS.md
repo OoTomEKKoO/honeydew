@@ -2,13 +2,9 @@
 
 Kurz halten: nur, was jetzt gilt. Ist ein Auftrag erledigt und vom Besitzer bestätigt, wandert er ins `FORK_ARCHIV.md` (dort gilt: nur im Notfall lesen).
 
-## 0. Auftrag: der nächste Build, FLIP und COMP (Übergabe vom 2.1.)
+## 0. Stand: FLIP und COMP sind gebaut (2.1.), jetzt ist der Besitzer dran
 
-**Wer das liest, baut C und D.** A und B hat die Sitzung vom 2.1. gebaut (unten abgehakt; fmt, clippy 1.91, wasm, Audio, Integration und alle Unit-Tests grün; noch **nicht am Handy**, denn eine APK davon gibt es noch nicht). Ablauf wie in `CLAUDE.md`: durchziehen, kleine Commits, Zwischenstände mit `[skip ci]` sichern, alles in **eine** APK, danach Push-Nachricht, Link, Umfrage-Seite. Keine eigene APK nur für A und B (Besitzer, 2.1.): Reparaturen, FLIP und COMP kommen zusammen in eine. Sein „So bauen“ im Starttext ist das Wort dafür.
-
-**Ausgangspunkt:** Zweig `claude/exciting-johnson-fcsrtx`. Letzte APK: 2.1., Lauf 53259822570 auf `7551397` (ohne A und B). ★ Klang-Referenz bleibt `2bc7d7e` (`STAENDE.md`). Alle Hörseiten und Umfragen sind beantwortet.
-
-**Reihenfolge:** (1) C1 ORIGINAL, (2) C2 Slice im Fokus, (3) D Datenmodell und Datei mit Tests, (4) D Engine, (5) D Bedienung, (6) alle Prüfungen, `RELEASE_NOTES.md`. Nach jedem Punkt Bilder ansehen und sichern.
+**A, B, C und D sind fertig und zusammen in einer APK** (Lauf @RUN@). Nächster Schritt: Der Besitzer testet und beantwortet die Umfrage (@SURVEY@); schreibt er „Fertig“, Antworten lesen, hier sichern, Plan abstimmen. ★ Klang-Referenz bleibt `2bc7d7e` (`STAENDE.md`).
 
 **Entschieden im Fragen-Panel (2.1.):** EQ-Zoom nur über das Lineal · OTT „C Voll“ ab Werk, „B Dicht“ als Preset · STAIRS folgen dem Raster und der Länge · Reparaturen in der alten Sitzung, neue Funktionen in einer neuen.
 
@@ -32,59 +28,17 @@ Kurz halten: nur, was jetzt gilt. Ist ein Auftrag erledigt und vom Besitzer best
 
 Die Limiter-Presets („klingen zu ähnlich“) sind zu E gewandert: Sie hängen am Klang, über den er erst entscheidet.
 
-### C. FLIP
+### C. FLIP, erledigt am 2.1.
 
-Code: Seite `src/ui/audio_editor/flip.rs`, Daten `src/song/flips.rs`, Würfel `clip_ops::flip`, Tipps `src/ui/audio_editor/tools.rs`, Ausführung `src/app/slicing.rs` (`Ctl::Flip`, `FlipAgain`, `Take`, `Keep`), Zoom `src/ui/audio_editor/fine.rs`, Datei `HDFl` in `src/flm/`. Bedient wird es im Test `flip_makes_takes_of_a_loop` (`src/app/tests/blocks.rs`).
+ORIGINAL hat ein eigenes Feld und bleibt, wie es war (`Flips::base`). Ein Tipp auf einen Slice (FLIP und SLICE) holt ihn heran; dann gilt alles nur für ihn (`Tools::focus`, `clip_ops::flip_one`, Ansicht in `src/ui/audio_editor/fine.rs`). Zurück: Taste `SLICE n`, Android-Zurück oder ein anderer Reiter. Tests in `src/app/tests/blocks.rs`.
 
-**C1. ORIGINAL immer da und zurückholbar** („non-destruktiv“, wichtig).
-- Ein festes Feld ORIGINAL vor den vier Feldern (Bild `draft_comp_flip.png`, Maße in `lower()` von `comp_draft.rs`). Ein Tipp spielt es. Der zweite Tipp auf ein Feld tut nichts mehr außer spielen.
-- `Flips::base` **ist** das ORIGINAL und wird nur noch gesetzt, wenn es keinen Take gibt oder auf SLICE neu geschnitten wird (CUT AT, HITS, CUT STEP, RESET, neues Sample). Heute überschreibt `follow` es bei jeder Handänderung: das ist der Fehler.
-- **Änderung von Hand** (SLICE-Seite), während Take k spielt: sie gehört zu Take k, sein Feld zeigt sie, KEEP bleibt. Während ORIGINAL spielt: sie wird ein neuer Take im nächsten freien Feld, ORIGINAL bleibt. Sind alle vier gehalten: sie gilt im Song, kein Feld leuchtet (wie heute), ORIGINAL bleibt.
-- Datei: kein neues Format nötig, `base` wird schon gespeichert (Feld-Nummer über 3). Alte Songs: ihr `base` ist das ORIGINAL.
-- Tests: zehnmal FLIP, Handänderung, Speichern und Laden, Undo; ORIGINAL ist danach Bit für Bit das von vorher.
+**Von Claude entschieden (Umfrage):** FLIP im Fokus ändert den spielenden Take statt ein neues Feld zu füllen · der Zoom gilt auch auf SLICE · von Hand geänderte Takes werden beim Drehen an den Knobs nicht neu gewürfelt · ein gesperrter Slice lässt sich im Fokus nicht würfeln · im Querformat gibt es die Taste `SLICE n` nicht, zurück geht es mit Android-Zurück.
 
-**C2. Slice antippen, Zoom auf den Slice, nur ihn ändern.** Bild: `target/preview/draft_flip_slice.png` (Test `comp_is_drawn_for_the_owner`).
-Ein Gedanke trägt alles: **dieselbe Seite, dieselben Knobs, nur gilt alles für einen Slice.**
-1. **Hinein:** Tipp auf einen Slice (Seite FLIP und Seite SLICE). Er spielt einmal, wie heute, und kommt in den Fokus: die Ansicht fährt in 0,3 s heran, bis er 70 % der Breite hat, links und rechts bleibt ein Stück der Nachbarn zu sehen, abgedunkelt. Sehr kurze Slices: so nah, wie der Zoom erlaubt.
-2. **Anzeige:** Rechts neben den Reitern, wo auf den anderen Seiten MODE steht, leuchtet die Taste `SLICE 7`.
-3. **Ändern:** Auf FLIP würfelt FLIP nur diesen Slice neu, im Take, der gerade spielt; alle anderen bleiben. Die Knobs gelten nur für diesen Wurf. Dabei:
-   - Ausgangspunkt ist immer der Slice an dieser Stelle im ORIGINAL, damit sich nichts aufschaukelt.
-   - Jeder Tipp bringt etwas anderes als jetzt: so lange würfeln, bis es sich unterscheidet (höchstens 64-mal). Stehen alle Knobs auf 0, ist die Taste aus.
-   - ORDER heißt hier: ein anderer Slice des ORIGINALs kommt als **Kopie** an diese Stelle, auf genau dieselbe gewarpte Länge geschnitten (`warped`/`unwarped`), sonst verschieben sich alle dahinter. TRIPLET braucht den Nachbarn und entfällt.
-   - Spielt gerade ORIGINAL oder ein mit KEEP gehaltener Take, entsteht daraus ein neuer Take im nächsten freien Feld, mit nur diesem Slice anders. Ist keins frei, ist FLIP aus.
-   - ORIGINAL im Fokus holt **nur diesen Slice** zurück. Die vier Felder zeigen weiter ganze Takes; ein Tipp wechselt den Take, der Fokus bleibt auf derselben Stelle.
-   - Auf SLICE gelten Knobs, M, SPLIT, JOIN, REV für ihn, wie heute. Nach SPLIT liegt der Fokus auf dem ersten Teil, nach JOIN auf dem ganzen.
-4. **Weiter:** Tipp auf einen Nachbarn: die Ansicht gleitet hinüber. Tipp auf denselben Slice: er spielt noch einmal.
-5. **Zurück:** Tipp auf `SLICE 7`, die Zurück-Geste von Android, oder Reiterwechsel zu CLIP/WARP/COMP: genau die Ansicht von vorher, in 0,3 s. Zwischen FLIP und SLICE bleibt der Fokus. Zoomt man selbst mit zwei Fingern, gilt diese Ansicht; der Slice bleibt gewählt, bis man die Taste tippt.
-6. **Halten bleibt**, wie es ist: auf FLIP Schloss, auf SLICE abheben (dabei fährt die Ansicht zurück, damit man ablegen kann).
-7. Undo: ein Schritt je Wurf. Läuft der Song, läuft er weiter; die Ansicht folgt der Nadel im Fokus nicht.
-- **Achtung:** Schlösser (`Flips::locks`) merken sich den Anfang im Sample. Mit Kopien ist das nicht mehr eindeutig: auf die Stelle in der Reihe umstellen, alte Dateien beim Lesen übersetzen.
-- **Bauen:** neuer Zustand `focus: Option<usize>` in `Tools` mit der Ansicht für zurück; `fine.rs` hat schon Fahrt (`Trip`, `between`) und Rückweg (`home`), der feine Griff an Schnitten muss auch im Fokus gehen. Neue Funktion `clip_ops::flip_one(edit, original, i, by, seed)`.
-- **Tests:** mit echtem Finger hinein, FLIP, Nachbar, zurück zur selben Ansicht; `flip_one` ändert nur den einen, alle `places()` bleiben gleich (auch mit Warp-Markern), Kopie am Ende des Samples; Reihenfolge Undo/Redo.
-- **Mit COMP:** Der Fokus gilt für die gewählte Lane; die Zeitachse ist für alle gleich, die anderen Lanes zoomen also mit und sind dunkler. Auf der Seite COMP gibt es keinen Fokus, dort wischt man.
-- **Von Claude entschieden, in der Umfrage fragen:** FLIP im Fokus ändert den spielenden Take statt ein neues Feld zu füllen; der Zoom gilt auch auf SLICE.
+### D. COMP, erledigt am 2.1.
 
-### D. COMP im Audio-Editor (Entwurf abgenommen: „Passt so. Muss ich dann erstmal testen.“)
+Plan, Muster und Lanes `src/song/comp.rs`; Klang `crates/audio/src/comp.rs`; Seite und Wischen `src/ui/audio_editor/comp.rs`; Blatt beim Hineinziehen und Tasten `src/app/comp.rs`; Datei `HDCm`/`HDLa` in `src/flm/`; Bild in der Timeline `SampleCache::composite`. Tests mit dem Finger: `src/app/tests/comp.rs`. Folgen stehen in `BESONDERHEITEN.md`.
 
-Für Frage-und-Antwort-Sequenzen. Bilder: Test `src/app/tests/comp_draft.rs` zeichnet `target/preview/draft_comp_{ask,flip,two,three}.png`. **Zuerst ansehen**, genau so bauen.
-- **Zweites Sample in den Editor ziehen:** Blatt von unten mit vier Bildern: COMP (eigene Lane), MIX (sauber zu einem Audio verschmolzen), ADD TO END, REPLACE.
-- **Lanes A/B/C** (höchstens 3) teilen sich die Höhe, jede mit eigener Farbe und Taste links. CLIP, WARP, SLICE und FLIP gelten für die gewählte Lane.
-- **Seite COMP:** CUT und FADE fallen weg, die Lanes werden höher. Wischen holt den Teil in diese Lane. Raster ist das oben links. Die Zeile PLAYS zeigt das Ergebnis; es kommt immer nur eine Audiospur heraus.
-- **Muster:** TRADE, ANSWER (B, wo A Pause macht), 3 + 1, FILL END, HALVES. Dazu DICE, vier Felder und KEEP wie bei FLIP; Felder lassen sich auf die Timeline und in den Sampler ziehen.
-- B wird beim Reinziehen an Tempo und Länge von A angepasst; die Nähte blenden kurz und ohne Klick.
-- Die übrigen Reiter bleiben auf der COMP-Seite antippbar, ein Tipp führt dorthin zurück.
-- Neues Speicherformat mit Test für alte Dateien, Undo in einem Schritt, kein Allozieren im Audio-Thread.
-- Der Entwurfs-Test `comp_draft.rs` kommt weg, sobald echte Tests da sind.
-
-**So am saubersten zu bauen (Vorschlag aus der Sitzung vom 2.1., im Code nachgesehen):**
-- **Engine:** nichts Neues im Audio-Thread. Ein bearbeiteter Clip wird schon heute vorher fertig gerechnet (`clip_edit::Render`, aufgerufen in `src/sample_cache.rs`, Schlüssel dort: Datei, Stretch, Pitch, `ClipEdit::bits`). COMP rechnet jede Lane für sich wie heute und setzt daraus **einen** Klang nach Plan zusammen, an den Nähten mit kurzer Blende (gleiche Lautheit, 5 bis 10 ms, höchstens die halbe Teillänge). Der Plan und die Schlüssel aller Lanes gehören in den Schlüssel des fertigen Klangs, sonst spielt er nach einer Änderung den alten.
-- **Daten:** am Slot des Clips ein `Option<Box<Comp>>` (Vorbild `slot.file.flips`): die weiteren Lanes (je Sample-Pfad, `ClipEdit`, `Flips`, Lautstärke), die gewählte Lane, der Plan als Liste (bis wohin, welche Lane), vier Takes mit KEEP. Lane A bleibt der Slot selbst: Songs ohne COMP ändern sich nicht, und eine alte App spielt A.
-- **Datei:** eigener Chunk neben `HDWp` und `HDFl` (`src/flm/write.rs` um Zeile 1034, Lesen in `read.rs`). Die Samples der weiteren Lanes müssen überall mit, wo Samples eines Songs gesammelt werden: ZIP-Export, „fehlt“-Anzeige, Ersetzen, Löschen ungenutzter. Dafür alle Fundstellen von `file.path` der Slots durchgehen und mit einem Test sichern.
-- **Aussehen in der Timeline:** Der Clip zeigt die Welle des Ergebnisses, wie bei Slices.
-- **Reinziehen:** Ziehen läuft über `src/ui/file_drag.rs`. Liegt ein Sound über dem Editor eines Audio-Clips, der schon ein Sample hat, kommt beim Loslassen das Blatt mit den vier Bildern; Blätter von unten: `src/ui/sheet.rs`. Länge und Tempo von B: wie `load_clip_sample`/`sync` in `src/ui/views/sample_picker.rs`, dann auf die Länge von A.
-- **MIX** schreibt einen neuen Klang in My Samples (wie ein herausgezogener Take), **ADD TO END** verlängert den Clip, **REPLACE** ist das heutige Verhalten.
-- **Undo:** eine Wischbewegung, ein Wurf, ein Reinziehen sind je ein Schritt; die Lane-Wahl ist keiner.
-- **Tests:** Plan quer durch eine Naht ohne Klick (größter Sprung zwischen zwei Samples nicht größer als in den Lanes selbst), gleiche Länge wie A, Speichern/Laden/ZIP, alte Datei ohne Chunk, Undo, und der ganze Weg mit dem Finger in `src/app/tests/`.
+**Von Claude entschieden (Umfrage):** beim Hineinziehen beginnt es mit ANSWER, wenn A wirklich Pausen hat, sonst mit TRADE · C ändert den Plan nicht · Lane-Taste halten (auf COMP tippen) öffnet „Plays all through“ und „Remove from the clip“ · kurze Sounds laufen mehrmals durch · MODE steht weiter auf CLIP, WARP und SLICE, „lane B“ nur auf FLIP · bei mehreren Lanes ersetzt REPLACE die gewählte · FADE gilt für den ganzen Clip.
 
 ### E. Nicht in diesem Build
 
@@ -117,7 +71,6 @@ Erledigt am 29.12.: alte Doku ins Archiv, überholte Entwurfsbilder (230 MB) gel
 
 Noch zu tun, **jeweils erst mit dem Besitzer absprechen**, was weg kann:
 - **Alte Ansichten – angehalten am 30.12., wartet auf „Zieh das Aufräumen durch“ (Besitzer, abends oder nachts).** Alles dafür liegt in `tools/fork/cleanup/README.md`: Schritte, Regeln, Werkzeuge, angefangener Teil als Patch. Vorher nichts daran machen. Fertig (`9f04f6a`, 5036 Unit-Tests grün): alle Tests im echten Aussehen; alte Menüs, Dialoge, Klaviatur und Drum-Mixer über dem Raster entfernt. Was übrig ist, erreicht man in der App nicht.
-- **Vor der nächsten APK noch offen:** clippy, wasm, Audio, Integration; in `RELEASE_NOTES.md` die beim Umstellen behobenen Fehler: hohe Karte im Rack rastet auch am Fuß ein, FACTORY-Klänge ohne Ordner lassen sich vorhören, zugeklappte Tasten werden nicht mehr unsichtbar gezeichnet und gehaltene Akkorde enden, Strg+K öffnet und schließt die Tasten, Strg+F in SONGS.
 - **Große Arbeiten ohne sichtbaren Nutzen** vorher mit Dauer und Kontingent anmelden und bei deutlich mehr Aufwand nachfragen (Besitzer, 30.12.).
   - Schon weg, weil es das nur in der alten Ansicht gab: `sample_row::the_row_replaces_the_keyboard_while_an_audio_clip_is_current`; DICE in `a_held_slice_moves…`.
   - Gehen erst **mit** dem alten Code (Drum-Mixer über dem Raster, den kein Tipp mehr öffnet, `deck::header_tap`): `the_drum_mixer_starts_folded_in…`, `the_expanded_column_is_15_u…`, `the_drum_mixer_column_is_15_u…`, `a_new_song_keeps_the_drum_mixer…`, `a_new_song_keeps_the_free_grids_drum_mixer…`, `a_folding_mixers_spacer…`.

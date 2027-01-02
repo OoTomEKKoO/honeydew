@@ -111,3 +111,12 @@ bleibt das Bild stehen und die App zeichnet nicht weiter.
   aus LOUDNESS wird LEVEL.
 - Das schwebende Fenster gehört zur laufenden App, nicht zum Song: Nach einem Neustart ist es zu.
 - Highest (zwischen den Samples) ist auf etwa 0,1 dB genau.
+
+## COMP: mehrere Sounds in einem Clip
+
+**Was.** Lane A ist der Clip selbst, B und C hängen an ihm (`slot.file.comp`, Datei `HDCm` und `HDLa`). Aus allen Lanes wird vorher **ein** Klang gerechnet (`crates/audio/src/comp.rs`); der Audio-Thread spielt nur diesen.
+**Folgen.**
+- Der Clip ist immer so lang wie A. Was kürzer ist, wird auf einen glatten Teil gestreckt und läuft mehrmals durch; was länger ist, wird gestaucht.
+- LEVEL, PAN, SPEED und REV gehören zur Lane und sind im fertigen Klang. Hat der Clip dafür eine Hüllkurve, steht der Wert von A beim Anlegen auf Normal, sonst zählte er doppelt.
+- FADE am Rand gilt für den ganzen Clip, nicht für eine Lane.
+- Eine ältere App liest A und lässt B und C weg.

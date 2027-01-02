@@ -1084,12 +1084,23 @@ mod tests {
                 pin(0.3, 0.2),
             ],
             tighten: f32::NAN,
-            slices: slices(&[0.0, 0.5, 0.9]),
+            slices: slices(&[0.0, 0.1, 0.15]),
             ..ClipEdit::default()
         };
         edit.mend();
         assert_eq!(edit.hits, [0.2, 0.5]);
         assert_eq!(edit.pins, [pin(0.2, 0.6)]);
         assert_eq!((edit.tighten, edit.slices.len()), (0.0, 0));
+        // Out of the source, and back to front.
+        for bad in [[-0.1, 0.5, 1.0], [0.0, 0.5, 1.1], [0.0, 1.0, 0.5]] {
+            edit.slices = slices(&bad);
+            edit.mend();
+            assert!(edit.slices.is_empty(), "{bad:?}");
+        }
+        // A take with a copy a little shorter than what it took the place of stays, and lasts as long as the sound.
+        edit.slices = slices(&[0.0, 0.5, 0.9]);
+        edit.mend();
+        assert_eq!(edit.slices.len(), 2);
+        assert!((edit.places()[1].1 - 1.0).abs() < 1e-9);
     }
 }

@@ -318,6 +318,7 @@ fn slicing_shows_at_once_and_reaches_the_song_with_the_first_thing_done() {
     assert_eq!(rig.edit_of(), None);
     // A tap picks and plays the slice, no more.
     let at = rig.at_beat(2.2, 8.0);
+    let whole = rig.app.slots.audio_editor.editor.view_of();
     rig.click(at);
     rig.frame(vec![]);
     let played = rig.take();
@@ -352,10 +353,14 @@ fn slicing_shows_at_once_and_reaches_the_song_with_the_first_thing_done() {
     assert_eq!(rig.edit_of().unwrap().slices[picked].repeat, 1);
     rig.undo_once();
     assert_eq!(rig.edit_of(), None);
-    // A tap beside the clip leaves the slice.
-    let beside = rig.at_beat(4.2, 8.0);
-    rig.click(beside);
-    rig.frame(vec![]);
+    // Back leaves the slice, which the tap brought close, and all is seen as before.
+    let view = |rig: &Rig| rig.app.slots.audio_editor.editor.view_of();
+    assert!(view(&rig).beat_w > 2.0 * whole.beat_w);
+    assert!(rig.app.slots.audio_editor.editor.leave_focus());
+    for _ in 0..40 {
+        rig.frame(vec![]);
+    }
+    assert_eq!(view(&rig), whole);
     assert_eq!(rig.app.slots.audio_editor.editor.tools.picked, None);
     // At the grid: eighths.
     rig.tap_ctl(Ctl::CutGrid);

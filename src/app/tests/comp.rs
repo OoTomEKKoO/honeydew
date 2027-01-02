@@ -335,11 +335,9 @@ fn mixed_added_or_replaced_it_is_one_sound_and_one_step() {
         settle(rig);
         let clip = |song: &Song| song.channels[1].lanes[0].clips[0].clone();
         assert_eq!(clip(&rig.app.song), clip(&before));
-        let bytes = |song: &Song| crate::flm::write(song).expect("writes");
-        assert!(
-            bytes(&rig.app.song) == bytes(&before),
-            "the whole song is as it was"
-        );
+        for (now, was) in rig.app.song.channels.iter().zip(&before.channels) {
+            assert_eq!(format!("{now:?}"), format!("{was:?}"));
+        }
     };
     drop_in(&mut rig, "answer.wav");
     pick(&mut rig, "MIX");

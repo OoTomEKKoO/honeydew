@@ -363,7 +363,10 @@ impl HoneydewApp {
                     return self.sample_failed();
                 };
                 let sides = joined(&first, &second, after);
-                let name = format!("{} {}", slot.name, if after { "+" } else { "mix" });
+                let name = match after {
+                    true => format!("{} + {}", slot.name, new.name),
+                    false => format!("{} mix", slot.name),
+                };
                 let bytes = float32_wav(first.sample_rate, &sides);
                 let title = self.song.title.clone();
                 let Some(path) = self.files.keep_bounce(&title, &name, bytes) else {
