@@ -16,6 +16,8 @@ use crate::{ProcessContext, filter::view};
 
 /// The columns of PHASE and SCOPE.
 pub const COLUMNS: usize = 1024;
+/// The columns SCOPE keeps of the span: as many as it shows at its largest ZOOM.
+const FINE: usize = 16 * COLUMNS;
 /// The strips PHASE adds its energies up in.
 pub const STRIPS: usize = 256;
 /// The entries LEVEL keeps, and how long each is, s.
@@ -196,8 +198,8 @@ pub(super) struct Analyzer {
     beat: f64,
     span: f64,
     part: (f64, f64),
-    /// Room for [`Self::move_part`].
-    old: Vec<f32>,
+    /// SCOPE's whole span: the lowest and highest of the track, then of the other one.
+    fine: Vec<[f32; 4]>,
     column: usize,
     /// Of the column: the lowest and highest of both, or their sums and how many.
     low: [f32; 2],
@@ -256,7 +258,7 @@ impl Analyzer {
             beat: 0.0,
             span: 1.0,
             part: (0.0, 1.0),
-            old: vec![0.0; BODY],
+            fine: vec![[0.0; 4]; FINE],
             column: 0,
             low: [f32::MAX; 2],
             high: [f32::MIN; 2],
@@ -321,24 +323,36 @@ impl Analyzer {
         }
     }
 
-    /// Shows another part of the span: what is known of it stays in the picture until it is heard anew.
-    fn move_part(&mut self, slab: &mut [f32], part: (f64, f64)) {
-        let body = &mut slab[HEAD..HEAD + BODY];
-        self.old.copy_from_slice(body);
-        let n = COLUMNS as f64;
-        for k in 0..COLUMNS {
-            let way = part.0 + k as f64 / n / part.1;
-            let from = (way - self.part.0) * self.part.1 * n;
-            for c in 0..4 {
-                body[c * COLUMNS + k] = match from >= 0.0 && from < n {
-                    true => self.old[c * COLUMNS + from as usize],
-                    false => 0.0,
-                };
-            }
+    /// The first of the fine columns SCOPE's column `k` has.
+    fn fine_of(&self, k: usize) -> usize {
+        let way = self.part.0 + k as f64 / COLUMNS as f64 / self.part.1;
+        // A hair over, so that whole ones stay whole.
+        ((way * FINE as f64 + 1e-6) as usize).min(FINE)
+    }
+
+    /// SCOPE's column `k` of the picture, from the fine ones it has.
+    fn show_column(&self, slab: &mut [f32], k: usize) {
+        let from = self.fine_of(k).min(FINE - 1);
+        let to = self.fine_of(k + 1).clamp(from + 1, FINE);
+        let first = self.fine[from];
+        let all = self.fine[from + 1..to].iter().fold(first, |m, v| {
+            [
+                m[0].min(v[0]),
+                m[1].max(v[1]),
+                m[2].min(v[2]),
+                m[3].max(v[3]),
+            ]
+        });
+        for (c, v) in all.into_iter().enumerate() {
+            slab[HEAD + c * COLUMNS + k] = v;
         }
+    }
+
+    /// Shows another part of the span, which is known as finely as it is ever shown: a ZOOM while it plays waits for
+    /// nothing.
+    fn move_part(&mut self, slab: &mut [f32], part: (f64, f64)) {
         self.part = part;
-        self.column = usize::MAX;
-        self.begin_column();
+        (0..COLUMNS).for_each(|k| self.show_column(slab, k));
     }
 
     /// An empty page.
@@ -346,6 +360,9 @@ impl Analyzer {
         slab[SEEN] = (self.page + 1) as f32;
         slab[HEAD..].fill(0.0);
         slab[AT] = 0.0;
+        if self.page == a::SCOPE {
+            self.fine.fill([0.0; 4]);
+        }
         self.ear.reset();
         self.begin_column();
         (self.column, self.strip) = (usize::MAX, usize::MAX);
@@ -530,27 +547,25 @@ impl Analyzer {
             let [top, squares, sum, _] = self.turn;
             self.turn = [top.max(t.abs()), squares + t * t, sum + t, way];
         }
-        let place = (way - self.part.0) * self.part.1 * COLUMNS as f64;
-        if !(0.0..COLUMNS as f64).contains(&place) {
-            return;
-        }
-        let column = place as usize;
+        let columns = if phase { COLUMNS } else { FINE };
+        let column = ((way * columns as f64) as usize).min(columns - 1);
         if column != self.column {
-            if self.count > 0.0 && self.column < COLUMNS {
-                let at = HEAD + self.column;
+            if self.count > 0.0 && self.column < columns {
                 if phase {
+                    let at = HEAD + self.column;
                     slab[at] = self.sums[0] / self.count;
                     slab[at + COLUMNS] = self.sums[1] / self.count;
                 } else {
-                    for c in 0..2 {
-                        slab[at + 2 * c * COLUMNS] = self.low[c];
-                        slab[at + (2 * c + 1) * COLUMNS] = self.high[c];
-                    }
+                    let ([a, c], [b, d]) = (self.low, self.high);
+                    self.fine[self.column] = [a, b, c, d];
                 }
-                // Zoomed in there are fewer samples than columns: each fills those up to the next.
+                // A short span has fewer samples than columns: each fills those up to the next.
                 let (from, to) = (self.column + 1, column);
                 if to > from && to - from < 64 {
                     self.fill(slab, from, to, x, phase);
+                }
+                if !phase {
+                    self.show_written(slab, self.column, column);
                 }
             }
             self.column = column;
@@ -564,19 +579,33 @@ impl Analyzer {
         self.count += 1.0;
     }
 
+    /// Shows what SCOPE wrote from the fine column `from` on, once the writing at `now` has left the column that has it.
+    fn show_written(&self, slab: &mut [f32], from: usize, now: usize) {
+        let place = |fine: usize| {
+            let way = fine as f64 / FINE as f64;
+            ((way - self.part.0) * self.part.1 * COLUMNS as f64).floor()
+        };
+        let (one, two) = (place(from), place(now));
+        // Round again, or a jump: only the column it was in.
+        let end = if two >= one { two } else { one + 1.0 };
+        if end <= one {
+            return;
+        }
+        let within = |v: f64| v.clamp(0.0, COLUMNS as f64) as usize;
+        for k in within(one - 1.0)..within(end.min(one + 65.0)) {
+            self.show_column(slab, k);
+        }
+    }
+
     /// The columns `from` to `to` between the last sample and `x`, on a straight line.
-    fn fill(&self, slab: &mut [f32], from: usize, to: usize, x: [f32; 2], phase: bool) {
+    fn fill(&mut self, slab: &mut [f32], from: usize, to: usize, x: [f32; 2], phase: bool) {
         for c in 0..2 {
             let last = self.sums[c] / self.count;
             for k in from..to {
                 let v = last + (x[c] - last) * (k + 1 - from) as f32 / (to + 1 - from) as f32;
-                let at = HEAD + k;
                 match phase {
-                    true => slab[at + c * COLUMNS] = v,
-                    false => {
-                        slab[at + 2 * c * COLUMNS] = v;
-                        slab[at + (2 * c + 1) * COLUMNS] = v;
-                    }
+                    true => slab[HEAD + k + c * COLUMNS] = v,
+                    false => self.fine[k][2 * c..2 * c + 2].fill(v),
                 }
             }
         }
@@ -739,6 +768,23 @@ mod tests {
     use crate::AudioEffect;
     use std::f32::consts::TAU;
 
+    /// The highest bands show what is there: a wave at 15 kHz at its level, ever so quiet, and nothing beside it.
+    #[test]
+    fn the_highest_bands_say_what_is_there() {
+        for level in [-20.0_f32, -60.0, -95.0] {
+            let x = |t: f32| 10f32.powf(0.05 * level) * (TAU * (t * 15_000.0).fract()).sin();
+            let slab = hear(&[(a::PAGE, 0.0)], 1.0, |t| [x(t); 2], |_| 0.0);
+            let levels = seen(&slab).unwrap().levels().unwrap();
+            let band = |hz: f32| ((hz / 20.0).log10() / 3.0 * view::BANDS as f32) as usize;
+            let top = levels[band(14_900.0)..=band(15_100.0)].iter();
+            let top = top.fold(view::QUIET, |m, l| m.max(l[0]));
+            assert!((top - level).abs() < 1.5, "{level}: {top}");
+            let last = levels[band(18_000.0)..].iter();
+            let last = last.fold(view::QUIET, |m, l| m.max(l[0]));
+            assert!(last < level - 70.0 || last < -110.0, "{level}: {last}");
+        }
+    }
+
     const FS: f32 = 48_000.0;
 
     /// An Analyzer on `page` that hears `own` and `key` from the song's first beat on, at 120.
@@ -815,6 +861,41 @@ mod tests {
         assert!(together(0.25).abs() < 0.05);
     }
 
+    /// What PHASE draws is the sound itself: each track's wave at its own height and at its own time, both on one scale,
+    /// and SHIFT moves it by just so much (owner, 2.1.: "are the proportions right?").
+    #[test]
+    fn phase_draws_both_waves_as_they_are() {
+        // 1 BEAT at 120 is 500 ms: a column is 0.49 ms.
+        let column = 500.0 / COLUMNS as f32;
+        // Two hits on the beat, the other half as loud, 20 ms later and turned over.
+        let hit = |t: f32| {
+            let s = t.rem_euclid(0.5);
+            (TAU * 60.0 * s).sin() * (-s * 12.0).exp()
+        };
+        let waves = |shift: f32| {
+            let set = [page(a::PHASE), (a::UP_TO, 1.0), (a::SHIFT, shift)];
+            let slab = hear(&set, 2.0, |t| [0.8 * hit(t); 2], |t| -0.4 * hit(t - 0.02));
+            seen(&slab).unwrap().waves().map(<[f32]>::to_vec)
+        };
+        let [own, other] = waves(0.0);
+        for k in 10..COLUMNS - 10 {
+            let t = (k as f32 + 0.5) * column / 1000.0;
+            assert!((own[k] - 0.8 * hit(t)).abs() < 0.03, "{k}: {}", own[k]);
+            let is = -0.4 * hit(t - 0.02);
+            assert!((other[k] - is).abs() < 0.03, "{k}: {}", other[k]);
+        }
+        let peak = |w: &[f32]| {
+            let at = (0..w.len()).max_by(|a, b| w[*a].abs().total_cmp(&w[*b].abs()));
+            at.map(|k| (k as f32 * column, w[k])).unwrap()
+        };
+        let (one, two) = (peak(&own), peak(&other));
+        assert!((two.0 - one.0 - 20.0).abs() < 1.0, "{one:?} {two:?}");
+        assert!((two.1 / one.1 + 0.5).abs() < 0.01, "{one:?} {two:?}");
+        // SHIFT 50 % is its own number of ms.
+        let moved = peak(&waves(0.5)[0]).0 - one.0;
+        assert!((moved - a::shift_ms(0.5)).abs() < 1.0, "{moved}");
+    }
+
     #[test]
     fn the_scope_stands_still_on_the_beat() {
         // One strike on each beat, another sound on the other track.
@@ -842,6 +923,77 @@ mod tests {
             jump < 0.03 && high.iter().zip(low).all(|(h, l)| h - l < 0.06),
             "{jump}"
         );
+    }
+
+    /// ZOOM and PLACE while it sounds: at once the picture is the one a window that stood there from the start has,
+    /// however often it went in and out.
+    #[test]
+    fn the_scope_is_zoomed_while_it_sounds() {
+        let sound = |t: f32| 0.6 * (TAU * 50.0 * t).sin() * (1.0 - (t * 2.0).fract());
+        for span in 0..4 {
+            let mut effect = AudioEffect::new(a::ANALYZER, FS).unwrap();
+            effect
+                .set_parameter(page(a::SCOPE).0, page(a::SCOPE).1)
+                .unwrap();
+            effect
+                .set_parameter(a::SPAN, a::item_value(span, 4))
+                .unwrap();
+            let way: [(f32, f32); 6] = [
+                (0.0, 0.0),
+                (0.6, 0.3),
+                (1.0, 0.9),
+                (0.33, 0.5),
+                (0.0, 0.0),
+                (0.8, 0.1),
+            ];
+            let beats = f64::from([0.25, 0.5, 1.0, 4.0][span]);
+            let mut from = 0;
+            for (n, (zoom, place)) in way.into_iter().enumerate() {
+                effect.set_parameter(a::ZOOM, zoom).unwrap();
+                effect.set_parameter(a::PLACE, place).unwrap();
+                // Over two turns at first, then a part of one.
+                let frames = if n == 0 { 220_000 } else { 4_800 };
+                for _ in 0..frames / 400 {
+                    view::look();
+                    let x = (0..400).map(|k| sound((from + k) as f32 / FS));
+                    let (mut l, mut r): (Vec<f32>, Vec<f32>) = x.map(|v| (v, v)).unzip();
+                    let context = ProcessContext {
+                        sample_rate: FS,
+                        tempo_bpm: 120.0,
+                        start_beat: from as f64 / f64::from(FS) * 2.0,
+                        playing: true,
+                    };
+                    effect.process(&mut l, &mut r, context).unwrap();
+                    from += 400;
+                }
+                let s = seen(effect.analysis()).unwrap();
+                let [low, high] = s.reach(0);
+                let zoom = a::zoom(zoom);
+                // The last turn of a quarter or half beat is not the one of the beat's other parts.
+                if span < 2 {
+                    assert!(high.iter().zip(low).all(|(h, l)| h >= l), "{span} {n}");
+                    assert!(
+                        high.iter().filter(|v| **v == 0.0).count() < 20,
+                        "{span} {n}"
+                    );
+                    continue;
+                }
+                for k in 2..COLUMNS - 2 {
+                    let at = place * (1.0 - 1.0 / zoom) + (k as f32 + 0.5) / COLUMNS as f32 / zoom;
+                    let is = sound(at * beats as f32 / 2.0);
+                    // A column of a whole bar is 2 ms wide.
+                    let slack = 0.02 + 0.6 * TAU * 50.0 * 2.0 * beats as f32 / 4.0 / 1000.0 / zoom;
+                    assert!(
+                        low[k] - slack <= is
+                            && is <= high[k] + slack
+                            && high[k] - low[k] < 3.0 * slack,
+                        "span {span}, {n}, column {k}: {is} {} {}",
+                        low[k],
+                        high[k]
+                    );
+                }
+            }
+        }
     }
 
     #[test]

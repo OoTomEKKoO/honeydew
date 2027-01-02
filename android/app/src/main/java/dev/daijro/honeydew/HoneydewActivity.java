@@ -988,21 +988,21 @@ public final class HoneydewActivity extends NativeActivity {
     }
 
     // The feels the owner chose by hand (1.1.), as they were felt: how long the motor is on, off, on ... (ms) at Strong.
-    // Null: none was chosen, the kind keeps its composition.
+    // Null: none was chosen, the kind keeps its composition. Every push is short, as a motor that runs on hums (2.1.).
     private static long[] chosenHaptic(int kind) {
         switch (kind) {
             case 0: return new long[] {4}; // a knob's step
             case 1: return new long[] {8}; // its stop
             case 2: return new long[] {10}; // a key, a pad
-            case 3: return new long[] {12, 35, 21}; // on
+            case 3: return new long[] {11, 32, 15}; // on
             case 4: return new long[] {12}; // off
             case 7: // an action done, a menu
-            case 17: return new long[] {48}; // a button
-            case 8: return new long[] {15, 50, 15}; // not possible
-            case 9: return new long[] {42}; // a long press
-            case 13: return new long[] {24, 24, 57}; // Play
-            case 14: return new long[] {57}; // Stop
-            case 15: return new long[] {21, 18, 33}; // a window falls into place
+            case 17: return new long[] {16}; // a button
+            case 8: return new long[] {13, 48, 13}; // not possible
+            case 9: return new long[] {22}; // a long press
+            case 13: return new long[] {14, 30, 20}; // Play
+            case 14: return new long[] {20}; // Stop
+            case 15: return new long[] {12, 22, 15}; // a window falls into place
             case 16: return new long[] {8}; // a row of a list
             default: return null;
         }

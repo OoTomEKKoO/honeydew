@@ -12,8 +12,9 @@ pub const BANDS: usize = 504;
 pub(crate) const LEN: usize = 2 + BANDS;
 pub(crate) const PLACE: usize = 1 + BANDS;
 
-/// Below this a band shows nothing (dB, a full wave is 0).
-pub const QUIET: f32 = -90.0;
+/// Below this a band shows nothing (dB, a full wave is 0). So low that what a window lifts with TILT comes up from under
+/// its floor and does not jump in from nothing (owner, 2.1.).
+pub const QUIET: f32 = -120.0;
 /// A level's steps, 12 bits of the 24 a number holds.
 const STEPS: f32 = 4095.0;
 const LOUDEST: f32 = 30.0;
@@ -249,7 +250,7 @@ fn bin(work: &[[f32; 2]], k: usize) -> [f32; 2] {
     let ([a, b], [c, d]) = (work[k], work[SIZE - k]);
     let one = (a + c).powi(2) + (b - d).powi(2);
     let two = (b + d).powi(2) + (a - c).powi(2);
-    [one, two].map(|v| 10.0 * (0.25 * v).max(1e-9).log10())
+    [one, two].map(|v| 10.0 * (0.25 * v).max(1e-12).log10())
 }
 
 /// A window's picture of the sound.

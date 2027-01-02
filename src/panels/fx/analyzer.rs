@@ -35,6 +35,9 @@ pub(crate) const PAGE_NOW: u32 = a::PAGE_NOW;
 const TOP: f32 = 20.0;
 const BOTTOM: f32 = -48.0;
 const BARS: usize = 170;
+/// The strips PHASE shows before the beat: how a sound begins is seen only with what is before it (owner, 2.1.). The
+/// picture goes round, so these are the last ones of the span.
+const LEAD: usize = heard::STRIPS / 8;
 /// The window of the loudness, and how far a level may be off and still be right.
 const LOUD: f32 = 3.0;
 const SOFT: f32 = -30.0;
@@ -371,9 +374,13 @@ impl Screen<'_> {
             _ => 1.0,
         };
         let from = self.params[a::PLACE] * (1.0 - 1.0 / zoom);
+        let lead = match self.page() {
+            a::PHASE => LEAD as f32 / heard::STRIPS as f32,
+            _ => 0.0,
+        };
         for k in 0..4 {
             let t = k as f32 / 4.0;
-            let x = f.left() + t * f.width();
+            let x = f.left() + (lead + t) * f.width();
             let strong = if k == 0 { 0.16 } else { 0.08 };
             pen.bar(x, pen.px, f.top(), f.bottom(), pen.pale(strong));
             let beat = span * if zoom > 1.0 { from + t / zoom } else { t };
@@ -403,8 +410,10 @@ impl Screen<'_> {
         let (c, half) = (waves.center().y, 0.5 * waves.height());
         let bright = picture::bright(pen.ink);
         if let Some(seen) = seen {
-            let [own, other] = seen.waves();
-            let top = (own.iter().chain(other)).fold(0.01f32, |m, v| m.max(v.abs()));
+            let per = heard::COLUMNS / heard::STRIPS;
+            let from = heard::COLUMNS - LEAD * per;
+            let [own, other] = seen.waves().map(|w| [&w[from..], &w[..from]].concat());
+            let top = (own.iter().chain(&other)).fold(0.01f32, |m, v| m.max(v.abs()));
             let y = |v: f32| c - half * 0.96 * (v / top);
             let w = f.width() / heard::COLUMNS as f32;
             let x = |k: usize| f.left() + (k as f32 + 0.5) * w;
@@ -414,10 +423,11 @@ impl Screen<'_> {
                     .map(|(k, v)| pos2(x(k), y(*v)))
                     .collect()
             };
-            let (own_line, other_line) = (line(own), line(other));
+            let (own_line, other_line) = (line(&own), line(&other));
             pen.body(&other_line, c, half, pen.pale(0.4));
             pen.body(&own_line, c, half, pen.ink);
-            let both = both(&seen, self.params, self.tempo);
+            let mut both = both(&seen, self.params, self.tempo);
+            both.rotate_right(LEAD);
             let wide = f.width() / heard::STRIPS as f32;
             for (k, both) in both.iter().enumerate() {
                 let x = f.left() + k as f32 * wide;
@@ -431,7 +441,6 @@ impl Screen<'_> {
                 pen.bar(x, wide, a, z, tone.gamma_multiply(strength));
                 // What they take from each other, between the two.
                 if *q < -0.1 {
-                    let per = heard::COLUMNS / heard::STRIPS;
                     for i in k * per..(k + 1) * per {
                         if own[i] * other[i] < 0.0 {
                             let s = own[i].abs().min(other[i].abs());
@@ -445,7 +454,7 @@ impl Screen<'_> {
             pen.p
                 .add(gear::wire(other_line, 1.0 * m.t(), pen.pale(0.75)));
             pen.p.add(gear::wire(own_line, 1.2 * m.t(), bright));
-            pen.now(seen.way());
+            pen.now((seen.way() + LEAD as f32 / heard::STRIPS as f32).fract());
         }
         pen.words(f.left(), pen.head(), name, pen.pale(0.8));
         let wide = gear::width(&pen.p, pen.cx, name, 7.0) + m.u(0.7);
