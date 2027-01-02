@@ -1577,6 +1577,12 @@ impl AudioRenderer for SongAudioEngine {
         } else if let Some(module) = self.instrument(channel, instance_id) {
             module.set_setting(key, value);
         } else if let Some(effect) = self.audio.effect_mut(channel, instance_id) {
+            use honeydew_audio::analyzer;
+            if effect.type_id() == analyzer::ANALYZER && key == analyzer::PAGE_NOW {
+                // A param like any other here: a re-sync would bring back the page this engine was built with, and the
+                // window, which waits for its own, stay empty (owner, 2.1.).
+                return self.set_param(channel, instance_id, analyzer::PAGE as i32, value);
+            }
             settings::apply(effect, key, value);
         }
     }

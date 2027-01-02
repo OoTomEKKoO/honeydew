@@ -327,7 +327,11 @@ impl Screen<'_> {
             return;
         }
         let at = |x: &[f32], lo: f32, hi: f32| {
-            loudest(x, lo, hi) + tilt * ((lo * hi).sqrt() / 55.0).log2() + 6.0
+            // Nothing stays nothing, however far the tilt lifts the highs (owner, 2.1.: bars that stood in silence).
+            match loudest(x, lo, hi) {
+                v if v <= ear::QUIET + 1.0 => BOTTOM,
+                v => v + tilt * ((lo * hi).sqrt() / 55.0).log2() + 6.0,
+            }
         };
         let dark = gear::mix(pen.ink, Color32::BLACK, 0.25);
         let mut line = Vec::new();

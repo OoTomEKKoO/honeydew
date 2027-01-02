@@ -4,7 +4,7 @@ use super::pictures::{rig, song};
 use super::*;
 use crate::ui::pinned;
 use honeydew_audio::analyzer as a;
-use honeydew_audio::device::{ModuleKey, ModuleMeter};
+use honeydew_audio::device::{AudioRenderer, ModuleKey, ModuleMeter};
 
 const TRACK: usize = 2;
 
@@ -145,4 +145,99 @@ fn a_finger_works_the_analyzer_and_pulls_its_window_out() {
     let x = egui::pos2(larger.right() - 0.81 * u, larger.top() + 0.81 * u);
     tap_at(&mut rig, x);
     assert_eq!(pinned::place(&rig.ctx), None);
+}
+
+/// A frame of the app while its real engine plays a sixtieth of a second.
+fn live(rig: &mut Rig, events: Vec<egui::Event>) {
+    {
+        let mut r = rig.rec.0.borrow_mut();
+        let r = &mut *r;
+        if let Some(engine) = &mut r.engine {
+            let mut out = vec![0.0; 1600];
+            out.chunks_mut(1024).for_each(|part| engine.render(part, 2));
+            r.meters = (0..engine.meter_count())
+                .map(|k| ModuleMeter {
+                    key: engine.meter_key(k),
+                    value: engine.meter(k),
+                    analysis: engine.analysis(k).to_vec(),
+                })
+                .collect();
+            r.tick = engine.transport_tick();
+        }
+    }
+    rig.frame(events);
+}
+
+/// The page the real engine works out, and how loud it says it was last on LEVEL.
+fn worked_out(rig: &Rig, id: i32) -> (usize, f32) {
+    let r = rig.rec.0.borrow();
+    let m = (r.meters.iter()).find(|m| m.key.channel == TRACK && m.key.instance_id == id);
+    let analysis = &m.expect("its meter").analysis;
+    assert!(analysis.iter().all(|v| v.is_finite()));
+    let seen = honeydew_audio::analysis::analyzer::seen(analysis).expect("a page");
+    (seen.page(), seen.entry(0)[0])
+}
+
+/// The owner's (2.1.): the windows went out as a knob was turned and did not come back, and LEVEL showed nothing.
+#[test]
+fn the_analyzer_goes_on_while_a_finger_turns_its_knobs() {
+    let mut rig = rig();
+    song(&mut rig);
+    rig.app.settings.rack_half_open = false;
+    let rack = &mut rig.app.song.channels[TRACK].rack;
+    rack.modules.truncate(1);
+    let id = rack.add(a::ANALYZER);
+    rig.app.song_edited(SongEdit::Final, 0);
+    rig.app.navigate(Nav::Toggle(Overlay::Rack(TRACK)));
+    (0..40).for_each(|_| live(&mut rig, vec![]));
+    tap(&mut rig, "Analyzer");
+    // The audio has opened; an edit hands it an engine the test can run.
+    rig.app.song_edited(SongEdit::Final, 0);
+    for pressed in [true, false] {
+        rig.frame(vec![egui::Event::Key {
+            key: egui::Key::Space,
+            physical_key: None,
+            pressed,
+            repeat: false,
+            modifiers: egui::Modifiers::NONE,
+        }]);
+    }
+    (0..30).for_each(|_| live(&mut rig, vec![]));
+    for (page, knobs) in [
+        (a::LEVEL, ["TARGET", "TIME"]),
+        (a::STEREO, ["SPEED", "MONO TO"]),
+        (a::SCOPE, ["ZOOM", "HEIGHT"]),
+        (a::PHASE, ["SHIFT", "UP TO"]),
+        (a::SPECTRUM, ["SPEED", "TILT"]),
+        (a::LEVEL, ["TARGET", "TIME"]),
+    ] {
+        let p = at(&rig, a::PAGES[page]);
+        live(&mut rig, vec![egui::Event::PointerMoved(p), press(p, true)]);
+        live(&mut rig, vec![press(p, false)]);
+        (0..30).for_each(|_| live(&mut rig, vec![]));
+        for name in knobs {
+            let p = at(&rig, name) + egui::vec2(0.0, 50.0);
+            let (before, mut turned) = (params(&rig), false);
+            live(&mut rig, vec![egui::Event::PointerMoved(p), press(p, true)]);
+            for k in 0..60 {
+                let y = p.y - 150.0 * (k as f32 * 0.37).sin() - 20.0;
+                live(
+                    &mut rig,
+                    vec![egui::Event::PointerMoved(egui::pos2(p.x, y))],
+                );
+                turned |= params(&rig) != before;
+                assert_eq!(worked_out(&rig, id).0, page, "{name}, held");
+            }
+            live(&mut rig, vec![press(p, false)]);
+            assert!(turned, "{name} turns");
+            for _ in 0..40 {
+                live(&mut rig, vec![]);
+                assert_eq!(worked_out(&rig, id).0, page, "{name}, let go");
+            }
+        }
+        if page == a::LEVEL {
+            let level = worked_out(&rig, id).1;
+            assert!((-30.0..-5.0).contains(&level), "{level}");
+        }
+    }
 }
