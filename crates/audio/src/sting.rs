@@ -1004,6 +1004,47 @@ mod tests {
         assert!(gap(one, one) < 0.05);
     }
 
+    /// GATE says how long a note sounds and DECAY how fast its filter closes, each for itself, with an accent too: a short
+    /// gate cuts a long decay off and the next note begins anew.
+    #[test]
+    fn a_short_gate_and_a_long_decay_go_together() {
+        // Six steps of a sixteenth, 6000 frames each.
+        let notes = |accent: u8| -> Vec<(usize, Step)> {
+            let note = Step {
+                accent,
+                ..Step::note(0, 0)
+            };
+            (0..6).map(|k| (k, note)).collect()
+        };
+        // How much of a sound is high: its steps against itself.
+        let bright = |x: &[f32]| {
+            let steps: Vec<f32> = x.windows(2).map(|w| w[1] - w[0]).collect();
+            (energy(&steps) / energy(x).max(1e-12)).sqrt()
+        };
+        for accent in [0, 3] {
+            for (gate, sounds) in [(0.0, 17.5), (0.2, 37.5), (0.5, 75.0), (1.0, 122.5)] {
+                let mut closes = Vec::new();
+                for decay in [0.0, 0.45, 1.0] {
+                    let mut set = pattern(&notes(accent));
+                    set.extend([(DECAY, decay), (GATE, gate)]);
+                    let x = render(&mut playing(&set), 0.75, 0.0, 480, true);
+                    for note in x.chunks(6000) {
+                        let loud = energy(&note[..1200]);
+                        let of = |c: &[f32]| energy(c) > 0.02 * loud;
+                        let ms = 5.0 * (note.chunks(240).rposition(of).unwrap() + 1) as f32;
+                        let all = (accent, decay, gate);
+                        assert!((ms - sounds).abs() <= 5.0, "{all:?}: {ms} ms");
+                    }
+                    // Before a half gate shuts the long decay is still open and the short one is not.
+                    closes.push(bright(&x[5 * 6000 + 2000..5 * 6000 + 3000]));
+                }
+                if gate == 0.5 {
+                    assert!(closes[2] > 1.2 * closes[0], "{accent}: {closes:?}");
+                }
+            }
+        }
+    }
+
     #[test]
     fn a_seek_into_the_song_plays_what_the_song_has_there() {
         for groove in 0..line::GROOVES.len() {
