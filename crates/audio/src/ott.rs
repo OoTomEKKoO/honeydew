@@ -58,10 +58,10 @@ pub const PARAMS: usize = 16;
 /// How far a band's line can be moved from where the knob puts it, dB either way.
 pub const OFFSET_DB: f32 = 24.0;
 
-/// A new module's params: 70 % depth (a strong but musical start), middle Time, 0 dB In, full Up and Down, bands at 0 dB,
+/// A new module's params: all of the depth, as it was chosen by ear ("C Voll", 2.1.), middle Time, 0 dB In, full Up and Down, bands at 0 dB,
 /// and as fat as it was chosen.
 pub const DEFAULTS: [f32; PARAMS] = [
-    1.0, 0.7, 0.5, 0.5, 1.0, 1.0, 0.5, 0.5, 0.5, 0.5, 0.5, 0.5, 0.5, 0.5, 0.5, 0.9,
+    1.0, 1.0, 0.5, 0.5, 1.0, 1.0, 0.5, 0.5, 0.5, 0.5, 0.5, 0.5, 0.5, 0.5, 0.5, 0.9,
 ];
 
 /// The crossovers, Hz.
@@ -97,21 +97,25 @@ pub fn offset_for(line: f32, knob_line: f32) -> f32 {
 
 /// The most the upward half lifts, dB, and where it fades out: nothing at the first, all of it 18 dB above.
 pub const MAX_BOOST_DB: f32 = 30.0;
-const NEARLY_SILENT_DB: f32 = -78.0;
+const NEARLY_SILENT_DB: f32 = -90.0;
 /// How much of what is under the lower line is lifted, and of what is over the upper one pressed.
-const UP_SLOPE: f32 = 0.76;
+const UP_SLOPE: f32 = 0.92;
 const DOWN_SLOPE: f32 = 0.97;
 /// What each band gets back for being pressed, dB.
-pub const MAKE_UP_DB: [f32; 3] = [9.5, 6.5, 10.0];
+pub const MAKE_UP_DB: [f32; 3] = [9.5, 6.5, 14.0];
 /// The bands' detector times at Time 1×, ms: attack and release, low to high.
 const ATTACK_MS: [f32; 3] = [6.8, 3.6, 1.8];
-const RELEASE_MS: [f32; 3] = [210.0, 150.0, 95.0];
+const RELEASE_MS: [f32; 3] = [105.0, 75.0, 47.5];
 /// How long the lift takes to come, ms.
-const LIFT_MS: f32 = 60.0;
+const LIFT_MS: f32 = 18.0;
+/// How far over its lower line a band begins to be lifted, dB.
+const REACH_DB: f32 = 5.0;
 /// How far over its lower line a band's peak must be to be taken for a knock, dB.
 const KNOCK_DB: f32 = 6.0;
 /// How hard FAT drives each band.
-const DRIVES: [f32; 3] = [2.2, 1.2, 0.5];
+const DRIVES: [f32; 3] = [22.0, 12.0, 5.0];
+/// How much harder the whole goes into its round top at full DEPTH: that brings it back to the loudness it came with.
+const END: f32 = 2.0;
 /// The soft edge leans to one side by so much: a trace of even overtones.
 const LEAN: f32 = 0.1;
 /// Frames between two workings-out of the gains; in between they glide.
@@ -332,9 +336,9 @@ impl OttState {
         self.bands.map(|b| [b.level_in, b.level_out])
     }
 
-    /// How much of the module there is beside the plain sound: all of it from the DEPTH on it starts with.
+    /// How much of the module there is beside the plain sound: all of it from 70 % DEPTH on.
     fn share(&self) -> f32 {
-        (self.now.depth / DEFAULTS[DEPTH]).min(1.0)
+        (self.now.depth / 0.7).min(1.0)
     }
 
     fn work_out(&mut self) {
@@ -358,7 +362,7 @@ impl OttState {
             let level = power_db(band.power);
             let (top, bottom) = now.lines[b];
             let there = ((level - NEARLY_SILENT_DB) / 18.0).clamp(0.0, 1.0);
-            let mut lift = (UP_SLOPE * soft(bottom - level)).min(MAX_BOOST_DB) * there;
+            let mut lift = (UP_SLOPE * soft(bottom + REACH_DB - level)).min(MAX_BOOST_DB) * there;
             // A knock is known at once by its peak.
             let peak = power_db(band.peak * band.peak);
             if peak > bottom + KNOCK_DB {
@@ -435,8 +439,9 @@ impl OttState {
             }
         }
         // Never far over the top, and round where it gets there.
+        let hot = 0.9 * (1.0 + END * self.now.depth);
         for y in sum.as_flattened_mut() {
-            *y += share * (tanh(0.9 * *y) / 0.9 - *y);
+            *y += share * (tanh(hot * *y) / 0.9 - *y);
         }
         let mut out = [[0.0; 2]; OVER];
         for (i, out) in out.iter_mut().enumerate() {
@@ -528,10 +533,44 @@ mod tests {
         assert!((d4 - (knob - 7.0)).abs() < 1e-3);
     }
 
+    /// What a held tone of 1 kHz at `amp` changes by in its band, dB, before the whole goes into its round top.
+    fn mid_change(amp: f32, set: &[(usize, f32)]) -> f32 {
+        let mut params = DEFAULTS;
+        set.iter().for_each(|&(p, v)| params[p] = v);
+        let mut state = OttState::new(&params, RATE);
+        for i in 0..48_000 {
+            let s = amp * (std::f32::consts::TAU * 1000.0 * i as f32 / RATE).sin();
+            state.process_frame(s, s);
+        }
+        let [into, out] = state.levels()[1];
+        out - into
+    }
+
+    /// Chosen by ear (2.1.) because it is no longer 9 dB quieter than what goes in.
+    #[test]
+    fn a_beat_comes_out_about_as_loud_as_it_went_in() {
+        let mut state = OttState::new(&DEFAULTS, RATE);
+        let (mut before, mut after, mut top) = (0.0, 0.0, 0.0_f32);
+        for i in 0..96_000 {
+            let t = (i % 24_000) as f32 / RATE;
+            let sine = |hz: f32| (std::f32::consts::TAU * hz * i as f32 / RATE).sin();
+            let s = 0.6 * sine(55.0) * (-t / 0.1).exp()
+                + 0.12 * (sine(220.0) + sine(330.0) + sine(1760.0))
+                + 0.15 * sine(8000.0) * (-t / 0.03).exp();
+            let (l, _) = state.process_frame(s, s);
+            if i >= 48_000 {
+                (before, after, top) = (before + s * s, after + l * l, top.max(l.abs()));
+            }
+        }
+        let more = 10.0 * (after / before).log10();
+        assert!((-3.0..5.0).contains(&more), "{more}");
+        assert!(top < 1.2, "{top}");
+    }
+
     #[test]
     fn a_band_with_its_down_line_moved_up_is_pressed_less() {
-        let plain = rms_db(1000.0, 0.5, &[(DEPTH, 1.0), (UP, 0.0)]);
-        let raised = rms_db(1000.0, 0.5, &[(DEPTH, 1.0), (UP, 0.0), (DOWN_OFF + 1, 1.0)]);
+        let plain = mid_change(0.5, &[(UP, 0.0)]);
+        let raised = mid_change(0.5, &[(UP, 0.0), (DOWN_OFF + 1, 1.0)]);
         assert!(raised > plain + 6.0, "{raised} vs {plain}");
     }
 
@@ -547,13 +586,13 @@ mod tests {
 
     #[test]
     fn up_and_down_work_separately() {
-        let plain_loud = rms_db(1000.0, 0.5, &[(DEPTH, 0.0)]);
         let plain_quiet = rms_db(1000.0, 0.001, &[(DEPTH, 0.0)]);
-        // Only down: the loud tone falls, the quiet one gets what every tone gets, 6 dB in and the make-up.
-        let given = 6.0 + MAKE_UP_DB[1];
-        let loud = rms_db(1000.0, 0.5, &[(DEPTH, 1.0), (UP, 0.0)]);
+        // Only down: the loud tone falls, the quiet one gets what every tone gets, 6 dB in, the make-up
+        // and what the end is driven by.
+        let given = 6.0 + MAKE_UP_DB[1] + 20.0 * (1.0 + END).log10();
+        let loud = mid_change(0.5, &[(UP, 0.0)]);
         let quiet = rms_db(1000.0, 0.001, &[(DEPTH, 1.0), (UP, 0.0)]);
-        assert!(loud < plain_loud - 6.0, "{loud} vs {plain_loud}");
+        assert!(loud < -6.0, "{loud}");
         assert!(
             (quiet - plain_quiet - given).abs() < 0.8,
             "{quiet} vs {plain_quiet}"
@@ -561,9 +600,8 @@ mod tests {
         // Only up: the quiet tone rises, the loud one is not lifted.
         let quiet = rms_db(1000.0, 0.001, &[(DEPTH, 1.0), (DOWN, 0.0)]);
         assert!(quiet > plain_quiet + 6.0 + 8.0, "{quiet} vs {plain_quiet}");
-        let loud = rms_db(400.0, 0.03, &[(DEPTH, 1.0), (DOWN, 0.0), (FAT, 0.0)]);
-        let plain = rms_db(400.0, 0.03, &[(DEPTH, 0.0)]);
-        assert!((loud - plain - 6.0).abs() < 0.5, "{loud} vs {plain}");
+        let loud = mid_change(0.1, &[(DOWN, 0.0)]);
+        assert!(loud.abs() < 0.5, "{loud}");
     }
 
     /// The energy of a held tone's overtones against its own, dB.

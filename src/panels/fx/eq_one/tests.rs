@@ -145,22 +145,45 @@ fn a_is_how_it_was_and_b_how_it_is() {
     );
 }
 
-/// Two fingers bring the window closer and move no band; then a finger goes finer, one beside the rings moves the window,
-/// and a double tap there shows all again.
+/// A finger on the scale brings the window closer, lets it go and moves it, and nothing there or with two fingers in the
+/// window turns the equalizer by chance (owner, 2.1.); a double tap on the scale shows all again.
 #[test]
-fn two_fingers_bring_the_window_closer() {
+fn the_scale_brings_the_window_closer() {
     let mut rig = rig();
     let window = rig.rect_of(2);
-    let at = |x: f32, y: f32| {
-        pos2(
-            window.left() + x * window.width(),
-            window.top() + y * window.height(),
-        )
-    };
+    let at = |x: f32, y: f32| window.lerp_inside(vec2(x, y));
     let view = |rig: &Rig| {
         let kept = rig.ctx.data(|d| d.get_temp::<View>(Id::new("eq one view")));
         kept.unwrap()
     };
+    let pull = |rig: &mut Rig, from: eframe::egui::Pos2, by: eframe::egui::Vec2| {
+        rig.frame(vec![Event::PointerMoved(from), button(from, true)]);
+        for k in 1..=10 {
+            rig.frame(vec![Event::PointerMoved(from + by * (k as f32 / 10.0))]);
+        }
+        rig.frame(vec![button(from + by, false)]);
+        (0..40).for_each(|_| rig.frame(vec![]));
+    };
+    let before = rig.module.params.clone();
+    let scale = at(0.4, 0.95);
+    pull(&mut rig, scale, vec2(0.0, -0.6 * window.height()));
+    let near = view(&rig);
+    assert!(near.span < 0.6, "{near:?}");
+    let under = near.at(0.4);
+    assert!((under - 0.4).abs() < 0.03, "{under}");
+    // Sideways it goes along with the finger.
+    pull(&mut rig, scale, vec2(0.1 * window.width(), 0.0));
+    let moved = view(&rig);
+    assert!(moved.from < near.from - 0.02 && (moved.span - near.span).abs() < 1e-4);
+    assert_eq!(rig.module.params, before, "no band went along");
+    for _ in 0..2 {
+        rig.frame(vec![Event::PointerMoved(scale), button(scale, true)]);
+        rig.frame(vec![button(scale, false)]);
+    }
+    assert_eq!(view(&rig), View::default());
+
+    // Two fingers in the window zoom nothing.
+    use eframe::egui::TouchPhase::{End, Move, Start};
     let touch = |id, phase, pos| Event::Touch {
         device_id: eframe::egui::TouchDeviceId(1),
         id: eframe::egui::TouchId(id),
@@ -168,43 +191,13 @@ fn two_fingers_bring_the_window_closer() {
         pos,
         force: None,
     };
-    use eframe::egui::TouchPhase::{End, Move, Start};
-    let before = rig.module.params.clone();
     rig.frame(vec![touch(1, Start, at(0.4, 0.4))]);
-    rig.frame(vec![touch(1, Move, at(0.36, 0.3))]);
     rig.frame(vec![touch(2, Start, at(0.5, 0.4))]);
-    for k in 1..=10 {
-        let by = 0.02 * k as f32;
-        rig.frame(vec![
-            touch(1, Move, at(0.36 - by, 0.3)),
-            touch(2, Move, at(0.5 + by, 0.4)),
-        ]);
-    }
+    rig.frame(vec![touch(2, Move, at(0.8, 0.4))]);
     rig.frame(vec![
-        touch(1, End, at(0.16, 0.3)),
-        touch(2, End, at(0.7, 0.4)),
+        touch(1, End, at(0.4, 0.4)),
+        touch(2, End, at(0.8, 0.4)),
     ]);
-    rig.frame(vec![]);
-    let near = view(&rig);
-    assert_eq!(rig.module.params, before, "no band went along");
-    assert!((near.span - 0.14 / 0.54).abs() < 0.05, "{near:?}");
-    // Beside the rings: the window itself.
-    let corner = at(0.03, 0.1);
-    rig.frame(vec![Event::PointerMoved(corner), button(corner, true)]);
-    for k in 1..=5 {
-        rig.frame(vec![Event::PointerMoved(
-            corner + vec2(10.0 * k as f32, 0.0),
-        )]);
-    }
-    rig.frame(vec![button(corner + vec2(50.0, 0.0), false)]);
-    assert!(view(&rig).from < near.from - 0.01);
-    assert_eq!(rig.module.params, before);
-    for _ in 0..40 {
-        rig.frame(vec![]);
-    }
-    for _ in 0..2 {
-        rig.frame(vec![Event::PointerMoved(corner), button(corner, true)]);
-        rig.frame(vec![button(corner, false)]);
-    }
     assert_eq!(view(&rig), View::default());
+    assert_eq!(rig.module.params, before);
 }

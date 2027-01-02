@@ -676,7 +676,7 @@ impl EqOneState {
         let way = glide(12.0, self.rate);
         let all = 10.0 * self.all.max(1e-12).log10();
         let silent = self.all < 1e-9;
-        let (rise, fall) = (glide(8.0, self.rate), glide(140.0, self.rate));
+        let (rise, fall) = (glide(4.0, self.rate), glide(90.0, self.rate));
         let forget = 3.0 * STEP as f64 / self.rate;
         let mut middle = false;
         for (b, band) in self.bands.iter_mut().enumerate() {
@@ -810,8 +810,8 @@ impl EqOneState {
             self.control();
         }
         let input = [f64::from(l), f64::from(r)];
-        // How fast a level follows, per sample: 10 ms, a second, and a filter at 100 Hz.
-        let quick = 1.0 / (0.01 * self.rate);
+        // How fast a level follows, per sample: 6 ms (owner, 2.1.: quick enough for a kick), a second, and a filter at 100 Hz.
+        let quick = 1.0 / (0.006 * self.rate);
         let slow = 1.0 / self.rate;
         let deep = 2.0 * PI * 100.0 / self.rate;
         let mut listens = false;

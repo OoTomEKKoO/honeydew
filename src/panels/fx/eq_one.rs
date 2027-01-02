@@ -21,7 +21,7 @@ use crate::params::hertz;
 use crate::song::ModuleInstance;
 use crate::ui::widgets::gear::{self, Key};
 use crate::ui::widgets::{pick, picture};
-use crate::ui::{Finger, Touch, UiCtx, touches};
+use crate::ui::{Touch, UiCtx, touches};
 
 const GAP: f32 = 0.1;
 /// The band in hand, and with it its row of knobs (screen only).
@@ -100,13 +100,13 @@ struct Memory {
     own: Vec<f32>,
     other: Vec<f32>,
     clash: Option<Clash>,
-    /// The band a finger holds, and its params as they were before.
-    held: Option<(usize, [f32; e::PER_BAND])>,
-    /// Two fingers closer and further, or one beside the points, move the window.
+    /// The band a finger holds.
+    held: Option<usize>,
+    /// A finger on the scale brings the window closer and moves it, one beside the points moves it.
     view: View,
     pans: bool,
-    spots_on: Vec<(u64, Pos2)>,
-    spread: Option<(f32, f32)>,
+    /// The place on all ten octaves a finger on the scale took hold of.
+    scale: Option<f32>,
 }
 
 /// What of the ten octaves the window shows: from where, and how much of them (0 … 1).
@@ -480,15 +480,9 @@ fn window(
     // The fingers.
     let mut changed = Vec::new();
     ui.interact(r, id, Sense::click_and_drag());
-    if zoom(ui, &mut memory, id, f)
-        && let Some((b, was)) = memory.held.take()
-    {
-        // Two fingers hold the window, and what the first one moved on its way goes back.
-        let of = e::band(b, 0)..e::band(b, 0) + e::PER_BAND;
-        module.params[of.clone()].copy_from_slice(&was);
-        changed.extend(of);
-    }
-    let pinched = memory.spread.is_some();
+    // The scale has the window: nothing one does there can turn the equalizer (owner, 2.1.).
+    let scale = Rect::from_x_y_ranges(f.x_range(), f.bottom()..=r.bottom());
+    zoom(ui, cx, &mut memory, id.with("scale"), scale);
     let line = e::Curve::new(&module.params, rate, None, 0, &[1.0; e::BANDS]);
     let place = |view: View, hz: f32| f.left() + view.of(shown::place(hz)) * f.width();
     // Where a band's ring stands; none that lies beside the window.
@@ -505,7 +499,6 @@ fn window(
     };
     for touch in touches(ui, id) {
         match touch {
-            _ if pinched => {}
             Touch::Press(at) => {
                 let (p, view) = (&module.params, memory.view);
                 let near = (0..e::BANDS)
@@ -516,15 +509,14 @@ fn window(
                     .filter(|(_, far)| !view.near() || *far < m.u(1.1));
                 memory.pans = near.is_none();
                 if let Some((b, _)) = near {
-                    let of = e::band(b, 0);
-                    memory.held = Some((b, std::array::from_fn(|k| p[of + k])));
+                    memory.held = Some(b);
                     st.flags.insert(BAND, b);
                     crate::haptics::play(ui.ctx(), crate::haptics::Kind::DragStart);
                 }
             }
             Touch::Drag(_, by) => {
                 let span = memory.view.span;
-                let Some((b, _)) = memory.held else {
+                let Some(b) = memory.held else {
                     if memory.pans && memory.view.near() {
                         memory.view.from -= by.x / f.width() * span;
                         memory.view = memory.view.held();
@@ -548,7 +540,7 @@ fn window(
                     memory.view = View::default();
                     crate::haptics::fine(ui.ctx());
                 }
-                if let (true, Some((b, _))) = (double, memory.held) {
+                if let (true, Some(b)) = (double, memory.held) {
                     // Nothing of it any more, where it stands.
                     let (p, v) = match e::is_cut(b) {
                         true => (e::ON, 0.0),
@@ -723,7 +715,7 @@ fn window(
         let x = memory.clash.map_or(f.center().x, |c| across(c.middle().0));
         tag(&p, cx, f, x, &text, Color32::WHITE);
     }
-    if let (Some((b, _)), 0) = (memory.held, mode) {
+    if let (Some(b), 0) = (memory.held, mode) {
         let of = |k: usize| module.params[e::band(b, k)];
         let hz = hertz(e::hz(of(e::FREQ))).to_uppercase();
         let text = match e::is_cut(b) {
@@ -864,43 +856,35 @@ fn marks(view: View) -> impl Iterator<Item = (f32, &'static str)> {
     (shown::MARKS.into_iter().chain(more)).filter(move |(hz, _)| !view.near() || inside(*hz))
 }
 
-/// Two fingers on the window bring it closer and further and move it; whether they just began to.
-fn zoom(ui: &Ui, memory: &mut Memory, id: Id, f: Rect) -> bool {
-    for step in crate::ui::fingers_on(ui, |w| w == id) {
-        match step {
-            Finger::Down(n, p) => memory.spots_on.push((n, p)),
-            Finger::Move(n, p) => (memory.spots_on.iter_mut())
-                .filter(|s| s.0 == n)
-                .for_each(|s| s.1 = p),
-            Finger::Up(n, _) => memory.spots_on.retain(|s| s.0 != n),
+/// A finger on the scale: up brings what is under it closer and down lets it go, sideways moves the window, and a double
+/// tap shows everything again.
+fn zoom(ui: &Ui, cx: &UiCtx, memory: &mut Memory, id: Id, r: Rect) {
+    ui.interact(r, id, Sense::click_and_drag());
+    for touch in touches(ui, id) {
+        match touch {
+            Touch::Press(at) => {
+                let x = (at.x - r.left()) / r.width();
+                memory.scale = Some(memory.view.at(x));
+            }
+            Touch::Drag(at, by) => {
+                let Some(under) = memory.scale else { continue };
+                // Two and a half U are twice as close.
+                let much = 2f32.powf(by.y / cx.m.u(2.5));
+                let span = (memory.view.span * much).clamp(View::LEAST, 1.0);
+                // What the finger took hold of stays under it.
+                let x = (at.x - r.left()) / r.width();
+                let from = under - x * span;
+                memory.view = View { from, span }.held();
+            }
+            Touch::Release { double, .. } => {
+                if double && memory.view.near() {
+                    memory.view = View::default();
+                    crate::haptics::fine(ui.ctx());
+                }
+                memory.scale = None;
+            }
         }
     }
-    if ui.input(crate::ui::focus_lost) || !ui.input(|i| i.pointer.any_down() || i.any_touches()) {
-        memory.spots_on.clear();
-    }
-    let [(_, a), (_, b), ..] = memory.spots_on[..] else {
-        // The finger that stays moves nothing until it lifts.
-        if memory.spots_on.is_empty() {
-            memory.spread = None;
-        }
-        return false;
-    };
-    let share = |x: f32| (x - f.left()) / f.width();
-    let now = (
-        (a.x - b.x).abs().max(0.08 * f.width()),
-        share(0.5 * (a.x + b.x)),
-    );
-    let began = memory.spread.is_none();
-    let (wide, middle) = memory.spread.replace(now).unwrap_or(now);
-    // What was between the fingers stays there.
-    let under = memory.view.at(middle);
-    let span = (memory.view.span * wide / now.0).clamp(View::LEAST, 1.0);
-    memory.view = View {
-        from: under - now.1 * span,
-        span,
-    }
-    .held();
-    began
 }
 
 /// A word on a dark ground at the window's top, over `x` as far as there is room.

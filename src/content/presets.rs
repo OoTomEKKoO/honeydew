@@ -1180,6 +1180,8 @@ mod tests;
 // `Depth` is the overall amount, `Up` / `Down` how far quiet parts are lifted and loud ones pressed, `Time` the speed
 // (0.5 is the middle, 1 slower), `In` and the three band gains ±12 dB (0.5 = 0 dB). `Mix` blends the dry sound in.
 const OTT_BANK: &[Preset] = &[
+    // What was chosen for a whole beat (owner, 2.1.); a track has the OTT as it starts.
+    p("", "Whole Beat", &[("Fat", 0.36), ("High", 0.375)]),
     p(
         "",
         "Classic OTT",
