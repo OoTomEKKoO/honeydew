@@ -4,7 +4,7 @@ Kurz halten: nur, was jetzt gilt. Ist ein Auftrag erledigt und vom Besitzer best
 
 ## 0. Stand: FLIP und COMP sind gebaut (2.1.), jetzt ist der Besitzer dran
 
-**A, B, C und D sind fertig und zusammen in einer APK** (Lauf @RUN@). Nächster Schritt: Der Besitzer testet und beantwortet die Umfrage (@SURVEY@); schreibt er „Fertig“, Antworten lesen, hier sichern, Plan abstimmen. ★ Klang-Referenz bleibt `2bc7d7e` (`STAENDE.md`).
+**A, B, C und D sind fertig und zusammen in einer APK** (Lauf 53304261652, auf `310917f`). Nächster Schritt: Der Besitzer testet und beantwortet die Umfrage (https://claude.ai/artifact/DXLTiJRrNnNxzc3yHfTa9Q, Datenbank-Sammlung `answers`); schreibt er „Fertig“, Antworten lesen, hier sichern, Plan abstimmen. ★ Klang-Referenz bleibt `2bc7d7e` (`STAENDE.md`).
 
 **Entschieden im Fragen-Panel (2.1.):** EQ-Zoom nur über das Lineal · OTT „C Voll“ ab Werk, „B Dicht“ als Preset · STAIRS folgen dem Raster und der Länge · Reparaturen in der alten Sitzung, neue Funktionen in einer neuen.
 
