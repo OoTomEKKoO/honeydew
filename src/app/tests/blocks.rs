@@ -219,7 +219,7 @@ fn the_ideas_lists_open_one_at_a_time_and_a_tap_beside_one_only_closes_it() {
     assert_eq!(rig.app.slots.piano_roll.rolls[&2].brief(), brief);
 }
 
-fn audio(lane: usize, name: &str) -> Rig {
+pub(super) fn audio(lane: usize, name: &str) -> Rig {
     let mut rig = rig_on(egui::vec2(860.0, 1880.0), lane);
     rig.app.theme.options.roomy_menus = true;
     rig.app.main_screen.half_open = true;

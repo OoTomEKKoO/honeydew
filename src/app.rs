@@ -4094,6 +4094,7 @@ mod tests {
     mod blocks;
     mod calm;
     mod chrome;
+    mod comp_draft;
     mod demo_songs;
     mod drumsets;
     mod editor_follow;
