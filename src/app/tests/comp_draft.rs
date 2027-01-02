@@ -173,7 +173,7 @@ fn lanes(ui: &mut Ui, cx: &UiCtx, scene: Scene) {
                 pos2(x(q as f32 / 4.0), lane.top()),
                 pos2(x(q as f32 / 4.0), lane.bottom()),
             ];
-            painter.line_segment(line, Stroke::new(1.0, Color32::from_gray(34)));
+            painter.line_segment(line, Stroke::new(1.0_f32, Color32::from_gray(34)));
         }
         if comp {
             for &(a, b, _) in list.iter().filter(|p| p.2 == k) {
@@ -182,7 +182,7 @@ fn lanes(ui: &mut Ui, cx: &UiCtx, scene: Scene) {
                 painter.rect_stroke(
                     part,
                     m.u(0.15),
-                    Stroke::new(1.5, ink.gamma_multiply(0.8)),
+                    Stroke::new(1.5_f32, ink.gamma_multiply(0.8)),
                     egui::StrokeKind::Inside,
                 );
             }
@@ -203,7 +203,7 @@ fn lanes(ui: &mut Ui, cx: &UiCtx, scene: Scene) {
                     painter.rect_stroke(
                         part,
                         m.u(0.15),
-                        Stroke::new(1.5, ink.gamma_multiply(0.6)),
+                        Stroke::new(1.5_f32, ink.gamma_multiply(0.6)),
                         egui::StrokeKind::Inside,
                     );
                 }
@@ -262,7 +262,7 @@ fn lanes(ui: &mut Ui, cx: &UiCtx, scene: Scene) {
         painter.circle_stroke(
             at,
             m.u(0.62),
-            Stroke::new(2.5, Color32::from_white_alpha(210)),
+            Stroke::new(2.5_f32, Color32::from_white_alpha(210)),
         );
     }
 }
