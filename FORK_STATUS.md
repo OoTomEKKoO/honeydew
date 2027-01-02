@@ -59,6 +59,7 @@ Besitzer: „als nächstes“ eigener Name, eigenes App-Symbol, eigene Credits f
 - **Richtung: Gerät.** Faceplate scheidet aus (zu nah an Faceplant). Entwürfe als PNG gezeigt: Knurl (Empfehlung), Detent, Bezel, Chassis; gezeichnet mit `tools/fork/identity/make.js`. Wartet auf seine Wahl. Nur grobe Websuche, keine Markenprüfung; Namen auf „-werk“ meiden (App-Reihe Tonwerk).
 - **Name: Bezel gefällt ihm am besten (2.1.), Logo und Farben des ersten Entwurfs nicht** (Ocker, Display mit Wellenform). Neue Entwürfe getrennt: 6 Logos (1–6), 6 Farbwelten (A–F), `tools/fork/identity/bezel.js`; wartet auf seine Wahl. Namensprüfung: keine Musik-App gefunden, aber andere Apps heißen Bezel (Uhren-Marktplatz Bezel Inc. mit US-Markenanmeldung 3/2025 für eine App, Handy-Spiegelung von Nonstrict, Mockup-Apps). Vor einer Veröffentlichung klären oder Zusatz wählen.
 - **Bezel ist verworfen (2.1.)**, weil andere Apps so heißen. Neue Namen gewünscht: erst auf Apps und Marken prüfen, dann zeigen.
+- Vorgeschlagen nach grober Prüfung (Websuche, GitHub, keine Markenprüfung): Kupferton (Empfehlung), Fadenza, Tonblech, Rackett, Knobhaus, Copperdeck. Vergeben: Faderhaus (Plugin-Firma), Klangpult, Pultwerk. Wartet auf seine Wahl, dann Logo und Farben.
 
 ## 1. Für später (nicht bauen, erst abstimmen)
 
