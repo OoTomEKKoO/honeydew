@@ -55,7 +55,7 @@ Pin-Fenster, Knobs des Limiters, FLIP-Effekte, FLIP speichern und ziehen, Browse
 Besitzer: „als nächstes“ eigener Name, eigenes App-Symbol, eigene Credits für unseren Anteil, alles sauber mit GPL-3.0; Credits und Würdigung der Arbeit von daijro. Beschreibung der App, später ein ausführliches Manual mit Bildern und Erklärungen. Gefragt: Aufwand, Ideen für Identität und Namen, ob dabei Code oder Tests kaputtgehen. Rahmen: `ROADMAP.md` Abschnitt 4.
 
 - **Innen bleibt es `honeydew`** (Crate, `libhoneydew.so`, Datei-Chunks `HD…`, Speicherschlüssel): sonst brechen Songs, und Upstream-Änderungen passen nicht mehr. Sichtbar ändern: `APP_NAME` (`src/lib.rs`), Name und ID in `android/app/build.gradle`, Symbol (`src/icons/logo.rs`, `assets/branding/`), Credits (`src/ui/views/credits.rs`), Links im Menü (`src/ui/main_menu/mod.rs`), README.
-- Neue App-ID = neue App neben der alten: vorher Weg für Songs, Samples, Presets und Einstellungen bauen.
+- **Entschieden (2.1.): keine neue App, nichts neu bauen, nur sauber als eigenes Projekt abgrenzen.** Die App-ID bleibt vorerst; Name und Symbol kommen mit dem nächsten APK-Update, Songs und Einstellungen bleiben. Erst vor einer Veröffentlichung für andere neu besprechen (die ID trägt daijros Namen und verträgt sich nicht neben dem Original).
 - Namensideen an den Besitzer (2.1.): Cantaloupe (Empfehlung), Galia, Charentais, Faceplate, Copperbox, Nachtwerk. Nur grobe Websuche, keine Markenprüfung.
 
 ## 1. Für später (nicht bauen, erst abstimmen)
