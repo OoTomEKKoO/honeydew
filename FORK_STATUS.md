@@ -56,7 +56,7 @@ Besitzer: „als nächstes“ eigener Name, eigenes App-Symbol, eigene Credits f
 
 - **Innen bleibt es `honeydew`** (Crate, `libhoneydew.so`, Datei-Chunks `HD…`, Speicherschlüssel): sonst brechen Songs, und Upstream-Änderungen passen nicht mehr. Sichtbar ändern: `APP_NAME` (`src/lib.rs`), Name und ID in `android/app/build.gradle`, Symbol (`src/icons/logo.rs`, `assets/branding/`), Credits (`src/ui/views/credits.rs`), Links im Menü (`src/ui/main_menu/mod.rs`), README.
 - **Entschieden (2.1.): keine neue App, nichts neu bauen, nur sauber als eigenes Projekt abgrenzen.** Die App-ID bleibt vorerst; Name und Symbol kommen mit dem nächsten APK-Update, Songs und Einstellungen bleiben. Erst vor einer Veröffentlichung für andere neu besprechen (die ID trägt daijros Namen und verträgt sich nicht neben dem Original).
-- Namensideen an den Besitzer (2.1.): Cantaloupe (Empfehlung), Galia, Charentais, Faceplate, Copperbox, Nachtwerk. Nur grobe Websuche, keine Markenprüfung.
+- **Richtung: Gerät.** Faceplate scheidet aus (zu nah an Faceplant). Entwürfe als PNG gezeigt: Knurl (Empfehlung), Detent, Bezel, Chassis; gezeichnet mit `tools/fork/identity/make.js`. Wartet auf seine Wahl. Nur grobe Websuche, keine Markenprüfung; Namen auf „-werk“ meiden (App-Reihe Tonwerk).
 
 ## 1. Für später (nicht bauen, erst abstimmen)
 
