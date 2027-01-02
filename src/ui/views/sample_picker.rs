@@ -724,6 +724,12 @@ pub fn show(
         crate::ui::sheet::styled(&app.cx)
             && (!rack.intersect(seen).is_positive() || front.contains_rect(seen))
     });
+    // The handle over the editor too: it is pulled while the browser is open (owner, 2.1.).
+    let room = room.map(|room| {
+        let rim = ui.ctx().read_response(crate::ui::split::rim_id());
+        let rim = rim.filter(|r| r.interact_rect.y_range().contains(room.top()));
+        rim.map_or(room, |r| room.with_min_y(r.interact_rect.top()))
+    });
     let live = room.is_some();
     if live
         && let (Some(now), Some(was)) = (kit, state.kit.as_ref())
@@ -798,6 +804,13 @@ pub fn show(
     if let Some(kit) = kit
         && let Some(row) = load_sample(kit, aim.map(usize::from), &path, app.files)
     {
+        // What the user said a sample is has its colour on the lane too; its name cannot tell it.
+        if let Some(tag) = state.picker.as_ref().and_then(|p| p.said(&path)) {
+            let c = crate::ui::modules_browser::tag_tint(tag)
+                .base()
+                .to_color32();
+            kit.slots[row].file.lane_color = Some([c.r(), c.g(), c.b()]);
+        }
         // Rack state: no undo step. A pick into a pad that was there (the pad icon's) sets no song-changed flag; Add
         // Drum's pick, which adds the pad, sets it, and its later picks reload that pad with the flag already set.
         if aim.is_none() {

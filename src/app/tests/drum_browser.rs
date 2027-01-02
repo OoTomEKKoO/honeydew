@@ -158,6 +158,42 @@ fn drums_are_added_one_after_another_while_their_steps_are_set() {
     assert!(back > low + 50.0, "{low} {back}");
 }
 
+/// The editor's handle is pulled up and down while the browser stands over its lower rows (owner, 2.1.).
+#[test]
+fn the_editor_behind_the_browser_goes_with_its_handle() {
+    let mut rig = drums();
+    wheel(&mut rig, -4000.0);
+    plus(&mut rig);
+    let open = rig.overlays();
+    let press = |pressed, pos| egui::Event::PointerButton {
+        pos,
+        button: egui::PointerButton::Primary,
+        pressed,
+        modifiers: egui::Modifiers::NONE,
+    };
+    let rim = |rig: &Rig| {
+        let r = rig.ctx.read_response(egui::Id::new("editor_rim"));
+        r.expect("the handle").interact_rect
+    };
+    for by in [90.0_f32, -160.0] {
+        let was = rim(&rig);
+        // Also at its very top, over the editor itself.
+        let from = was.center_top() + vec2(0.0, 3.0);
+        rig.frame(vec![egui::Event::PointerMoved(from)]);
+        rig.frame(vec![press(true, from)]);
+        for n in 1..=10 {
+            let at = from + vec2(0.0, by * n as f32 / 10.0);
+            rig.frame(vec![egui::Event::PointerMoved(at)]);
+        }
+        frames(&mut rig, 3);
+        rig.frame(vec![press(false, from + vec2(0.0, by))]);
+        frames(&mut rig, 40);
+        let now = rim(&rig).top() - was.top();
+        assert!(now * by > 0.0 && now.abs() > 40.0, "{by}: {now}");
+        assert_eq!(rig.overlays(), open, "the browser stays");
+    }
+}
+
 /// A row that goes while the browser is open takes its place as what the pick is for with it.
 #[test]
 fn a_drum_that_went_is_not_what_the_next_sound_is_for() {

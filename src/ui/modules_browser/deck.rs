@@ -461,7 +461,8 @@ pub(crate) fn leaves(ctx: &Context, at: Pos2) -> bool {
 pub(crate) fn roof(ctx: &Context, room: Rect) -> Option<f32> {
     beside(ctx)
         .filter(|(live, panel)| {
-            live.contains_rect(room) && panel.x_range().contains(room.center().x)
+            // Its middle: `live` is the last pass's, and the editor's top moves as it grows by a row or is pulled.
+            live.contains(room.center()) && panel.x_range().contains(room.center().x)
         })
         .map(|(_, panel)| panel.top())
 }

@@ -2853,12 +2853,22 @@ pub(crate) fn come_back(ctx: &egui::Context, roofed: &mut bool, body: Rect, y: &
     *roofed && !now
 }
 
-/// Scrolls the rows' axis until the row asked for shows with the one after it, once the browser stands that hid it.
+/// Scrolls the rows' axis until the row asked for shows with the one after it, once the browser stands that hid it, and
+/// until the editor, which grows with a new row, has stood still for a few frames.
 pub(crate) fn reveal_row(ctx: &egui::Context, row: &mut Option<usize>, body: Rect, y: &mut Axis) {
     if let Some(at) = *row
         && crate::ui::modules_browser::deck::roof(ctx, body).is_some()
     {
-        *row = None;
+        let id = egui::Id::new("revealed in");
+        let (was, still) = ctx.data(|d| d.get_temp::<(Rect, u8)>(id).unwrap_or((body, 0)));
+        let still = if was == body { still + 1 } else { 0 };
+        if still >= 3 {
+            *row = None;
+            ctx.data_mut(|d| d.remove::<(Rect, u8)>(id));
+        } else {
+            ctx.data_mut(|d| d.insert_temp(id, (body, still)));
+            ctx.request_repaint();
+        }
         let (first, last) = (at as f64 + 2.25 - y.span(), at as f64);
         y.pos = (y.pos.max(first).min(last)).clamp(y.range[0], y.max());
     }

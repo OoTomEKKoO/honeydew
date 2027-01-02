@@ -313,6 +313,11 @@ pub fn among(raw: f32, places: &[f32], m: &Metrics) -> f32 {
     nearest.map_or(raw, |&at| magnet(raw, at, m))
 }
 
+/// The widget of the handle over the editor ([`pull`]).
+pub(crate) fn rim_id() -> Id {
+    Id::new("editor_rim")
+}
+
 /// The housing's rim over the editor at `editor_top` in `view` as the handle that pulls it: the playlist's height follows
 /// the finger, held a little at each of the `places` ([`places`]). A flick goes on to the next one in its direction, and
 /// past the last one to the whole view or away; let go slowly it stays where it is, on a place near it, or closes when it
@@ -325,7 +330,7 @@ pub fn pull(
     cx: &UiCtx,
 ) -> (bool, bool) {
     let rim = crate::ui::housing::rim(view.with_min_y(editor_top), cx.m);
-    pull_by(ui, (Id::new("editor_rim"), rim), split, places, view, cx)
+    pull_by(ui, (rim_id(), rim), split, places, view, cx)
 }
 
 /// [`pull`] for whatever stands in the housing over the transport, taken by `rim`, the widget `id`.

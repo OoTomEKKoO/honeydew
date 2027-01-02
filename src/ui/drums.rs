@@ -46,23 +46,32 @@ pub fn row_lines(slot: &SamplerSlot) -> (&str, &str) {
     (slot.display_name(), sample)
 }
 
-/// What kind of drum `slot` is: by its folder (`Closed Hat`), else by the sample's own name.
+/// The sample is one of the user's own, which have names of their own in folders of any name.
+fn is_own(slot: &SamplerSlot) -> bool {
+    let first = slot.folder.split(['\\', '/']).next();
+    first.is_some_and(|f| ["My Samples", "My Recordings"].contains(&f)) && !slot.name.is_empty()
+}
+
+/// What kind of drum `slot` is: by its folder (`Closed Hat`), else by the sample's own name; one of the user's own by its
+/// name first, as the browser has it (owner, 2.1.: a kick of a pack with another word in its name was red there and blue
+/// here).
 fn lane_tag(slot: &SamplerSlot) -> Option<Tag> {
-    tag_of(slot.pad_name()).or_else(|| tag_of(&slot.name))
+    let (folder, name) = (tag_of(slot.pad_name()), tag_of(&slot.name));
+    match is_own(slot) {
+        true => name.or(folder),
+        false => folder.or(name),
+    }
 }
 
 /// The one line of a drum lane's header: its custom name, else its kind in a word. A folder that names a kind says it
 /// best (`Closed Hat`); a sample from any other folder gets the kind its own name tells, so that no long file or folder
-/// name stands there. One of no kind that lies straight among the user's own samples or recordings goes by its name:
-/// that folder would say the same of all of them.
+/// name stands there. One of the user's own goes by its name, as in the browser it was chosen in (owner, 2.1.).
 pub fn lane_title(slot: &SamplerSlot) -> &str {
     match (slot.file.custom_pad_name.as_str(), slot.pad_name()) {
+        ("", _) if is_own(slot) => &slot.name,
         ("", folder) if tag_of(folder).is_some() => folder,
         ("", folder) => match tag_of(&slot.name) {
             Some(tag) => tag.label(),
-            None if ["My Samples", "My Recordings"].contains(&folder) && !slot.name.is_empty() => {
-                &slot.name
-            }
             None => folder,
         },
         (custom, _) => custom,

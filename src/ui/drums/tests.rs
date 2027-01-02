@@ -926,7 +926,12 @@ fn create_fx_channel_targets_a_new_effect_channel_from_the_pad() {
 fn a_lane_is_titled_by_its_kind() {
     let title = |name: &str, folder: &str| lane_title(&slot(name, folder)).to_owned();
     assert_eq!(title("808 01", "Drum Samples\\Closed Hat"), "Closed Hat");
-    assert_eq!(title("Deep Warehouse Kick 04", "My Samples"), "Kick");
+    assert_eq!(
+        title("Deep Warehouse Kick 04", "My Samples"),
+        "Deep Warehouse Kick 04"
+    );
+    assert_eq!(title("Hard 3", "My Samples/Bass Pack/Kicks"), "Hard 3");
+    assert_eq!(title("Deep Warehouse Kick 04", "Field Recordings"), "Kick");
     assert_eq!(title("Door 7", "Field Recordings"), "Field Recordings");
     assert_eq!(title("Door 7", "My Samples"), "Door 7");
     let mut named = slot("Deep Kick", "My Samples");
@@ -956,6 +961,10 @@ fn every_lane_of_a_kit_has_a_colour_of_its_own() {
             assert_ne!(all[a], all[b], "lanes {a} and {b}");
         }
     }
+    // One of the user's own is what its name says, whatever its folder is called.
+    let mut own = DrumKit::default();
+    own.insert_slot(0, slot("Hard Kick", "My Samples/Psy Bass Pack"));
+    assert_eq!(lane_color(&own, 0), all[0]);
     kit.slots[1].file.lane_color = Some([1, 2, 3]);
     let given = colors(&kit);
     assert_eq!(given[1], lane_look([1, 2, 3]));

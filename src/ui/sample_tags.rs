@@ -310,6 +310,11 @@ impl TagIndex {
             .or_else(|| tag_of(name))
     }
 
+    /// What the user said the sample at `path` is.
+    pub(crate) fn said(&self, path: &std::path::Path) -> Option<Tag> {
+        self.manual.get(path).copied()
+    }
+
     /// The user's choice for `paths`; `None` goes back to the names' guess. Saved at once.
     pub(crate) fn set_all(&mut self, paths: &[std::path::PathBuf], tag: Option<Tag>) {
         for path in paths {

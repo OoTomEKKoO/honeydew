@@ -3214,7 +3214,7 @@ mod samples {
             let slot = &rig.kit().slots[1];
             assert_eq!(slot.file.path, user("My Samples/Kick 01.wav"));
             assert_eq!((slot.file.id, slot.folder.as_str()), (2, "My Samples"));
-            assert_eq!(header_lines(&mut rig, view(grid), 1), ["Kick"]);
+            assert_eq!(header_lines(&mut rig, view(grid), 1), ["Kick 01"]);
             // No undo step.
             assert_eq!(rig.app.history.steps(), steps);
             assert_ne!(rig.kit(), &before);

@@ -1883,6 +1883,11 @@ impl PresetPicker {
             .filter(|_| there)
     }
 
+    /// [`TagIndex::said`].
+    pub(crate) fn said(&self, path: &Path) -> Option<Tag> {
+        self.tag_index.said(path)
+    }
+
     /// `Sample type...`: a sheet from below with a key for every tag, each with a lamp in its colour, and `Auto` to go
     /// back to what the name says; the choice is kept for the selected samples, for those in a selected folder, or for
     /// the one heard last ([`TagIndex`]).
