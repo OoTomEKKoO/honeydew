@@ -15,7 +15,7 @@ Was als Nächstes dran ist und was geparkt ist. Der laufende Auftrag steht in `F
 5. **Sting als MIDI-Effekt.**
 6. **FLUX / Continua** (Synth, siehe unten).
 7. **Weitere Paletten** (z. B. Neon, Comic): immer nur eine für die ganze App. **Vibration** insgesamt neu bewerten.
-8. **Eigene Identität** (Abschnitt 4).
+8. **Eigene Identität** (Abschnitt 4). Vertagt am 2.1., Arbeitstitel „Knurl“; Stand in `FORK_STATUS.md` 0b.
 9. **GENERATE im Piano Roll**: ganz zuletzt, wenn alle Grundlagen stimmen. Code liegt bereit.
 
 ## 2. Gewünscht, noch ohne Termin (Besitzer, 29.12. bestätigt)
