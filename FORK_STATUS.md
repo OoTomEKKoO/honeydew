@@ -60,6 +60,7 @@ Besitzer: „als nächstes“ eigener Name, eigenes App-Symbol, eigene Credits f
 - **Name: Bezel gefällt ihm am besten (2.1.), Logo und Farben des ersten Entwurfs nicht** (Ocker, Display mit Wellenform). Neue Entwürfe getrennt: 6 Logos (1–6), 6 Farbwelten (A–F), `tools/fork/identity/bezel.js`; wartet auf seine Wahl. Namensprüfung: keine Musik-App gefunden, aber andere Apps heißen Bezel (Uhren-Marktplatz Bezel Inc. mit US-Markenanmeldung 3/2025 für eine App, Handy-Spiegelung von Nonstrict, Mockup-Apps). Vor einer Veröffentlichung klären oder Zusatz wählen.
 - **Bezel ist verworfen (2.1.)**, weil andere Apps so heißen. Neue Namen gewünscht: erst auf Apps und Marken prüfen, dann zeigen.
 - Vorgeschlagen nach grober Prüfung (Websuche, GitHub, keine Markenprüfung): Kupferton (Empfehlung), Fadenza, Tonblech, Rackett, Knobhaus, Copperdeck. Vergeben: Faderhaus (Plugin-Firma), Klangpult, Pultwerk. Wartet auf seine Wahl, dann Logo und Farben.
+- **Alle sechs verworfen („komplett Kacke“, 2.1.).** Er will eine Marke wie Serum: ein aufgeladenes Wort mit eigener Bildwelt, kein Wort, das das Gerät beschreibt, keine flachen 08/15-Symbole. Gezeigt (2.1.): Ichor, Marrow (Empfehlung), Pulp, Molt als Bildwelten, `tools/fork/identity/README.md`; wartet auf seine Wahl. Keine Musik-Software dieser Namen gefunden, Markenprüfung offen; Molt und Marrow heißen auch Programmier-Projekte. Im Audiobereich vergeben: Cinnabar, Feral.
 
 ## 1. Für später (nicht bauen, erst abstimmen)
 
